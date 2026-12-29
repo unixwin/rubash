@@ -8,6 +8,7 @@ mod array_element_assignment;
 pub mod assignment;
 pub mod ast_print;
 mod brace_command;
+pub(crate) mod braced_word;
 mod case_command;
 mod command_substitution;
 mod conditional_command;

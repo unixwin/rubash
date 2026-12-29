@@ -463,7 +463,7 @@ and 207 as host/deferred. No file was deleted in that audit; the raw report is
 dynamic slot allocation, dup/move/close state, shared text input offsets, and
 child materialization. `Executor` keeps the old environment keys as a
 compatibility mirror. `src/shell/state.rs` and `src/shell/variables.rs` add
-typed shell state and export serialization, and `src/jobs/table.rs` owns job
+typed shell state and export serialization, and `src/jobs/table/mod.rs` owns job
 identity, jobspec resolution, completion retention, and coprocess endpoint
 metadata. Background/coprocess registration and completion marking now feed
 that table.

@@ -257,20 +257,23 @@ fn unset_name(
     // `v == 0` branch and turns dotfile matching OFF — the effect shares
     // the dotglob cell with the shopt, so the write lands in the same
     // option storage (it clobbers even an explicit `shopt -s dotglob`).
-    if unset_name == "GLOBIGNORE" {
-        let _ = crate::builtins::shopt::set_option(env_vars, "dotglob", false);
-    }
-    // GNU variables.c:6460-6483 sv_shcompat: `unset BASH_COMPAT` takes the
-    // `v == 0` branch — default level, all compatNN flags off. The variable
-    // stays removed (unlike the shopt path, nothing rebinds it).
-    if unset_name == "BASH_COMPAT" {
-        crate::builtins::shopt::clear_compat_flags(env_vars);
+    match unset_name.as_bytes().first().copied() {
+        Some(b'G') if unset_name == "GLOBIGNORE" => {
+            let _ = crate::builtins::shopt::set_option(env_vars, "dotglob", false);
+        }
+        Some(b'B') if unset_name == "BASH_COMPAT" => {
+            // GNU variables.c:6460-6483 sv_shcompat: `unset BASH_COMPAT` takes the
+            // `v == 0` branch — default level, all compatNN flags off. The variable
+            // stays removed (unlike the shopt path, nothing rebinds it).
+            crate::builtins::shopt::clear_compat_flags(env_vars);
+        }
+        _ => {}
     }
     env_vars.remove(unset_name);
     // GNU variables.c:5819/5919 sv_path -> phash_flush (rubash#1551):
     // unbinding PATH empties the command hash table too (verified
     // oracle: `unset PATH` leaves `hash` empty).
-    if unset_name == "PATH" {
+    if unset_name.as_bytes().first() == Some(&b'P') && unset_name == "PATH" {
         crate::builtins::hash::flush_command_hash_table(env_vars);
     }
     // Process-env removal is existence-gated, not name-gated (#916/#917):
@@ -296,13 +299,15 @@ pub(super) fn is_marked_variable(
 }
 
 pub(super) fn valid_identifier(name: &str) -> bool {
-    let mut chars = name.chars();
-    let Some(first) = chars.next() else {
+    let bytes = name.as_bytes();
+    let Some(&first) = bytes.first() else {
         return false;
     };
 
-    (first == '_' || first.is_ascii_alphabetic())
-        && chars.all(|ch| ch == '_' || ch.is_ascii_alphanumeric())
+    (first == b'_' || first.is_ascii_alphabetic())
+        && bytes[1..]
+            .iter()
+            .all(|&b| b == b'_' || b.is_ascii_alphanumeric())
 }
 
 /// Split `name[subscript]` into `(base, subscript)`, returning `None` when

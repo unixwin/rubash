@@ -18,7 +18,9 @@ use chdir_and_index::{
     DirsIndex, PopdChdir,
 };
 use parse::{parse_popd_operand, parse_pushd_operand, ParseOutcome, PopdOperand, PushdOperand};
-use stack::{dir_operand_error_text, logical_dir_exists, normalize_stack_dir};
+use stack::{
+    dir_operand_error_text, logical_dir_exists, normalize_stack_dir, validated_stack_top, SEP,
+};
 use std::hash::BuildHasher;
 use std::io::{self, Write};
 use std::path::PathBuf;
@@ -31,31 +33,36 @@ const EXECUTION_FAILURE: i32 = 1;
 /// (builtins/pushd.def:493 DIRSTACK_FORMAT, :514 DIRSTACK_ENTRY) apply it
 /// unless -l (LONGFORM) is set; the DIRSTACK array itself stays raw
 /// (pushd.def:669 get_directory_stack(0) via variables.c get_dirstack).
-fn polite_directory_format<S: BuildHasher>(
-    name: &str,
-    env_vars: &std::collections::HashMap<String, String, S>,
-) -> String {
-    if let Some(home) = env_vars.get("HOME") {
-        if home.len() > 1 && (name == home.as_str() || name.starts_with(&format!("{home}/"))) {
-            return format!("~{}", &name[home.len()..]);
+fn write_polite_dir<W: Write>(stdout: &mut W, name: &str, home: Option<&str>) -> io::Result<()> {
+    if let Some(home) = home {
+        if home.len() > 1 && name.starts_with(home) {
+            let rest = &name[home.len()..];
+            if rest.is_empty() || rest.starts_with('/') {
+                stdout.write_all(b"~")?;
+                return stdout.write_all(rest.as_bytes());
+            }
         }
     }
-    name.to_string()
+    stdout.write_all(name.as_bytes())
 }
 
-/// Join the stack the way the default `dirs` display does: every entry
-/// through [`polite_directory_format`] (GNU pushd.def calls
+/// Write the stack the way the default `dirs` display does: every entry
+/// through [`write_polite_dir`] (GNU pushd.def calls
 /// `dirs_builtin(NULL)` after pushd/popd, so those trailing listings are
 /// polite too).
-fn join_for_display<S: BuildHasher>(
+fn write_display_stack<W: Write, S: BuildHasher>(
+    stdout: &mut W,
     stack: &[String],
     env_vars: &std::collections::HashMap<String, String, S>,
-) -> String {
-    stack
-        .iter()
-        .map(|entry| polite_directory_format(entry, env_vars))
-        .collect::<Vec<_>>()
-        .join(" ")
+) -> io::Result<()> {
+    let home = env_vars.get("HOME").map(String::as_str);
+    for (i, entry) in stack.iter().enumerate() {
+        if i > 0 {
+            stdout.write_all(b" ")?;
+        }
+        write_polite_dir(stdout, entry, home)?;
+    }
+    stdout.write_all(b"\n")
 }
 /// GNU error.h EX_USAGE: a builtin's invalid number / usage error exits 2
 /// (builtins/common.c get_numeric_arg -> builtin_error("%s: invalid number")
@@ -94,8 +101,6 @@ where
         crate::builtins::help::print_builtin_help(row.name, stdout)?;
         return Ok(EX_USAGE);
     }
-    let mut stack = load_stack(env_vars, cwd);
-
     match builtin {
         StackBuiltin::Dirs => {
             // GNU pushd.def:424-464 dirs_builtin: the ISOPTION loop
@@ -110,8 +115,7 @@ where
             let mut clear = false;
             let mut numbered = false;
             let mut printable = false;
-            let mut desired: Option<DirsIndex> = None;
-            let mut w = "";
+            let mut desired_raw: Option<(i64, bool, &str)> = None;
             let mut index = 0;
             while let Some(word) = args.get(index).copied() {
                 match word {
@@ -136,12 +140,7 @@ where
                             diag.usage();
                             return Ok(EX_USAGE);
                         };
-                        w = &word[1..];
-                        desired = Some(dirs_display_index(
-                            digits,
-                            word.starts_with('+'),
-                            stack.len(),
-                        ));
+                        desired_raw = Some((digits, word.starts_with('+'), &word[1..]));
                     }
                     _ => {
                         diag.free(format_args!("{word}: invalid option"));
@@ -155,69 +154,72 @@ where
                 save_stack(env_vars, &[]);
                 return Ok(EXECUTION_SUCCESS);
             }
-            if let Some(desired) = desired {
-                let shown = |dir: &str| {
-                    if long_form {
-                        dir.to_string()
-                    } else {
-                        polite_directory_format(dir, env_vars)
-                    }
-                };
+            let home = if long_form {
+                None
+            } else {
+                env_vars.get("HOME").map(String::as_str)
+            };
+            let carrier = env_vars
+                .get(DIR_STACK)
+                .map(String::as_str)
+                .filter(|v| !v.is_empty());
+            let fallback_top;
+            let entries: Vec<&str> = match carrier {
+                Some(raw) => raw.split(SEP).collect(),
+                None => {
+                    fallback_top = validated_stack_top(env_vars, cwd);
+                    vec![fallback_top.as_str()]
+                }
+            };
+            if let Some((digits, plus, w)) = desired_raw {
+                let desired = dirs_display_index(digits, plus, entries.len());
                 return match desired {
                     DirsIndex::OutOfRange => {
-                        pushd_error(stack.len() - 1, w, diag);
+                        pushd_error(entries.len() - 1, w, diag);
                         Ok(EXECUTION_FAILURE)
                     }
                     DirsIndex::Cwd => {
                         if numbered {
-                            writeln!(stdout, "{:2}  {}", 0, shown(&stack[0]))?;
-                        } else {
-                            writeln!(stdout, "{}", shown(&stack[0]))?;
+                            write!(stdout, "{:2}  ", 0)?;
                         }
+                        write_polite_dir(stdout, entries[0], home)?;
+                        stdout.write_all(b"\n")?;
                         Ok(EXECUTION_SUCCESS)
                     }
                     DirsIndex::Entry(display_index) => {
-                        let shown = shown(&stack[display_index]);
                         if numbered {
-                            writeln!(stdout, "{display_index:2}  {shown}")?;
-                        } else {
-                            writeln!(stdout, "{shown}")?;
+                            write!(stdout, "{display_index:2}  ")?;
                         }
+                        write_polite_dir(stdout, entries[display_index], home)?;
+                        stdout.write_all(b"\n")?;
                         Ok(EXECUTION_SUCCESS)
                     }
                 };
             }
             if numbered {
-                for (index, dir) in stack.iter().enumerate() {
-                    let shown = if long_form {
-                        dir.clone()
-                    } else {
-                        polite_directory_format(dir, env_vars)
-                    };
-                    writeln!(stdout, "{index:2}  {shown}")?;
+                for (index, dir) in entries.iter().enumerate() {
+                    write!(stdout, "{index:2}  ")?;
+                    write_polite_dir(stdout, dir, home)?;
+                    stdout.write_all(b"\n")?;
                 }
             } else if printable {
-                for dir in &stack {
-                    let shown = if long_form {
-                        dir.clone()
-                    } else {
-                        polite_directory_format(dir, env_vars)
-                    };
-                    writeln!(stdout, "{shown}")?;
+                for dir in &entries {
+                    write_polite_dir(stdout, dir, home)?;
+                    stdout.write_all(b"\n")?;
                 }
             } else {
-                // load_stack always exposes the cwd as element 0, so the
-                // plain (and -l) listing joins the stack; the old dead
-                // empty-stack arm only ever echoed $PWD.
-                if long_form {
-                    writeln!(stdout, "{}", stack.join(" "))?;
-                } else {
-                    writeln!(stdout, "{}", join_for_display(&stack, env_vars))?;
+                for (i, dir) in entries.iter().enumerate() {
+                    if i > 0 {
+                        stdout.write_all(b" ")?;
+                    }
+                    write_polite_dir(stdout, dir, home)?;
                 }
+                stdout.write_all(b"\n")?;
             }
             Ok(EXECUTION_SUCCESS)
         }
         StackBuiltin::Pushd => {
+            let mut stack = load_stack(env_vars, cwd);
             // The walk already printed any usage/range diagnostic; the
             // outcome only carries the status it implies (EX_USAGE for a
             // usage diagnostic, EXECUTION_FAILURE for pushd_error).
@@ -495,10 +497,11 @@ where
             }
 
             save_stack(env_vars, &stack);
-            writeln!(stdout, "{}", join_for_display(&stack, env_vars))?;
+            write_display_stack(stdout, &stack, env_vars)?;
             Ok(EXECUTION_SUCCESS)
         }
         StackBuiltin::Popd => {
+            let mut stack = load_stack(env_vars, cwd);
             // The walk already printed any usage/range diagnostic; the
             // outcome only carries the status it implies.
             let operand = match parse_popd_operand(&args, stack.len() - 1, diag) {
@@ -533,7 +536,7 @@ where
                 if no_cd {
                     stack.remove(1);
                     save_stack(env_vars, &stack);
-                    writeln!(stdout, "{}", join_for_display(&stack, env_vars))?;
+                    write_display_stack(stdout, &stack, env_vars)?;
                     return Ok(EXECUTION_SUCCESS);
                 }
                 // pushd.def:394-403: cd_to_string(new top) runs BEFORE the
@@ -584,7 +587,7 @@ where
                 // same net stack the GNU free() of the popped word leaves.
                 stack.remove(0);
                 save_stack(env_vars, &stack);
-                writeln!(stdout, "{}", join_for_display(&stack, env_vars))?;
+                write_display_stack(stdout, &stack, env_vars)?;
                 return Ok(EXECUTION_SUCCESS);
             }
 
@@ -593,7 +596,7 @@ where
             // was (GNU 5.3.0 probe: `popd +1` leaves pwd -P and $PWD alone).
             stack.remove(index);
             save_stack(env_vars, &stack);
-            writeln!(stdout, "{}", join_for_display(&stack, env_vars))?;
+            write_display_stack(stdout, &stack, env_vars)?;
             Ok(EXECUTION_SUCCESS)
         }
     }

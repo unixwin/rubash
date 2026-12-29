@@ -853,18 +853,24 @@ impl Executor {
         // environment carries BASHOPTS=extglob (verified against the
         // GNU bash 5.3.20 oracle) — that rejection is parity, not a
         // bug, and stays.
-        if internal_respawn
-            && env_vars.get("__RUBASH_SHOPT_STATE").is_some_and(|state| {
-                state
-                    .split(crate::executor::markers::DATA_DOLLAR)
-                    .any(|entry| entry == "extglob")
-            })
-        {
+        // rubash#4935: a function may be legally parsed while `extglob` is on
+        // and still be present after `shopt -u extglob`. For a validated
+        // internal respawn, enable the parse-time gate only while importing
+        // transported functions and restore the prior gate right afterward so
+        // the child still runs with its transported shopt state.
+        let saved_extglob_gate = if internal_respawn {
+            let prev = crate::lexer::parse_extended_glob();
             crate::lexer::set_parse_extended_glob(true);
-        }
+            Some(prev)
+        } else {
+            None
+        };
 
         let (mut imported_functions, imported_function_def_infos, failed_function_imports) =
             import_exported_functions_from_env(&env_vars);
+        if let Some(prev) = saved_extglob_gate {
+            crate::lexer::set_parse_extended_glob(prev);
+        }
         // GNU variables.c: an imported function keeps att_exported — it
         // shows as `declare -fx` and re-exports to grandchildren
         // (rubash#1275). The import stripped the BASH_FUNC_* env entry
@@ -1226,6 +1232,7 @@ impl Executor {
                         .map(|dir| crate::shell::state::CwdAnchor {
                             path: field.clone(),
                             dir: std::sync::Arc::new(dir),
+                            identity: Default::default(),
                         });
                     #[cfg(not(unix))]
                     let anchor: Option<crate::shell::state::CwdAnchor> = None;
@@ -1899,6 +1906,8 @@ impl Executor {
             applying_temporary_assignments: false,
             tempenv_promoted_names: Vec::new(),
             tempenv_previous: HashMap::new(),
+            tempenv_frame_snapshots: Vec::new(),
+            tempenv_global_underlay: HashMap::new(),
             tempenv_propagated_names: Vec::new(),
             function_tempenv_names: Vec::new(),
             evalerror_pending: Cell::new(false),

@@ -1459,13 +1459,19 @@ impl Executor {
                 // GNU make_variable_value: the integer attribute
                 // preempts the case attributes (variables.c:2920-2986).
                 if opt_integer {
-                    if let Some(message) = self.integer_assignment_eval_failure(&new_value) {
-                        self.emit_assignment_diag(format!("{}{}\n", self.error_prefix(), message));
-                        failed = true;
-                        kept.push("DIRSTACK".to_string());
-                        continue;
+                    match self.integer_assignment_eval(&new_value) {
+                        Ok(number) => new_value = number.to_string(),
+                        Err(message) => {
+                            self.emit_assignment_diag(format!(
+                                "{}{}\n",
+                                self.error_prefix(),
+                                message
+                            ));
+                            failed = true;
+                            kept.push("DIRSTACK".to_string());
+                            continue;
+                        }
                     }
-                    new_value = self.eval_integer_assignment_value(&new_value).to_string();
                 } else if opt_upper {
                     // GNU sh_modcase simple mapping (rubash#3790): the
                     // DIRSTACK bind runs through the same
@@ -1639,7 +1645,10 @@ impl Executor {
                 );
             }
         }
-        let global_local_values = if self.shell_state.function_depth > 0 && force_global {
+        let global_local_values = if force_global
+            && !print_requested
+            && (self.shell_state.function_depth > 0 || !self.tempenv_global_underlay.is_empty())
+        {
             self.begin_global_declare_for_local_names(&args)
         } else {
             Vec::new()

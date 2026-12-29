@@ -1873,6 +1873,14 @@ impl Executor {
         if commands.len() != 2 {
             return Ok(None);
         }
+        // rubash#4893: with `shopt -s lastpipe` in a non-interactive shell,
+        // the last pipeline stage runs in the current shell rather than a
+        // subshell — decline the synthetic subshell fast path.
+        if crate::builtins::shopt::option_enabled(&self.shell_state.env_vars, "lastpipe")
+            && !self.invocation_interactive()
+        {
+            return Ok(None);
+        }
         // A live DEBUG trap fires per pipeline element in GNU
         // (execute_cmd.c:4506); this fast path bypasses the stage loop, so
         // bail out and let it own the fires.
@@ -2038,63 +2046,59 @@ impl Executor {
                 }
             })?;
         let mut at = 0.0f64;
-        let mut read_name = String::from("REPLY");
-        let mut read_value: Option<String> = None;
-        let mut read_status = 0;
-        let mut saw_read = false;
-        let mut output = String::new();
-        let mut last_status = 0;
-        for command in body {
+        let mut read_index = None;
+        for (idx, command) in body.iter().enumerate() {
             let name = self.expand_word(command.words.first()?);
             // The consumer claim set is the registry's TimedConsumer
             // projection (rubash#2036 S4); the guards and the
             // fall-through into the followup arm are unchanged.
             match timed_consumer_slot(&name) {
-                Some(TimedConsumerSlot::Sleep) if !saw_read => {
+                Some(TimedConsumerSlot::Sleep) => {
                     at += command
                         .words
                         .get(1)
                         .and_then(|word| self.expand_word(word).parse::<f64>().ok())?;
                 }
-                Some(TimedConsumerSlot::Read) if !saw_read => {
-                    let (timeout, char_limit, name) = self.timed_read_options(command)?;
-                    read_name = name;
-                    let (value, status) = timed_read_value(input, at, timeout, char_limit);
-                    // rubash#4894: GNU read.def:395-398 returns immediately on
-                    // `-t 0` without assigning any variable or touching REPLY.
-                    read_value = (timeout != 0.0).then_some(value);
-                    read_status = status;
-                    saw_read = true;
-                    last_status = status;
-                }
-                _ if saw_read => {
-                    // rubash#1581: followups run with an empty stdin
-                    // (timed_read_followup_output passes "" as the stage
-                    // input): the modeled producer bytes beyond the first
-                    // read's record exist only as timing chunks and are
-                    // never materialized for the body. A followup that
-                    // reads fd 0 — a second `read`, `mapfile`, `cat`, any
-                    // external command — would see EOF where GNU serves
-                    // the not-yet-arrived data, so the model may only keep
-                    // followups that provably never consume the stream;
-                    // anything else declines to the sequential stage
-                    // path, whose TimedInput judge serves the same body
-                    // correctly (and still reports the timeout as 142).
-                    if !timed_followup_keeps_stream(command, &name) {
-                        return None;
-                    }
-                    output.push_str(&self.timed_read_followup_output(
-                        command,
-                        &read_name,
-                        read_value.as_deref(),
-                        read_status,
-                    )?);
-                    last_status = 0;
+                Some(TimedConsumerSlot::Read) => {
+                    read_index = Some(idx);
+                    break;
                 }
                 _ => return None,
             }
         }
-        saw_read.then_some((output, last_status))
+        let read_idx = read_index?;
+        let followups = &body[read_idx + 1..];
+        // rubash#1581 / rubash#4893: followups run with an empty stdin
+        // (timed_read_followup_output passes "" as the stage input): the
+        // modeled producer bytes beyond the first read's record exist only as
+        // timing chunks and are never materialized for the body. Preflight
+        // every followup before executing any of them so that a later command
+        // which declines (reads fd 0 or carries a non-stdin redirect) falls
+        // back to the sequential stage path cleanly without re-executing an
+        // earlier side-effecting followup.
+        for followup in followups {
+            let name = self.expand_word(followup.words.first()?);
+            if !timed_followup_keeps_stream(followup, &name) {
+                return None;
+            }
+        }
+        let (timeout, char_limit, read_name) = self.timed_read_options(&body[read_idx])?;
+        let (value, read_status) = timed_read_value(input, at, timeout, char_limit);
+        // rubash#4894: GNU read.def:395-398 returns immediately on
+        // `-t 0` without assigning any variable or touching REPLY.
+        let read_value = (timeout != 0.0).then_some(value);
+        let mut output = String::new();
+        let mut last_status = read_status;
+        for followup in followups {
+            output.push_str(&self.timed_read_followup_output(
+                followup,
+                &read_name,
+                read_value.as_deref(),
+                read_status,
+            )?);
+            last_status = 0;
+        }
+        Some((output, last_status))
     }
 
     // nested aggregate named by its use sites; an alias would only restate it
@@ -2159,20 +2163,12 @@ impl Executor {
         // nameref resolution) so followup commands see it, then restore the
         // caller's binding when the group ends. For `-t 0` (`value == None`),
         // GNU assigns nothing and leaves `name` completely untouched.
-        let saved_value = value.map(|_| self.shell_state.variables.get(name).cloned());
-        // rubash#4939: when `name` is a nameref (possibly chained),
-        // `apply_shell_assignment_command` writes through to the resolved
-        // target variable in both `variables` and `env_vars`. Snapshot and
-        // restore that target key as well so the subshell's `read` cannot
-        // leak through the nameref into the parent shell.
-        let saved_nameref_target = value.and_then(|_| {
-            let target = self.resolved_variable_name(name)?;
-            (target != name).then(|| {
-                let saved_var = self.shell_state.variables.get(&target).cloned();
-                let saved_env = self.shell_state.env_vars.get(&target).cloned();
-                (target, saved_var, saved_env)
-            })
-        });
+        // rubash#4893 / rubash#4939: snapshot both `variables` and `env_vars`
+        // so assignments through namerefs (where `apply_shell_assignment_command`
+        // writes the resolved target rather than `name`) and any variable
+        // mutations inside the followup never leak into the parent shell.
+        let saved_variables = self.shell_state.variables.clone();
+        let saved_env_vars = self.shell_state.env_vars.clone();
         if let Some(value) = value {
             let _ = self.apply_shell_assignment_command("read", name, value.to_string(), None);
         }
@@ -2182,29 +2178,8 @@ impl Executor {
             .ok()
             .flatten();
         self.exit_code = saved_status;
-        if let Some((target, saved_var, saved_env)) = saved_nameref_target {
-            self.shell_state.variables.remove(&target);
-            if let Some(saved_var) = saved_var {
-                let _ = self.shell_state.variables.set(target.clone(), saved_var);
-            }
-            match saved_env {
-                Some(previous) => {
-                    self.shell_state.env_vars.insert(target, previous);
-                }
-                None => {
-                    self.shell_state.env_vars.remove(&target);
-                }
-            }
-        }
-        if let Some(saved_value) = saved_value {
-            self.shell_state.variables.remove(name);
-            if let Some(saved_value) = saved_value {
-                let _ = self
-                    .shell_state
-                    .variables
-                    .set(name.to_string(), saved_value);
-            }
-        }
+        self.shell_state.variables = saved_variables;
+        self.shell_state.env_vars = saved_env_vars;
         let (stdout, stderr, _) = result?;
         stderr
             .is_empty()
@@ -4728,8 +4703,11 @@ impl Executor {
         );
         let saved_stdin_stream = self.pipeline_stdin_stream;
         self.pipeline_stdin_stream = Some(tail_handle);
+        let saved_final_stage = self.pipeline_final_stage.get();
+        self.pipeline_final_stage.set(true);
         self.set_current_command(tail);
         let tail_result = self.execute_pipeline_stage(tail, "", false, false, true);
+        self.pipeline_final_stage.set(saved_final_stage);
         self.pipeline_stdin_stream = saved_stdin_stream;
         // Restoring fd 0 drops the File endpoint's read handle (FileFd::drop
         // -> close_handle): the producers' next write is a broken pipe.
@@ -4784,10 +4762,48 @@ impl Executor {
         }
 
         let mut tail_result = tail_result?.unwrap_or_default();
-        // The in-shell tail's own fd-2 redirects (`2>/dev/null`, `2>file`,
-        // `2>&1`) are routed here; the prefix producers already died on the
-        // tail's dropped fd 0, so a discarded diagnostic cannot deadlock.
-        self.write_concurrent_pipeline_output(tail, &mut tail_result)?;
+        // rubash#4925: a compound tail already applied its own redirections
+        // (`> o`, `>> o`, `&> o`, `2> err`, `> o 2>&1`) inside its subshell
+        // (`execute_compound_pipeline_stage`). Running
+        // `write_concurrent_pipeline_output` -> `route_pipeline_stage_streams`
+        // a second time would re-open and truncate `> o` / `2> err` or
+        // double-append `>> o`. Only a simple builtin tail needs its raw
+        // captured streams routed here.
+        // Honor the same stage routing-suppression flags as the sequential
+        // pipeline driver (mod.rs:1567-1586): when a simple tail was rejected
+        // by word expansion (`${missing?fail}`), restricted mode, or pre-wired
+        // its own fds, forward its captured streams without running a redirect
+        // walk that would create or truncate `> out`.
+        let stage_fds_pre_wired = self.pipeline_stage_fds_pre_wired.replace(false);
+        let stage_restricted_refused = self.pipeline_stage_restricted_refused.replace(false);
+        let stage_bad_sub_discarded = self
+            .pipeline_stage_bad_substitution_discarded
+            .replace(false);
+        if command_is_compound_pipeline_stage(tail)
+            || stage_fds_pre_wired
+            || stage_restricted_refused
+            || stage_bad_sub_discarded
+        {
+            if self.ambient_stderr_merges_into_pipeline_output() {
+                tail_result.0.push_str(&tail_result.1);
+            } else if !tail_result.1.is_empty() {
+                let _ = self.write_default_stderr(
+                    &crate::executor::substitution_metadata::shell_text_to_raw_bytes(
+                        &tail_result.1,
+                    ),
+                );
+            }
+            if let Some(failed) = self.write_pipeline_output(tail, &tail_result.0, true)? {
+                self.exit_code = failed;
+                tail_result.2 = failed;
+            }
+        } else {
+            // The simple builtin tail's own output redirects (`>file`, `>>file`,
+            // `2>/dev/null`, `2>file`, `2>&1`) are routed here; the prefix
+            // producers already died on the tail's dropped fd 0, so a discarded
+            // diagnostic cannot deadlock.
+            self.write_concurrent_pipeline_output(tail, &mut tail_result)?;
+        }
         statuses[tail_index] = tail_result.2;
         self.exit_code = self.pipeline_exit_status(&statuses);
         self.set_pipestatus(statuses);

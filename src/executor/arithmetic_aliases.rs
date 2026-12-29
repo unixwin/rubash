@@ -591,18 +591,21 @@ impl Executor {
         while index < expressions.len() {
             // W_ARRAYREF (in-band ARRAYREF_FLAG) is a no-op for let — GNU
             // marks `let a[k]` operands but let.def never consults it.
-            let mut expression = crate::builtins::arrayref::take_arrayref_flag(&expressions[index])
-                .1
-                .to_string();
-            if expression.contains(COMPOUND_ASSIGNMENT_MARKER)
-                && expressions
+            let raw = crate::builtins::arrayref::take_arrayref_flag(&expressions[index]).1;
+            let expression: std::borrow::Cow<'_, str> = if raw.contains(COMPOUND_ASSIGNMENT_MARKER)
+            {
+                let mut joined = raw.to_string();
+                if expressions
                     .get(index + 1)
                     .is_some_and(|word| arithmetic_assignment_suffix(word))
-            {
-                expression.push_str(&expressions[index + 1]);
-                index += 1;
-            }
-            let expression = arithmetic_expression_arg(&expression);
+                {
+                    joined.push_str(&expressions[index + 1]);
+                    index += 1;
+                }
+                std::borrow::Cow::Owned(arithmetic_expression_arg(&joined))
+            } else {
+                std::borrow::Cow::Borrowed(raw)
+            };
             // GNU let.def:102 evalexp(arg, EXP_EXPANDED): the operand was
             // word-expanded once already — top-level `$name`/`$(...)` is
             // readtok junk ("operand expected"), never re-expanded. Indexed

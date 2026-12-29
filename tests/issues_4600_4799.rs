@@ -2,6 +2,8 @@
 
 mod common;
 
+#[path = "issues_4600_4799/dossier_printf_pins.rs"]
+mod dossier_printf_pins;
 #[path = "issues_4600_4799/issue4607_windows_ctrl_quit_regressions.rs"]
 mod issue4607_windows_ctrl_quit_regressions;
 #[path = "issues_4600_4799/issue4635_cd_physical_collapse_slashes.rs"]
@@ -35,6 +37,12 @@ mod issue4768_subscript_nested_arith_expansion;
 mod issue4679_piped_interactive_history_replay;
 #[path = "issues_4600_4799/issue4681_assoc_declare_p_bucket_order.rs"]
 mod issue4681_assoc_declare_p_bucket_order;
+#[path = "issues_4600_4799/issue4681_declare_g_tempenv_and_nested_local.rs"]
+mod issue4681_declare_g_tempenv_and_nested_local;
+#[path = "issues_4600_4799/issue4681_unset_tempenv_shadow.rs"]
+mod issue4681_unset_tempenv_shadow;
+#[path = "issues_4600_4799/issue4682_compound_indexed_subscript_ctlesc.rs"]
+mod issue4682_compound_indexed_subscript_ctlesc;
 #[path = "issues_4600_4799/issue4682_quoted_null_field_anchoring.rs"]
 mod issue4682_quoted_null_field_anchoring;
 #[path = "issues_4600_4799/issue4684_unquoted_command_word_escape.rs"]
@@ -51,6 +59,8 @@ mod issue4689_scalar_parens_nounset_and_keys;
 mod issue4691_completion_printable_part;
 #[path = "issues_4600_4799/issue4696_herestring_fd_shared_offset.rs"]
 mod issue4696_herestring_fd_shared_offset;
+#[path = "issues_4600_4799/issue4724_eval_unmatched_dquote_backtick.rs"]
+mod issue4724_eval_unmatched_dquote_backtick;
 #[path = "issues_4600_4799/issue4725_sigcont_trap.rs"]
 mod issue4725_sigcont_trap;
 #[path = "issues_4600_4799/issue4742_nested_shell_root_inheritance.rs"]
@@ -61,3 +71,7 @@ mod issue4755_midword_backslash_fallback;
 mod issue4763_completion_backslash_paths;
 #[path = "issues_4600_4799/issue4793_msys_append_redirect.rs"]
 mod issue4793_msys_append_redirect;
+#[path = "issues_4600_4799/printf_usize_overflow_pins.rs"]
+mod printf_usize_overflow_pins;
+#[path = "issues_4600_4799/read_perf_hotpath_pins.rs"]
+mod read_perf_hotpath_pins;

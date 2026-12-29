@@ -370,23 +370,26 @@ fn blocksize(block: Block, posix_mode: bool) -> u64 {
 #[path = "plat_unix.rs"]
 mod plat;
 
-/// rubash#2636: the PROCESS rlimit set recorded at a flat fork-save
+/// rubash#2636: the PROCESS rlimit state at a flat fork-save
 /// point. GNU's fork boundaries (execute_cmd.c:1576
 /// execute_in_subshell, subst.c:7143 command_substitute,
 /// execute_cmd.c:2620 execute_pipeline) give the child its own
 /// process, so a `ulimit` set inside dies with the child
 /// (builtins/ulimit.def set_limit -> setrlimit, ulimit.def:632).
 /// rubash's regions are flat — they run against this same process —
-/// so the boundary snapshots the process rlimits into the saved
-/// state and re-applies them when the region ends, exactly like the
+/// so the boundary marks the builtin's journal of overwritten
+/// limits and rewinds to the mark when the region ends, like the
 /// process umask (rubash#1907). Returns None where there are no
 /// process rlimits (Windows: the emulated table lives in the env
 /// map, which already rides the state save/restore), which makes
 /// the restore a no-op there.
-pub(crate) fn snapshot_process_rlimits() -> Option<Vec<(char, u64, u64)>> {
+#[derive(Debug, Clone)]
+pub(crate) struct RlimitMark(#[cfg_attr(not(unix), allow(dead_code))] usize);
+
+pub(crate) fn snapshot_process_rlimits() -> Option<RlimitMark> {
     #[cfg(unix)]
     {
-        Some(plat::snapshot_rlimits())
+        Some(RlimitMark(plat::mark_rlimits()))
     }
     #[cfg(not(unix))]
     {
@@ -395,14 +398,14 @@ pub(crate) fn snapshot_process_rlimits() -> Option<Vec<(char, u64, u64)>> {
 }
 
 /// The restore half of `snapshot_process_rlimits`.
-pub(crate) fn apply_process_rlimits(snapshot: &[(char, u64, u64)]) {
+pub(crate) fn apply_process_rlimits(mark: &RlimitMark) {
     #[cfg(unix)]
     {
-        plat::apply_rlimits(snapshot);
+        plat::rewind_rlimits(mark.0);
     }
     #[cfg(not(unix))]
     {
-        let _ = snapshot;
+        let _ = mark;
     }
 }
 
@@ -410,113 +413,8 @@ pub(crate) fn apply_process_rlimits(snapshot: &[(char, u64, u64)]) {
 #[path = "plat_windows.rs"]
 mod plat;
 
-// ---- option scan (bashgetopt.c internal_getopt for this optstring) --------
-
-struct Scan {
-    all_limits: bool,
-    mode: u8,
-    cmdlist: Vec<(char, Option<String>)>,
-    operands: Vec<String>,
-}
-
-enum ScanOutcome {
-    Parsed(Scan),
-    /// sh_invalidopt + builtin_usage + EX_USAGE (ulimit.def:382-384).
-    InvalidOption(char),
-    /// CASE_HELPOPT (common.h:31): builtin_help then EX_USAGE.
-    Help,
-}
-
-/// A word is a non-option (bashgetopt.c:37 NOTOPT, plus==false here) when
-/// it does not start with `-` or is exactly `-`.
-fn notopt(word: &str) -> bool {
-    !word.starts_with('-') || word == "-"
-}
-
-fn scan(args: &[String]) -> ScanOutcome {
-    let mut all_limits = false;
-    let mut mode: u8 = 0;
-    let mut cmdlist: Vec<(char, Option<String>)> = Vec::new();
-    let mut index = 0usize;
-    // sp: byte offset within the current word, starting after the leading
-    // '-' (bashgetopt.c keeps sp = 1 for exactly this).
-    let mut sp = 1usize;
-
-    while index < args.len() {
-        let word = args[index].as_str();
-        if sp == 1 {
-            if notopt(word) {
-                break;
-            }
-            if word == "--help" {
-                return ScanOutcome::Help;
-            }
-            if word == "--" {
-                index += 1;
-                break;
-            }
-        }
-        let Some(ch) = word.get(sp..).and_then(|s| s.chars().next()) else {
-            index += 1;
-            sp = 1;
-            continue;
-        };
-        let step = ch.len_utf8();
-        match ch {
-            'a' => {
-                all_limits = true;
-                sp += step;
-                if sp >= word.len() {
-                    index += 1;
-                    sp = 1;
-                }
-            }
-            'S' => {
-                mode |= LIMIT_SOFT;
-                sp += step;
-                if sp >= word.len() {
-                    index += 1;
-                    sp = 1;
-                }
-            }
-            'H' => {
-                mode |= LIMIT_HARD;
-                sp += step;
-                if sp >= word.len() {
-                    index += 1;
-                    sp = 1;
-                }
-            }
-            _ if findlim(ch).is_some() => {
-                // `';'` option (bashgetopt.c:104-136): an attached rest
-                // (`-n2048`) or the following non-option word is the
-                // argument; otherwise none.
-                let attached = &word[sp + step..];
-                if !attached.is_empty() {
-                    cmdlist.push((ch, Some(attached.to_string())));
-                    index += 1;
-                    sp = 1;
-                } else if index + 1 < args.len() && notopt(&args[index + 1]) {
-                    cmdlist.push((ch, Some(args[index + 1].clone())));
-                    index += 2;
-                    sp = 1;
-                } else {
-                    cmdlist.push((ch, None));
-                    index += 1;
-                    sp = 1;
-                }
-            }
-            _ => return ScanOutcome::InvalidOption(ch),
-        }
-    }
-
-    ScanOutcome::Parsed(Scan {
-        all_limits,
-        mode,
-        cmdlist,
-        operands: args[index.min(args.len())..].to_vec(),
-    })
-}
+mod parse_fmt;
+use parse_fmt::{digit_gate, parse_rlimtype, printone, scan, sh_invalidnum, Scan, ScanOutcome};
 
 // ---- builtin body (ulimit_builtin, ulimit.def:336-448) ---------------------
 
@@ -721,67 +619,6 @@ where
     }
 
     Ok(EXECUTION_SUCCESS)
-}
-
-/// The ulimit.def:483 gate: first byte a digit, and the second byte a digit
-/// or end-of-string (deeper validation happens in the full parse).
-fn digit_gate(s: &str) -> bool {
-    let bytes = s.as_bytes();
-    bytes.first().is_some_and(|b| b.is_ascii_digit())
-        && (bytes.len() == 1 || bytes.get(1).is_some_and(|b| b.is_ascii_digit()))
-}
-
-/// string_to_rlimtype (ulimit.def:138): full-string decimal conversion.
-/// Returns None when any trailing character is left (the caller reports
-/// sh_invalidnum); saturates at u64::MAX like strtoull.
-fn parse_rlimtype(s: &str) -> Option<u64> {
-    if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    Some(s.parse::<u64>().unwrap_or(u64::MAX))
-}
-
-/// sh_invalidnum (builtins/common.c:214-226): "0"+digit reports an octal
-/// number, a "0x" prefix a hex number, everything else a plain number.
-fn sh_invalidnum<E>(s: &str, prefix: &str, stderr: &mut E) -> io::Result<()>
-where
-    E: Write,
-{
-    let bytes = s.as_bytes();
-    let msg = if bytes.first() == Some(&b'0') && bytes.get(1).is_some_and(|b| b.is_ascii_digit()) {
-        "invalid octal number"
-    } else if s.starts_with("0x") {
-        "invalid hex number"
-    } else {
-        "invalid number"
-    };
-    writeln!(stderr, "{prefix}ulimit: {s}: {msg}")
-}
-
-/// printone (ulimit.def:754-777).
-fn printone<W>(
-    spec: &LimitSpec,
-    curlim: u64,
-    pdesc: bool,
-    posix_mode: bool,
-    stdout: &mut W,
-) -> io::Result<()>
-where
-    W: Write,
-{
-    if pdesc {
-        let unitstr = match spec.units {
-            Some(units) => format!("({units}, -{}) ", spec.option),
-            None => format!("(-{}) ", spec.option),
-        };
-        write!(stdout, "{:<20} {:>20}", spec.description, unitstr)?;
-    }
-    if curlim == UNLIMITED {
-        writeln!(stdout, "unlimited")
-    } else {
-        let factor = blocksize(spec.block, posix_mode);
-        writeln!(stdout, "{}", curlim / factor)
-    }
 }
 
 // The diagnostic prefix is the shared builtin_error prolog

@@ -92,8 +92,11 @@ impl ConditionalArithParser<'_> {
     }
 
     /// Evaluate a deferred raw subscript into a concrete `Indexed` lvalue.
-    /// Non-raw lvalues pass through unchanged.
-    fn resolve_raw_subscript(&mut self, lvalue: &ArithLValue) -> Option<ArithLValue> {
+    /// Non-raw lvalues borrow unchanged without cloning.
+    fn resolve_raw_subscript<'b>(
+        &mut self,
+        lvalue: &'b ArithLValue,
+    ) -> Option<std::borrow::Cow<'b, ArithLValue>> {
         match lvalue {
             ArithLValue::IndexedRaw {
                 name,
@@ -110,28 +113,28 @@ impl ConditionalArithParser<'_> {
                     // bind as `` `name[]': not a valid identifier ``
                     // (rubash#3252).
                     SubscriptIndex::Empty => {
-                        return Some(ArithLValue::InvalidElement {
+                        return Some(std::borrow::Cow::Owned(ArithLValue::InvalidElement {
                             display: format!("{name}[]"),
-                        });
+                        }));
                     }
                 };
-                Some(ArithLValue::Indexed {
+                Some(std::borrow::Cow::Owned(ArithLValue::Indexed {
                     bind_display: format!("{name}[{subscript}]"),
                     name: name.clone(),
                     written: written.clone(),
                     index,
-                })
+                }))
             }
-            other => Some(other.clone()),
+            other => Some(std::borrow::Cow::Borrowed(other)),
         }
     }
 
     fn lvalue_is_writable(&mut self, lvalue: &ArithLValue) -> bool {
-        let name = match lvalue {
+        let name: &str = match lvalue {
             ArithLValue::Scalar { name, .. }
             | ArithLValue::Indexed { name, .. }
             | ArithLValue::IndexedRaw { name, .. }
-            | ArithLValue::Assoc { name, .. } => name,
+            | ArithLValue::Assoc { name, .. } => name.as_str(),
             // `a[]` has no writable name — GNU's bind fails later with
             // `not a valid identifier`; there is no readonly check.
             ArithLValue::InvalidElement { .. } => return true,
@@ -144,8 +147,10 @@ impl ConditionalArithParser<'_> {
             ArithLValue::AssocEmptyKey { .. } => return true,
         };
         if is_marked_var(self.env_vars, READONLY_VARS, name) {
-            self.env_vars
-                .insert("__RUBASH_ARITH_READONLY_ERROR".to_string(), name.clone());
+            self.env_vars.insert(
+                "__RUBASH_ARITH_READONLY_ERROR".to_string(),
+                name.to_string(),
+            );
             super::super::super::record_arith_readonly_event(name);
             return false;
         }
@@ -155,8 +160,10 @@ impl ConditionalArithParser<'_> {
         // drain in arithmetic/mod.rs latches the failure silently
         // (rubash#2369).
         if is_live_noassign_bash_array(self.env_vars, name) {
-            self.env_vars
-                .insert("__RUBASH_ARITH_NOASSIGN_ERROR".to_string(), name.clone());
+            self.env_vars.insert(
+                "__RUBASH_ARITH_NOASSIGN_ERROR".to_string(),
+                name.to_string(),
+            );
             return false;
         }
         true
@@ -171,6 +178,10 @@ impl ConditionalArithParser<'_> {
     /// hook never sees the resolved target.
     fn record_locale_bind(&self, lvalue: &ArithLValue, stored: i128) {
         if let ArithLValue::Scalar { written, .. } = lvalue {
+            if !crate::locale::is_locale_family_name(written) {
+                return;
+            }
+            let lc_all_attrs = self.env_vars.attr_of("LC_ALL");
             super::super::super::record_arith_locale_bind(
                 written,
                 &bash_arith(stored).to_string(),
@@ -178,8 +189,8 @@ impl ConditionalArithParser<'_> {
                     .get("LC_ALL")
                     .map(String::as_str)
                     .unwrap_or(""),
-                self.env_vars.attr_of("LC_ALL").array,
-                self.env_vars.attr_of("LC_ALL").assoc,
+                lc_all_attrs.array,
+                lc_all_attrs.assoc,
             );
         }
     }
@@ -235,62 +246,65 @@ impl ConditionalArithParser<'_> {
     }
 
     pub(in super::super) fn set_variable(&mut self, name: &str, value: i128) {
-        if is_live_noassign_bash_array(self.env_vars, name) {
+        let starts_upper = name.as_bytes().first().is_some_and(u8::is_ascii_uppercase);
+        if starts_upper && is_live_noassign_bash_array(self.env_vars, name) {
             return;
         }
+        let attrs = self.env_vars.attr_of(name);
         // A scalar bind over an array-shaped binding replaces the
         // variable wholesale: the typed cell still holds the old array,
         // so — exactly like the element binds in set_array_element /
         // set_assoc_element — mark the cells dirty so element reads
         // later in this evaluation take the (updated) mirror instead
-        // of trusting the cell. The check is one map probe plus a
-        // storage-shape test on the outgoing value.
-        if self
-            .env_vars
-            .get(name)
-            .is_some_and(|old| is_array_storage(old))
-            || is_marked_var(self.env_vars, ARRAY_VARS, name)
-            || is_marked_var(self.env_vars, ASSOC_VARS, name)
+        // of trusting the cell.
+        if attrs.array
+            || attrs.assoc
+            || self
+                .env_vars
+                .get(name)
+                .is_some_and(|old| is_array_storage(old))
         {
             self.env_vars.mark_array_cells_dirty();
         }
         let value = bash_arith(value).to_string();
-        // rubash#2720: the dynamic assignment hooks below live on the
-        // global dynamic cell; a name owned by a plain local/tempenv
-        // binding takes the generic store like any ordinary variable.
-        let shadowed = self
-            .dynamic_values
-            .is_some_and(|context| context.name_shadowed(name));
-        if name == "SECONDS" && !shadowed {
-            // Assignment resets the reference point so the dynamic value
-            // becomes the assigned number and grows from there, matching
-            // the parameter-assignment path in temporary_assignments.rs.
-            let assigned = value.parse::<i64>().unwrap_or(0);
-            let start = self
-                .env_vars
-                .get(SHELL_START_EPOCH)
-                .and_then(|value| value.parse::<i64>().ok())
-                .unwrap_or_else(current_epoch_seconds);
-            let elapsed = current_epoch_seconds() - start;
-            self.env_vars
-                .insert(SECONDS_OFFSET.to_string(), (assigned - elapsed).to_string());
-            set_session_env(name, value);
-            return;
-        }
-        if name == "RANDOM" && !shadowed {
-            if let Some(state) = self.random_state {
-                // GNU variables.c:1393-1408 assign_random: a non-numeric
-                // value fails valid_number and returns without reseeding;
-                // a numeric seed runs sbrand — rseed = seed,
-                // last_random_value = 0.
-                if let Ok(seed) = value.trim().parse::<i64>() {
-                    state.rseed.set(seed as u32);
-                    state.last_value.set(0);
+        if starts_upper {
+            // rubash#2720: the dynamic assignment hooks below live on the
+            // global dynamic cell; a name owned by a plain local/tempenv
+            // binding takes the generic store like any ordinary variable.
+            let shadowed = self
+                .dynamic_values
+                .is_some_and(|context| context.name_shadowed(name));
+            if name == "SECONDS" && !shadowed {
+                // Assignment resets the reference point so the dynamic value
+                // becomes the assigned number and grows from there, matching
+                // the parameter-assignment path in temporary_assignments.rs.
+                let assigned = value.parse::<i64>().unwrap_or(0);
+                let start = self
+                    .env_vars
+                    .get(SHELL_START_EPOCH)
+                    .and_then(|value| value.parse::<i64>().ok())
+                    .unwrap_or_else(current_epoch_seconds);
+                let elapsed = current_epoch_seconds() - start;
+                self.env_vars
+                    .insert(SECONDS_OFFSET.to_string(), (assigned - elapsed).to_string());
+                set_session_env(name, value);
+                return;
+            }
+            if name == "RANDOM" && !shadowed {
+                if let Some(state) = self.random_state {
+                    // GNU variables.c:1393-1408 assign_random: a non-numeric
+                    // value fails valid_number and returns without reseeding;
+                    // a numeric seed runs sbrand — rseed = seed,
+                    // last_random_value = 0.
+                    if let Ok(seed) = value.trim().parse::<i64>() {
+                        state.rseed.set(seed as u32);
+                        state.last_value.set(0);
+                    }
                 }
             }
-        }
-        if name == "SRANDOM" && !shadowed {
-            return;
+            if name == "SRANDOM" && !shadowed {
+                return;
+            }
         }
         // GNU expr.c assigns through bind_variable: a nameref lvalue resolves
         // to its cell — an empty cell adopts the assigned text after
@@ -298,7 +312,7 @@ impl ConditionalArithParser<'_> {
         // evaluation-order event log at this production point), an
         // already-invalid cell stays unchanged, and a valid cell forwards
         // the write to the referenced variable or element.
-        if is_marked_var(self.env_vars, NAMEREF_VARS, name) {
+        if attrs.nameref {
             let cell = self.env_vars.get(name).cloned().unwrap_or_default();
             let cell_valid = is_shell_name(&cell) || parse_array_subscript(&cell).is_some();
             if !cell_valid {
@@ -408,27 +422,30 @@ impl ConditionalArithParser<'_> {
         // associative name takes key "0" the same way (verified GNU
         // 5.3.20: declare -A m=([x]=1 [y]=2); $((m=5)) leaves
         // m=([0]="5" [y]="2" [x]="1")).
-        if is_marked_var(self.env_vars, ARRAY_VARS, name) {
+        if attrs.array {
             let numeric = value.parse::<i128>().unwrap_or(0);
             self.set_array_element(name, 0, numeric, &format!("{name}[0]"));
             return;
         }
-        if is_marked_var(self.env_vars, ASSOC_VARS, name) {
+        if attrs.assoc {
             let numeric = value.parse::<i128>().unwrap_or(0);
             self.set_assoc_element(name, "0", numeric);
             return;
         }
-        let old_value = self.env_vars.get(name).cloned();
-        self.env_vars.insert(name.to_string(), value.clone());
-        super::super::super::record_arith_write(name, old_value);
         // GNU expr.c's assignment lands on the shell variable; the process
         // env mirror only tracks exported (or host-special) names — same
-        // rule as sync_shell_assignment_session_env. `i++` in a for-update
-        // paid a Win32 SetEnvironmentVariable per iteration.
+        // rule as sync_shell_assignment_session_env. Run before moving `value`
+        // into `env_vars` to avoid cloning `value`.
         sync_shell_assignment_session_env(self.env_vars, name, &value);
+        let old_value = if let Some(slot) = self.env_vars.get_mut(name) {
+            Some(std::mem::replace(slot, value))
+        } else {
+            self.env_vars.insert(name.to_string(), value)
+        };
+        super::super::super::record_arith_write(name, old_value);
         // GNU variables.c:5819/5919 sv_path -> phash_flush (rubash#1551):
         // an arithmetic bind of PATH is a bind.
-        if name == "PATH" {
+        if starts_upper && name == "PATH" {
             crate::builtins::hash::flush_command_hash_table(self.env_vars);
         }
     }

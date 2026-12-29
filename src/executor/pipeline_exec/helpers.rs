@@ -74,6 +74,29 @@ pub(super) fn timed_read_value(
 /// Everything else — a second `read`, `mapfile`, an external command,
 /// a name reached through expansion to one of those — declines.
 pub(super) fn timed_followup_keeps_stream(command: &CommandNode, name: &str) -> bool {
+    // rubash#4893: `timed_read_followup_output` runs `execute_pipeline_stage`
+    // without applying command-level output/stderr/fd redirections, so any
+    // non-stdin redirect on a followup command must decline the synthetic
+    // timed-pipeline fast path and fall through to the sequential stage path.
+    if command.redirect_out.is_some()
+        || command.append.is_some()
+        || command.redirect_err.is_some()
+        || command.redirect_err_append.is_some()
+        || command.redirects.iter().any(|redirect| {
+            redirect.fd_var.is_some()
+                || !(redirect.fd.is_none() || redirect.fd == Some(0))
+                || !matches!(
+                    redirect.kind,
+                    crate::parser::RedirectKind::Input
+                        | crate::parser::RedirectKind::DuplicateInput
+                        | crate::parser::RedirectKind::CloseInput
+                        | crate::parser::RedirectKind::ReadWrite
+                        | crate::parser::RedirectKind::HereString
+                )
+        })
+    {
+        return false;
+    }
     if command.redirect_in.is_some()
         || command.heredoc.is_some()
         || command.here_string.is_some()

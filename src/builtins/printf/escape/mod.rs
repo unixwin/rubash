@@ -129,8 +129,31 @@ fn encode_raw_byte(byte: u8) -> String {
     out
 }
 
-pub(super) fn raw_bytes(value: &str) -> Vec<u8> {
-    crate::executor::substitution_metadata::shell_text_to_raw_bytes(value)
+/// Every transport marker shell_text_to_raw_bytes rewrites (the raw-byte
+/// escape U+E000 + payload U+E001..=U+E100, the literal-char escape
+/// U+E400) is UTF-8 encoded with lead byte 0xEE. Text without that byte is
+/// already its own final byte string.
+const MARKER_LEAD_BYTE: u8 = 0xEE;
+
+/// Append the final bytes of shell-text `value` to `out`: identity copy on
+/// the common marker-free path, the full decode otherwise.
+pub(super) fn append_raw_bytes(out: &mut Vec<u8>, value: &str) {
+    if value.as_bytes().contains(&MARKER_LEAD_BYTE) {
+        out.extend_from_slice(
+            &crate::executor::substitution_metadata::shell_text_to_raw_bytes(value),
+        );
+    } else {
+        out.extend_from_slice(value.as_bytes());
+    }
+}
+
+/// The number of final bytes `value` writes (GNU's `tw` unit).
+pub(super) fn raw_text_len(value: &str) -> usize {
+    if value.as_bytes().contains(&MARKER_LEAD_BYTE) {
+        crate::executor::substitution_metadata::shell_text_to_raw_bytes(value).len()
+    } else {
+        value.len()
+    }
 }
 
 /// Expand a `%b` argument. Returns the expanded text, whether a `\c` escape

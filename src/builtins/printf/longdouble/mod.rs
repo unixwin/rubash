@@ -18,7 +18,9 @@
 
 use std::cmp::Ordering;
 
+mod biguint;
 mod parse_and_format;
+use biguint::BigUint;
 
 pub(super) use parse_and_format::{
     decimal_digit_char, exact_parts, hex_digit_char, mantissa_nibbles, normalize_small_int,
@@ -70,226 +72,6 @@ const LD_DENORM_EXP: i32 = -16445;
 const DECIMAL_KEEP_DIGITS: usize = 2048;
 /// Significant hex digits kept for hex conversion (same rationale).
 const HEX_KEEP_DIGITS: usize = 100;
-
-// ================= minimal unsigned big integer (base 2^64) =================
-
-#[derive(Clone, Default)]
-struct BigUint {
-    limbs: Vec<u64>,
-}
-
-impl BigUint {
-    fn zero() -> Self {
-        Self { limbs: Vec::new() }
-    }
-
-    fn from_u64(v: u64) -> Self {
-        if v == 0 {
-            Self::zero()
-        } else {
-            Self { limbs: vec![v] }
-        }
-    }
-
-    fn is_zero(&self) -> bool {
-        self.limbs.is_empty()
-    }
-
-    fn is_one(&self) -> bool {
-        self.limbs.len() == 1 && self.limbs[0] == 1
-    }
-
-    fn normalize(&mut self) {
-        while self.limbs.last() == Some(&0) {
-            self.limbs.pop();
-        }
-    }
-
-    fn bit_len(&self) -> usize {
-        match self.limbs.last() {
-            None => 0,
-            Some(&top) => (self.limbs.len() - 1) * 64 + (64 - top.leading_zeros() as usize),
-        }
-    }
-
-    fn cmp(&self, other: &Self) -> Ordering {
-        if self.limbs.len() != other.limbs.len() {
-            return self.limbs.len().cmp(&other.limbs.len());
-        }
-        for (a, b) in self.limbs.iter().rev().zip(other.limbs.iter().rev()) {
-            if a != b {
-                return a.cmp(b);
-            }
-        }
-        Ordering::Equal
-    }
-
-    fn add_small(&mut self, mut a: u64) {
-        let mut i = 0;
-        while a != 0 {
-            if i == self.limbs.len() {
-                self.limbs.push(0);
-            }
-            let (sum, carry) = self.limbs[i].overflowing_add(a);
-            self.limbs[i] = sum;
-            a = carry as u64;
-            i += 1;
-        }
-    }
-
-    fn mul_small(&mut self, m: u32) {
-        if m == 1 || self.is_zero() {
-            return;
-        }
-        if m == 0 {
-            self.limbs.clear();
-            return;
-        }
-        let mut carry: u64 = 0;
-        for limb in self.limbs.iter_mut() {
-            let cur = (*limb as u128) * (m as u128) + carry as u128;
-            *limb = cur as u64;
-            carry = (cur >> 64) as u64;
-        }
-        if carry != 0 {
-            self.limbs.push(carry);
-        }
-    }
-
-    fn bit(&self, i: usize) -> bool {
-        (self.limbs.get(i / 64).copied().unwrap_or(0) >> (i % 64)) & 1 == 1
-    }
-
-    fn set_bit(&mut self, i: usize) {
-        let word = i / 64;
-        if self.limbs.len() <= word {
-            self.limbs.resize(word + 1, 0);
-        }
-        self.limbs[word] |= 1 << (i % 64);
-    }
-
-    fn shl(&mut self, bits: usize) {
-        if self.is_zero() || bits == 0 {
-            return;
-        }
-        let words = bits / 64;
-        let rem = bits % 64;
-        if words > 0 {
-            let mut shifted = vec![0u64; words];
-            shifted.append(&mut self.limbs);
-            self.limbs = shifted;
-        }
-        if rem > 0 {
-            let mut carry = 0u64;
-            for limb in self.limbs.iter_mut() {
-                let next = *limb >> (64 - rem);
-                *limb = (*limb << rem) | carry;
-                carry = next;
-            }
-            if carry != 0 {
-                self.limbs.push(carry);
-            }
-        }
-    }
-
-    fn sub_assign(&mut self, other: &Self) {
-        // Requires `self >= other`.
-        let mut borrow: i128 = 0;
-        for i in 0..self.limbs.len() {
-            let subtrahend = other.limbs.get(i).copied().unwrap_or(0) as i128 + borrow;
-            let minuend = self.limbs[i] as i128;
-            self.limbs[i] = minuend.wrapping_sub(subtrahend) as u64;
-            borrow = if minuend < subtrahend { 1 } else { 0 };
-        }
-        debug_assert!(borrow == 0);
-        self.normalize();
-    }
-
-    /// Restoring binary long division; `divisor` must be non-zero.
-    fn divmod(&self, divisor: &Self) -> (Self, Self) {
-        if divisor.is_one() {
-            return (self.clone(), Self::zero());
-        }
-        if self.cmp(divisor) == Ordering::Less {
-            return (Self::zero(), self.clone());
-        }
-        let width = self.bit_len();
-        let mut quotient = Self::zero();
-        let mut remainder = Self::zero();
-        for i in (0..width).rev() {
-            remainder.shl(1);
-            if self.bit(i) {
-                remainder.add_small(1);
-            }
-            if remainder.cmp(divisor) != Ordering::Less {
-                remainder.sub_assign(divisor);
-                quotient.set_bit(i);
-            }
-        }
-        (quotient, remainder)
-    }
-
-    /// Divide in place by a small `divisor` (< 2^32), returning the remainder.
-    fn divmod_small(&mut self, divisor: u32) -> u32 {
-        let mut rem: u64 = 0;
-        for limb in self.limbs.iter_mut().rev() {
-            let cur = ((rem as u128) << 64) | (*limb as u128);
-            *limb = (cur / divisor as u128) as u64;
-            rem = (cur % divisor as u128) as u64;
-        }
-        self.normalize();
-        rem as u32
-    }
-
-    fn low_u64(&self) -> u64 {
-        self.limbs.first().copied().unwrap_or(0)
-    }
-
-    /// `(self >> bits) mod 2^64`.
-    fn shr_to_u64(&self, bits: usize) -> u64 {
-        let word = bits / 64;
-        let rem = bits % 64;
-        let low = self.limbs.get(word).copied().unwrap_or(0) >> rem;
-        if rem == 0 {
-            return low;
-        }
-        low | (self.limbs.get(word + 1).copied().unwrap_or(0) << (64 - rem))
-    }
-
-    /// Keep only the low `bits` bits.
-    fn mask_low(&mut self, bits: usize) {
-        let keep = bits / 64;
-        let rem = bits % 64;
-        if rem > 0 {
-            if self.limbs.len() > keep {
-                self.limbs[keep] &= (1u64 << rem) - 1;
-                self.limbs.truncate(keep + 1);
-            }
-        } else {
-            self.limbs.truncate(keep);
-        }
-        self.normalize();
-    }
-
-    fn to_decimal_string(&self) -> String {
-        if self.is_zero() {
-            return "0".to_string();
-        }
-        let mut work = self.clone();
-        let mut chunks: Vec<u32> = Vec::new();
-        while !work.is_zero() {
-            chunks.push(work.divmod_small(1_000_000_000));
-        }
-        let Some(first) = chunks.pop() else {
-            return "0".to_string();
-        };
-        let mut out = first.to_string();
-        while let Some(chunk) = chunks.pop() {
-            out.push_str(&format!("{chunk:09}"));
-        }
-        out
-    }
-}
 
 /// `floor(log2(n / d))` for `n, d > 0`.
 fn floor_log2_ratio(n: &BigUint, d: &BigUint) -> i64 {
@@ -415,4 +197,94 @@ fn round_scaled_to_ld(
         },
         false,
     )
+}
+
+/// Powers of five that fit the u128 fast path (5^0 ..= 5^27 < 2^63).
+const POW5: [u64; 28] = {
+    let mut table = [1u64; 28];
+    let mut i = 1;
+    while i < 28 {
+        table[i] = table[i - 1] * 5;
+        i += 1;
+    }
+    table
+};
+
+/// `floor(log2(n / d))` for `n, d > 0` (u128 twin of floor_log2_ratio).
+fn floor_log2_ratio_u128(n: u128, d: u128) -> i64 {
+    let bn = 128 - n.leading_zeros() as i64;
+    let bd = 128 - d.leading_zeros() as i64;
+    if bn >= bd {
+        let diff = (bn - bd) as u32;
+        if n >= d << diff {
+            diff as i64
+        } else {
+            diff as i64 - 1
+        }
+    } else {
+        let diff = (bd - bn) as u32;
+        if n << diff >= d {
+            -(diff as i64)
+        } else {
+            -(diff as i64) - 1
+        }
+    }
+}
+
+/// Decimal subject `sig * 10^exp10` (sig: significant digits, no leading
+/// or trailing zeros) rounded once to the long-double mantissa, computed
+/// in u128 when every intermediate provably fits; `None` hands the value
+/// to the exact BigUint path. Mirrors round_scaled_to_ld's normal-range
+/// arm step for step (the operands here are far from the denormal and
+/// overflow ranges: |value| lies within [1e-45, 1e47]).
+///
+/// Bounds: sig < 10^19 < 2^64. exp10 >= 0: n = sig * 5^exp10 < 2^127,
+/// d = 1. exp10 < 0: n = sig, d = 5^-exp10 < 2^61 (exp10 >= -26), and
+/// the scaled numerator n * 2^(66 - floor_log2(n/d)) has at most
+/// 67 + bits(d) <= 128 bits.
+fn parse_decimal_small(sig: &str, exp10: i128, neg: bool) -> Option<FloatVal> {
+    if sig.is_empty() || sig.len() > 19 || !(-26..=27).contains(&exp10) {
+        return None;
+    }
+    let mut digits: u64 = 0;
+    for byte in sig.bytes() {
+        digits = digits * 10 + u64::from(byte - b'0');
+    }
+    let (n, d): (u128, u128) = if exp10 >= 0 {
+        (u128::from(digits) * u128::from(POW5[exp10 as usize]), 1)
+    } else {
+        (u128::from(digits), u128::from(POW5[(-exp10) as usize]))
+    };
+    let shift = exp10 as i64;
+    let fl = floor_log2_ratio_u128(n, d);
+    let binary_exp = fl + shift;
+    let t = 66 - fl;
+    let (wide, rem_nonzero) = if t >= 0 {
+        let numerator = n << t;
+        (numerator / d, !numerator.is_multiple_of(d))
+    } else {
+        // Only reachable with d == 1 (n wider than 67 bits).
+        let drop = (-t) as u32;
+        (n >> drop, n & ((1u128 << drop) - 1) != 0)
+    };
+    debug_assert!(wide >> 67 == 0);
+    let kept = (wide >> 3) as u64;
+    let low3 = (wide & 0b111) as u64;
+    let guard = (low3 >> 2) & 1;
+    let tie = low3 == 0b100 && !rem_nonzero;
+    let round_up = guard == 1 && (!tie || (kept & 1) == 1);
+    let (mut mant, mut exp) = (kept, binary_exp - 63);
+    if round_up {
+        mant = mant.wrapping_add(1);
+        if mant == 0 {
+            mant = 1u64 << 63;
+            exp += 1;
+        }
+    }
+    debug_assert!(mant >> 63 == 1);
+    Some(FloatVal::Finite {
+        neg,
+        mant,
+        exp: exp as i32,
+    })
 }

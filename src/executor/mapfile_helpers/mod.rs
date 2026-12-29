@@ -370,7 +370,8 @@ impl Executor {
         // mirror only counts while fd 0 is not closed, mirroring the
         // serve's own condition in stdin_string_for_command_mut.
         if fd == 0
-            && ((!self.fd_table.is_closed(0) && self.function_stdin_remaining().is_some())
+            && ((!self.fd_table.is_closed(0)
+                && self.shell_state.env_vars.contains_key(FUNCTION_STDIN))
                 || self
                     .shell_state
                     .env_vars
@@ -675,6 +676,10 @@ impl Executor {
                 // the driver's records, instead of the shell's
                 // ambient stdin.
                 let input_fd = read_fd.unwrap_or(0);
+                // Snapshot of the array's mirror value: an exact copy, so
+                // "unchanged" below is a byte comparison, never a guess
+                // (VarTable's write epochs cover only tracked cells).
+                let before = self.shell_state.env_vars.get(name).cloned();
                 let share = source.begin_callback_share(self, input_fd);
                 let callback_result = self.execute_mapfile_callback(callback, target, &record, cmd);
                 source.end_callback_share(self, input_fd, share);
@@ -688,12 +693,20 @@ impl Executor {
                 // every time"), so a callback that resets or unsets
                 // the target array is observed, not clobbered by the
                 // driver's local entry map at the final render.
-                entries = self
-                    .shell_state
-                    .env_vars
-                    .get(name)
-                    .map(|current| indexed_array_entries(current))
-                    .unwrap_or_default();
+                // The re-read is a full parse of the rendered array (a
+                // BTreeMap rebuild), so doing it after every callback made
+                // `mapfile -C cb -c 1` O(n^2) in allocations (~100x GNU at
+                // 5000 lines). When the mirror value is byte-identical to
+                // the snapshot taken before the callback, the re-read
+                // would return exactly the driver's map: skip it.
+                if before.is_none() || self.shell_state.env_vars.get(name) != before.as_ref() {
+                    entries = self
+                        .shell_state
+                        .env_vars
+                        .get(name)
+                        .map(|current| indexed_array_entries(current))
+                        .unwrap_or_default();
+                }
             }
             // rubash#3659: the callback above received the raw record
             // (GNU mapfile.def:195-203); the attribute conversion applies

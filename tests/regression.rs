@@ -7127,3 +7127,22 @@ mod harness_isolation_tests {
         }
     }
 }
+
+/// Startup grows the descriptor table to 256 slots before the second thread
+/// exists (main.rs presize_descriptor_table): growing it later, when the
+/// cwd anchor lands on fd 255, costs an RCU grace period per launch.
+/// Builtins only, so nothing but startup can have grown the table.
+#[cfg(target_os = "linux")]
+#[test]
+fn startup_presizes_the_descriptor_table() {
+    let out = Command::new(env!("CARGO_BIN_EXE_rubash"))
+        .args([
+            "-c",
+            "while read -r k v; do case $k in FDSize:) echo $((v >= 256));; esac; \
+             done </proc/$$/status",
+        ])
+        .output()
+        .expect("run rubash");
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "1\n");
+    assert!(out.stderr.is_empty(), "{:?}", out.stderr);
+}

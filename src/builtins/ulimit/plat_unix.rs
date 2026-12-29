@@ -1,4 +1,5 @@
 use super::*;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 /// get_limit (ulimit.def:519-576): getrlimit for table resources, the
 /// pipesize() special for `-p` (ulimit.def:681-713: pathconf, falling
@@ -88,6 +89,7 @@ pub(super) fn set(
                 return Err(io::Error::last_os_error());
             }
             limit.rlim_cur = newlim as libc::rlim_t;
+            journal_prior(option);
             if unsafe { libc::setrlimit(res, &limit) } < 0 {
                 return Err(io::Error::last_os_error());
             }
@@ -114,6 +116,7 @@ pub(super) fn set(
     if mode & LIMIT_HARD != 0 {
         limit.rlim_max = to_rlim_t(val);
     }
+    journal_prior(option);
     if unsafe { libc::setrlimit(res, &limit) } < 0 {
         return Err(io::Error::last_os_error());
     }
@@ -235,23 +238,70 @@ fn rlimit_get(res: libc::c_int) -> io::Result<(u64, u64)> {
     Ok((norm_in(limit.rlim_cur), norm_in(limit.rlim_max)))
 }
 
-/// rubash#2636: snapshot the whole PROCESS rlimit set (every
-/// table resource except `-p`, which has no rlimit behind it).
-/// One entry per resource: (option letter, soft, hard).
-pub(super) fn snapshot_rlimits() -> Vec<(char, u64, u64)> {
-    LIMITS
-        .iter()
-        .map(|spec| spec.option)
-        .filter(|option| *option != 'p')
-        .filter_map(|option| {
-            rlimit_get(resource(option))
-                .ok()
-                .map(|(soft, hard)| (option, soft, hard))
-        })
-        .collect()
+/// rubash#2636: the pre-`setrlimit` values this process has
+/// overwritten, so a flat fork boundary can put them back. A
+/// boundary only remembers the journal's length: every `$( )`,
+/// `( )` and pipeline element opens one, and reading all sixteen
+/// resources at each (plus re-setting all sixteen on the way out)
+/// cost about a fifth of a `$(<file)`. Only the `ulimit` builtin
+/// changes the shell's limits, and it records the old pair here
+/// first.
+struct Journal {
+    /// (option letter, soft, hard) as they were before a set.
+    prior: Vec<(char, u64, u64)>,
+    /// No live boundary starts above this index, so one entry per
+    /// resource past it is enough (bounds a `ulimit` loop).
+    last_mark: usize,
 }
 
-/// rubash#2636: put a `snapshot_rlimits` set back. Best effort per
+static JOURNAL: Mutex<Journal> = Mutex::new(Journal {
+    prior: Vec::new(),
+    last_mark: 0,
+});
+
+fn journal() -> MutexGuard<'static, Journal> {
+    JOURNAL.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn journal_prior(option: char) {
+    let mut journal = journal();
+    let live = journal.last_mark;
+    if journal.prior[live..]
+        .iter()
+        .any(|&(recorded, ..)| recorded == option)
+    {
+        return;
+    }
+    if let Ok((soft, hard)) = rlimit_get(resource(option)) {
+        journal.prior.push((option, soft, hard));
+    }
+}
+
+/// Open a boundary: the journal position to rewind to.
+pub(super) fn mark_rlimits() -> usize {
+    let mut journal = journal();
+    journal.last_mark = journal.prior.len();
+    journal.last_mark
+}
+
+/// Put back every limit set since `mark`, each to its value at the
+/// mark (the oldest entry wins).
+pub(super) fn rewind_rlimits(mark: usize) {
+    let mut journal = journal();
+    if journal.prior.len() <= mark {
+        return;
+    }
+    let mut oldest: Vec<(char, u64, u64)> = Vec::new();
+    for entry in journal.prior.split_off(mark) {
+        if !oldest.iter().any(|&(option, ..)| option == entry.0) {
+            oldest.push(entry);
+        }
+    }
+    journal.last_mark = mark;
+    apply_rlimits(&oldest);
+}
+
+/// rubash#2636: put journalled limits back. Best effort per
 /// resource: a pair whose HARD side the region lowered cannot be
 /// raised back without CAP_SYS_RESOURCE (setrlimit EPERM), so on
 /// a failed pair restore fall back to the soft side alone,
@@ -259,7 +309,7 @@ pub(super) fn snapshot_rlimits() -> Vec<(char, u64, u64)> {
 /// must never be left with a soft limit above its hard limit,
 /// and a soft restore that IS permitted must not be skipped
 /// just because the hard side is pinned.
-pub(super) fn apply_rlimits(snapshot: &[(char, u64, u64)]) {
+fn apply_rlimits(snapshot: &[(char, u64, u64)]) {
     for &(option, soft, hard) in snapshot {
         let res = resource(option);
         let mut limit: libc::rlimit = unsafe { std::mem::zeroed() };
