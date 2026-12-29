@@ -3306,9 +3306,9 @@ impl Executor {
                 return values;
             }
         }
-        // Unquoted `$@` expands to one word per positional parameter
-        // (quoted `"$@"` is handled by quoted_positional_at_word_values_with_raw).
-        if word == "$@" && !raw_word_is_quoted(raw) {
+        // subst.c:12154 expand_word_internal splits joined positional
+        // lists with quoted=1, preserving leading delimiter context.
+        if matches!(word, "$@" | "${@}" | "$*") && !raw_word_is_quoted(raw) {
             return field_split_positional_values_with_ifs(
                 self.shell_state.positional_window_cloned(),
                 self.shell_state.env_vars.get("IFS").map(String::as_str),
@@ -3334,22 +3334,6 @@ impl Executor {
             // field_split_positional_values_with_ifs, measured on GNU
             // 5.3.20) — returning the window verbatim kept an empty
             // parameter as an empty word.
-            return self
-                .shell_state
-                .positional_window_cloned()
-                .into_iter()
-                .filter(|value| !value.is_empty())
-                .collect();
-        }
-        if word == "$*"
-            && !raw_word_is_quoted(raw)
-            && self
-                .shell_state
-                .env_vars
-                .get("IFS")
-                .is_some_and(|ifs| ifs.is_empty())
-        {
-            // rubash#1993: same empty-parameter drop as the `${*}` arm.
             return self
                 .shell_state
                 .positional_window_cloned()
