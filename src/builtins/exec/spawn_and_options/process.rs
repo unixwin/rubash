@@ -131,7 +131,7 @@ pub(in crate::builtins::exec) fn external_exec_process(
     }
     process.env_clear();
     if !clean_env {
-        apply_exported_environment(&mut process, env_vars);
+        apply_exported_environment(&mut process, program, env_vars);
         crate::executor::path::apply_required_windows_child_environment(&mut process, env_vars);
         // rubash#3310: GNU builtins/exec.def:193-201 — `exec` replaces
         // the shell, so adjust_shell_level(-1) runs before
@@ -183,7 +183,11 @@ fn exec_decremented_shlvl(env_vars: &crate::shell::var_table::VarTable) -> Strin
     current.saturating_sub(1).max(0).to_string()
 }
 
-fn apply_exported_environment(process: &mut Command, env_vars: &crate::shell::var_table::VarTable) {
+fn apply_exported_environment(
+    process: &mut Command,
+    program: &std::path::Path,
+    env_vars: &crate::shell::var_table::VarTable,
+) {
     // GNU variables.c make_env_array_from_var_list: array and associative
     // variables never cross the child env boundary (rubash#534) — `exec
     // printenv A` must not see a storage-encoded array either. Rendered
@@ -192,21 +196,49 @@ fn apply_exported_environment(process: &mut Command, env_vars: &crate::shell::va
     let assocs = env_vars.marked_names(crate::executor::types::ASSOC_VARS);
     let mut names = env_vars.marked_names(crate::executor::types::EXPORTED_VARS);
     names.sort();
+    #[cfg(windows)]
+    let convert_native = crate::executor::path::external_child_uses_native_env(program, env_vars);
+    #[cfg(not(windows))]
+    let _ = program;
     for name in names {
         if arrays.iter().any(|n| n == &name) || assocs.iter().any(|n| n == &name) {
             continue;
         }
         if let Some(value) = env_vars.get(&name) {
-            // rubash#3965: the exec'd program is a foreign child, so this
-            // is an external boundary exactly like the spawn arms —
-            // stored raw-byte marker pairs decode here
-            // (env_value_to_os_string); passing the stored spelling
-            // through would leak U+E000/U+E100 into the child's
-            // environment block.
-            process.env(
-                &name,
-                crate::executor::substitution_metadata::env_value_to_os_string(value),
-            );
+            // rubash#5182: match the normal external spawn boundary
+            // (`compose_external_environment` / `child_env_value` /
+            // `external_env_value`) on Windows so `exec prog` hands native
+            // children Windows-form PATH/TMPDIR and converted exported path
+            // variables instead of raw `/c/...` shell spellings.
+            // rubash#3965: decode stored raw-byte marker pairs at the child
+            // environment boundary so U+E000/U+E100 never leak into foreign
+            // children.
+            let env_value: std::ffi::OsString = if cfg!(windows)
+                && name.eq_ignore_ascii_case("PATH")
+            {
+                crate::executor::path::shell_path_to_process(value, env_vars).into()
+            } else if cfg!(windows) && name == "TMPDIR" {
+                crate::executor::path::shell_path_to_windows(value, env_vars)
+                    .to_string_lossy()
+                    .replace('\\', "/")
+                    .into()
+            } else {
+                #[cfg(windows)]
+                {
+                    let decoded =
+                            crate::executor::substitution_metadata::decode_raw_byte_markers_to_byte_chars(
+                                value,
+                            );
+                    if convert_native {
+                        crate::executor::path::external_env_value(&name, &decoded, env_vars).into()
+                    } else {
+                        decoded.into()
+                    }
+                }
+                #[cfg(not(windows))]
+                crate::executor::substitution_metadata::env_value_to_os_string(value)
+            };
+            process.env(&name, env_value);
         }
     }
 }
@@ -298,4 +330,104 @@ where
         stderr,
         "exec: usage: exec [-cl] [-a name] [command [argument ...]] [redirection ...]"
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+    use std::path::Path;
+
+    fn collected_envs(cmd: &Command) -> HashMap<String, String> {
+        cmd.get_envs()
+            .filter_map(|(k, v)| {
+                let v = v?;
+                Some((
+                    k.to_string_lossy().into_owned(),
+                    v.to_string_lossy().into_owned(),
+                ))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn external_exec_process_omits_arrays_and_respects_clean_env() {
+        let mut env_vars = crate::shell::var_table::VarTable::default();
+        env_vars.insert("FOO".to_string(), "bar".to_string());
+        env_vars.mark_name(crate::executor::types::EXPORTED_VARS, "FOO");
+        env_vars.insert("ARR".to_string(), "(a b)".to_string());
+        env_vars.mark_name(crate::executor::types::EXPORTED_VARS, "ARR");
+        env_vars.mark_name(crate::executor::types::ARRAY_VARS, "ARR");
+
+        let cmd = external_exec_process(
+            Path::new("/bin/echo"),
+            "echo",
+            &[],
+            &env_vars,
+            false,
+            None,
+            Path::new("."),
+            crate::executor::ChildCwdStamp::Unstamped,
+            false,
+        );
+        let envs = collected_envs(&cmd);
+        assert_eq!(envs.get("FOO").map(String::as_str), Some("bar"));
+        assert!(!envs.contains_key("ARR"));
+
+        let clean = external_exec_process(
+            Path::new("/bin/echo"),
+            "echo",
+            &[],
+            &env_vars,
+            true,
+            None,
+            Path::new("."),
+            crate::executor::ChildCwdStamp::Unstamped,
+            false,
+        );
+        assert!(!collected_envs(&clean).contains_key("FOO"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn issue5182_external_exec_process_converts_native_windows_env() {
+        let mut env_vars = crate::shell::var_table::VarTable::default();
+        for (name, value) in [
+            ("PATH", "/c/Windows/System32:/c/Users"),
+            ("TMPDIR", "/c/Windows/Temp"),
+            ("MYDIR", "/c/Windows"),
+            ("MYLIST", "/c/Windows:/c/Users"),
+            ("PWD", "/c/Users"),
+        ] {
+            env_vars.insert(name.to_string(), value.to_string());
+            env_vars.mark_name(crate::executor::types::EXPORTED_VARS, name);
+        }
+
+        let cmd = external_exec_process(
+            Path::new(r"C:\Windows\System32\cmd.exe"),
+            "cmd.exe",
+            &[],
+            &env_vars,
+            false,
+            None,
+            Path::new("."),
+            crate::executor::ChildCwdStamp::Unstamped,
+            false,
+        );
+        let envs = collected_envs(&cmd);
+        assert_eq!(
+            envs.get("PATH").map(String::as_str),
+            Some(r"C:\Windows\System32;C:\Users")
+        );
+        assert_eq!(
+            envs.get("TMPDIR").map(String::as_str),
+            Some("C:/Windows/Temp")
+        );
+        assert_eq!(envs.get("MYDIR").map(String::as_str), Some(r"C:\Windows"));
+        assert_eq!(
+            envs.get("MYLIST").map(String::as_str),
+            Some(r"C:\Windows;C:\Users")
+        );
+        assert_eq!(envs.get("PWD").map(String::as_str), Some("/c/Users"));
+    }
 }

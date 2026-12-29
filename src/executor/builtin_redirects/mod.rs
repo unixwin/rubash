@@ -212,7 +212,8 @@ impl Executor {
     /// opens.
     fn pregate_open_is_adopted(&self, cmd: &CommandNode) -> bool {
         cmd.words.first().is_some_and(|word| {
-            matches!(word.as_str(), "echo" | "printf")
+            (matches!(word.as_str(), "echo" | "printf")
+                || (word == "exec" && exec_adopts_open(cmd)))
                 && self.function_name_for_command_word(word).is_none()
                 && !crate::builtins::enable::is_disabled(&self.shell_state.env_vars, word)
         }) && !self.shell_state.env_vars.shell_option_enabled("noclobber")
@@ -629,4 +630,22 @@ impl Executor {
         }
         Ok(None)
     }
+}
+
+/// A redirect-only `exec` whose whole list is one truncating file
+/// output binds what the gate opened
+/// (execute_stdio_only_exec_redirect_inner). Longer lists do not: a
+/// parked descriptor would stay open while the walk applies the entries
+/// before it, which may close or replace that very number. An append
+/// keeps its own open in the walk, so it must not meet a file the gate
+/// created (umask may have left it without owner write).
+fn exec_adopts_open(cmd: &CommandNode) -> bool {
+    use crate::parser::RedirectKind;
+    matches!(
+        cmd.redirects.as_slice(),
+        [redirect] if matches!(
+            redirect.kind,
+            RedirectKind::Output | RedirectKind::ClobberOutput | RedirectKind::CombinedOutput
+        )
+    ) && crate::executor::trap_exec::exec_has_only_redirects(cmd)
 }

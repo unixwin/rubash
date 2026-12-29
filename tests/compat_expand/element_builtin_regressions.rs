@@ -138,3 +138,23 @@ fn read_element_indirect_dynamic_subscript_uses_live_context() {
         "ok\n",
     );
 }
+
+#[test]
+fn dash_v_observes_live_pipeline_after_element_read() {
+    check(
+        r#"a=(old); read -n 2 'a[6]' <<< abc; [[ -v PIPESTATUS[@] ]]; echo $?
+false | true; test -v 'PIPESTATUS[1]'; echo $?
+true; [[ -v PIPESTATUS[1] ]]; echo $?
+true; test -v 'PIPESTATUS[*]'; echo $?"#,
+        "0\n0\n1\n0\n",
+    );
+}
+
+#[test]
+fn printf_element_subscripts_use_live_seconds() {
+    check(
+        r#"a=(old); idx=SECONDS; SECONDS=7; printf -v 'a[idx]' x; test "${a[0]}" = old && test "${a[7]:-${a[8]}}" = x && echo indirect
+a=(old); SECONDS=7; printf -v 'a[SECONDS]' y; test "${a[0]}" = old && test "${a[7]:-${a[8]}}" = y && echo direct"#,
+        "indirect\ndirect\n",
+    );
+}

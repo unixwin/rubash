@@ -424,7 +424,8 @@ impl GroupScanFeeder {
         // is being read under): token-reuse consumers refuse such
         // groups and take the caller's entry-pinned re-lex instead.
         if parse_execution_expected() && self.extglob_flips_allowed && tokenize_depth == 1 {
-            match line_extglob_mode_change(&line_tokens) {
+            let effect = line_extglob_mode_change(&line_tokens);
+            match effect.flip {
                 ExtglobFlip::Enable => {
                     if !parse_extended_glob() {
                         self.extglob_toggled = true;
@@ -437,8 +438,10 @@ impl GroupScanFeeder {
                     }
                     self.deferred_extglob = Some(false);
                 }
-                ExtglobFlip::ExecutionOff => self.extglob_flips_allowed = false,
                 ExtglobFlip::None => {}
+            }
+            if effect.execution_off {
+                self.extglob_flips_allowed = false;
             }
         }
         // Record the whitespace run before each token. Token::column stays a

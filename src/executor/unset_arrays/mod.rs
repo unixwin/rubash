@@ -63,7 +63,10 @@ impl Executor {
         // Fast path for plain `unset a [b ...]` / `unset -v a [b ...]` outside
         // local variable scopes when every operand is a plain ASCII identifier
         // with no special/dynamic/nameref/readonly/function hooks.
-        if self.shell_state.local_var_scopes.is_empty() && !args.is_empty() {
+        if self.shell_state.local_var_scopes.is_empty()
+            && self.tempenv_frame_snapshots.is_empty()
+            && !args.is_empty()
+        {
             let (variable_only, operands) = if args[0] == "-v" {
                 (true, &args[1..])
             } else {

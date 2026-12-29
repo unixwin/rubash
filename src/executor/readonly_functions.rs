@@ -577,9 +577,31 @@ impl Executor {
         pairs.into_pairs()
     }
 
-    pub(in crate::executor) fn apply_child_environment(&self, process: &mut Command) {
+    /// Populate `process` from an already-composed environment pair list,
+    /// applying the Windows native-child path conversion (`external_env_value`,
+    /// rubash#4064/#5186) when `program` is a native Windows executable.
+    pub(in crate::executor) fn apply_external_child_pairs(
+        &self,
+        process: &mut Command,
+        program: &std::path::Path,
+        #[cfg_attr(not(windows), allow(unused_mut))] mut pairs: Vec<(String, String)>,
+    ) {
+        #[cfg(windows)]
+        {
+            let mut effective_env = self.shell_state.env_vars.clone();
+            for (k, v) in &pairs {
+                effective_env.insert(k.clone(), v.clone());
+            }
+            if crate::executor::path::external_child_uses_native_env(program, &effective_env) {
+                for (name, value) in &mut pairs {
+                    *value = crate::executor::path::external_env_value(name, value, &effective_env);
+                }
+            }
+        }
+        #[cfg(not(windows))]
+        let _ = program;
         process.env_clear();
-        for (name, value) in self.compose_child_environment() {
+        for (name, value) in pairs {
             process.env(
                 name,
                 crate::executor::substitution_metadata::env_value_to_os_string(&value),

@@ -1632,11 +1632,7 @@ impl Executor {
                 // Fold the element's measured fd-0 reads into the shared
                 // cursor — a non-reader (echo) leaves it untouched while a
                 // drainer (cat) pushes it to EOF (GNU redir.c shared fd).
-                let consumed = self.pipeline_stdin_consumed.take().unwrap_or(0);
-                self.shell_state.env_vars.insert(
-                    FUNCTION_STDIN_OFFSET.to_string(),
-                    (base + consumed).to_string(),
-                );
+                self.fold_stage0_stdin(base);
             }
             if let Some((alias_fd, alias_base, alias_pipe_like)) = stage0_alias_fold {
                 // rubash#2029: same fold for a stage-0 fd-alias source
@@ -3253,11 +3249,7 @@ impl Executor {
             )?;
         }
         if let Some(base) = stage0_stdin_base {
-            let consumed = self.pipeline_stdin_consumed.take().unwrap_or(0);
-            self.shell_state.env_vars.insert(
-                FUNCTION_STDIN_OFFSET.to_string(),
-                (base + consumed).to_string(),
-            );
+            self.fold_stage0_stdin(base);
         }
 
         if producer_error.is_none() {

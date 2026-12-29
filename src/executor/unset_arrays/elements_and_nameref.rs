@@ -183,11 +183,56 @@ impl Executor {
         if is_marked_var(&self.shell_state.env_vars, READONLY_VARS, name) {
             return false;
         }
+        // GNU variables.c:makunbound / unbind_variable: if an active tempenv
+        // frame sits inside every local scope that shadows `name`, `unset`
+        // pops that tempenv binding and immediately reveals the underlying
+        // binding (outer local, outer tempenv, or global) without touching
+        // outer local scopes or letting command-exit restore clobber later
+        // writes (rubash#4681).
+        let local_index = self.visible_local_scope_index(name);
+        if let Some(tempenv_idx) = self
+            .tempenv_frame_snapshots
+            .iter()
+            .rposition(|frame| frame.saved.contains_key(name))
+        {
+            let scope_depth = self.tempenv_frame_snapshots[tempenv_idx].scope_depth;
+            if local_index.is_none_or(|li| scope_depth > li) {
+                if let Some((prev_env, prev_typed, prev_attrs)) =
+                    self.tempenv_frame_snapshots[tempenv_idx].saved.remove(name)
+                {
+                    self.tempenv_frame_snapshots[tempenv_idx]
+                        .unset_names
+                        .insert(name.to_string());
+                    if let Some(&mark) = self.tempenv_marks.get(tempenv_idx) {
+                        if let Some(pos) = self.tempenv_names[mark..]
+                            .iter()
+                            .rposition(|saved| saved == name)
+                        {
+                            self.tempenv_names.remove(mark + pos);
+                        }
+                    }
+                    restore_optional_shell_var(&mut self.shell_state.env_vars, name, prev_env);
+                    self.shell_state.variables.remove(name);
+                    if let Some(variable) = prev_typed {
+                        let _ = self.shell_state.variables.set(name.to_string(), variable);
+                    }
+                    set_var_attrs(&mut self.shell_state.env_vars, name, prev_attrs);
+                    if matches!(name, "IGNOREEOF" | "ignoreeof") {
+                        crate::builtins::set::sync_shell_option_flag(
+                            &mut self.shell_state.env_vars,
+                            "ignoreeof",
+                            false,
+                        );
+                    }
+                    return true;
+                }
+            }
+        }
         let Some(current_scope_index) = self.shell_state.local_var_scopes.len().checked_sub(1)
         else {
             return false;
         };
-        let Some(scope_index) = self.visible_local_scope_index(name) else {
+        let Some(scope_index) = local_index else {
             return false;
         };
         // GNU variables.c:3984-4001 makunbound: unsetting a local in its own

@@ -43,7 +43,7 @@
 //!    retained by a mid-list retirement (here the `jobs`
 //!    builtin's own cleanup) is itself pending state: the
 //!    line-advanced `cleanup_dead_jobs` round whose head clears
-//!    it (src/jobs/table.rs, cleanup_dead_jobs_impl) only runs
+//!    it (src/jobs/table/lifecycle.rs, cleanup_dead_jobs_impl) only runs
 //!    when the refresh does not bail out. On a pure idle line —
 //!    nothing pending except the link — the refresh returned
 //!    early, the link never expired, and a later `wait %1`

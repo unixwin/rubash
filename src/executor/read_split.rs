@@ -15,7 +15,7 @@ pub(in crate::executor) fn read_array_storage(values: &[String]) -> String {
         if index != 0 {
             rendered.push(' ');
         }
-        write!(rendered, "[{index}]=").expect("writing to a String cannot fail");
+        let _ = write!(rendered, "[{index}]=");
         push_read_array_element(&mut rendered, value);
     }
     rendered.push(')');

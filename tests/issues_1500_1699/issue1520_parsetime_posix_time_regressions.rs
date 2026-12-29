@@ -36,7 +36,7 @@ fn run_rubash(flags: &[&str], script: &str) -> (String, String, Option<i32>) {
         .arg("-c")
         .arg(script)
         .env_clear()
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", "/nonexistent")
         .output()
         .expect("run rubash");
     (
@@ -64,7 +64,7 @@ impl Scratch {
             .arg(&file)
             .current_dir(&self.0)
             .env_clear()
-            .env("PATH", "/usr/bin:/bin")
+            .env("PATH", "/nonexistent")
             .env("HOME", &self.0)
             .output()
             .expect("run rubash");
