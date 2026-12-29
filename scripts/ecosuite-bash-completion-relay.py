@@ -225,6 +225,7 @@ def main(argv):
     # Forward SIGWINCH-less: size is fixed by the suite (24x240).
 
     stop = threading.Event()
+    painted = threading.Event()
 
     def pump_in():
         # Harness -> shell, byte-for-byte.
@@ -237,6 +238,18 @@ def main(argv):
                 if not data:
                     break
                 try:
+                    # niu coalesces a burst of keys into a single paint.
+                    # Let it echo the command before a Tab can replace it:
+                    # conftest waits for that literal echo before sending
+                    # its marker. Forward every key once, even if no paint
+                    # arrives (e.g. a non-editing input mode).
+                    if niu:
+                        prefix, tab, rest = data.partition(b"\t")
+                        if prefix and tab:
+                            painted.clear()
+                            os.write(master_fd, prefix)
+                            painted.wait(timeout=0.5)
+                            data = tab + rest
                     os.write(master_fd, data)
                 except OSError:
                     break
@@ -261,6 +274,8 @@ def main(argv):
                 if niu:
                     chunk = niu.feed(chunk)
                 out.write(frames.feed(chunk) if frames else chunk)
+                if niu and chunk:
+                    painted.set()
         finally:
             if frames:
                 out.write(frames.pending)

@@ -5,8 +5,10 @@ import argparse
 from collections import Counter
 import os
 from pathlib import Path
+import pwd
 import re
 import runpy
+import socket
 import subprocess
 import sys
 import tempfile
@@ -32,6 +34,13 @@ def read_leg(path):
     return rows
 
 
+def mask_host(text, account, hostname):
+    if account.pw_dir and account.pw_dir != "/":
+        text = text.replace(account.pw_dir, "<home>")
+    text = text.replace("~" + account.pw_name, "~<user>")
+    return text.replace(hostname, "<host>") if hostname else text
+
+
 def join(out):
     # Only borrow the IDs from the historical pin, never its verdicts.
     expected = read_leg(OWN / "gnu-verdicts.tsv").keys()
@@ -46,6 +55,8 @@ def join(out):
             raise ValueError(f"{name}: no passing test, check fixture startup")
         print(name, dict(counts))
         legs[name] = rows
+    account = pwd.getpwuid(os.getuid())
+    hostname = socket.gethostname()
     with (out / "matrix.tsv").open("w", encoding="utf-8") as stream:
         print("file", "test", "gnu-5.3.20", "rubash", "niu",
               *(f"{name}-detail" for name in EDITORS), sep="\t", file=stream)
@@ -53,7 +64,9 @@ def join(out):
             cells = [leg[key] for leg in legs.values()]
             details = [f"{MECHANISM(body)} {body}" if result == "fail" else body
                        for result, body in cells]
-            print(*key, *(result for result, _ in cells), *details, sep="\t", file=stream)
+            print(*key, *(result for result, _ in cells),
+                  *(mask_host(detail, account, hostname) for detail in details),
+                  sep="\t", file=stream)
 
 
 def run(name, shell, out, jobs):
