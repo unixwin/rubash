@@ -6713,6 +6713,19 @@ impl Executor {
         let mut bound_fd_var_heredoc_twins: std::collections::HashSet<usize> =
             std::collections::HashSet::new();
         let mut heredoc_twins = cmd.heredoc_redirects.iter().enumerate();
+        // A handle the pregate parked holds a kernel descriptor, which
+        // can be a number an EARLIER entry of this list dup2's onto
+        // (`exec 3>a 5<>b`: the `<>` probe holds fd 3). Dropping it at
+        // its own position would then close the placed descriptor, so
+        // every parked handle of a longer list goes before the first
+        // bind (GNU redir.c:237 do_redirections holds nothing open for
+        // a later entry). A one-entry list keeps its handle: the walk
+        // may adopt it below.
+        if cmd.redirects.len() > 1 {
+            self.pending_preopened_redirects
+                .borrow_mut()
+                .retain(|position, _| *position >= cmd.redirects.len());
+        }
         for (position, redirect) in cmd.redirects.iter().enumerate() {
             if let Some(fd) = redirect.fd {
                 occupied_slots.insert(fd);
