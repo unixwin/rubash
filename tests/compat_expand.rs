@@ -1,3 +1,6 @@
+#[path = "compat_expand/fuzz_arith_shift_assign_nonvar.rs"]
+mod fuzz_arith_shift_assign_nonvar;
+
 #[path = "compat_expand/arith_cache_fallback_regressions.rs"]
 mod arith_cache_fallback_regressions;
 
