@@ -26,7 +26,8 @@
 # module's tests are filtered out (a nextest filterset), and the entry is
 # stale -- an error -- unless tests/<crate>.rs declares `mod <module>;`.
 #
-# usage: scripts/ci-run-pin-stems.sh [--list [ARGS...]]
+# usage: scripts/ci-run-pin-stems.sh [--validate | --list [ARGS...]]
+#   --validate  check the exclusion file without building tests
 #   --list  print the selected tests (`cargo nextest list`, ARGS passed
 #           through, e.g. --message-format json) instead of running
 #           them: the census set, auditable without a full run.
@@ -39,10 +40,12 @@ mode=run
 declare -a LIST_ARGS=()
 case "${1:-}" in
   '') ;;
+  --validate) mode=validate; [[ $# == 1 ]] || exit 2 ;;
   --list) mode=list; shift; LIST_ARGS=("$@") ;;
-  *) echo "usage: $0 [--list [ARGS...]]" >&2; exit 2 ;;
+  *) echo "usage: $0 [--validate | --list [ARGS...]]" >&2; exit 2 ;;
 esac
 
+issue_ref='(^|[[:space:](,;])(([[:alnum:]_.-]+/)?[[:alnum:]_.-]+)?#[1-9][0-9]*([^[:alnum:]_]|$)'
 declare -a EXCLUDE=()
 declare -a EXCLUDE_MODULE=()
 while IFS= read -r line || [[ -n "$line" ]]; do
@@ -53,6 +56,14 @@ while IFS= read -r line || [[ -n "$line" ]]; do
     ''|'#'*) continue ;;
   esac
   entry="${line%% *}"
+  # rubash#4203: every waiver needs a tracking issue or a named CI lane.
+  reason="${line#* }"
+  if [[ "$entry" == "$line" ]] ||
+     [[ ! "$reason" =~ $issue_ref &&
+        ! "$reason" =~ ^ELSEWHERE:[[:space:]]+[^[:space:]] ]]; then
+    echo "ci-pin-exclusions.txt: '$entry' needs a tracking issue or ELSEWHERE: lane" >&2
+    exit 2
+  fi
   case "$entry" in
     *::*) EXCLUDE_MODULE+=("$entry") ;;
     *) EXCLUDE+=("$entry") ;;
@@ -122,6 +133,10 @@ if [[ "$count" -eq 0 ]]; then
   exit 2
 fi
 echo "test stems to run: $count (excluded: ${#EXCLUDE[@]} stems, ${#EXCLUDE_MODULE[@]} grouped-crate modules)"
+
+if [[ "$mode" == validate ]]; then
+  exit 0
+fi
 
 declare -a FILTER_ARGS=()
 if [[ -n "$FILTER" ]]; then
