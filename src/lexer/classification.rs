@@ -358,7 +358,12 @@ fn skip_subscript_close(bytes: &[u8], open: usize) -> Option<usize> {
 /// Byte port of skip_matched_pair (subst.c:2086-2177), FLAGS & 1 == 0:
 /// starting just past an opening delimiter at depth 1, return the
 /// index just past the matching `close`.
-fn skip_matched_pair_end(bytes: &[u8], mut index: usize, open: u8, close: u8) -> Option<usize> {
+pub(crate) fn skip_matched_pair_end(
+    bytes: &[u8],
+    mut index: usize,
+    open: u8,
+    close: u8,
+) -> Option<usize> {
     let mut depth = 1usize;
     while index < bytes.len() {
         match bytes[index] {

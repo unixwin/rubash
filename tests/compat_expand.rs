@@ -206,3 +206,6 @@ mod startup_fd_table;
 
 #[path = "compat_expand/fuzz_glob_array_transport_regressions.rs"]
 mod fuzz_glob_array_transport_regressions;
+
+#[path = "compat_expand/split_arith_beside_quotes_regressions.rs"]
+mod split_arith_beside_quotes_regressions;

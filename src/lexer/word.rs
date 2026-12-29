@@ -2,6 +2,7 @@ use super::classification::{
     assignment_rhs_is_fully_single_quoted, assignment_rhs_opens_compound,
     assignment_value_has_escaped_tilde, assignment_value_is_quoted, is_assignment, is_keyword,
     mark_quoted_assignment_value, protect_fully_single_quoted_assignment, quoted_literal_tilde,
+    skip_matched_pair_end,
 };
 use super::quotes::{
     remove_shell_quotes_assignment, remove_shell_quotes_outside_backticks,
@@ -10,6 +11,15 @@ use super::quotes::{
 use super::scanner::Lexer;
 use super::token::{Token, TokenKind};
 use crate::executor::markers::STORAGE_WORD_PREFIX_STR;
+
+/// Whether the whole word is one `$((...))`: the `(` after the `$` closes at
+/// the word's last byte. Anything written beside it (`$((1))"$n"`,
+/// `$((1))$((2))`) is ordinary word text whose quotes must be removed (GNU
+/// subst.c:11229 expand_word_internal walks the word part by part).
+fn is_single_dollar_dparen(raw: &str) -> bool {
+    raw.starts_with("$((")
+        && skip_matched_pair_end(raw.as_bytes(), 2, b'(', b')') == Some(raw.len())
+}
 
 /// niubash#200: a raw ESC (U+001B) that reaches a word value as DATA — source
 /// bytes inside single/double quotes or an unquoted word, or a literal ESC
@@ -90,7 +100,7 @@ pub(crate) fn word_value_from_raw(
         // the `$`, suppressing the command substitution (iquote.tests
         // line 69).
         remove_shell_quotes_assignment(raw, posix)
-    } else if raw.starts_with("$((") {
+    } else if is_single_dollar_dparen(raw) {
         // GNU keeps the text of a `$((...))` expansion verbatim at the
         // word level; the arithmetic stage applies its own double-quote
         // rules there (`\"` is a literal quote, `(( "1" ))` loses the
@@ -291,7 +301,7 @@ impl<'a> Lexer<'a> {
             // the `$`, suppressing the command substitution (iquote.tests
             // line 69).
             remove_shell_quotes_assignment(raw, self.posix)
-        } else if raw.starts_with("$((") {
+        } else if is_single_dollar_dparen(raw) {
             // GNU keeps the text of a `$((...))` expansion verbatim at the
             // word level; the arithmetic stage applies its own double-quote
             // rules there (`\"` is a literal quote, `(( "1" ))` loses the
