@@ -56,10 +56,11 @@ fn run(root: &Path, body: &str) -> Outcome {
 
 fn fixture(tag: &str) -> PathBuf {
     let root = scratch(tag);
-    let foo = root.join("rel1").join("foo");
-    std::fs::create_dir_all(foo.parent().expect("parent")).expect("rel1");
-    std::fs::write(&foo, "#!/bin/sh\necho FOO-RAN\n").expect("foo");
-    std::fs::set_permissions(&foo, std::fs::Permissions::from_mode(0o755)).expect("foo mode");
+    let executable = root.join("rel1").join("foo");
+    std::fs::create_dir_all(executable.parent().expect("parent")).expect("rel1");
+    std::fs::write(&executable, "#!/bin/sh\necho FOO-RAN\n").expect("foo");
+    std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755))
+        .expect("foo mode");
     root
 }
 
