@@ -456,7 +456,15 @@ impl Executor {
                 return Ok(values.into_iter().map(finalize_for_list_value).collect());
             }
         }
-        if let Some(values) = self.quoted_positional_at_word_values_with_raw(word, raw, None) {
+        // Braces expand before `"$@"` does (subst.c:13219
+        // expand_word_list_internal), as in expand_command_word.
+        let braces_expand_first = self.is_brace_expand_enabled()
+            && raw
+                .is_some_and(|r| r.contains('{') && crate::expand::braces::has_brace_expansion(r));
+        if let Some(values) = (!braces_expand_first)
+            .then(|| self.quoted_positional_at_word_values_with_raw(word, raw, None))
+            .flatten()
+        {
             // Same quoted-null retention as the argv arm: `for i in
             // ''"${a[@]}"` iterates once with i='' (had_quoted_null,
             // subst.c:12026-12035).
@@ -584,6 +592,20 @@ impl Executor {
                     if let Some(tail) = &product.unclosed_backquote_tail {
                         self.report_brace_product_backquote_failure(tail);
                         break;
+                    }
+                    if let Some(list) = product.raw.as_deref().and_then(|raw_product| {
+                        self.quoted_positional_at_word_values_with_raw(
+                            &product.text,
+                            Some(raw_product),
+                            None,
+                        )
+                    }) {
+                        if suppress_glob {
+                            values.extend(list.into_iter().map(finalize_for_list_value));
+                        } else {
+                            values.extend(self.glob_for_list_fields(list)?);
+                        }
+                        continue;
                     }
                     values.extend(self.expand_for_brace_word_values(
                         &product.text,

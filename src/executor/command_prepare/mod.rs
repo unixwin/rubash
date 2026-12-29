@@ -3374,7 +3374,26 @@ impl Executor {
                 return values.clone();
             }
         }
-        if let Some(values) = if declare_assignment_word {
+        // GNU brace expansion runs on the raw word text before quote removal.
+        // A fully double-quoted word (marked with \x1d) normally has no
+        // unquoted braces, but nested inner quotes can create unquoted
+        // regions: `"${letters["{2..6}"]}"` has `{2..6}` between inner quotes
+        // that are unquoted in the raw text, so GNU brace-expands it to
+        // `"${letters["2"]}" … "${letters["6"]}"`. Check the raw form for
+        // unquoted brace expansion even when the word is quote-marked.
+        // `find_first_valid_brace` (braces.c) requires a `{` in the text;
+        // without one, expand_braces returns the single-word vec, so the
+        // `.contains('{')` admission is equivalence-preserving and keeps the
+        // Vec+String allocation off words that can never brace-expand.
+        let raw_has_braces =
+            raw.is_some_and(|r| r.contains('{') && crate::expand::braces::has_brace_expansion(r));
+        // GNU subst.c:13219 expand_word_list_internal: brace_expand_word_list
+        // runs before any word expansion, so a word with a brace expansion
+        // is not a positional word list yet; its products are.
+        let braces_expand_first = raw_has_braces
+            && self.is_brace_expand_enabled()
+            && !compound_assignment_operand_word(cmd, index, word);
+        if let Some(values) = if declare_assignment_word || braces_expand_first {
             None
         } else if whole_word_unbraced_parameter_name(word).is_some()
             && !word_nameref_target.as_deref().is_some_and(|target| {
@@ -3483,19 +3502,6 @@ impl Executor {
         // "${1+  $@  }" to one word (exp suite).
         let quoted_whole_word =
             word.starts_with(STORAGE_WORD_PREFIX) && !word.contains("$@") && !word.contains("$*");
-        // GNU brace expansion runs on the raw word text before quote removal.
-        // A fully double-quoted word (marked with \x1d) normally has no
-        // unquoted braces, but nested inner quotes can create unquoted
-        // regions: `"${letters["{2..6}"]}"` has `{2..6}` between inner quotes
-        // that are unquoted in the raw text, so GNU brace-expands it to
-        // `"${letters["2"]}" … "${letters["6"]}"`. Check the raw form for
-        // unquoted brace expansion even when the word is quote-marked.
-        // `find_first_valid_brace` (braces.c) requires a `{` in the text;
-        // without one, expand_braces returns the single-word vec, so the
-        // `.contains('{')` admission is equivalence-preserving and keeps the
-        // Vec+String allocation off words that can never brace-expand.
-        let raw_has_braces =
-            raw.is_some_and(|r| r.contains('{') && crate::expand::braces::has_brace_expansion(r));
         // GNU subst.c:12727-12732 brace_expand_word_list: a W_COMPASSIGN|W_ASSIGNARG
         // word (`declare e=({1..3})`) must NOT undergo outer brace expansion at
         // command-word time; its element list is brace-expanded inside
@@ -3556,6 +3562,16 @@ impl Executor {
                         }
                     }
                     if let Some(raw_product) = product.raw.as_deref() {
+                        // The product text has lost its quotes; `"$@"` needs
+                        // them to stay one word per element.
+                        if let Some(list) = self.quoted_positional_at_word_values_with_raw(
+                            &product.text,
+                            Some(raw_product),
+                            None,
+                        ) {
+                            values.extend(list);
+                            continue;
+                        }
                         values.extend(crate::executor::expand_word::with_pending_diagnostic_raw(
                             raw_product,
                             false,
