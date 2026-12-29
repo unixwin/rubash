@@ -1,18 +1,15 @@
-use std::collections::HashSet;
 use std::io::{self, Write};
 
 use super::attrs::DeclareOptions;
 
-use super::marks::{exported_vars, marked_vars};
 use super::names::valid_identifier;
 use super::output::{
-    print_declaration, print_plain_declaration, print_unset_declaration, DeclarationAttrs,
+    push_declaration, push_plain_declaration, push_unset_declaration, DeclarationAttrs,
 };
 use super::DynamicDeclarationView;
-use super::{
-    ARRAY_VARS, ASSOC_VARS, DECLARED_UNSET_VARS, EXECUTION_FAILURE, EXPORTED_VARS, INTEGER_VARS,
-    LOWERCASE_VARS, NAMEREF_VARS, READONLY_VARS, UPPERCASE_VARS,
-};
+use super::{CAPCASE_VARS, EXECUTION_FAILURE};
+use crate::executor::markers::DATA_DOLLAR;
+use crate::shell::var_table::{VarAttrs, VarTable};
 
 // Listing-filter attribute bits for the GNU adjudication below.
 const F_EXPORT: u16 = 1 << 0;
@@ -25,6 +22,50 @@ const F_LOWERCASE: u16 = 1 << 6;
 const F_NAMEREF: u16 = 1 << 7;
 const F_TRACE: u16 = 1 << 8;
 const F_CAPCASE: u16 = 1 << 9;
+/// Candidate source only: a declared-but-unset name is listed, but no
+/// option requests it.
+const F_DECLARED_UNSET: u16 = 1 << 10;
+
+/// The filter bits one variable carries.
+fn held_bits(attrs: &VarAttrs, capcase: bool) -> u16 {
+    [
+        (attrs.exported, F_EXPORT),
+        (attrs.readonly, F_READONLY),
+        (attrs.array, F_ARRAY),
+        (attrs.assoc, F_ASSOC),
+        (attrs.integer, F_INTEGER),
+        (attrs.uppercase, F_UPPERCASE),
+        (attrs.lowercase, F_LOWERCASE),
+        (attrs.nameref, F_NAMEREF),
+        (attrs.trace, F_TRACE),
+        (attrs.declared_unset, F_DECLARED_UNSET),
+        (capcase, F_CAPCASE),
+    ]
+    .into_iter()
+    .fold(0, |held, (set, bit)| if set { held | bit } else { held })
+}
+
+/// One marker-string list (the attributes VarAttrs has no slot for), read
+/// once per listing instead of once per name.
+#[derive(Clone, Copy)]
+struct MarkList<'a>(Option<&'a str>);
+
+impl<'a> MarkList<'a> {
+    fn of(variables: &'a VarTable, key: &str) -> Self {
+        MarkList(variables.get(key).map(String::as_str))
+    }
+
+    fn names(self) -> impl Iterator<Item = &'a str> {
+        self.0
+            .into_iter()
+            .flat_map(|list| list.split(DATA_DOLLAR))
+            .filter(|name| !name.is_empty())
+    }
+
+    fn contains(self, name: &str) -> bool {
+        self.names().any(|marked| marked == name)
+    }
+}
 
 /// The requested-attribute mask of a no-operand listing from the
 /// builtin's minus-form option set.
@@ -90,7 +131,7 @@ fn listing_filter_passes(requested: u16, held: u16) -> bool {
 pub(super) fn print_declare_names<W>(
     _command_name: &str,
     names: &[&str],
-    variables: &crate::shell::var_table::VarTable,
+    variables: &VarTable,
     options: DeclareOptions,
     plain: bool,
     listing_mode: bool,
@@ -114,42 +155,22 @@ where
     } else {
         &empty_underlay
     };
-    let filter_exported = options.export;
-    let filter_readonly = options.readonly;
-    let filter_array = options.array;
-    let filter_assoc = options.assoc;
-    let filter_integer = options.integer;
-    let filter_uppercase = options.uppercase;
-    let filter_lowercase = options.lowercase;
-    let filter_nameref = options.nameref;
-    let filter_trace = options.trace;
-    let filter_capcase = options.capcase;
+    let capcase = MarkList::of(variables, CAPCASE_VARS);
 
-    let names_to_print = if names.is_empty() {
-        // Listing mode only: declaration_names_to_print consumes these
-        // three sets as candidate sources as well as filters, so they are
-        // materialized here — a full listing walks the table anyway. The
-        // named-print path below never builds them; its per-name
-        // attribute reads are point queries (VarTable::is_marked).
-        let uppercase = marked_vars(variables, UPPERCASE_VARS);
-        let lowercase = marked_vars(variables, LOWERCASE_VARS);
-        let namerefs = marked_vars(variables, NAMEREF_VARS);
-        let mut listed = declaration_names_to_print(
-            variables,
-            filter_exported,
-            filter_readonly,
-            filter_array,
-            filter_assoc,
-            filter_integer,
-            filter_uppercase,
-            filter_lowercase,
-            filter_nameref,
-            filter_trace,
-            filter_capcase,
-            &uppercase,
-            &lowercase,
-            &namerefs,
+    let names_to_print: Vec<&str> = if names.is_empty() {
+        let requested = listing_request_mask(
+            options.export,
+            options.readonly,
+            options.array,
+            options.assoc,
+            options.integer,
+            options.uppercase,
+            options.lowercase,
+            options.nameref,
+            options.trace,
+            options.capcase,
         );
+        let mut listed = listing_names(variables, requested, u16::MAX);
         // Dynamic variables whose values live outside the table (a live
         // PIPESTATUS array) have no cell to enumerate, but GNU's full
         // `declare -p` listing includes them once materialized
@@ -160,58 +181,22 @@ where
         // carry those attributes in GNU but no mark-set entries here);
         // the remaining filters consult the mark sets exactly like the
         // table-driven listing.
-        let requested = listing_request_mask(
-            filter_exported,
-            filter_readonly,
-            filter_array,
-            filter_assoc,
-            filter_integer,
-            filter_uppercase,
-            filter_lowercase,
-            filter_nameref,
-            filter_trace,
-            filter_capcase,
-        );
         for view in dynamic_views {
             let view_name = view.name.as_str();
-            if listed.iter().any(|name| name == view_name) {
-                continue;
-            }
             // Same GNU adjudication as the table walk: the view's
             // own class supplies the array/integer bits (the dynamic
             // cells carry those attributes in GNU but no mark-set
             // entries here), the remaining attributes consult the
             // mark sets exactly like a table variable.
-            let mut held = 0u16;
-            if view.array {
-                held |= F_ARRAY;
-            }
-            if view.integer {
-                held |= F_INTEGER;
-            }
-            if variables.is_marked(EXPORTED_VARS, view_name) {
-                held |= F_EXPORT;
-            }
-            if variables.is_marked(READONLY_VARS, view_name) {
-                held |= F_READONLY;
-            }
-            if variables.is_marked(UPPERCASE_VARS, view_name) {
-                held |= F_UPPERCASE;
-            }
-            if variables.is_marked(LOWERCASE_VARS, view_name) {
-                held |= F_LOWERCASE;
-            }
-            if variables.is_marked(NAMEREF_VARS, view_name) {
-                held |= F_NAMEREF;
-            }
-            if variables.is_marked(super::TRACE_VARS, view_name) {
-                held |= F_TRACE;
-            }
-            if variables.is_marked(super::CAPCASE_VARS, view_name) {
-                held |= F_CAPCASE;
-            }
+            let attrs = VarAttrs {
+                array: view.array,
+                integer: view.integer,
+                assoc: false,
+                ..variables.attr_of(view_name)
+            };
+            let held = held_bits(&attrs, capcase.contains(view_name));
             if listing_filter_passes(requested, held) {
-                listed.push(view.name.clone());
+                listed.push(view_name);
             }
         }
         // rubash#1569: adjudicate the listing against the pre-frame
@@ -225,41 +210,10 @@ where
             // The underlay snapshot adjudicates by the same GNU rule
             // (capcase has no VarAttrs slot and stays live, as in the
             // per-name attribute reads below).
-            let passes_under = |name: &str, attrs: &crate::shell::var_table::VarAttrs| {
-                let mut held = 0u16;
-                if attrs.exported {
-                    held |= F_EXPORT;
-                }
-                if attrs.readonly {
-                    held |= F_READONLY;
-                }
-                if attrs.array {
-                    held |= F_ARRAY;
-                }
-                if attrs.assoc {
-                    held |= F_ASSOC;
-                }
-                if attrs.integer {
-                    held |= F_INTEGER;
-                }
-                if attrs.uppercase {
-                    held |= F_UPPERCASE;
-                }
-                if attrs.lowercase {
-                    held |= F_LOWERCASE;
-                }
-                if attrs.nameref {
-                    held |= F_NAMEREF;
-                }
-                if attrs.trace {
-                    held |= F_TRACE;
-                }
-                if variables.is_marked(super::CAPCASE_VARS, name) {
-                    held |= F_CAPCASE;
-                }
-                listing_filter_passes(requested, held)
+            let passes_under = |name: &str, attrs: &VarAttrs| {
+                listing_filter_passes(requested, held_bits(attrs, capcase.contains(name)))
             };
-            listed.retain(|name| match underlay.get(name) {
+            listed.retain(|name| match underlay.get(*name) {
                 None => true,
                 Some(None) => false,
                 Some(Some((_, attrs))) => passes_under(name, attrs),
@@ -268,35 +222,27 @@ where
                 let Some((_, attrs)) = under else {
                     continue;
                 };
-                if passes_under(name, attrs) && !listed.iter().any(|listed| listed == name) {
-                    listed.push(name.clone());
+                if passes_under(name, attrs) {
+                    listed.push(name);
                 }
             }
         }
-        listed.sort();
+        listed.sort_unstable();
+        listed.dedup();
         listed
     } else {
         // GNU declare.def:389-406: the -p branch looks each operand up
         // verbatim — a valued operand is a name (`declare -p dv=6`
         // reports `dv=6: not found`), never a bind of its base.
-        names.iter().copied().map(str::to_string).collect()
+        names.to_vec()
     };
-    // rubash#1569: for names the current command's own tempenv frame
-    // bound, the per-name attributes come from the pre-frame snapshot,
-    // not the tempvar's live marks (capcase has no VarAttrs slot and
-    // stays live — a case-converted underlying keeps its mark, which
-    // is exactly the attribute the pre-frame binding carries). The
-    // reads are point queries: the snapshot answers for underlay
-    // names, the live marks for every other name — the same answers
-    // the snapshot-adjusted mark sets gave, without materializing
-    // (and re-sorting) a name set per attribute for every print.
-    let underlay_attr =
-        |name: &str, key: &str, pick: fn(&crate::shell::var_table::VarAttrs) -> bool| -> bool {
-            match underlay.get(name) {
-                Some(under) => under.as_ref().is_some_and(|(_, a)| pick(a)),
-                None => variables.is_marked(key, name),
-            }
-        };
+    let invisible = if listing_mode {
+        MarkList::of(variables, crate::executor::types::INVISIBLE_VARS)
+    } else {
+        MarkList(None)
+    };
+    // Consecutive lines leave as one chunk; see `emit_line` for the split.
+    let mut pending = String::new();
     for name in names_to_print {
         // rubash#3408: a `not found` diagnostic is only RECORDED by
         // `diag.free` and rendered when the dispatcher flushes after
@@ -312,66 +258,48 @@ where
         // something is pending (E4: a diagnostic-free call pays one
         // `is_empty` check per name).
         diag.flush_with(|| prolog.build(variables));
-        let attrs = DeclarationAttrs {
-            exported: underlay_attr(&name, EXPORTED_VARS, |a| a.exported),
-            readonly: underlay_attr(&name, READONLY_VARS, |a| a.readonly),
-            array: underlay_attr(&name, ARRAY_VARS, |a| a.array),
-            assoc: underlay_attr(&name, ASSOC_VARS, |a| a.assoc),
-            integer: underlay_attr(&name, INTEGER_VARS, |a| a.integer),
-            uppercase: underlay_attr(&name, UPPERCASE_VARS, |a| a.uppercase),
-            lowercase: underlay_attr(&name, LOWERCASE_VARS, |a| a.lowercase),
-            capcase: variables.is_marked(super::CAPCASE_VARS, &name),
-            nameref: underlay_attr(&name, NAMEREF_VARS, |a| a.nameref),
-            trace: underlay_attr(&name, super::TRACE_VARS, |a| a.trace),
+        // rubash#1569: for names the current command's own tempenv frame
+        // bound, the attributes come from the pre-frame snapshot, not the
+        // tempvar's live marks (capcase has no VarAttrs slot and stays
+        // live — a case-converted underlying keeps its mark, which is
+        // exactly the attribute the pre-frame binding carries).
+        let under = underlay.get(name);
+        let var_attrs = match under {
+            Some(under) => under.as_ref().map(|(_, attrs)| *attrs).unwrap_or_default(),
+            None => variables.attr_of(name),
         };
+        let attrs = DeclarationAttrs::new(&var_attrs, capcase.contains(name));
+        let start = pending.len();
         // A dynamic variable's cell is whatever the last bind stored; GNU's
         // declare -p reads the dynamic_value getter, so the CURRENT dynamic
         // value replaces any stored shadow bytes (GNU: `export RANDOM=42;
         // declare -p RANDOM` prints the next draw with -ix, rubash#541).
-        if let Some(rendered) = dynamic_views
-            .iter()
-            .find(|view| view.name.as_str() == name.as_str())
-            .map(|view| &view.text)
-        {
-            writeln!(stdout, "{rendered}")?;
-        } else if listing_mode && variables.is_marked(crate::executor::types::INVISIBLE_VARS, &name)
-        {
+        if let Some(view) = dynamic_views.iter().find(|view| view.name == name) {
+            pending.push_str(&view.text);
+            pending.push('\n');
+        } else if listing_mode && invisible.contains(name) {
             // GNU show_var_attributes (builtins/setattr.def): an
             // att_invisible cell renders NAME ONLY in an enumeration;
             // its value appears only through a named lookup. The
             // invisible cells here (BASH_ARGV0, COMP_WORDBREAKS) are
             // ordinary table entries, so the listing arm renders them
             // like a value-less declaration (rubash#2973).
-            print_unset_declaration(&name, attrs, stdout)?;
-        } else if let Some(Some((under_value, _))) = underlay.get(&name) {
+            push_unset_declaration(&mut pending, name, attrs);
+        } else if let Some(Some((under_value, _))) = under {
             // rubash#1569: render the pre-frame binding's stored text;
             // a binding that existed without env text (declared but
             // unset) renders as an unset declaration with the snapshot
             // attributes computed above.
             match under_value {
                 Some(value) => {
-                    let nbuckets = crate::executor::assoc_nbuckets(variables, &name);
-                    if plain {
-                        print_plain_declaration(&name, value, attrs, nbuckets, stdout)?;
-                    } else {
-                        print_declaration(&name, value, attrs, nbuckets, stdout)?;
-                    }
+                    push_valued_declaration(&mut pending, name, value, attrs, variables, plain)
                 }
-                None => {
-                    print_unset_declaration(&name, attrs, stdout)?;
-                }
+                None => push_unset_declaration(&mut pending, name, attrs),
             }
-        } else if let Some(value) = variables.get(&name) {
-            let nbuckets = crate::executor::assoc_nbuckets(variables, &name);
-            if plain {
-                print_plain_declaration(&name, value, attrs, nbuckets, stdout)?;
-            } else {
-                print_declaration(&name, value, attrs, nbuckets, stdout)?;
-            }
-        } else if attrs.has_scalar_attribute()
-            || underlay_attr(&name, DECLARED_UNSET_VARS, |a| a.declared_unset)
-        {
-            print_unset_declaration(&name, attrs, stdout)?;
+        } else if let Some(value) = variables.get(name) {
+            push_valued_declaration(&mut pending, name, value, attrs, variables, plain);
+        } else if attrs.has_scalar_attribute() || var_attrs.declared_unset {
+            push_unset_declaration(&mut pending, name, attrs);
         } else if listing_mode {
             // An enumeration only walks names the candidate sources
             // computed; a name that resolves to no cell, no value and
@@ -384,12 +312,103 @@ where
             // lookups, where the user asked for the name explicitly.
             continue;
         } else {
+            // Keep the byte stream in operand order around the diagnostic.
+            write_pending(stdout, &mut pending)?;
             diag.free(format_args!("{name}: not found"));
             status = EXECUTION_FAILURE;
+            continue;
         }
+        emit_line(stdout, &mut pending, start)?;
     }
+    write_pending(stdout, &mut pending)?;
 
     Ok(status)
+}
+
+/// Settle the line appended to `pending` at `start`. The stdout sink runs
+/// its marker decode over a whole chunk, and only when the chunk holds a
+/// U+E000 — so a line carrying one must travel alone, or the decode would
+/// also rewrite the literal chars of its neighbours.
+fn emit_line<W: Write>(stdout: &mut W, pending: &mut String, start: usize) -> io::Result<()> {
+    // 0xee leads U+E000 in UTF-8; its absence settles nearly every line.
+    let introducer = |ch: char| ch as u32 == crate::executor::markers::RAW_BYTE_MARKER_ESCAPE;
+    if !pending.as_bytes()[start..].contains(&0xee) || !pending[start..].contains(introducer) {
+        return Ok(());
+    }
+    if start > 0 {
+        stdout.write_all(&pending.as_bytes()[..start])?;
+    }
+    stdout.write_all(&pending.as_bytes()[start..])?;
+    pending.clear();
+    Ok(())
+}
+
+fn write_pending<W: Write>(stdout: &mut W, pending: &mut String) -> io::Result<()> {
+    if !pending.is_empty() {
+        stdout.write_all(pending.as_bytes())?;
+        pending.clear();
+    }
+    Ok(())
+}
+
+fn push_valued_declaration(
+    out: &mut String,
+    name: &str,
+    value: &str,
+    attrs: DeclarationAttrs,
+    variables: &VarTable,
+    plain: bool,
+) {
+    // Only an assoc render consumes the bucket count.
+    let nbuckets = if attrs.assoc {
+        crate::executor::assoc_nbuckets(variables, name)
+    } else {
+        0
+    };
+    if plain {
+        push_plain_declaration(out, name, value, attrs, nbuckets);
+    } else {
+        push_declaration(out, name, value, attrs, nbuckets);
+    }
+}
+
+/// `declare -p NAME...` for names whose binding the table alone answers.
+/// False, with nothing written, when some name has no binding to render.
+pub(crate) fn print_named_declarations<W: Write>(
+    names: &[String],
+    variables: &VarTable,
+    stdout: &mut W,
+) -> io::Result<bool> {
+    let bound =
+        |name: &String| variables.contains_key(name) || variables.attr_of(name).declared_unset;
+    if !names.iter().all(bound) {
+        return Ok(false);
+    }
+    let mut pending = String::new();
+    for name in names {
+        let start = pending.len();
+        push_named_declaration(&mut pending, name, variables, false);
+        emit_line(stdout, &mut pending, start)?;
+    }
+    write_pending(stdout, &mut pending)?;
+    Ok(true)
+}
+
+/// Append the `declare -p NAME` line of a table variable, in transport
+/// text, by the per-name rule of `print_declare_names`. False when the name
+/// has no binding to render (the builtin reports it as not found).
+fn push_named_declaration(out: &mut String, name: &str, variables: &VarTable, plain: bool) -> bool {
+    let var_attrs = variables.attr_of(name);
+    let capcase = MarkList::of(variables, CAPCASE_VARS).contains(name);
+    let attrs = DeclarationAttrs::new(&var_attrs, capcase);
+    if let Some(value) = variables.get(name) {
+        push_valued_declaration(out, name, value, attrs, variables, plain);
+    } else if attrs.has_scalar_attribute() || var_attrs.declared_unset {
+        push_unset_declaration(out, name, attrs);
+    } else {
+        return false;
+    }
+    true
 }
 
 /// The declaration line for one name, rendered by the same printer
@@ -404,37 +423,11 @@ where
 /// first, exactly as the loop above does. Returns None when the name
 /// has no binding the printer would render (the builtin reports it
 /// as not found).
-pub(crate) fn declaration_line(
-    name: &str,
-    variables: &crate::shell::var_table::VarTable,
-    plain: bool,
-) -> Option<String> {
-    let attrs = DeclarationAttrs {
-        exported: variables.is_marked(EXPORTED_VARS, name),
-        readonly: variables.is_marked(READONLY_VARS, name),
-        array: variables.is_marked(ARRAY_VARS, name),
-        assoc: variables.is_marked(ASSOC_VARS, name),
-        integer: variables.is_marked(INTEGER_VARS, name),
-        uppercase: variables.is_marked(UPPERCASE_VARS, name),
-        lowercase: variables.is_marked(LOWERCASE_VARS, name),
-        capcase: variables.is_marked(super::CAPCASE_VARS, name),
-        nameref: variables.is_marked(NAMEREF_VARS, name),
-        trace: variables.is_marked(super::TRACE_VARS, name),
-    };
-    let mut out: Vec<u8> = Vec::new();
-    if let Some(value) = variables.get(name) {
-        let nbuckets = crate::executor::assoc_nbuckets(variables, name);
-        if plain {
-            print_plain_declaration(name, value, attrs, nbuckets, &mut out).ok()?;
-        } else {
-            print_declaration(name, value, attrs, nbuckets, &mut out).ok()?;
-        }
-    } else if attrs.has_scalar_attribute() || variables.is_marked(DECLARED_UNSET_VARS, name) {
-        print_unset_declaration(name, attrs, &mut out).ok()?;
-    } else {
+pub(crate) fn declaration_line(name: &str, variables: &VarTable, plain: bool) -> Option<String> {
+    let mut text = String::new();
+    if !push_named_declaration(&mut text, name, variables, plain) {
         return None;
     }
-    let text = String::from_utf8(out).ok()?;
     // The snapshot declaration is a display artifact: it must read the
     // way `declare -p` prints the name, i.e. the transport text decoded
     // exactly once. The builtin path gets that decode from the stdout
@@ -450,151 +443,78 @@ pub(crate) fn declaration_line(
     Some(text.trim_end_matches('\n').to_string())
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn declaration_names_to_print(
-    variables: &crate::shell::var_table::VarTable,
-    export: bool,
-    readonly: bool,
-    array: bool,
-    assoc: bool,
-    integer: bool,
-    uppercase: bool,
-    lowercase: bool,
-    nameref: bool,
-    trace: bool,
-    capcase: bool,
-    uppercase_vars: &HashSet<String>,
-    lowercase_vars: &HashSet<String>,
-    nameref_vars: &HashSet<String>,
-) -> Vec<String> {
-    let exported = exported_vars(variables);
-    let readonly_vars = marked_vars(variables, READONLY_VARS);
-    let arrays = marked_vars(variables, ARRAY_VARS);
-    let assocs = marked_vars(variables, ASSOC_VARS);
-    let integers = marked_vars(variables, INTEGER_VARS);
-    let trace_vars = marked_vars(variables, super::TRACE_VARS);
-    let capcase_vars = marked_vars(variables, super::CAPCASE_VARS);
-    let declared_unset = marked_vars(variables, DECLARED_UNSET_VARS);
-    let requested = listing_request_mask(
-        export, readonly, array, assoc, integer, uppercase, lowercase, nameref, trace, capcase,
-    );
-    let filter_by_attr = requested != 0;
-    // The attributes one candidate carries, from the mark sets —
-    // the input to the GNU gate/any adjudication (rubash#2972).
-    let held_bits = |name: &str| -> u16 {
-        let mut held = 0u16;
-        if exported.contains(name) {
-            held |= F_EXPORT;
-        }
-        if readonly_vars.contains(name) {
-            held |= F_READONLY;
-        }
-        if arrays.contains(name) {
-            held |= F_ARRAY;
-        }
-        if assocs.contains(name) {
-            held |= F_ASSOC;
-        }
-        if integers.contains(name) {
-            held |= F_INTEGER;
-        }
-        if uppercase_vars.contains(name) {
-            held |= F_UPPERCASE;
-        }
-        if lowercase_vars.contains(name) {
-            held |= F_LOWERCASE;
-        }
-        if nameref_vars.contains(name) {
-            held |= F_NAMEREF;
-        }
-        if trace_vars.contains(name) {
-            held |= F_TRACE;
-        }
-        if capcase_vars.contains(name) {
-            held |= F_CAPCASE;
-        }
-        held
+/// The unfiltered listing's name set, for the state views. Their callers
+/// never supplied the case and nameref marks as candidate sources, so a
+/// value-less name carrying only one of those stays out.
+pub(crate) fn declaration_names_to_print(variables: &VarTable) -> Vec<String> {
+    listing_names(variables, 0, !(F_UPPERCASE | F_LOWERCASE | F_NAMEREF))
+        .into_iter()
+        .map(str::to_string)
+        .collect()
+}
+
+/// The sorted names a listing enumerates: every valued table name plus
+/// every name holding one of the `sources` marks, filtered by `requested`.
+///
+/// A name declared without a value lives only in the attribute marks, yet
+/// GNU's enumeration walks every variable cell, so every mark is a
+/// candidate source (rubash#2972).
+fn listing_names(variables: &VarTable, requested: u16, sources: u16) -> Vec<&str> {
+    let capcase = MarkList::of(variables, CAPCASE_VARS);
+    let listable = |name: &str| {
+        !name.starts_with("__RUBASH_")
+            // GNU variables.c:511-526 (initialize_shell_variables): environment
+            // entries with invalid identifier names (Windows passes names like
+            // `CommonProgramFiles(x86)`) are bound into the invisible
+            // invalid_env table, not shell_variables — so export -p (which
+            // iterates shell variables) never prints them. They are still
+            // exported to children via maybe_make_export_env
+            // (variables.c:5064-5117). The mark walks obey the same rule
+            // (niubash issue #102).
+            && valid_identifier(name)
+            // rubash#2702 (owner decision D7): THIS_SH is not a GNU variable;
+            // the engine injects it at startup for ${THIS_SH} self-invocation
+            // (executor init), so the injected spelling (the running
+            // executable's own path) stays out of the user namespace listing.
+            // A caller-supplied value that survived init (the sh/bash-named
+            // wrapper exception) is a genuine variable and lists — the exact
+            // rule compgen's candidate walk applies (builtins/complete.rs,
+            // rubash#1799). Named `declare -p THIS_SH` lookups and ${THIS_SH}
+            // expansion are unaffected: only the listing hides it.
+            && !(name == "THIS_SH"
+                && variables.get(name).is_some_and(|value| {
+                    *value == crate::builtins::complete::auto_this_sh_spelling()
+                }))
     };
-    // rubash#2702 (owner decision D7): THIS_SH is not a GNU variable;
-    // the engine injects it at startup for ${THIS_SH} self-invocation
-    // (executor init), so the injected spelling (the running
-    // executable's own path) stays out of the user namespace listing.
-    // A caller-supplied value that survived init (the sh/bash-named
-    // wrapper exception) is a genuine variable and lists — the exact
-    // rule compgen's candidate walk applies (builtins/complete.rs,
-    // rubash#1799). Named `declare -p THIS_SH` lookups and ${THIS_SH}
-    // expansion are unaffected: only the listing hides it.
-    let this_sh_injected = crate::builtins::complete::auto_this_sh_spelling();
-    let this_sh_hidden = |name: &str, variables: &crate::shell::var_table::VarTable| {
-        name == "THIS_SH"
-            && variables.get("THIS_SH").map(String::as_str) == Some(this_sh_injected.as_str())
-    };
-    let mut names: Vec<String> = variables
-        .keys()
-        .filter(|name| !name.starts_with("__RUBASH_"))
-        .filter(|name| !this_sh_hidden(name, variables))
-        // GNU variables.c:511-526 (initialize_shell_variables): environment
-        // entries with invalid identifier names (Windows passes names like
-        // `CommonProgramFiles(x86)`) are bound into the invisible
-        // invalid_env table, not shell_variables — so export -p (which
-        // iterates shell variables) never prints them. They are still
-        // exported to children via maybe_make_export_env
-        // (variables.c:5064-5117).
-        .filter(|name| valid_identifier(name))
-        .filter(|name| {
-            if !filter_by_attr {
-                return true;
-            }
-            listing_filter_passes(requested, held_bits(name))
-        })
-        .cloned()
-        .collect();
-    // Candidate sources beyond the value table: a name declared
-    // without a value lives only in the attribute mark sets (and the
-    // declared-unset set), yet GNU's enumeration walks every variable
-    // cell, so every mark set is a candidate source — the pre-fix
-    // chain covered only exported/readonly/nameref and silently
-    // dropped e.g. a value-less `declare -i x` from every listing
-    // (rubash#2972).
-    for name in exported
-        .iter()
-        .chain(readonly_vars.iter())
-        .chain(arrays.iter())
-        .chain(assocs.iter())
-        .chain(integers.iter())
-        .chain(uppercase_vars.iter())
-        .chain(lowercase_vars.iter())
-        .chain(nameref_vars.iter())
-        .chain(trace_vars.iter())
-        .chain(capcase_vars.iter())
-        .chain(declared_unset.iter())
-    {
-        if name.starts_with("__RUBASH_") {
-            continue;
-        }
-        // rubash#2702: the mark-set chain must not resurrect the
-        // injected THIS_SH the primary walk hid.
-        if this_sh_hidden(name, variables) {
-            continue;
-        }
-        // Same invalid_env rule as the primary listing above: an invalid
-        // name never became a shell variable, so attribute-marker loops
-        // must not resurrect it into the listing (niubash issue #102).
-        if !valid_identifier(name) {
-            continue;
-        }
-        // No table-entry requirement: a mark-set name IS a live
-        // variable cell (unset removes the marks with the cell), and
-        // GNU's full listing includes value-less cells — the pre-fix
-        // `contains_key` guard dropped every declared-but-unset name
-        // from unfiltered listings (rubash#2972).
-        if filter_by_attr && !listing_filter_passes(requested, held_bits(name)) {
-            continue;
-        }
-        if !names.iter().any(|current| current == name) {
-            names.push(name.clone());
+    let mut names: Vec<&str> = Vec::with_capacity(variables.len());
+    for name in variables.keys() {
+        if listable(name)
+            && (requested == 0
+                || listing_filter_passes(
+                    requested,
+                    held_bits(&variables.attr_of(name), capcase.contains(name)),
+                ))
+        {
+            names.push(name);
         }
     }
-    names.sort();
+    // No table-entry requirement: a marked name IS a live variable cell
+    // (unset removes the marks with the cell). Names already listed above
+    // fold in the dedup.
+    let marked = variables
+        .attr_entries()
+        .map(|(name, attrs)| (name.as_str(), held_bits(attrs, capcase.contains(name))))
+        .chain(
+            capcase
+                .names()
+                .map(|name| (name, held_bits(&variables.attr_of(name), true))),
+        );
+    for (name, held) in marked {
+        if held & sources != 0 && listing_filter_passes(requested, held) && listable(name) {
+            names.push(name);
+        }
+    }
+    names.sort_unstable();
+    names.dedup();
     names
 }

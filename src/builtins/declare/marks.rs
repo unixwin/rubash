@@ -1,5 +1,3 @@
-use std::collections::HashSet;
-
 use super::{ARRAY_VARS, ASSOC_128_VARS, ASSOC_VARS, EXPORTED_VARS};
 use crate::shell::var_table::VarTable;
 
@@ -30,16 +28,4 @@ pub(super) fn mark_typed(variables: &mut VarTable, key: &str, name: &str) {
 
 pub(super) fn unmark_typed(variables: &mut VarTable, key: &str, name: &str) {
     variables.unmark_name(key, name);
-}
-
-/// Full list of one marker key (list-shaped consumers: `declare -p`
-/// rendering, set membership across a whole list). Rendered on demand
-/// from the structured flags; writers no longer maintain the serialized
-/// string per mark (#916).
-pub(super) fn marked_vars(variables: &VarTable, key: &str) -> HashSet<String> {
-    variables.marked_names(key).into_iter().collect()
-}
-
-pub(super) fn exported_vars(variables: &VarTable) -> HashSet<String> {
-    marked_vars(variables, EXPORTED_VARS)
 }

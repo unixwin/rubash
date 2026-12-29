@@ -70,8 +70,8 @@ pub(in crate::executor) fn hot_test_command_is_fast(cmd: &CommandNode) -> bool {
 /// whose expansion installed it reaches `return_result` (execute_cmd.c:4952).
 /// The guard is created only after word expansion selects a non-empty command
 /// word; compound commands therefore do not clear the caller's label.
-struct ThisCommandNameGuard {
-    slot: std::rc::Rc<std::cell::RefCell<Option<String>>>,
+pub(in crate::executor) struct ThisCommandNameGuard {
+    pub(in crate::executor) slot: std::rc::Rc<std::cell::RefCell<Option<String>>>,
 }
 
 impl Drop for ThisCommandNameGuard {
