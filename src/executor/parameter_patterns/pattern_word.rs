@@ -14,28 +14,38 @@ impl Executor {
         crate::builtins::shopt::option_enabled(&self.shell_state.env_vars, "extglob")
     }
 
-    pub(in crate::executor) fn parameter_pattern_scalar_value(&self, name: &str) -> Option<String> {
+    pub(in crate::executor) fn parameter_pattern_scalar_value_cow<'a>(
+        &'a self,
+        name: &'a str,
+    ) -> Option<std::borrow::Cow<'a, str>> {
         if is_special_parameter_name(name) {
-            return Some(super::dequote_storage_marks(
+            return Some(std::borrow::Cow::Owned(super::dequote_storage_marks(
                 &self.expand_parameter_named_value(name),
-            ));
+            )));
         }
 
         if let Some(value) = self.dynamic_parameter_value(name) {
-            return Some(super::dequote_storage_marks(&value));
+            return Some(std::borrow::Cow::Owned(super::dequote_storage_marks(
+                &value,
+            )));
         }
 
-        let resolved = self.resolved_variable_name(name)?;
+        let resolved: std::borrow::Cow<'a, str> =
+            if !is_marked_var(&self.shell_state.env_vars, NAMEREF_VARS, name) {
+                std::borrow::Cow::Borrowed(name)
+            } else {
+                std::borrow::Cow::Owned(self.resolved_variable_name(name)?)
+            };
         // GNU subst.c: a nameref cell that is an array reference names the
         // element, not a variable literally called "arr[i]" — resolve it
         // through the array element path (nameref9.sub ${f/x/X} with
         // f -> arr[1]).
-        if parse_array_subscript(&resolved).is_some() {
+        if resolved.as_bytes().contains(&b'[') && parse_array_subscript(&resolved).is_some() {
             return self
                 .array_element_parameter_value(&resolved)
-                .map(|value| super::dequote_storage_marks(&value));
+                .map(|value| std::borrow::Cow::Owned(super::dequote_storage_marks(&value)));
         }
-        let value = self.shell_state.env_vars.get(&resolved)?;
+        let value = self.shell_state.env_vars.get(resolved.as_ref())?;
         // GNU subst.c resolves a bare array name to one element, not the whole
         // array (get_var_and_type -> VT_ARRAYVAR): associative arrays read key
         // "0" (assoc_cell), indexed arrays read element [0] (array_cell). Expanding
@@ -50,16 +60,22 @@ impl Executor {
         // the value-only operations (pattern removal, case mods), where
         // absent and empty are indistinguishable in GNU too.
         if is_marked_var(&self.shell_state.env_vars, ASSOC_VARS, &resolved) {
-            return assoc_value_at(value, "0").map(|value| super::dequote_storage_marks(&value));
+            return assoc_value_at(value, "0")
+                .map(|value| std::borrow::Cow::Owned(super::dequote_storage_marks(&value)));
         }
 
         if is_marked_var(&self.shell_state.env_vars, ARRAY_VARS, &resolved) {
             return array_value_at(value, 0)
                 .or_else(|| assoc_value_at(value, "0"))
-                .map(|value| super::dequote_storage_marks(&value));
+                .map(|value| std::borrow::Cow::Owned(super::dequote_storage_marks(&value)));
         }
 
-        Some(super::dequote_storage_marks(value))
+        Some(super::dequote_storage_marks_cow(value))
+    }
+
+    pub(in crate::executor) fn parameter_pattern_scalar_value(&self, name: &str) -> Option<String> {
+        self.parameter_pattern_scalar_value_cow(name)
+            .map(std::borrow::Cow::into_owned)
     }
 
     pub(in crate::executor) fn expand_parameter_pattern_word(&self, pattern: &str) -> String {

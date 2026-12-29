@@ -330,6 +330,15 @@ pub(in crate::executor) fn remove_parameter_pattern(
     operation: PatternRemoval,
     extglob: bool,
 ) -> String {
+    // GNU subst.c:5124 remove_upattern selects the first matching boundary
+    // in the requested direction. Share the simple case with typed words.
+    if !extglob {
+        if let Some(trimmed) =
+            super::parameter_patterns::fast_remove_simple_pattern(value, pattern, operation)
+        {
+            return trimmed.to_owned();
+        }
+    }
     match operation {
         PatternRemoval::ShortestPrefix => {
             remove_matching_prefix(value, pattern, MatchLength::Shortest, extglob)
