@@ -2639,7 +2639,8 @@ mod cond_zero_alloc_equiv_tests {
         {
             status
         } else {
-            executor.execute_conditional(&command.args)
+            let words = conditional_structure_words(&command.args, &command.arg_metadata);
+            executor.execute_conditional(&command.args, &words)
         };
         executor.conditional_procsub_span_targets = saved_span_targets;
         status
