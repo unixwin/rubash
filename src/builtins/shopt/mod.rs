@@ -35,6 +35,15 @@ pub(crate) fn print_shopt_listing<W: Write, S: BuildHasher>(
     print_all_shopts(env_vars, reusable, stdout)
 }
 
+pub(crate) fn print_shopt_listing_by_state<W: Write, S: BuildHasher>(
+    env_vars: &HashMap<String, String, S>,
+    enabled: bool,
+    reusable: bool,
+    stdout: &mut W,
+) -> io::Result<()> {
+    print_shopts_by_state(env_vars, enabled, reusable, stdout)
+}
+
 use crate::executor::builtin_diag::{Diag, Prolog, PrologParts};
 use crate::executor::builtin_opt::{BuiltinOpt, OptEvent};
 use crate::executor::builtin_table::BuiltinRow;

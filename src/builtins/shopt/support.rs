@@ -87,6 +87,57 @@ pub(super) fn default_state_contains(name: &str) -> bool {
     default_enabled(name) && shopt_bit(name).is_some()
 }
 
+const SPACES_20: &str = "                    ";
+
+#[inline]
+fn append_shopt_line(buf: &mut String, name: &str, enabled: bool, reusable: bool) {
+    if reusable {
+        buf.push_str(if enabled { "shopt -s " } else { "shopt -u " });
+        buf.push_str(name);
+        buf.push('\n');
+    } else {
+        buf.push_str(name);
+        if name.len() < 20 {
+            buf.push_str(&SPACES_20[..20 - name.len()]);
+        }
+        buf.push_str(if enabled { "\ton\n" } else { "\toff\n" });
+    }
+}
+
+/// Effective shopt bitmask matching [`super::option_enabled`] for every entry
+/// in [`SHOPT_OPTIONS`], computed with a single `SHOPT_STATE` scan and a single
+/// read of the atomic / restricted-shell views.
+fn effective_shopt_bits<S: BuildHasher>(env_vars: &HashMap<String, String, S>) -> u64 {
+    let (mut bits, _) = super::state_bits(env_vars);
+    let mut set_bit = |name: &str, on: bool| {
+        if let Some(bit) = shopt_bit(name) {
+            if on {
+                bits |= 1u64 << bit;
+            } else {
+                bits &= !(1u64 << bit);
+            }
+        }
+    };
+    set_bit("xpg_echo", super::xpg_echo_enabled());
+    set_bit("checkhash", super::checkhash_enabled());
+    set_bit("sourcepath", super::sourcepath_enabled());
+    set_bit(
+        "restricted_shell",
+        crate::builtins::set::shell_option_enabled(env_vars, "restricted"),
+    );
+    if let (Some(canon), Some(alias)) = (
+        shopt_bit("array_expand_once"),
+        shopt_bit("assoc_expand_once"),
+    ) {
+        if bits & (1u64 << canon) != 0 {
+            bits |= 1u64 << alias;
+        } else {
+            bits &= !(1u64 << alias);
+        }
+    }
+    bits
+}
+
 pub(super) fn print_all_shopts<W, S: BuildHasher>(
     env_vars: &HashMap<String, String, S>,
     reusable: bool,
@@ -95,10 +146,13 @@ pub(super) fn print_all_shopts<W, S: BuildHasher>(
 where
     W: Write,
 {
-    for name in SHOPT_OPTIONS {
-        print_shopt(env_vars, name, reusable, stdout)?;
+    let bits = effective_shopt_bits(env_vars);
+    let mut buf = String::with_capacity(SHOPT_OPTIONS.len() * 28);
+    for (index, &name) in SHOPT_OPTIONS.iter().enumerate() {
+        let enabled = bits & (1u64 << index) != 0;
+        append_shopt_line(&mut buf, name, enabled, reusable);
     }
-    Ok(())
+    stdout.write_all(buf.as_bytes())
 }
 
 pub(super) fn print_shopts_by_state<W, S: BuildHasher>(
@@ -110,12 +164,15 @@ pub(super) fn print_shopts_by_state<W, S: BuildHasher>(
 where
     W: Write,
 {
-    for name in SHOPT_OPTIONS {
-        if super::option_enabled(env_vars, name) == enabled {
-            print_shopt(env_vars, name, reusable, stdout)?;
+    let bits = effective_shopt_bits(env_vars);
+    let mut buf = String::with_capacity(SHOPT_OPTIONS.len() * 16);
+    for (index, &name) in SHOPT_OPTIONS.iter().enumerate() {
+        let is_on = bits & (1u64 << index) != 0;
+        if is_on == enabled {
+            append_shopt_line(&mut buf, name, is_on, reusable);
         }
     }
-    Ok(())
+    stdout.write_all(buf.as_bytes())
 }
 
 pub(super) fn print_shopt<W, S: BuildHasher>(
@@ -128,11 +185,9 @@ where
     W: Write,
 {
     let enabled = super::option_enabled(env_vars, name);
-    if reusable {
-        writeln!(stdout, "shopt -{} {name}", if enabled { "s" } else { "u" })
-    } else {
-        writeln!(stdout, "{name:<20}\t{}", if enabled { "on" } else { "off" })
-    }
+    let mut buf = String::with_capacity(name.len() + 24);
+    append_shopt_line(&mut buf, name, enabled, reusable);
+    stdout.write_all(buf.as_bytes())
 }
 
 pub(crate) fn is_supported_option(name: &str) -> bool {
