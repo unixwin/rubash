@@ -7,8 +7,10 @@ import sys
 import runpy
 import unittest
 
-NiuFrames = runpy.run_path(str(Path(__file__).with_name(
-    "ecosuite-bash-completion-relay.py")))["NiuFrames"]
+relay_module = runpy.run_path(str(Path(__file__).with_name(
+    "ecosuite-bash-completion-relay.py")))
+NiuFrames = relay_module["NiuFrames"]
+Repaints = relay_module["Repaints"]
 
 
 class RelayTests(unittest.TestCase):
@@ -22,6 +24,30 @@ class RelayTests(unittest.TestCase):
             self.assertEqual(decoder.feed(stream[:cut]) + decoder.feed(stream[cut:]),
                              expected, cut)
             self.assertFalse(decoder.pending)
+
+    def test_repaint_split_at_every_byte(self):
+        stream = (b"/@\r/@\x1b[K\r\x1b[2C\r/@a\x1b[K\r\x1b[3C"
+                  b"\r/@ab\x1b[K\r\x1b[4C\r\nfoo/\r\nbar bar.d/\r\n/@ab")
+        expected = b"/@ab\r\nfoo/\r\nbar bar.d/\r\n/@ab"
+        for cut in range(len(stream) + 1):
+            frames = Repaints()
+            self.assertEqual(frames.feed(stream[:cut]) + frames.feed(stream[cut:]),
+                             expected, cut)
+            self.assertFalse(frames.pending)
+
+    def test_prompt_like_output_is_not_a_frame(self):
+        data = b"\r/@literal\r\n\r/@bad\x1b[K\r\x1b[9C\r\n"
+        frames = Repaints()
+        self.assertEqual(b"".join(frames.feed(bytes([c])) for c in data), data)
+
+    def test_child_starts_with_suite_dimensions(self):
+        relay = Path(__file__).with_name("ecosuite-bash-completion-relay.py")
+        with subprocess.Popen(
+            [sys.executable, str(relay), "stty", "size"],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        ) as proc:
+            self.assertEqual(proc.wait(timeout=5), 0)
+            self.assertEqual(proc.stdout.read(), b"24 240\r\n")
 
     def test_hangup_reaps_inner_shell(self):
         relay = Path(__file__).with_name("ecosuite-bash-completion-relay.py")
