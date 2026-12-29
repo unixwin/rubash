@@ -174,8 +174,8 @@ fn for_body_is_bare_colon(body: &[CommandNode]) -> Option<&CommandNode> {
 enum WhileCounterTestKind {
     Arithmetic,
     Conditional,
-    TestBracket,
-    TestBuiltin,
+    TestBracket { unquoted_var: bool },
+    TestBuiltin { unquoted_var: bool },
 }
 
 /// The right side of a canonical counter comparison. Decimal literals fold
@@ -203,11 +203,19 @@ struct WhileCounterFastShape {
     uses_colon: bool,
 }
 
-fn counter_numeric_operator(operator: &str) -> Option<bool> {
-    match operator {
-        "-lt" => Some(false),
-        "-le" => Some(true),
-        _ => None,
+fn counter_numeric_operator(operator: &str, is_until: bool) -> Option<bool> {
+    if is_until {
+        match operator {
+            "-ge" => Some(false),
+            "-gt" => Some(true),
+            _ => None,
+        }
+    } else {
+        match operator {
+            "-lt" => Some(false),
+            "-le" => Some(true),
+            _ => None,
+        }
     }
 }
 
@@ -257,31 +265,37 @@ fn counter_bound_operand(raw: &str, allow_bare: bool) -> Option<CounterBoundOper
     }
 }
 
-/// Strict arithmetic comparison shape: exactly `name < bound` or
-/// `name <= bound` where the bound is ASCII decimal text or one plain
-/// arithmetic variable. This is a whitelist parser,
-/// not a lexer shortcut: every byte outside shell-name characters, decimal
-/// digits, blanks, `<` and `=` rejects the shape before the split.
-fn counter_parse_arith_compare(expression: &str) -> Option<(String, bool, CounterBoundOperand)> {
+/// Strict arithmetic comparison shape: `name < bound` / `name <= bound`
+/// for `while`, or their dual stop conditions `name >= bound` / `name > bound`
+/// for `until`, where the bound is ASCII decimal text or one plain arithmetic
+/// variable. This is a whitelist parser, not a lexer shortcut: every byte
+/// outside shell-name characters, decimal digits, blanks, the comparison
+/// angle and `=` rejects the shape before the split.
+fn counter_parse_arith_compare(
+    expression: &str,
+    is_until: bool,
+) -> Option<(String, bool, CounterBoundOperand)> {
+    let (angle_byte, angle_char) = if is_until { (b'>', '>') } else { (b'<', '<') };
     let trimmed = expression.trim();
     if trimmed.is_empty()
         || !trimmed.bytes().all(|byte| {
-            matches!(
-                byte,
-                b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'_' | b' ' | b'\t' | b'<' | b'='
-            )
+            byte == angle_byte
+                || matches!(
+                    byte,
+                    b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'_' | b' ' | b'\t' | b'='
+                )
         })
-        || trimmed.bytes().filter(|byte| *byte == b'<').count() != 1
+        || trimmed.bytes().filter(|byte| *byte == angle_byte).count() != 1
     {
         return None;
     }
-    let (left_raw, right_with_op) = trimmed.split_once('<')?;
-    let (inclusive, right_raw) = if let Some(right) = right_with_op.strip_prefix('=') {
+    let (left_raw, right_with_op) = trimmed.split_once(angle_char)?;
+    let (has_eq, right_raw) = if let Some(right) = right_with_op.strip_prefix('=') {
         (true, right)
     } else {
         (false, right_with_op)
     };
-    if right_raw.contains(['<', '=']) {
+    if right_raw.contains([angle_char, '=']) {
         return None;
     }
     let var = left_raw.trim();
@@ -289,6 +303,9 @@ fn counter_parse_arith_compare(expression: &str) -> Option<(String, bool, Counte
         return None;
     }
     let bound = counter_bound_operand(right_raw, true)?;
+    // `while`: `<` -> exclusive (bound-1), `<=` -> inclusive (bound).
+    // `until`: `>=` -> continues while `<` (bound-1), `>` -> continues while `<=` (bound).
+    let inclusive = if is_until { !has_eq } else { has_eq };
     Some((var.to_string(), inclusive, bound))
 }
 
@@ -416,6 +433,7 @@ fn counter_conditional_command_is_pure(command: &CommandNode) -> bool {
 /// dispatch spelling; `None` is doubt and the caller keeps the slow loop.
 fn counter_condition_shape(
     command: &CommandNode,
+    is_until: bool,
 ) -> Option<(String, bool, CounterBoundOperand, WhileCounterTestKind)> {
     if let Some(arithmetic) = &command.arithmetic_command {
         if !crate::executor::command_prepare::arithmetic_command_is_bare(command)
@@ -423,7 +441,8 @@ fn counter_condition_shape(
         {
             return None;
         }
-        let (var, inclusive, bound) = counter_parse_arith_compare(&arithmetic.expression)?;
+        let (var, inclusive, bound) =
+            counter_parse_arith_compare(&arithmetic.expression, is_until)?;
         return Some((var, inclusive, bound, WhileCounterTestKind::Arithmetic));
     }
     if let Some(conditional) = &command.conditional_command {
@@ -438,7 +457,7 @@ fn counter_condition_shape(
         let [left, operator, right] = args else {
             return None;
         };
-        let inclusive = counter_numeric_operator(operator)?;
+        let inclusive = counter_numeric_operator(operator, is_until)?;
         let var = counter_plain_var_operand(left, true)?;
         let bound = counter_bound_operand(right, true)?;
         return Some((var, inclusive, bound, WhileCounterTestKind::Conditional));
@@ -462,20 +481,73 @@ fn counter_condition_shape(
     let [left, operator, right] = operands else {
         return None;
     };
-    let inclusive = counter_numeric_operator(operator)?;
+    if command.word_metadata.len() != command.words.len()
+        || command
+            .word_metadata
+            .iter()
+            .any(|meta| !meta.process_substitutions.is_empty())
+    {
+        return None;
+    }
+    let word_is_plain_literal = |w: &str, meta: &crate::parser::WordMetadata| -> bool {
+        if meta.raw == w {
+            return true;
+        }
+        let raw = meta.raw.as_bytes();
+        raw.len() == w.len() + 2
+            && ((raw.first() == Some(&b'"') && raw.last() == Some(&b'"'))
+                || (raw.first() == Some(&b'\'') && raw.last() == Some(&b'\'')))
+            && &meta.raw[1..meta.raw.len() - 1] == w
+    };
+    let word_var_unquoted = |w: &str, meta: &crate::parser::WordMetadata| -> Option<bool> {
+        if let Some(inner) = w.strip_suffix(crate::executor::markers::PARAM_NAME_END_MARKER) {
+            let raw = meta.raw.as_bytes();
+            if raw.first() == Some(&b'"')
+                && raw.last() == Some(&b'"')
+                && raw.len() == inner.len() + 2
+                && &meta.raw[1..meta.raw.len() - 1] == inner
+            {
+                return Some(false);
+            }
+            return None;
+        }
+        if meta.raw == w {
+            Some(true)
+        } else {
+            None
+        }
+    };
+    if !word_is_plain_literal(&command.words[0], &command.word_metadata[0])
+        || !word_is_plain_literal(operator, &command.word_metadata[2])
+        || (bracket && !word_is_plain_literal(&command.words[4], &command.word_metadata[4]))
+    {
+        return None;
+    }
+    let inclusive = counter_numeric_operator(operator, is_until)?;
     // Unlike [[ ]]'s arithmetic operands, test/[ argv are strings: a bare
     // `i` is the letter i and fails integer conversion, so only the `$i`
     // spelling is canonical here.
     let var = counter_plain_var_operand(left, false)?;
+    let left_unquoted = word_var_unquoted(left, &command.word_metadata[1])?;
     let bound = counter_bound_operand(right, false)?;
+    let right_unquoted = match &bound {
+        CounterBoundOperand::Literal(_) => {
+            if !word_is_plain_literal(right, &command.word_metadata[3]) {
+                return None;
+            }
+            false
+        }
+        CounterBoundOperand::Variable(_) => word_var_unquoted(right, &command.word_metadata[3])?,
+    };
+    let unquoted_var = left_unquoted || right_unquoted;
     Some((
         var,
         inclusive,
         bound,
         if bracket {
-            WhileCounterTestKind::TestBracket
+            WhileCounterTestKind::TestBracket { unquoted_var }
         } else {
-            WhileCounterTestKind::TestBuiltin
+            WhileCounterTestKind::TestBuiltin { unquoted_var }
         },
     ))
 }
