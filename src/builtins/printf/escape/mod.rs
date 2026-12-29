@@ -8,7 +8,6 @@ use digits_unicode::{
     read_prefixed_escape_digits, unicode_escape_text,
 };
 use std::borrow::Cow;
-use std::fmt::Write as _;
 
 use crate::executor::substitution_metadata::encode_raw_byte_marker;
 
