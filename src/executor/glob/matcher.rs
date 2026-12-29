@@ -18,18 +18,93 @@ pub(super) use globignore::{
 /// data, not a pattern character.
 const CTLESC: char = crate::executor::markers::CTLESC;
 
+const STACK_ALT_CAP: usize = 8;
+
+/// Stack-backed slice list for top-level extglob alternatives, avoiding heap
+/// allocation for groups with up to 8 alternatives.
+pub(super) enum TopAlternatives<'a> {
+    Inline {
+        buf: [&'a [char]; STACK_ALT_CAP],
+        len: usize,
+    },
+    Heap(Vec<&'a [char]>),
+}
+
+impl<'a> TopAlternatives<'a> {
+    #[inline]
+    pub(super) fn as_slice(&self) -> &[&'a [char]] {
+        match self {
+            Self::Inline { buf, len } => &buf[..*len],
+            Self::Heap(vec) => vec.as_slice(),
+        }
+    }
+
+    #[inline]
+    fn push(&mut self, slice: &'a [char]) {
+        match self {
+            Self::Inline { buf, len } => {
+                if *len < STACK_ALT_CAP {
+                    buf[*len] = slice;
+                    *len += 1;
+                } else {
+                    let mut vec = Vec::with_capacity(STACK_ALT_CAP * 2);
+                    vec.extend_from_slice(&buf[..*len]);
+                    vec.push(slice);
+                    *self = Self::Heap(vec);
+                }
+            }
+            Self::Heap(vec) => vec.push(slice),
+        }
+    }
+}
+
 /// Port of pathexp.c unquoted_glob_pattern_p (pathexp.c:66-134): the shell-side
 /// decision of whether a word is a pathname pattern. Implements POSIX 2.13.3:
 /// an unquoted `/` cannot appear in a bracket expression, so `[qwe/qwe]` and
 /// `[qwe/` are literal words, not patterns (glob7.tests). Quoted characters
 /// (CTLESC-marked) are never special.
 pub(super) fn unquoted_glob_pattern_p(string: &str, extended_glob: bool) -> bool {
-    let chars: Vec<char> = string.chars().collect();
-    let mut i = 0usize;
+    if string.is_ascii() && !CTLESC.is_ascii() {
+        let bytes = string.as_bytes();
+        let mut i = 0usize;
+        let mut open = 0usize;
+        while i < bytes.len() {
+            let b = bytes[i];
+            i += 1;
+            match b {
+                b'?' | b'*' => return true,
+                b'[' => open += 1,
+                b']' => {
+                    if open > 0 {
+                        return true;
+                    }
+                }
+                b'/' => {
+                    if open > 0 {
+                        open = 0;
+                    }
+                }
+                b'+' | b'@' | b'!' => {
+                    if extended_glob && bytes.get(i) == Some(&b'(') {
+                        return true;
+                    }
+                }
+                b'\\' => {
+                    // An unquoted backslash quotes (hides) the next character.
+                    if i >= bytes.len() {
+                        return false;
+                    }
+                    i += 1;
+                }
+                _ => {}
+            }
+        }
+        return false;
+    }
+
+    let mut iter = string.chars().peekable();
     let mut open = 0usize;
-    while i < chars.len() {
-        let c = chars[i];
-        i += 1;
+    while let Some(c) = iter.next() {
         match c {
             '?' | '*' => return true,
             '[' => open += 1,
@@ -44,29 +119,25 @@ pub(super) fn unquoted_glob_pattern_p(string: &str, extended_glob: bool) -> bool
                 }
             }
             '+' | '@' | '!' => {
-                if extended_glob && chars.get(i) == Some(&'(') {
+                if extended_glob && iter.peek() == Some(&'(') {
                     return true;
                 }
             }
             '\\' => {
-                if chars.get(i) == Some(&CTLESC) {
-                    i += 1;
-                    if chars.get(i) == Some(&CTLESC) {
-                        i += 1;
+                if iter.peek() == Some(&CTLESC) {
+                    iter.next();
+                    if iter.peek() == Some(&CTLESC) {
+                        iter.next();
                     }
-                } else {
+                } else if iter.next().is_none() {
                     // An unquoted backslash quotes (hides) the next character.
-                    if i >= chars.len() {
-                        return false;
-                    }
-                    i += 1;
+                    return false;
                 }
             }
             CTLESC => {
-                if i >= chars.len() {
+                if iter.next().is_none() {
                     return false;
                 }
-                i += 1;
             }
             _ => {}
         }
@@ -175,9 +246,12 @@ fn patscan_group_end(pattern: &[char], open_idx: usize) -> Option<usize> {
 /// Split an extglob group body on top-level `|` (PATSCAN with delim '|'):
 /// escapes, brackets and nested parens are respected. Empty alternatives are
 /// kept (`@(|foo)` has a first alternative that matches the empty string).
-fn split_top_alternatives(body: &[char]) -> Vec<Vec<char>> {
-    let mut result = Vec::new();
-    let mut current = Vec::new();
+fn split_top_alternatives<'a>(body: &'a [char]) -> TopAlternatives<'a> {
+    let mut result = TopAlternatives::Inline {
+        buf: [&[]; STACK_ALT_CAP],
+        len: 0,
+    };
+    let mut seg_start = 0usize;
     let mut pnest = 0i32;
     let mut bnest = 0i32;
     let mut bfirst: Option<usize> = None;
@@ -185,10 +259,6 @@ fn split_top_alternatives(body: &[char]) -> Vec<Vec<char>> {
     while i < body.len() {
         let c = body[i];
         if matches!(c, '\\' | CTLESC) {
-            current.push(c);
-            if i + 1 < body.len() {
-                current.push(body[i + 1]);
-            }
             i += 2;
             continue;
         }
@@ -202,35 +272,32 @@ fn split_top_alternatives(body: &[char]) -> Vec<Vec<char>> {
                     bfirst = Some(first);
                     bnest += 1;
                 }
-                current.push(c);
             }
             ']' => {
                 if bnest > 0 && bfirst != Some(i) {
                     bnest -= 1;
                     bfirst = None;
                 }
-                current.push(c);
             }
             '(' => {
                 if bnest == 0 {
                     pnest += 1;
                 }
-                current.push(c);
             }
             ')' => {
                 if bnest == 0 && pnest > 0 {
                     pnest -= 1;
                 }
-                current.push(c);
             }
             '|' if bnest == 0 && pnest == 0 => {
-                result.push(std::mem::take(&mut current));
+                result.push(&body[seg_start..i]);
+                seg_start = i + 1;
             }
-            _ => current.push(c),
+            _ => {}
         }
         i += 1;
     }
-    result.push(current);
+    result.push(&body[seg_start..]);
     result
 }
 
@@ -257,11 +324,11 @@ pub(super) fn skipname(
     if pattern_leading_dot(pattern) {
         return false;
     }
-    let first = match name.chars().next() {
-        Some(c) => c,
+    let first = match name.as_bytes().first() {
+        Some(&b) => b,
         None => return false,
     };
-    if first != '.' {
+    if first != b'.' {
         return false;
     }
     match dot_mode {
@@ -282,17 +349,18 @@ fn extglob_skipname(pattern: &[char], name: &str, dot_mode: DotMode, globskipdot
     };
     let inner = &pattern[2..close];
     let after = &pattern[close + 1..];
-    let alternatives = split_top_alternatives(inner);
+    let alternatives_storage = split_top_alternatives(inner);
+    let alternatives = alternatives_storage.as_slice();
 
     // glob.c:209-218: a whole-pattern group with a single alternative
     // recurses on that alternative (the GX_NEGATE flag is ignored by
     // skipname, so negation does not change dot visibility here).
     if after.is_empty() && alternatives.len() == 1 {
-        return skipname(&alternatives[0], name, dot_mode, globskipdots);
+        return skipname(alternatives[0], name, dot_mode, globskipdots);
     }
 
     // glob.c:225-242: if any alternative says "do not skip", we do not skip.
-    for alt in &alternatives {
+    for alt in alternatives {
         if !skipname(alt, name, dot_mode, globskipdots) {
             return false;
         }
