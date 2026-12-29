@@ -332,7 +332,7 @@ pub(in crate::executor::path) fn external_argument_path<S: BuildHasher>(
 /// bridges (`wsl`/`ssh`/etc.), and POSIX-aware WinuxCmd applets stay in the
 /// POSIX namespace, while native Windows executables receive converted paths.
 #[cfg_attr(not(windows), allow(dead_code))]
-pub(in crate::executor) fn external_child_uses_native_env<S: BuildHasher>(
+pub(crate) fn external_child_uses_native_env<S: BuildHasher>(
     program: &Path,
     env_vars: &HashMap<String, String, S>,
 ) -> bool {
@@ -393,7 +393,7 @@ pub(in crate::executor::path) fn env_var_excluded_by_rubash_conv_excl<S: BuildHa
 /// `OLDPWD`, `PATH`, `TMPDIR`, `__RUBASH_*`), URLs, and non-path values
 /// untouched.
 #[cfg_attr(not(windows), allow(dead_code))]
-pub(in crate::executor) fn external_env_value<S: BuildHasher>(
+pub(crate) fn external_env_value<S: BuildHasher>(
     name: &str,
     value: &str,
     env_vars: &HashMap<String, String, S>,
