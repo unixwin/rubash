@@ -303,17 +303,29 @@ impl PtySession {
         self.master.write_all(bytes).expect("write to the pty");
     }
 
-    fn run(keys: &[u8], completions: &str) -> Vec<u8> {
+    fn with_completions(completions: &str) -> Self {
         let mut session = PtySession::spawn();
         assert!(session.expect(b"/@", 1), "no prompt: {:?}", session.out);
-        let setup = format!("{SETUP}_f() {{ COMPREPLY=({completions}); }}; complete -F _f f\r");
-        session.send(setup.as_bytes());
+        session.send(SETUP.as_bytes());
         assert!(
             session.expect(b"/@", 2),
+            "no prompt after bind: {:?}",
+            session.out
+        );
+        session.out.clear();
+        let setup = format!("_f() {{ COMPREPLY=({completions}); }}; complete -F _f f\r");
+        session.send(setup.as_bytes());
+        assert!(
+            session.expect(b"/@", 1),
             "no prompt after the setup: {:?}",
             session.out
         );
         session.out.clear();
+        session
+    }
+
+    fn run(keys: &[u8], completions: &str) -> Vec<u8> {
+        let mut session = Self::with_completions(completions);
         session.send(keys);
         session.settle();
         session.out.clone()
@@ -385,7 +397,56 @@ fn issue2905_pty_ambiguous_list_keeps_the_typed_word() {
 #[cfg(unix)]
 #[test]
 fn issue4690_pty_completion_at_point_restores_cursor_and_trail() {
-    let out = PtySession::run(b"f foo\x02\x02\x02\tX", "bar foo");
-    let expected = b"f foo\x08\x08\x08\r\nbar\r\nfoo\r\n/@f foo\x08\x08\x08Xfoo\x08\x08\x08";
-    assert!(contains(&out, expected), "unexpected redraw: {out:?}");
+    let mut session = PtySession::with_completions("bar foo");
+    session.send(b"f foo\x02\x02\x02\t");
+    assert!(
+        session.expect(b"f foo\x08\x08\x08\r\nbar\r\nfoo\r\n/@f foo\x08\x08\x08", 1),
+        "missing at-point redraw: {:?}",
+        session.out
+    );
+    session.send(b"X\r");
+    assert!(
+        session.expect(b"Xfoo\x08\x08\x08\r\nLINE=[Xfoo]\r\n/@", 1),
+        "marker or accepted line lost the trail: {:?}",
+        session.out
+    );
+    session.send(b"echo $?\r");
+    assert!(
+        session.expect(b"echo $?\r\n0\r\n/@", 1),
+        "status probe failed: {:?}",
+        session.out
+    );
+}
+
+/// The first-word and equals-sign cases in #4690 also depend on an
+/// uninterrupted prompt, typed prefix and marker after the match list.
+#[cfg(unix)]
+#[test]
+fn issue4690_pty_completion_at_end_accepts_marker_after_listing() {
+    for (line, matches) in [
+        ("f  s", "sed sh"),
+        ("f -T foo ca", "cal cat"),
+        ("f -vo AddressFamily=", "any inet"),
+        ("f --sort=", "name size"),
+    ] {
+        let mut session = PtySession::with_completions(matches);
+        session.send(format!("{line}\t").as_bytes());
+        let redraw = format!("\r\n{}\r\n/@{line}", matches.replace(' ', "\r\n"));
+        assert!(
+            session.expect(redraw.as_bytes(), 1),
+            "missing list: {:?}",
+            session.out
+        );
+        session.send(b"XYZ\r");
+        assert!(
+            session.expect(b"LINE=[", 1),
+            "no command output: {:?}",
+            session.out
+        );
+        assert!(
+            contains(&session.out, format!("{redraw}XYZ\r\n").as_bytes()),
+            "interrupted marker echo: {:?}",
+            session.out
+        );
+    }
 }
