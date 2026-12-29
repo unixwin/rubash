@@ -105,7 +105,7 @@ impl StdinCharDecoder {
             return self
                 .lookahead
                 .pop_front()
-                .map(|b| StdinUnit::Char(b as char));
+                .map(|b| StdinUnit::Char(char::from(b)));
         }
         if crate::locale::is_multi_byte() {
             let mut avail = std::mem::take(&mut self.pending);
