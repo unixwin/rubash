@@ -651,7 +651,18 @@ impl Executor {
             // O(1) instead of parsing the whole storage string and re-rendering
             // every key. `+=` and a non-`(...)` storage still take the canonical
             // path below, which reads the current binding or rebuilds the cell.
-            if !append {
+            // `+=` on a non-integer array needs only the one binding, which
+            // the structured cell answers without parsing the string.
+            let spliced: Option<std::borrow::Cow<'_, str>> = if !append {
+                Some(std::borrow::Cow::Borrowed(value))
+            } else if attrs.integer {
+                None
+            } else {
+                self.assoc_element_after_append(name, &key, value)
+                    .map(std::borrow::Cow::Owned)
+            };
+            if let Some(value) = spliced {
+                let value: &str = &value;
                 let stored: std::borrow::Cow<'_, str> = if attrs.integer {
                     std::borrow::Cow::Owned(self.eval_integer_assignment_value(value).to_string())
                 } else {

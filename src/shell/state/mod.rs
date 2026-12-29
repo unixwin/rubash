@@ -268,6 +268,10 @@ pub struct ShellState {
     /// parses as cheap as before. A scheduling hint only: a stale budget moves
     /// the compaction, never the resulting value.
     pub(crate) array_compact_budget: HashMap<String, u32>,
+    /// The same allowance for the writers that otherwise render the whole
+    /// string (`a+=(...)`, `((a[i]=v))`, `m[k]+=v`). Separate, so that they do
+    /// not change when a plain `name[i]=value` renders.
+    pub(crate) array_splice_budget: HashMap<String, u32>,
     /// rubash#2130: the session's invocation shape as typed state —
     /// GNU keeps exactly this in process-local globals
     /// (shell.c:497-503 `login_shell`, shell.c:540-549

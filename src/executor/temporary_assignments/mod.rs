@@ -1,3 +1,4 @@
+mod assoc_in_place;
 mod entry;
 mod shell_assignment;
 mod shell_assignment_helpers;

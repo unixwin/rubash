@@ -407,3 +407,18 @@ fn cloned_tables_gate_keys_diverge_after_equal_write_counts() {
         (b.instance_id, b.trap_generation)
     );
 }
+
+#[test]
+fn a_string_with_a_marker_character_admits_no_overwrite() {
+    // `declare -A m=(["$j"]=q)` with j='$a' stores the key as U+E30A + `a`.
+    let mut table = VarTable::default();
+    let marker = crate::executor::markers::ASSIGN_SQ_DOLLAR;
+    table.insert("m".to_string(), format!("([d]=y [{marker}a]=q)"));
+    assert!(!table.admits_segment("m", "", true));
+    // The full render that follows writes the character itself.
+    table.insert("m".to_string(), "([d]=y [\"\\$a\"]=q)".to_string());
+    assert!(table.admits_segment("m", "", true));
+    // Private-use data outside the marker block does not block the splice.
+    table.insert("n".to_string(), "([d]=\"\u{f015}\")".to_string());
+    assert!(table.admits_segment("n", "", true));
+}

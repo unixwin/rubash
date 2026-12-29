@@ -2,18 +2,18 @@ mod assign;
 use assign::{leading_zero_digit_string, strlong_leading_zero_octal};
 
 use super::{ArithEvalDiag, ArithLValue, ConditionalArithParser, SubscriptIndex};
+use crate::executor::arithmetic::element_write;
 use crate::executor::arithmetic::{
     bash_arith, eval_mutable_arith_value_with_random, strip_arith_double_quotes,
 };
 use crate::executor::{
     array_value_at, assoc_entries, assoc_value_at, current_epoch_seconds,
     env_derived_dynamic_parameter_value, format_assoc_storage, format_indexed_array_storage,
-    indexed_array_entries, is_array_storage, is_live_noassign_bash_array, is_marked_var,
-    is_shell_name, is_shell_name_char, mark_env_name, next_random_from_state,
-    next_srandom_from_state, parse_array_subscript, resolve_indexed_array_subscript,
-    set_session_env, sync_shell_assignment_session_env, unmark_env_name, ARRAY_VARS,
-    ASSOC_128_VARS, ASSOC_VARS, DECLARED_UNSET_VARS, NAMEREF_VARS, READONLY_VARS, SECONDS_OFFSET,
-    SHELL_START_EPOCH, UNSET_DYNAMIC_VARS,
+    is_array_storage, is_live_noassign_bash_array, is_marked_var, is_shell_name,
+    is_shell_name_char, mark_env_name, next_random_from_state, next_srandom_from_state,
+    parse_array_subscript, set_session_env, sync_shell_assignment_session_env, unmark_env_name,
+    ARRAY_VARS, ASSOC_128_VARS, ASSOC_VARS, DECLARED_UNSET_VARS, NAMEREF_VARS, READONLY_VARS,
+    SECONDS_OFFSET, SHELL_START_EPOCH, UNSET_DYNAMIC_VARS,
 };
 
 impl ConditionalArithParser<'_> {
@@ -96,10 +96,13 @@ impl ConditionalArithParser<'_> {
                 }
             }
         }
-        self.env_vars.get(name).and_then(|value| {
-            resolve_indexed_array_subscript(value, index)
-                .and_then(|resolved| array_value_at(value, resolved))
-        })
+        // The parsed view, not the storage string: an in-place element
+        // write patches it, so this read parses nothing.
+        let entries = self.env_vars.indexed_view(name)?;
+        let resolved = crate::executor::arrays::resolve_indexed_subscript_in(&entries, index)?;
+        entries
+            .get(&resolved)
+            .map(|value| crate::executor::arrays::normalize_array_expanded_value(value.clone()))
     }
 
     /// Whether the arithmetic base cell for `name` is a real array
@@ -143,11 +146,11 @@ impl ConditionalArithParser<'_> {
                 }
             }
         }
-        let Some(value) = self.env_vars.get(name) else {
+        let Some(entries) = self.env_vars.indexed_view(name) else {
             return true;
         };
-        match indexed_array_entries(value).into_iter().next_back() {
-            Some((max_index, _)) => max_index as i128 + 1 + index < 0,
+        match entries.keys().next_back() {
+            Some(&max_index) => max_index as i128 + 1 + index < 0,
             None => true,
         }
     }
@@ -282,8 +285,8 @@ impl ConditionalArithParser<'_> {
                 }
                 let value = self
                     .env_vars
-                    .get(name)
-                    .and_then(|value| assoc_value_at(value, key))
+                    .assoc_view(name)
+                    .and_then(|entries| entries.get(key).cloned())
                     .unwrap_or_default();
                 self.evaluate_variable_text(&format!("{name}[{key}]"), &value)
             }
@@ -462,10 +465,7 @@ impl ConditionalArithParser<'_> {
                     let close = rest.find('}');
                     match close {
                         Some(close) if rest[..close].chars().all(is_shell_name_char) => {
-                            let value = self
-                                .env_vars
-                                .get(&rest[..close])
-                                .cloned()
+                            let value = element_write::string_value(self.env_vars, &rest[..close])
                                 .unwrap_or_default();
                             output.push_str(&value);
                             index += 2 + close + 1;
@@ -481,10 +481,7 @@ impl ConditionalArithParser<'_> {
                     while end < bytes.len() && is_shell_name_char(bytes[end] as char) {
                         end += 1;
                     }
-                    let value = self
-                        .env_vars
-                        .get(&text[index + 1..end])
-                        .cloned()
+                    let value = element_write::string_value(self.env_vars, &text[index + 1..end])
                         .unwrap_or_default();
                     output.push_str(&value);
                     index = end;
@@ -527,7 +524,7 @@ impl ConditionalArithParser<'_> {
                 let expr_name = self.resolving[j + (1022usize - j) % l].clone();
                 let tok_name = self.resolving[j + (1023usize - j) % l].clone();
                 (
-                    self.env_vars.get(&expr_name).cloned().unwrap_or(expr_name),
+                    element_write::string_value(self.env_vars, &expr_name).unwrap_or(expr_name),
                     tok_name,
                 )
             }

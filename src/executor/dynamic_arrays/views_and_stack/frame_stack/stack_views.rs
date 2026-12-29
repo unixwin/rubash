@@ -271,6 +271,20 @@ impl Executor {
     ) -> Option<crate::shell::var_table::VarTable> {
         let mut overlaid: Option<crate::shell::var_table::VarTable> = None;
         for base in bases {
+            // GNU test.c:668 unary_operator sees the live array updated by
+            // variables.c:6291 set_pipestatus_array. Preserve sparse indices
+            // and leave scalar or valueless shadows to the ordinary lookup.
+            if *base == "PIPESTATUS"
+                && self.shell_state.pipestatus_shape
+                    == crate::shell::state::PipestatusShape::LiveArray
+            {
+                if let Some(storage) = self.parameter_array_storage(base) {
+                    let map = overlaid.get_or_insert_with(|| self.shell_state.env_vars.clone());
+                    map.insert((*base).to_string(), storage);
+                    map.mark_name(ARRAY_VARS, base);
+                }
+                continue;
+            }
             if !Self::is_frame_array_carrier(base) {
                 continue;
             }

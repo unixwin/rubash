@@ -498,25 +498,45 @@ pub(in crate::executor) fn append_indexed_mirror_segments<'a, I>(
 where
     I: IntoIterator<Item = (usize, &'a str)>,
 {
+    env_vars
+        .get_mut(name)
+        .is_some_and(|mirror| splice_indexed_segments(mirror, segments).is_some())
+}
+
+/// `append_indexed_mirror_segments` for elements past the array's last index,
+/// keeping the canonical mark. `None`: use `append_indexed_element_segment`.
+pub(in crate::executor) fn append_indexed_tail_segments<'a, I>(
+    env_vars: &mut crate::shell::var_table::VarTable,
+    name: &str,
+    segments: I,
+) -> Option<()>
+where
+    I: IntoIterator<Item = (usize, &'a str)>,
+{
+    env_vars.append_tail(name, |mirror| splice_indexed_segments(mirror, segments))
+}
+
+/// Appends `segments` to a canonical-shaped `mirror` and returns where the
+/// new text starts, or `None` with the string untouched.
+fn splice_indexed_segments<'a>(
+    mirror: &mut String,
+    segments: impl IntoIterator<Item = (usize, &'a str)>,
+) -> Option<usize> {
     let mut segments = segments.into_iter();
-    let Some((first_index, first_element)) = segments.next() else {
-        return false;
-    };
-    let Some(mirror) = env_vars.get_mut(name) else {
-        return false;
-    };
+    let (first_index, first_element) = segments.next()?;
     let prefix_len = STORAGE_WORD_PREFIX_STR.len();
     if !mirror.starts_with(STORAGE_WORD_PREFIX_STR)
         || !mirror.ends_with(')')
         || mirror.as_bytes().get(prefix_len) != Some(&b'(')
     {
-        return false;
+        return None;
     }
     // Body emptiness must be judged by length, not by the last body byte: a
     // value may itself end in `(` (e.g. `a[0]='a('`), so `ends_with('(')`
     // would wrongly drop the separator.
     let need_separator = mirror.len() != prefix_len + 2;
     mirror.truncate(mirror.len() - 1);
+    let start = mirror.len();
     if need_separator {
         mirror.push(' ');
     }
@@ -526,7 +546,7 @@ where
         push_indexed_segment(mirror, index, element);
     }
     mirror.push(')');
-    true
+    Some(start)
 }
 
 /// `append_indexed_mirror_segments` for one element write, keeping the parsed
@@ -542,6 +562,12 @@ pub(in crate::executor) fn append_indexed_element_segment(
     let start = segment.len();
     push_indexed_segment(&mut segment, index, element);
     segment.push(')');
+    if env_vars.must_fold_before(name, &segment) {
+        let folded = env_vars
+            .get(name)
+            .map(|mirror| format_indexed_array_storage(indexed_array_entries(mirror)));
+        env_vars.insert(name.to_string(), folded.unwrap_or_default());
+    }
     let change = ElementEdit::SetIndexed {
         segment: &segment,
         replaced,
@@ -572,6 +598,14 @@ pub(in crate::executor) fn append_assoc_element_segment(
     if !crate::executor::assignment_helpers::assoc_storage_append_element(&mut segment, key, value)
     {
         return false;
+    }
+    if env_vars.must_fold_before(name, &segment) {
+        let folded = env_vars.get(name).map(|mirror| {
+            crate::executor::assignment_helpers::format_assoc_storage(
+                crate::executor::assignment_helpers::assoc_entries(mirror),
+            )
+        });
+        env_vars.insert(name.to_string(), folded.unwrap_or_default());
     }
     let change = ElementEdit::SetAssoc {
         segment: &segment,
@@ -1786,6 +1820,57 @@ mod tests {
         }
         let rendered = format_indexed_array_storage(entries);
         assert_eq!(table.get("m").map(String::as_str), Some(rendered.as_str()));
+    }
+
+    #[test]
+    fn canonical_mark_after_append_means_a_full_render_agrees() {
+        // `cut_mirror_segment` trusts the mark: whenever an appended segment
+        // keeps it, re-rendering the parsed string must change nothing.
+        let mut values: Vec<String> = [
+            "plain",
+            "",
+            "a\"b",
+            "a'b",
+            "a$b",
+            "a`b",
+            "a\\b",
+            "\\",
+            "\") [9]=\"",
+            " [1]=\"y",
+            "$'x'",
+            "a\nb",
+            "a\tb",
+            "é",
+        ]
+        .map(str::to_string)
+        .to_vec();
+        // Control, format and private-use (carrier) characters.
+        for code in [1, 0x7f, 0x85, 0x200b, 0xe000, 0xe010, 0xe400, 0xef80] {
+            values.extend(char::from_u32(code).map(|ch| format!("a{ch}b")));
+        }
+        for value in &values {
+            for tail in [false, true] {
+                let mut table = crate::shell::var_table::VarTable::default();
+                table.insert("a".to_string(), format!("{STORAGE_WORD_PREFIX_STR}()"));
+                table.mark_canonical_array("a");
+                if tail {
+                    let segments = [(0, value.as_str()), (7, "z")];
+                    assert!(append_indexed_tail_segments(&mut table, "a", segments).is_some());
+                } else {
+                    assert!(append_indexed_element_segment(
+                        &mut table, "a", 0, value, false
+                    ));
+                }
+                if value == "plain" {
+                    assert!(table.is_canonical_array("a"), "the mark survives");
+                }
+                if table.is_canonical_array("a") {
+                    let mirror = table.get("a").cloned().unwrap_or_default();
+                    let rendered = format_indexed_array_storage(indexed_array_entries(&mirror));
+                    assert_eq!(mirror, rendered, "value {value:?}");
+                }
+            }
+        }
     }
 
     #[test]
