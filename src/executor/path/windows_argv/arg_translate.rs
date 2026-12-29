@@ -379,7 +379,10 @@ pub(in crate::executor::path) fn env_var_excluded_by_rubash_conv_excl<S: BuildHa
             if name.eq_ignore_ascii_case(exact) {
                 return true;
             }
-        } else if name.len() >= pattern.len() && name[..pattern.len()].eq_ignore_ascii_case(pattern)
+        } else if name
+            .as_bytes()
+            .get(..pattern.len())
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(pattern.as_bytes()))
         {
             return true;
         }
@@ -696,4 +699,31 @@ pub(in crate::executor::path) fn windows_shell_namespace_argument<S: BuildHasher
     }
     windows_virtual_system_root_argument(&normalized, env_vars)
         || windows_mnt_drive_argument(&normalized)
+}
+
+#[cfg(test)]
+mod env_conv_excl_tests {
+    use super::env_var_excluded_by_rubash_conv_excl;
+    use std::collections::HashMap;
+
+    #[test]
+    fn non_ascii_env_name_does_not_panic_on_prefix_slice() {
+        let mut env = HashMap::new();
+        env.insert(
+            "__RUBASH_ENV_CONV_EXCL".to_string(),
+            "Q;FOO;BAR=".to_string(),
+        );
+        assert!(!env_var_excluded_by_rubash_conv_excl("é", &env));
+        assert!(!env_var_excluded_by_rubash_conv_excl("变量", &env));
+        assert!(env_var_excluded_by_rubash_conv_excl("foo_path", &env));
+        assert!(env_var_excluded_by_rubash_conv_excl("bar", &env));
+        assert!(!env_var_excluded_by_rubash_conv_excl("bar_extra", &env));
+    }
+
+    #[test]
+    fn wildcard_excludes_any_name_including_non_ascii() {
+        let mut env = HashMap::new();
+        env.insert("__RUBASH_ENV_CONV_EXCL".to_string(), "*".to_string());
+        assert!(env_var_excluded_by_rubash_conv_excl("é", &env));
+    }
 }
