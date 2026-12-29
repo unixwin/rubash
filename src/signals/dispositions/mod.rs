@@ -93,6 +93,7 @@ pub fn session_dispositions_release() {
 /// this comment feared from catching them unconditionally).
 #[cfg(unix)]
 pub(in crate::signals) mod kernel_signals;
+mod kernel_sigpipe;
 
 /// The signals `kernel_signals` manages, paired with their trap-table
 /// short name and the literal `__RUBASH_TRAP_SIG*` env key. Built once
