@@ -879,7 +879,7 @@ impl Executor {
         // parent's view (and its stamp gates) come back untouched.
         if let Some((parent_view, line_value, file_value)) = saved_session_env {
             self.replace_session_env(parent_view);
-            *self.line_session_env_value.borrow_mut() = line_value;
+            self.line_session_env_value.set(line_value);
             *self.file_session_env_value.borrow_mut() = file_value;
         }
 

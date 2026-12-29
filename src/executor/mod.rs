@@ -1321,7 +1321,7 @@ pub struct Executor {
     /// against what WE wrote, not against the map value (rubash perf12:
     /// the map-value gate produced stale alias/declare line numbers after
     /// an ambient restore).
-    line_session_env_value: std::cell::RefCell<Option<String>>,
+    line_session_env_value: std::cell::Cell<Option<usize>>,
     /// The last value written to the session environment's
     /// __RUBASH_CURRENT_FILE carrier (None = never written). Twin of
     /// `line_session_env_value` for the file half of the diagnostic frame

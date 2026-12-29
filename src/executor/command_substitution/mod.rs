@@ -1991,7 +1991,7 @@ impl Executor {
             // WP-8: nor a pending syntax-unit identity — a child's
             // units are its own text, never the parent's file.
             debug_syntax_unit_file: None,
-            line_session_env_value: std::cell::RefCell::new(None),
+            line_session_env_value: std::cell::Cell::new(None),
             file_session_env_value: std::cell::RefCell::new(None),
             pre_stamped_line: std::cell::Cell::new(false),
             expansion_probe_active: std::rc::Rc::new(std::cell::Cell::new(false)),

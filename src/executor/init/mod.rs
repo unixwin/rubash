@@ -1911,7 +1911,7 @@ impl Executor {
             runtime_parse_cache: std::cell::RefCell::new(RuntimeParseCache::new()),
             debug_driver: None,
             debug_syntax_unit_file: None,
-            line_session_env_value: std::cell::RefCell::new(None),
+            line_session_env_value: std::cell::Cell::new(None),
             file_session_env_value: std::cell::RefCell::new(None),
             pre_stamped_line: std::cell::Cell::new(false),
             expansion_probe_active: std::rc::Rc::new(std::cell::Cell::new(false)),

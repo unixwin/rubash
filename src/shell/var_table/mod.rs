@@ -298,6 +298,9 @@ fn unstable_text(text: &str) -> bool {
 /// typed cell stale. Attribute operations MUST use the methods below.
 #[derive(Debug)]
 pub struct VarTable {
+    /// Exact decimal values last installed by stamp_line. The map remains
+    /// authoritative, including across ambient restores and subshells.
+    line_stamps: [Option<usize>; 2],
     values: FxHashMap<String, String>,
     attrs: FxHashMap<String, VarAttrs>,
     /// Identity of this logical table (rubash#3232). Assigned at
@@ -418,9 +421,66 @@ impl Deref for VarTable {
 // NOTE: no `DerefMut` by design (P1a dirty choke-point). Mutable access
 // goes through the inherent methods below so every write is observed.
 
+const CURRENT_LINE: &str = "__RUBASH_CURRENT_LINE";
+const START_LINE: &str = "__RUBASH_CMD_START_LINE";
+
+#[derive(Clone, Copy)]
+pub(crate) enum LineStamp {
+    Current,
+    Start,
+}
+
+impl VarTable {
+    /// GNU execute_cmd.c:295 SET_LINE_NUMBER assigns an integer. Repeated
+    /// commands on one line need no formatting, hashing or journal access.
+    /// Keep the two stamps independent: a multiline word can end on a
+    /// different line, and an ambient restore only updates Current.
+    pub(crate) fn stamp_line(&mut self, stamp: LineStamp, line: usize) {
+        if self.line_stamps[stamp as usize] == Some(line) {
+            return;
+        }
+        let key = match stamp {
+            LineStamp::Current => CURRENT_LINE,
+            LineStamp::Start => START_LINE,
+        };
+        self.write_line(key, line);
+        // Publish only after get_mut/insert has invalidated the old stamp.
+        self.line_stamps[stamp as usize] = Some(line);
+    }
+
+    fn write_line(&mut self, key: &str, line: usize) {
+        let mut buffer = [0u8; 20];
+        let mut value = line;
+        let mut position = buffer.len();
+        loop {
+            position -= 1;
+            buffer[position] = b'0' + (value % 10) as u8;
+            value /= 10;
+            if value == 0 {
+                break;
+            }
+        }
+        let rendered = std::str::from_utf8(&buffer[position..]).unwrap_or("0");
+        // Reuse the stored key's allocation: `insert(key.to_string(), ...)`
+        // rebuilt the key String on every stamp (two stamps per command in the
+        // reader loop), and the map already owns that key. `get_mut` hashes the
+        // same way, so the only observable difference is the skipped alloc.
+        if let Some(slot) = self.get_mut(key) {
+            if slot.as_str() == rendered {
+                return;
+            }
+            slot.clear();
+            slot.push_str(rendered);
+        } else {
+            self.insert(key.to_string(), rendered.to_string());
+        }
+    }
+}
+
 impl Default for VarTable {
     fn default() -> Self {
         VarTable {
+            line_stamps: [None; 2],
             values: FxHashMap::default(),
             attrs: FxHashMap::default(),
             instance_id: NEXT_TABLE_INSTANCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
@@ -466,6 +526,7 @@ impl Clone for VarTable {
         // pays one full reconcile, and its unchanged polls after that
         // hit the gate exactly like the source's do.
         VarTable {
+            line_stamps: self.line_stamps,
             values: self.values.clone(),
             attrs: self.attrs.clone(),
             instance_id: NEXT_TABLE_INSTANCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
@@ -580,6 +641,8 @@ impl VarTable {
         mut changed: impl FnMut(&str, Option<&str>, Option<&str>),
     ) {
         debug_assert!(self.journal.len() > mark, "boundary journal lost");
+        // Rollback restores values directly, bypassing note_mirror_write.
+        self.line_stamps = [None; 2];
         while self.journal.len() > mark {
             let Some(layer) = self.journal.pop() else {
                 break;
@@ -864,6 +927,10 @@ impl VarTable {
             self.trap_generation = self.trap_generation.wrapping_add(1);
         } else if name.starts_with("__RUBASH_SETOPT_") {
             self.setopt_generation = self.setopt_generation.wrapping_add(1);
+        } else if name == CURRENT_LINE {
+            self.line_stamps[LineStamp::Current as usize] = None;
+        } else if name == START_LINE {
+            self.line_stamps[LineStamp::Start as usize] = None;
         } else if name == "HISTTIMEFORMAT" {
             self.histtimeformat_known.set(None);
         } else if name == crate::executor::types::FUNCTION_STDIN {
@@ -958,6 +1025,7 @@ impl VarTable {
         // generations. Current call sites are rare housekeeping paths
         // (init, alias/job cleanup), so the worst case is one extra
         // reconcile / bitmap rebuild per retain.
+        self.line_stamps = [None; 2];
         self.trap_generation = self.trap_generation.wrapping_add(1);
         self.setopt_generation = self.setopt_generation.wrapping_add(1);
         // `retain` can drop or rewrite any key: fail safe for the plan epoch.

@@ -496,3 +496,49 @@ fn restoring_a_list_snapshot_undoes_every_later_membership_change() {
     assert_eq!(t.marked_names(EXPORTED_VARS), ["dropped", "kept"]);
     assert_eq!(t.get(EXPORTED_VARS), snapshot.as_ref());
 }
+
+#[test]
+fn line_stamps_follow_mirror_mutations() {
+    let mut t = table();
+    for (stamp, key) in [
+        (LineStamp::Start, START_LINE),
+        (LineStamp::Current, CURRENT_LINE),
+    ] {
+        t.stamp_line(stamp, 42);
+        let restamp = |t: &mut VarTable| {
+            t.stamp_line(stamp, 42);
+            assert_eq!(t[key], "42");
+        };
+        t.insert(key.into(), "0042".into());
+        restamp(&mut t);
+        t.get_mut(key).unwrap().clear();
+        restamp(&mut t);
+        t.entry(key.into()).and_modify(|s| s.push('1'));
+        restamp(&mut t);
+        t.remove(key);
+        restamp(&mut t);
+        t.retain(|name, _| name != key);
+        restamp(&mut t);
+    }
+}
+
+#[test]
+fn line_stamps_are_independent_across_boundary_rollback() {
+    let mut t = table();
+    t.stamp_line(LineStamp::Start, 3);
+    t.stamp_line(LineStamp::Current, 5);
+    let mark = t.open_boundary().boundary_mark().unwrap();
+    t.stamp_line(LineStamp::Start, 3);
+    t.stamp_line(LineStamp::Current, 5);
+    assert!(t.journal[mark].values.is_empty());
+    t.stamp_line(LineStamp::Current, 9);
+    assert_eq!(t[START_LINE], "3");
+    t.stamp_line(LineStamp::Start, 8);
+    t.roll_back(mark, |_, _, _| {});
+    assert_eq!(t[CURRENT_LINE], "5");
+    assert_eq!(t[START_LINE], "3");
+    t.stamp_line(LineStamp::Current, 9);
+    t.stamp_line(LineStamp::Start, 8);
+    assert_eq!(t[CURRENT_LINE], "9");
+    assert_eq!(t[START_LINE], "8");
+}
