@@ -686,7 +686,7 @@ fn jobs_text_carries_no_markers() {
 //
 // The harness is a lock-step DAP client over the real binary's stdio
 // (`rubash --dap`, Content-Length framed JSON), shaped like the
-// in-process fixtures of src/debugger/dap_tests.rs but driving the
+// in-process fixtures of src/debugger/dap_tests/mod.rs but driving the
 // shipped binary the way an editor would. It carries its own minimal
 // JSON value type: the debugger module is crate-private, and the
 // golden file otherwise works on raw bytes.
@@ -1014,7 +1014,7 @@ impl<'a> DapJsonParser<'a> {
 /// One lock-step DAP client over the spawned binary's stdio. Reads
 /// run on a thread feeding chunks over a channel so a stalled
 /// conversation panics with the transcript instead of hanging the
-/// test binary (the dap_tests.rs in-process client does the same).
+/// test binary (the dap_tests/mod.rs in-process client does the same).
 struct DapClient {
     child: std::process::Child,
     stdin: std::process::ChildStdin,

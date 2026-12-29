@@ -20,7 +20,7 @@ use helpers::{
     compound_element_word_has_no_expansion, compound_token_diagnostic_word, decode_ansi_c_spans,
     decode_deferred_compound_body, dequote_compound_subscript, encode_compound_assoc_key,
     mask_subscript_escapes, plain_binary_add_sub_subscript_index,
-    split_double_quoted_subscript_plain_name, split_subscript_plain_name,
+    split_double_quoted_subscript_plain_name, split_subscript_plain_name, strip_gnu_ctlesc_pairs,
     wholly_double_quoted_literal,
 };
 pub(in crate::executor) use helpers::{
@@ -1214,10 +1214,11 @@ impl Executor {
                             let _ = std::io::stderr().flush();
                             return Err(format!("({out})"));
                         }
+                        let eval_text = strip_gnu_ctlesc_pairs(&resolved);
                         let Some(index_value) =
-                            self.eval_indexed_subscript_expression(&resolved, true)
+                            self.eval_indexed_subscript_expression(&eval_text, true)
                         else {
-                            self.report_indexed_subscript_error_unless_nounset(&resolved);
+                            self.report_indexed_subscript_error_unless_nounset(&eval_text);
                             // A nounset trap aborts with the fatal status;
                             // the partial `out` still returns so written
                             // elements keep GNU's partial-store shape
@@ -1440,9 +1441,10 @@ impl Executor {
                     let _ = std::io::stderr().flush();
                     return Err(format!("({})", elements.join(" ")));
                 }
-                let Some(index_value) = self.eval_indexed_subscript_expression(&resolved, true)
+                let eval_text = strip_gnu_ctlesc_pairs(&resolved);
+                let Some(index_value) = self.eval_indexed_subscript_expression(&eval_text, true)
                 else {
-                    self.report_indexed_subscript_error_unless_nounset(&resolved);
+                    self.report_indexed_subscript_error_unless_nounset(&eval_text);
                     // Same nounset-abort routing as the rewrite path above
                     // (rubash#639).
                     self.raise_nounset_subscript_abort();

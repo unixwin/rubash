@@ -1134,11 +1134,21 @@ impl Executor {
             }
             let mut entries = assoc_entries(&current);
             let key = self.resolve_array_subscript(source);
-            if let Some(slot) = entries.iter_mut().find(|(entry_key, _)| *entry_key == key) {
+            // The last segment of a key is the live one.
+            if let Some(slot) = entries
+                .iter_mut()
+                .rev()
+                .find(|(entry_key, _)| *entry_key == key)
+            {
                 slot.1 = value;
             } else {
                 entries.push((key, value));
             }
+            crate::executor::arrays::sync_typed_assoc_array(
+                &mut self.shell_state.variables,
+                base.as_str(),
+                &entries,
+            );
             self.shell_state
                 .env_vars
                 .insert(base.clone(), format_assoc_storage(entries));

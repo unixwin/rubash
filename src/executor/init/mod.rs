@@ -1906,6 +1906,8 @@ impl Executor {
             applying_temporary_assignments: false,
             tempenv_promoted_names: Vec::new(),
             tempenv_previous: HashMap::new(),
+            tempenv_frame_snapshots: Vec::new(),
+            tempenv_global_underlay: HashMap::new(),
             tempenv_propagated_names: Vec::new(),
             function_tempenv_names: Vec::new(),
             evalerror_pending: Cell::new(false),
