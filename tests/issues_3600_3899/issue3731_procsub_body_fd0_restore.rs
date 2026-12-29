@@ -268,12 +268,11 @@ fn control_no_procsub_reads_continue() {
     assert_eq!(stdout, "r1=0 l1=[o1] r2=0 l2=[o2]\n");
 }
 
-/// Documentation: without an explicit close the body runs at shell
-/// exit, after the reads — the reads still serve o1/o2/o3 and the
-/// body output follows. Guards the fix against changing the
-/// implicit-close timing.
+/// GNU subst.c:6412 process_substitute starts an asynchronous child.
+/// Its output may precede or follow the outer line. Both must appear
+/// exactly once and the outer reads must still serve o1/o2/o3.
 #[test]
-fn implicit_close_body_runs_at_exit_reads_still_fine() {
+fn implicit_close_preserves_outer_reads_and_body_output() {
     let (stdout, stderr, rc) = run_driver(
         "implicit",
         "printf 'o1\\no2\\no3\\n' > outer.txt\n\
@@ -286,8 +285,10 @@ fn implicit_close_body_runs_at_exit_reads_still_fine() {
     );
     assert_eq!(rc, Some(0));
     assert_eq!(stderr, "");
-    assert_eq!(
-        stdout,
-        "r1=0 l1=[o1] r2=0 l2=[o2] r3=0 l3=[o3]\nin-body:[hello]\n"
+    let outer = "r1=0 l1=[o1] r2=0 l2=[o2] r3=0 l3=[o3]\n";
+    let body = "in-body:[hello]\n";
+    assert!(
+        stdout == format!("{outer}{body}") || stdout == format!("{body}{outer}"),
+        "unexpected output: {stdout:?}"
     );
 }
