@@ -158,19 +158,11 @@ pub(in crate::builtins::exec) fn external_exec_process(
             process.env("SHLVL", exec_decremented_shlvl(env_vars));
         }
     }
-    // GNU exec.def:218 reset_signal_handlers preserves SIG_IGN
-    // (trap.c:1453). Carry the same dispositions as a normal spawn.
-    // Windows also needs the transport on clean shell replacements,
-    // where there is no kernel disposition to inherit.
-    if !clean_env
-        || (cfg!(windows)
-            && !crate::executor::path::external_child_uses_native_env(program, env_vars))
-    {
-        let ignores = crate::builtins::trap::transport_inherited_ignores(env_vars);
-        if !ignores.is_empty() {
-            process.env(crate::builtins::trap::TRAP_ORIG_IGNORES, ignores);
-        }
-    }
+    // GNU builtins/exec.def:218 exec_builtin and trap.c:1453
+    // reset_or_restore_signal_handlers preserve SIG_IGN even with -c.
+    // Unix already does this in pre_exec_child_dispositions.
+    #[cfg(windows)]
+    apply_shell_ignores(&mut process, env_vars);
     // rubash#3219: an exec simulation born inside an in-process fork
     // region hands the child the region's recorded ulimit pairs —
     // GNU's exec'd image inherits the forked subshell's own rlimit
@@ -179,6 +171,36 @@ pub(in crate::builtins::exec) fn external_exec_process(
     crate::builtins::ulimit::arm_emulated_limits(&mut process, env_vars);
     crate::executor::path::suppress_orphan_console(&mut process);
     process
+}
+
+#[cfg(any(windows, test))]
+fn apply_shell_ignores(process: &mut Command, env_vars: &crate::shell::var_table::VarTable) {
+    let ignores = crate::builtins::trap::transport_inherited_ignores(env_vars);
+    if ignores.is_empty() {
+        return;
+    }
+    // A wrapped script runs its interpreter. Inspect the final command,
+    // not the script argument or its Windows path conversion policy.
+    let image = std::path::Path::new(process.get_program());
+    let named_shell = image
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .is_some_and(|stem| {
+            ["rubash", "bash", "sh", "niu", "niubash"]
+                .iter()
+                .any(|name| stem.eq_ignore_ascii_case(name))
+        });
+    #[cfg(windows)]
+    let named_shell = named_shell || {
+        use crate::executor::path::{file_identity, find_shell};
+        file_identity(image).is_some_and(|id| {
+            std::env::current_exe().ok().and_then(|p| file_identity(&p)) == Some(id)
+                || find_shell(env_vars).and_then(|p| file_identity(&p)) == Some(id)
+        })
+    };
+    if named_shell {
+        process.env(crate::builtins::trap::TRAP_ORIG_IGNORES, ignores);
+    }
 }
 
 /// GNU variables.c:848-890 `adjust_shell_level(-1)` for the exec
@@ -371,17 +393,11 @@ mod tests {
         set_trap(&mut vars, "TERM", "");
         set_trap(&mut vars, "INT", "echo caught");
         set_trap(&mut vars, "EXIT", "");
-        let cmd = external_exec_process(
-            Path::new("rubash"),
-            "rubash",
-            &[],
-            &vars,
-            false,
-            None,
-            Path::new("."),
-            crate::executor::ChildCwdStamp::Unstamped,
-            false,
-        );
+        let mut native = Command::new("cmd.exe");
+        apply_shell_ignores(&mut native, &vars);
+        assert!(!collected_envs(&native).contains_key(TRAP_ORIG_IGNORES));
+        let mut cmd = Command::new("RuBash.exe");
+        apply_shell_ignores(&mut cmd, &vars);
         assert_eq!(
             collected_envs(&cmd)
                 .get(TRAP_ORIG_IGNORES)

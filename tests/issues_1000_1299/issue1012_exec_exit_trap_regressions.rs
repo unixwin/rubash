@@ -133,3 +133,24 @@ fn function_exec_replaces_shell_without_trap() {
     assert_eq!(stdout, "F\n", "stderr: {stderr:?}");
     assert_eq!(rc, Some(0));
 }
+
+#[test]
+fn issue5188_shell_exec_keeps_ignored_term_with_or_without_exports() {
+    for exec in ["exec", "exec -c"] {
+        let (out, err, status) = run_script(&format!(
+            "trap '' TERM\n{exec} \"$BASH\" -c 'trap -p TERM; kill -TERM $$; echo alive'\n"
+        ));
+        assert_eq!(status, Some(0), "{exec}: {err}");
+        assert_eq!(out, "trap -- '' SIGTERM\nalive\n");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn issue5188_exec_does_not_export_internal_signal_state() {
+    let (out, err, status) = run_script("trap '' TERM\nexec /usr/bin/env\n");
+    assert_eq!(status, Some(0), "{err}");
+    assert!(!out
+        .lines()
+        .any(|line| line.starts_with("__RUBASH_TRAP_ORIG_IGN=")));
+}
