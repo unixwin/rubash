@@ -60,3 +60,13 @@ fn issue1617_scalar_append_to_integer_array_evaluates() {
     let (stdout, _, _) = rubash(r#"declare -i ia=(1); ia+='2*3'; echo "v=${ia[0]}""#);
     assert_eq!(stdout, "v=7\n");
 }
+
+#[test]
+fn issue1617_integer_rhs_can_grow_the_target_array() {
+    for (op, expected) in [("=", "7 7"), ("+=", "8 7")] {
+        let script = format!(r#"declare -ai a=([0]=1); a[0]{op}'a[1]=7'; echo "${{a[@]}}""#);
+        let (stdout, stderr, code) = rubash(&script);
+        assert_eq!(code, Some(0), "{stderr}");
+        assert_eq!(stdout.trim_end(), expected, "{op}");
+    }
+}

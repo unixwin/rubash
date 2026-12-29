@@ -1421,6 +1421,14 @@ impl Executor {
         } else {
             element
         };
+        // GNU arrayfunc.c:234 bind_array_var_internal inserts into the live
+        // array after variables.c:2937 evalexp. Integer RHS evaluation can
+        // add elements to this very array, invalidating the earlier shape.
+        let structured = if attrs.integer {
+            self.shell_state.variables.indexed_array_shape(name)
+        } else {
+            structured
+        };
         // rubash#1401: `declare -u a; a[0]=abc` must uppercase the element
         // (GNU applies the case attribute on element store, not just
         // compound init and scalar assignment).
