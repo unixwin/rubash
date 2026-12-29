@@ -83,7 +83,8 @@ impl Executor {
                     }
                 } else if !parsed.operands.is_empty() {
                     // GNU print_cmd_completions (complete.def:631-650) prints or
-                    // diagnoses each operand in turn. Keep that order for 2>&1.
+                    // diagnoses each operand in turn. Both streams are line buffered
+                    // (shell.c:1921-1922), including when merged by the parent.
                     let log = OrderedOutputLog::new();
                     let mut stdout = log.stdout_writer();
                     let mut stderr = log.stderr_writer();
