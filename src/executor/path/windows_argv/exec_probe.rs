@@ -631,4 +631,46 @@ mod clean_env_tests {
         let pairs = clean_env_native_windows_pairs(&explicit, &fallback);
         assert!(pairs.is_empty(), "expected empty pairs, got {pairs:?}");
     }
+
+    // The Windows CI lane runs library tests and only compiles the issue
+    // suites. Exercise both clean-env paths against the native child here.
+    #[cfg(windows)]
+    #[test]
+    fn issue5189_native_clean_env_and_explicit_override() {
+        let shell = crate::executor::test_rubash_binary_from_env()
+            .or_else(crate::executor::test_rubash_binary_from_current_exe)
+            .expect("build rubash before running Windows library tests");
+        for (script, override_root) in [
+            ("(exec -c cmd.exe /d /c set)", None),
+            ("env -i cmd.exe /d /c set", None),
+            (
+                r"env -i SYSTEMROOT='C:\CustomRoot' cmd.exe /d /c set",
+                Some(r"C:\CustomRoot"),
+            ),
+        ] {
+            let output = std::process::Command::new(&shell)
+                .args(["-c", script])
+                .env("APPDATA", r"C:\MustNotLeak")
+                .output()
+                .expect("run rubash");
+            assert!(output.status.success(), "{script}: {output:?}");
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            let lookup = |name: &str| {
+                stdout
+                    .lines()
+                    .filter_map(|line| line.split_once('='))
+                    .find_map(|(key, value)| key.eq_ignore_ascii_case(name).then_some(value))
+            };
+            for key in ["SYSTEMROOT", "WINDIR"] {
+                assert!(
+                    lookup(key).is_some_and(|value| !value.is_empty()),
+                    "{script}: missing {key}"
+                );
+            }
+            assert_eq!(lookup("APPDATA"), None, "{script}");
+            if let Some(root) = override_root {
+                assert_eq!(lookup("SYSTEMROOT"), Some(root), "{script}");
+            }
+        }
+    }
 }
