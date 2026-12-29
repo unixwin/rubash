@@ -247,9 +247,12 @@ impl Executor {
         } else {
             crate::builtins::command::CommandAction::Complete(1)
         };
-        self.write_buffered_builtin_output(cmd, &stdout, &stderr)?;
         match action {
             crate::builtins::command::CommandAction::Complete(status) => {
+                // execute_cmd.c:4712 strips command prefixes before the
+                // single redirect walk at :5606. On Execute the target
+                // owns that walk, even when it produces no output.
+                self.write_buffered_builtin_output(cmd, &stdout, &stderr)?;
                 self.exit_code = status;
                 Ok(())
             }

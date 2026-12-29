@@ -325,6 +325,9 @@ mod issue2897_subshell_wait_isolation_regressions;
 mod issue2898_wait_pid_range_regressions;
 #[path = "issues_2800_2999/issue2900_bash_completion_chain.rs"]
 mod issue2900_bash_completion_chain;
+#[cfg(unix)]
+#[path = "issues_2800_2999/issue2902_procsub_traps.rs"]
+mod issue2902_procsub_traps;
 #[path = "issues_2800_2999/issue2902_double_dollar_ansi_c_word.rs"]
 mod issue2902_double_dollar_ansi_c_word;
 #[path = "issues_2800_2999/issue2902_shellquote_escaped_dollar_backtick.rs"]
