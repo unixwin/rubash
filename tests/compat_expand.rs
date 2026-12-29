@@ -43,6 +43,9 @@ mod carrier_byte_class_regressions;
 #[path = "compat_expand/comsub_nonascii_span_regressions.rs"]
 mod comsub_nonascii_span_regressions;
 
+#[path = "compat_expand/cond_xtrace_pattern_regressions.rs"]
+mod cond_xtrace_pattern_regressions;
+
 #[path = "compat_expand/decode_to_visible_text.rs"]
 mod decode_to_visible_text;
 

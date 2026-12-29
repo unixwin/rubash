@@ -1089,7 +1089,7 @@ impl Executor {
         metadata: &[crate::parser::WordMetadata],
     ) -> Option<i32> {
         match args {
-            [left, op, right, end]
+            [left, op, _, end]
                 if end == "]]"
                     && matches!(op.as_str(), "=" | "==" | "!=")
                     && metadata.get(2).is_some_and(|m| {
@@ -1097,9 +1097,10 @@ impl Executor {
                     }) =>
             {
                 let left = self.expand_conditional_word(left);
-                let right = self.expand_conditional_word(right);
-                self.xtrace_conditional_term(op, &left, Some(&right));
-                let right_pattern = self.quote_aware_glob_rhs(&right, &metadata[2]);
+                // One expansion of the right-hand word serves both the
+                // trace and the match (execute_cmd.c:4068-4075).
+                let (right_pattern, trace) = self.quote_aware_glob_rhs(&metadata[2]);
+                self.xtrace_conditional_term(op, &left, Some(&trace));
                 let nocasematch = crate::builtins::shopt::option_enabled(
                     &self.shell_state.env_vars,
                     "nocasematch",
@@ -1120,16 +1121,17 @@ impl Executor {
                     _ => i32::from(!matched),
                 })
             }
-            [left, op, right]
+            [left, op, _]
                 if matches!(op.as_str(), "=" | "==" | "!=")
                     && metadata.get(2).is_some_and(|m| {
                         Self::conditional_rhs_word_is_quoted(&m.raw) || m.raw.contains('\\')
                     }) =>
             {
                 let left = self.expand_conditional_word(left);
-                let right = self.expand_conditional_word(right);
-                self.xtrace_conditional_term(op, &left, Some(&right));
-                let right_pattern = self.quote_aware_glob_rhs(&right, &metadata[2]);
+                // One expansion of the right-hand word serves both the
+                // trace and the match (execute_cmd.c:4068-4075).
+                let (right_pattern, trace) = self.quote_aware_glob_rhs(&metadata[2]);
+                self.xtrace_conditional_term(op, &left, Some(&trace));
                 let nocasematch = crate::builtins::shopt::option_enabled(
                     &self.shell_state.env_vars,
                     "nocasematch",
@@ -1250,17 +1252,14 @@ impl Executor {
     /// Build the `[[ ... == ... ]]` glob while retaining quote boundaries.
     /// Unquoted segments keep glob operators; quoted segments contribute
     /// literal text (including a quoted parameter's expanded value).
-    fn quote_aware_glob_rhs(
-        &mut self,
-        expanded_right: &str,
-        metadata: &crate::parser::WordMetadata,
-    ) -> String {
-        if metadata.raw.is_empty() {
-            return expanded_right.to_string();
-        }
-
+    /// Returns the matcher's pattern and the word `set -x` prints: GNU
+    /// traces pathexp.c:212 quote_string_for_globbing's output, which
+    /// backslashes a quoted character only when pathexp.c:164 glob_char_p
+    /// (plus `%` `#`) accepts it and passes expanded text through as is.
+    fn quote_aware_glob_rhs(&mut self, metadata: &crate::parser::WordMetadata) -> (String, String) {
         let chars: Vec<char> = metadata.raw.chars().collect();
         let mut output = String::new();
+        let mut trace = String::new();
         let mut index = 0;
         let mut unquoted_start = 0;
 
@@ -1278,13 +1277,21 @@ impl Executor {
             }
             if chars[index] == '\\' {
                 if unquoted_start < index {
-                    output.push_str(&self.expand_conditional_rhs_raw_segment(
-                        &chars[unquoted_start..index].iter().collect::<String>(),
-                    ));
+                    let segment = self.expand_conditional_rhs_segment_before_quote(
+                        &chars[unquoted_start..index],
+                        unquoted_start,
+                    );
+                    output.push_str(&segment);
+                    trace.push_str(&segment);
                 }
                 if let Some(next) = chars.get(index + 1) {
                     output.push('\\');
                     output.push(*next);
+                    append_traced_quoted_text(
+                        &mut trace,
+                        &next.to_string(),
+                        chars.get(index + 2) == Some(&'('),
+                    );
                     index += 2;
                 } else {
                     index += 1;
@@ -1298,9 +1305,12 @@ impl Executor {
                 continue;
             };
             if unquoted_start < index {
-                output.push_str(&self.expand_conditional_rhs_raw_segment(
-                    &chars[unquoted_start..index].iter().collect::<String>(),
-                ));
+                let segment = self.expand_conditional_rhs_segment_before_quote(
+                    &chars[unquoted_start..index],
+                    unquoted_start,
+                );
+                output.push_str(&segment);
+                trace.push_str(&segment);
             }
             let body = chars[index + opener_len..end].iter().collect::<String>();
             let value = match kind {
@@ -1340,16 +1350,34 @@ impl Executor {
                 }
             };
             append_literal_glob_text(&mut output, &value);
+            append_traced_quoted_text(&mut trace, &value, chars.get(end + 1) == Some(&'('));
             index = end + 1;
             unquoted_start = index;
         }
 
         if unquoted_start < chars.len() {
-            output.push_str(&self.expand_conditional_rhs_raw_segment(
+            let segment = self.expand_conditional_rhs_raw_segment(
                 &chars[unquoted_start..].iter().collect::<String>(),
-            ));
+            );
+            output.push_str(&segment);
+            trace.push_str(&segment);
         }
-        output
+        (output, trace)
+    }
+
+    /// The unquoted segment in front of a quoted one. A leading `~` there
+    /// is not a tilde-prefix: subst.c's word expansion takes the prefix up
+    /// to an unquoted `/` and leaves it alone when any of it is quoted.
+    fn expand_conditional_rhs_segment_before_quote(
+        &mut self,
+        segment: &[char],
+        start: usize,
+    ) -> String {
+        let text = segment.iter().collect::<String>();
+        if start == 0 && text.starts_with('~') && !text.contains(['/', '$', '`']) {
+            return text;
+        }
+        self.expand_conditional_rhs_raw_segment(&text)
     }
 
     /// Expand one UNQUOTED segment of a raw `[[ ]]` pattern operand for
