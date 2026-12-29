@@ -3276,6 +3276,16 @@ impl Executor {
         expanded
     }
 
+    /// A quoted element-assignment value: `"$@"` joins with a space
+    /// (subst.c string_list_dollar_at under PF_ASSIGNRHS), and the marks
+    /// that protect those spaces from splitting are dropped.
+    fn expand_element_assignment_value(&mut self, value: &str) -> String {
+        let saved = self.inside_assignment_rhs.replace(true);
+        let expanded = self.expand_quoted_parameter_word(value);
+        self.inside_assignment_rhs.set(saved);
+        strip_ifs_protection_markers(&expanded).into_owned()
+    }
+
     fn expand_command_word_inner(
         &mut self,
         cmd: &CommandNode,
@@ -3751,7 +3761,16 @@ impl Executor {
         // semantics and must not claim a declaration operand; the tail of
         // this function returns the single joined word via
         // assignment_builtin_receives_assignment_word.
-        let declare_assignment_word = assignment_builtin_receives_assignment_word(cmd, index, word);
+        // `name[sub]=value` is an assignment word too (general.c:480
+        // assignment()): its value expands with W_ASSIGNRHS
+        // (subst.c:4357 expand_string_assignment), so it takes the same
+        // exemption from the word-list fan-outs.
+        let element_assignment_word = cmd
+            .array_element_assignments
+            .iter()
+            .any(|assignment| assignment.word_index == Some(index));
+        let declare_assignment_word = element_assignment_word
+            || assignment_builtin_receives_assignment_word(cmd, index, word);
         if !declare_assignment_word {
             if !word.starts_with(STORAGE_WORD_PREFIX) {
                 if let Some(values) = self.braced_alternate_word_values(word, raw) {
@@ -3966,7 +3985,11 @@ impl Executor {
         // word (`declare e=({1..3})`) must NOT undergo outer brace expansion at
         // command-word time; its element list is brace-expanded inside
         // expand_compound_array_assignment -> expand_words_no_vars (rubash#3970).
+        // An element assignment is never brace-expanded either: GNU takes it
+        // out of the word list first (subst.c:13230
+        // separate_out_assignments).
         if expand_braces
+            && !element_assignment_word
             && !compound_assignment_operand_word(cmd, index, word)
             && (!quoted_whole_word || raw_has_braces)
             && raw.is_some()
@@ -4214,8 +4237,10 @@ impl Executor {
                 .word_metadata
                 .get(index)
                 .is_some_and(|metadata| Self::raw_word_is_assignment(&metadata.raw));
+        // An element assignment's value is an assignment RHS as well.
+        let assignment_rhs_word = decl_assignment_operand || element_assignment_word;
         let saved_assignment_rhs = self.inside_assignment_rhs.get();
-        if decl_assignment_operand {
+        if assignment_rhs_word {
             self.inside_assignment_rhs.set(true);
         }
         let saved_nonfatal = self.shell_state.arithmetic_nonfatal_error.replace(false);
@@ -4231,7 +4256,7 @@ impl Executor {
             } else {
                 self.expand_word_mut_with_context(word_to_expand, context)
             };
-        if decl_assignment_operand {
+        if assignment_rhs_word {
             self.inside_assignment_rhs.set(saved_assignment_rhs);
         }
         // GNU subst.c:9955-9956: when parameter_brace_expand_length returns
@@ -4295,7 +4320,7 @@ impl Executor {
                         // CTLESC-quoted data in GNU and survive the pass
                         // (expand_assignment_subscript_string; issue #734).
                         let key = self.expand_assignment_subscript_string(raw_subscript);
-                        let value = self.expand_quoted_parameter_word(assignment.value.as_str());
+                        let value = self.expand_element_assignment_value(assignment.value.as_str());
                         return vec![format!(
                             "{name}[{}]{}{value}",
                             crate::executor::arithmetic::encode_arithmetic_assoc_key(&key),
@@ -4307,10 +4332,8 @@ impl Executor {
                     let cooked = assignment
                         .map(|assignment| assignment.value.as_str())
                         .unwrap_or_default();
-                    return vec![format!(
-                        "{left}={}",
-                        self.expand_quoted_parameter_word(cooked)
-                    )];
+                    let value = self.expand_element_assignment_value(cooked);
+                    return vec![format!("{left}={value}")];
                 }
             }
             // An array-element assignment word is never field-split. GNU

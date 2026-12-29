@@ -191,8 +191,10 @@ impl Executor {
         // syntax into an expansion pass that treats `'` as compound-element
         // data — `a[k]='n1'` stored the quotes verbatim.
         let synthetic = format!("{name}={}", assignment.value);
+        let saved = self.inside_assignment_rhs.replace(true);
         let expanded =
             self.expand_word_mut_with_context(&synthetic, SubstitutionQuoteContext::Unquoted);
+        self.inside_assignment_rhs.set(saved);
         let prefix = format!("{name}=");
         let value = expanded.strip_prefix(prefix.as_str()).unwrap_or(&expanded);
         Some(format!(
