@@ -262,7 +262,7 @@ impl Executor {
     /// -> :2199). A read of a regular file has no such window:
     /// `read -t 1 </dev/null` leaves the array bound (GNU 5.3.20
     /// probes).
-    fn read_source_is_pipe(&self, cmd: &CommandNode, read_fd: Option<u32>) -> bool {
+    fn read_source_is_pipe(&mut self, cmd: &CommandNode, read_fd: Option<u32>) -> bool {
         let fd = read_fd.unwrap_or(0);
         if fd == 0 {
             if let Some(redirect) = &cmd.redirect_in {
@@ -304,11 +304,15 @@ impl Executor {
 
     // wide flat parameter list mirrors the upstream bash call shape
     #[allow(clippy::too_many_arguments)]
-    fn fd_read_endpoint_is_pipe(&self, fd: u32) -> bool {
+    fn fd_read_endpoint_is_pipe(&mut self, fd: u32) -> bool {
         match self.fd_table.read_endpoint(fd) {
             Some(FdReadEndpoint::CoprocStdout { .. })
             | Some(FdReadEndpoint::ProcessSubstitution(_)) => true,
-            Some(FdReadEndpoint::File(file)) => crate::fd::is_pipe_handle(file.handle),
+            Some(FdReadEndpoint::File(file)) => {
+                let (is_pipe, is_disk) = crate::fd::handle_pipe_disk(file.handle);
+                self.fd_table.read_kind_hint = Some((file.handle, is_pipe, is_disk));
+                is_pipe
+            }
             Some(FdReadEndpoint::InheritedProcessStdin) => {
                 crate::fd::is_pipe_handle(crate::fd::process_std_handle(0))
             }
@@ -330,6 +334,7 @@ impl Executor {
         raw: bool,
     ) -> Option<String> {
         self.fd_table.read_coproc_pipe_eof = None;
+        self.fd_table.read_kind_hint = None;
         // GNU read.def:482 input_is_pipe: a read whose descriptor is a
         // pipe is where a blocking builtin hands the SIGCHLD handler a
         // synchronous window — the dead coproc's reap (record) lands in
@@ -367,6 +372,7 @@ impl Executor {
             escape_aware,
             raw,
         );
+        self.fd_table.read_kind_hint = None;
         self.fd_table.read_delim_word_byte = None;
         let stopped_early = self.read_timed_out
             || self.fd_table.read_timed_out
