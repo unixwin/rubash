@@ -371,6 +371,42 @@ golden_fixture!(golden_k4_declare_options => "k4-declare-options", timeout 60, c
 golden_fixture!(golden_k4_getopts_state => "k4-getopts-state", timeout 60, corpus []);
 golden_fixture!(golden_k4_expansion_fixes => "k4-expansion-fixes", timeout 60, corpus []);
 
+// GNU Bash 5.3.20, execute_cmd.c:3975 execute_cond_node,
+// subst.c:4077 cond_expand_word and test.c:396 patcomp. Compare the raw
+// streams without the usual invocation-name rewrite or UTF-8 conversion.
+fn check_cond_pattern(name: &str, status: i32) {
+    let root = manifest_dir();
+    let dir = prepare_scratch(&root, name, &[]);
+    let out = run_rubash_in(&dir, &[&format!("{name}.sh")], Duration::from_secs(10));
+    let _ = std::fs::remove_dir_all(dir);
+    assert!(!out.timed_out, "{name}: timed out (pid {})", out.pid);
+    let golden = |ext: &str| {
+        let path = root.join(GOLDEN_DIR).join(format!("{name}.gnu.{ext}"));
+        std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+    };
+    assert_eq!(out.code, Some(status), "{name}: exit status");
+    assert_bytes_eq(&out.stderr, &golden("err"), "stderr", name);
+    assert_bytes_eq(&out.stdout, &golden("out"), "stdout", name);
+}
+
+#[test]
+fn golden_issue3232_cond_patterns() {
+    check_cond_pattern("issue3232-cond-patterns", 0);
+}
+
+#[test]
+fn golden_issue3232_cond_short_circuit() {
+    check_cond_pattern("issue3232-cond-short-circuit", 1);
+}
+
+// At 83db5d858 the bare extglob and the prefixed ordinary glob match GNU,
+// but the prefixed extglob prints mixed=1 inverse=0. Keep the GNU bytes.
+#[test]
+#[ignore = "known difference: quoted prefix followed by an unquoted extglob variable"]
+fn golden_issue3232_cond_mixed_rhs() {
+    check_cond_pattern("issue3232-cond-mixed-rhs", 0);
+}
+
 fn manifest_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
