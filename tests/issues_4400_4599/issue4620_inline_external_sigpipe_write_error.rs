@@ -184,6 +184,14 @@ fn issue4620_windows_ignored_sigpipe_folds_inline_cat_and_sed() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+// The parent closes the read end after spawn. A fast cat can finish
+// before that close if the entire file fits in an enlarged Linux pipe.
+// Exceed the usual 1 MiB pipe-max-size so a write must see the close.
+#[cfg(unix)]
+fn write_external_fixture(path: &Path) {
+    std::fs::write(path, b"abcdefghij\n".repeat(200_000)).expect("write big fixture");
+}
+
 #[cfg(unix)]
 #[test]
 fn issue4620_external_stage_stdin_redirect_ignored_sigpipe_write_errors() {
@@ -194,8 +202,7 @@ fn issue4620_external_stage_stdin_redirect_ignored_sigpipe_write_errors() {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("create scratch dir");
     let big = dir.join("big.txt");
-    let line = format!("{}\n", "abcdefghij".repeat(10));
-    std::fs::write(&big, line.repeat(2000)).expect("write big fixture");
+    write_external_fixture(&big);
     let big_path = shell_path(&big);
     let err_file = dir.join("cat_err.txt");
     let err_path = shell_path(&err_file);
@@ -265,8 +272,7 @@ fn issue4620_external_stage_stdin_redirect_default_and_caught_sigpipe_141() {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("create scratch dir");
     let big = dir.join("big.txt");
-    let line = format!("{}\n", "abcdefghij".repeat(10));
-    std::fs::write(&big, line.repeat(2000)).expect("write big fixture");
+    write_external_fixture(&big);
     let big_path = shell_path(&big);
 
     for (label, trap_line) in [("default", ""), ("caught", "trap 'echo CAUGHT >&2' PIPE")] {
