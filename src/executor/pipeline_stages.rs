@@ -20,6 +20,17 @@ pub(in crate::executor) fn stdio_from_fd_handle(handle: crate::fd::HANDLE) -> St
 }
 
 impl Executor {
+    // execute_cmd.c:2704 execute_pipeline runs an already parsed command.
+    // Unlike a fresh substitution, its alias tokens have already passed
+    // parse.y:3249 alias_expand_token, including the AL_BEINGEXPANDED guard.
+    fn pipeline_stage_executor(&self) -> Executor {
+        let mut stage = self.command_substitution_executor();
+        if self.alias_streamed() {
+            stage.mark_alias_streamed();
+        }
+        stage
+    }
+
     pub(in crate::executor) fn execute_lastpipe_stage(
         &mut self,
         command: &CommandNode,
@@ -194,7 +205,7 @@ impl Executor {
     ) -> Result<(String, String, i32), ExecuteError> {
         // G-02: no process-cwd save/restore — the stage subshell is a clone
         // with its own session cwd field.
-        let mut subshell = self.command_substitution_executor();
+        let mut subshell = self.pipeline_stage_executor();
         // rubash#3605: stand in for the pipe_in != NO_PIPE fact GNU's
         // element child carries into execute_in_subshell (its
         // `stdin_redir |= pipe_in` at execute_cmd.c:4570, and the
@@ -676,7 +687,7 @@ impl Executor {
         call.append = None;
 
         // G-02: no process-cwd save/restore (stage subshell clone, as above).
-        let mut subshell = self.command_substitution_executor();
+        let mut subshell = self.pipeline_stage_executor();
         // rubash#3875: the stage gate's parked opens (the pending
         // channel) belong to this stage's redirect list - move the
         // entries that name this stage's own entries into the stage
@@ -1179,7 +1190,7 @@ impl Executor {
         call.redirects
             .retain(|redirect| !stage_redirect_stripped(redirect));
 
-        let mut subshell = self.command_substitution_executor();
+        let mut subshell = self.pipeline_stage_executor();
         subshell
             .pipeline_stage_word_memo
             .replace(self.pipeline_stage_word_memo.borrow().clone());

@@ -834,27 +834,32 @@ impl GroupScanFeeder {
         if counted {
             self.line_number += 1;
         }
-        let raw_line = body_line;
         let (found, found_with_warning) = {
             let awaiting = &mut self.awaiting_bodies[0];
-            let mut comparable = if awaiting.delimiter.strip_tabs {
-                raw_line.trim_start_matches('\t').to_string()
-            } else {
-                raw_line.clone()
-            };
+            let mut comparable = body_line;
             if !awaiting.delimiter.quoted {
-                let trailing_slashes = raw_line.chars().rev().take_while(|ch| *ch == '\\').count();
+                let trailing_slashes = comparable
+                    .chars()
+                    .rev()
+                    .take_while(|ch| *ch == '\\')
+                    .count();
                 if trailing_slashes % 2 == 1 {
-                    let mut continued = raw_line;
-                    continued.pop();
-                    awaiting.continued_body_line.push_str(&continued);
+                    comparable.pop();
+                    awaiting.continued_body_line.push_str(&comparable);
                     return;
                 }
                 if !awaiting.continued_body_line.is_empty() {
-                    awaiting.continued_body_line.push_str(&raw_line);
+                    awaiting.continued_body_line.push_str(&comparable);
                     comparable = std::mem::take(&mut awaiting.continued_body_line);
                 }
             }
+            // parse.y:2197 read_a_line joins continuations before
+            // make_cmd.c:512 make_here_document strips initial tabs.
+            let comparable = if awaiting.delimiter.strip_tabs {
+                comparable.trim_start_matches('\t')
+            } else {
+                comparable.as_str()
+            };
             let value = awaiting.delimiter.value.clone();
             let allow_closing_paren = awaiting.delimiter.allow_closing_paren;
             let strip_suffix_match = comparable
@@ -890,7 +895,7 @@ impl GroupScanFeeder {
                 found = true;
             }
             if !found {
-                awaiting.body.push_str(&comparable);
+                awaiting.body.push_str(comparable);
                 awaiting.body.push('\n');
             }
             (found, found_with_warning)

@@ -126,6 +126,9 @@ pub(in crate::executor) fn decode_double_quotes_in_quoted_parameter_word(
             // but does NOT escape `$`; rhs-exp: `\\$selvecs` → `\&m68kcoff_vec`).
             if chars[index + 1] == '\\' {
                 output.push(crate::executor::markers::DATA_BACKSLASH);
+            } else if chars[index + 1] == '}' {
+                // subst.c:11637 expand_word_internal, Q_DOLBRACE.
+                output.push('}');
             } else if chars[index + 1] == '\'' {
                 // GNU retains the backslash: `\'` inside a double-quoted
                 // "${var op word}" survives quote removal as literal

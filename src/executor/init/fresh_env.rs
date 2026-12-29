@@ -356,15 +356,13 @@ impl Executor {
                 shell_pwd_display(&safe_temp_dir_string().replace('\\', "/"))
             });
         }
-        // GNU variables.c initialize_shell_variables: IFS is never
-        // imported from the environment — a fresh shell always binds it
-        // to the default " \t\n", discarding any inherited value (even an
-        // empty one, which would disable field splitting entirely). This
-        // initializer runs exactly at fresh-shell starts (process start
-        // and the in-process child path), never for state-cloned
-        // subshells, so an unconditional bind is the GNU shape
-        // (rubash#1334).
-        env_vars.insert("IFS".to_string(), " \t\n".to_string());
+        // variables.c:587 initialize_shell_variables discards imported IFS
+        // on startup (#1334). A validated respawn models a fork, e.g.
+        // execute_cmd.c:2704 execute_pipeline, and inherits even empty or
+        // unset IFS from the shell variable table.
+        if !keep_shlvl {
+            env_vars.insert("IFS".to_string(), " \t\n".to_string());
+        }
         // GNU variables.c initialize_shell_variables binds these defaults
         // for every fresh shell: OPTERR=1 unconditionally
         // (variables.c:612-613 bind_variable, getopts diagnostic default —

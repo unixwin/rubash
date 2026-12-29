@@ -2153,6 +2153,10 @@ impl Executor {
                 if chars.get(idx) == Some(&'$') {
                     if matches!(slash_count % 4, 1 | 2) {
                         idx += 1;
+                        // subst.c:5683 getpattern keeps expansion data
+                        // distinct from source quoting. A variable can supply
+                        // a literal DC2, but never a NUL-prefixed marker.
+                        escaped_dollar_protected.push('\0');
                         escaped_dollar_protected.push(PROTECTED_LITERAL_DOLLAR);
                     } else {
                         // Three or four source slashes leave one quoting
@@ -2190,7 +2194,7 @@ impl Executor {
                 PROTECTED_LITERAL_BACKSLASH,
                 crate::executor::markers::DATA_BACKSLASH_STR,
             )
-            .replace(PROTECTED_LITERAL_DOLLAR, "$")
+            .replace(&format!("\0{PROTECTED_LITERAL_DOLLAR}"), "$")
             // Decode protected backslash from command substitution output.
             // protect_command_substitution_output converts `\` to `\x15`;
             // expand_embedded_parameters_inner does not decode it, so it
