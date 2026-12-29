@@ -71,6 +71,9 @@ mod issue4755_midword_backslash_fallback;
 mod issue4763_completion_backslash_paths;
 #[path = "issues_4600_4799/issue4793_msys_append_redirect.rs"]
 mod issue4793_msys_append_redirect;
+
+#[path = "issues_4600_4799/issue4683_quoted_posix_class_names.rs"]
+mod issue4683_quoted_posix_class_names;
 #[path = "issues_4600_4799/printf_usize_overflow_pins.rs"]
 mod printf_usize_overflow_pins;
 #[path = "issues_4600_4799/read_perf_hotpath_pins.rs"]
