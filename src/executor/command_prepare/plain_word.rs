@@ -28,6 +28,50 @@ impl Executor {
         raw: Option<&str>,
     ) -> Option<String> {
         let raw = raw?;
+        // GNU arrayfunc.c:334 assign_array_element evaluates the index
+        // at bind time. A parser-marked standalone assignment with an
+        // inert subscript needs no whole-word expansion before that.
+        // Never infer assignment context from brackets in an operand.
+        if index == 0 && cmd.words.len() == 1 && cmd.array_element_assignments.len() == 1 {
+            let assignment = &cmd.array_element_assignments[0];
+            let key = assignment.subscript_metadata.raw.as_str();
+            if assignment.word_index != Some(0)
+                || !cmd.assignments.is_empty()
+                || !cmd.process_substitutions.is_empty()
+                || self.pipeline_stage_word_memo.borrow().is_some()
+                || key.is_empty()
+                || !key
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"_+-%/".contains(&b))
+                || !is_shell_name(&assignment.name)
+                || !crate::executor::assignment_expansion::cooked_is_source_text(word, raw)
+            {
+                return None;
+            }
+            let (left, rhs) = raw.split_once('=')?;
+            if left
+                .strip_prefix(&assignment.name)?
+                .strip_prefix('[')?
+                .strip_suffix(']')?
+                != key
+            {
+                return None;
+            }
+            let plain = |s: &str| {
+                s.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
+            };
+            if plain(rhs) && raw == word {
+                return Some(word.to_owned());
+            }
+            let name = rhs.strip_prefix('$')?;
+            if !is_ordinary_name(name) || self.shell_state.env_vars.shell_option_enabled("nounset")
+            {
+                return None;
+            }
+            let value = self.plain_parameter_value(name)?;
+            return plain(&value).then(|| format!("{left}={value}"));
+        }
         let inner = raw
             .strip_prefix('"')
             .and_then(|rest| rest.strip_suffix('"'));
@@ -136,6 +180,31 @@ impl Executor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn standalone_element_keeps_subscript_for_binding() {
+        let mut executor = Executor::new();
+        executor
+            .execute_ast(&crate::parser::parse(&crate::lexer::tokenize("i=7")))
+            .unwrap();
+        for (source, expected) in [
+            ("a[i%64]=x", Some("a[i%64]=x")),
+            ("a[i]=$i", Some("a[i]=7")),
+            ("a[$i]=x", None),
+            ("a[1]=~", None),
+            ("a[1]='x'", None),
+        ] {
+            let ast = crate::parser::parse(&crate::lexer::tokenize(source));
+            let cmd = &ast.commands[0];
+            let result = executor.plain_parameter_word(
+                cmd,
+                0,
+                &cmd.words[0],
+                Some(&cmd.word_metadata[0].raw),
+            );
+            assert_eq!(result.as_deref(), expected, "{source}");
+        }
+    }
 
     #[test]
     fn a_spliced_word_equals_the_full_expansion() {
