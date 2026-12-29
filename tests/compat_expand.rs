@@ -69,6 +69,9 @@ mod perf_assoc_element_miss_regressions;
 #[path = "compat_expand/posixexp2_comsub_regressions.rs"]
 mod posixexp2_comsub_regressions;
 
+#[path = "compat_expand/fuzz_quoted_star_split_regressions.rs"]
+mod fuzz_quoted_star_split_regressions;
+
 #[path = "compat_expand/quote_in_double_quote_regressions.rs"]
 mod quote_in_double_quote_regressions;
 
