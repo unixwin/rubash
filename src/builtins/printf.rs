@@ -97,6 +97,9 @@ struct RenderedPrintf {
     status: i32,
     /// Arrays `%n` wrote an element of; their typed cells must follow.
     bound_arrays: Vec<String>,
+    /// True when at least one `PrintfSegment::Error` was emitted and `segments`
+    /// holds the full interleaved flush/error/pass-boundary stream.
+    has_error: bool,
 }
 
 impl RenderedPrintf {
@@ -395,11 +398,25 @@ where
         return Ok(assign_status.unwrap_or(status));
     }
 
+    // Fast path: when no diagnostics were emitted, there is no stderr to
+    // interleave with stdout or drop on a later-pass write failure. Emit a
+    // single pass-boundary marker (so ordered-output callers still identify a
+    // printf log) and write the contiguous byte buffer in one call.
+    let mut pass_boundary = pass_boundary;
+    if !rendered.has_error {
+        if let Some(boundary) = pass_boundary.as_mut() {
+            let _ = boundary.write_all(&[0]);
+        }
+        if !rendered.bytes.is_empty() {
+            stdout.write_all(&rendered.bytes)?;
+        }
+        return Ok(rendered.status);
+    }
+
     // Each Bytes segment is one modelled stdio flush, so each reaches
     // the sink as one write — where GNU's line-buffered stdout would
     // call write(2) — and a diagnostic that GNU prints while bytes sit
     // unflushed in its buffer precedes them here too.
-    let mut pass_boundary = pass_boundary;
     for segment in &rendered.segments {
         match segment {
             PrintfSegment::Bytes(range) => {
@@ -474,28 +491,31 @@ pub(crate) fn valid_printf_array_target(
 /// (variables.c find_variable_nameref_for_assignment). An empty nameref
 /// cell assigns the cell itself (the nameref value), matching
 /// `declare -n er; printf -v er z` -> `declare -n er="z"`.
-fn resolve_printf_bind_name(env_vars: &crate::shell::var_table::VarTable, name: &str) -> String {
+fn resolve_printf_bind_name<'a>(
+    env_vars: &crate::shell::var_table::VarTable,
+    name: &'a str,
+) -> std::borrow::Cow<'a, str> {
     if !valid_identifier(name) || !is_marked(env_vars, "__RUBASH_NAMEREF_VARS", name) {
-        return name.to_string();
+        return std::borrow::Cow::Borrowed(name);
     }
     let mut current = name.to_string();
     let mut seen = std::collections::HashSet::new();
     for _ in 0..8 {
         if !seen.insert(current.clone()) {
-            return name.to_string();
+            return std::borrow::Cow::Borrowed(name);
         }
         let cell = env_vars.get(&current).cloned().unwrap_or_default();
         if cell.is_empty() {
-            return current;
+            return std::borrow::Cow::Owned(current);
         }
         if !valid_identifier(cell.as_str())
             || !is_marked(env_vars, "__RUBASH_NAMEREF_VARS", cell.as_str())
         {
-            return cell;
+            return std::borrow::Cow::Owned(cell);
         }
         current = cell;
     }
-    name.to_string()
+    std::borrow::Cow::Borrowed(name)
 }
 
 /// GNU builtin_bind_variable (builtins/common.c:949) -> bind_variable ->
@@ -582,9 +602,12 @@ fn note_printf_locale_bind(
 /// exactly the way the write path folds it — the variable holds what
 /// printf prints. The nameref validation above still keys on the raw
 /// output text.
-fn printf_output_to_storage(text: &str) -> String {
+fn printf_output_to_storage(text: String) -> String {
+    if text.is_ascii() {
+        return text;
+    }
     crate::executor::substitution_metadata::bytes_to_shell_text(
-        &crate::executor::substitution_metadata::shell_text_to_raw_bytes(text),
+        &crate::executor::substitution_metadata::shell_text_to_raw_bytes(&text),
     )
 }
 
@@ -627,7 +650,7 @@ pub(crate) fn assign_printf_output(
         // round-trip; see the helper). The validation above keys on
         // the raw output text, so only the stored spelling is
         // converted here.
-        env_vars.insert(name.to_string(), printf_output_to_storage(&output));
+        env_vars.insert(name.to_string(), printf_output_to_storage(output));
         // rubash#2905: binding a value retires the declared-unset
         // bit (the state_views bind discipline) — printf -v was the
         // one bind path that left it set, so a `local x` filled by a
@@ -644,7 +667,7 @@ pub(crate) fn assign_printf_output(
         return Ok(None);
     }
     let resolved = resolve_printf_bind_name(env_vars, name);
-    let name = resolved.as_str();
+    let name = resolved.as_ref();
     // GNU printf.def:114 `v == 0 || ASSIGN_DISALLOWED(v, 0)` ->
     // EXECUTION_FAILURE; bind_variable prints the readonly diagnostic
     // naming the resolved variable (variables.c assign_readonly).
@@ -681,7 +704,7 @@ pub(crate) fn assign_printf_output(
             // rubash#3921: the transport round-trip (see
             // printf_output_to_storage) applies after the attribute
             // transform, at the last step before storage.
-            let output = printf_output_to_storage(&printf_attribute_value(env_vars, base, output));
+            let output = printf_output_to_storage(printf_attribute_value(env_vars, base, output));
             if let Some(store) = variables.as_deref_mut() {
                 let _ = store.set_associative_element(base, &key, output.clone());
             }
@@ -690,7 +713,7 @@ pub(crate) fn assign_printf_output(
             // rubash#3921: the transport round-trip (see
             // printf_output_to_storage) applies after the attribute
             // transform, at the last step before storage.
-            let output = printf_output_to_storage(&printf_attribute_value(env_vars, base, output));
+            let output = printf_output_to_storage(printf_attribute_value(env_vars, base, output));
             assign_printf_indexed_element(env_vars, base, index, output);
             // rubash#616 (plan Phase 1a): rebuild the structured cell from
             // the mirror this element write just produced. A direct typed
@@ -725,7 +748,7 @@ pub(crate) fn assign_printf_output(
     // rubash#3921: the transport round-trip (see
     // printf_output_to_storage) applies after the attribute transform,
     // at the last step before storage.
-    let output = printf_output_to_storage(&printf_attribute_value(env_vars, name, output));
+    let output = printf_output_to_storage(printf_attribute_value(env_vars, name, output));
     // GNU bind_variable on an array writes element 0 and keeps the others.
     // The typed cell follows the mirror, or `${name[0]}` reads the old array.
     if is_marked(env_vars, "__RUBASH_ASSOC_VARS", name) {
@@ -782,7 +805,7 @@ pub(crate) fn render_element_value(
     }
     Ok((
         raw_output.clone(),
-        printf_output_to_storage(storage_src),
+        printf_output_to_storage(storage_src.to_string()),
         rendered.status,
     ))
 }
@@ -911,11 +934,16 @@ struct PrintfOutput {
     /// Retain each byte once. A flush records its range without copying
     /// a line into another allocation or shifting the remaining bytes.
     bytes: Vec<u8>,
+    /// Deferred pass-boundary byte offsets recorded while `has_error` is false,
+    /// so the error-free hot path skips per-pass `PrintfSegment` allocation and
+    /// newline scanning while preserving exact replay on the first diagnostic.
+    pass_starts: Vec<usize>,
     pending_start: usize,
     /// GNU `tw`: bytes produced in the current pass (printf.def:368 resets
     /// it per pass; PC adds 1 per byte, PF adds printf's byte count).
     pass_bytes: usize,
     conversion_error: bool,
+    has_error: bool,
     bound_arrays: Vec<String>,
 }
 
@@ -925,9 +953,11 @@ impl PrintfOutput {
             segments: Vec::new(),
             var: to_var.then(String::new),
             bytes: Vec::new(),
+            pass_starts: Vec::new(),
             pending_start: 0,
             pass_bytes: 0,
             conversion_error: false,
+            has_error: false,
             bound_arrays: Vec::new(),
         }
     }
@@ -935,7 +965,11 @@ impl PrintfOutput {
     fn begin_pass(&mut self) {
         self.pass_bytes = 0;
         if self.var.is_none() {
-            self.segments.push(PrintfSegment::PassBoundary);
+            if self.has_error {
+                self.segments.push(PrintfSegment::PassBoundary);
+            } else {
+                self.pass_starts.push(self.bytes.len());
+            }
         }
     }
 
@@ -945,23 +979,31 @@ impl PrintfOutput {
             return;
         }
         if let Some(var) = self.var.as_mut() {
-            self.pass_bytes += escape::raw_text_len(text);
+            self.pass_bytes += if text.is_ascii() {
+                text.len()
+            } else {
+                escape::raw_text_len(text)
+            };
             var.push_str(text);
             return;
         }
         let start = self.bytes.len();
-        escape::append_raw_bytes(&mut self.bytes, text);
+        if text.is_ascii() {
+            self.bytes.extend_from_slice(text.as_bytes());
+        } else {
+            escape::append_raw_bytes(&mut self.bytes, text);
+        }
         self.pass_bytes += self.bytes.len() - start;
-        self.settle(start);
+        if self.has_error {
+            self.settle_up_to(start, self.bytes.len());
+        }
     }
 
     /// Hand the buffer to write(2) wherever glibc's line-buffered putc
     /// would: a newline flushes through itself, and a byte arriving at a
     /// full buffer flushes the full buffer first. `start` is where the
-    /// newly appended bytes begin. The pending partial line can already
-    /// fill the buffer before the next byte arrives.
-    fn settle(&mut self, start: usize) {
-        let len = self.bytes.len();
+    /// newly appended bytes begin and `len` is the active prefix length.
+    fn settle_up_to(&mut self, start: usize, len: usize) {
         let mut cut = self.pending_start;
         let mut index = start;
         while index < len {
@@ -988,9 +1030,31 @@ impl PrintfOutput {
         self.pending_start = cut;
     }
 
+    /// Materialize the deferred `PassBoundary` and `Bytes` segments up to the
+    /// current byte offset so the first diagnostic lands at the exact modelled
+    /// line-buffered boundary.
+    fn materialize_deferred_segments(&mut self) {
+        if self.has_error {
+            return;
+        }
+        self.has_error = true;
+        if self.var.is_some() {
+            return;
+        }
+        let total = self.bytes.len();
+        let starts = std::mem::take(&mut self.pass_starts);
+        for (i, &pass_start) in starts.iter().enumerate() {
+            self.segments.push(PrintfSegment::PassBoundary);
+            let pass_end = starts.get(i + 1).copied().unwrap_or(total);
+            if pass_end > pass_start {
+                self.settle_up_to(pass_start, pass_end);
+            }
+        }
+    }
+
     /// PRETURN's fflush (printf.def:127-128).
     fn finish(&mut self) {
-        if self.pending_start < self.bytes.len() {
+        if self.has_error && self.pending_start < self.bytes.len() {
             self.segments
                 .push(PrintfSegment::Bytes(self.pending_start..self.bytes.len()));
             self.pending_start = self.bytes.len();
@@ -998,6 +1062,7 @@ impl PrintfOutput {
     }
 
     fn error(&mut self, line: String) {
+        self.materialize_deferred_segments();
         self.segments.push(PrintfSegment::Error(line));
     }
 }
@@ -1059,6 +1124,7 @@ fn render_program(
         var_text: out.var.unwrap_or_default(),
         bound_arrays: out.bound_arrays,
         status,
+        has_error: out.has_error,
     }
 }
 
