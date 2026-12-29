@@ -195,11 +195,14 @@ fn issue4677_completion_queries_interleave_diagnostics_and_listings() {
             "compopt +o bashdefault +o default +o dirnames +o filenames +o fullquote +o noquote +o nosort +o nospace +o plusdirs hello",
         ),
     ] {
-        let script = format!("complete -W foo hello\n{query} missing hello absent\necho \"rc=$?\"");
+        // A final successful lookup must not clear the earlier failures.
+        let script =
+            format!("complete -W foo hello\n{query} missing hello absent hello\necho \"rc=$?\"");
         let expected = format!(
             "bash: line 2: {name}: missing: no completion specification\n\
              {listing}\n\
-             bash: line 2: {name}: absent: no completion specification\nrc=1\n"
+             bash: line 2: {name}: absent: no completion specification\n\
+             {listing}\nrc=1\n"
         );
         assert_eq!(merged_bytes(&script), expected.as_bytes(), "{query}");
     }
