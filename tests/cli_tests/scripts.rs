@@ -772,3 +772,47 @@ fn suspend_force_stops_own_group_until_continued() {
     assert!(output.status.success());
     assert_eq!(String::from_utf8_lossy(&output.stdout), "rc=0\n");
 }
+
+#[test]
+fn unfinished_loops_report_the_enclosing_token_or_real_eof() {
+    // GNU Bash 5.3.20, parse.y:6833 report_syntax_error. A misspelled
+    // done is an ordinary word. Only the first script reaches EOF.
+    let cases = [
+        (
+            "for x in a; do\nselect y in b; do :; done3 <<<2\ndone\n",
+            None,
+        ),
+        (
+            "{\nfor x in a; do case x in x) : ;; esac; done6\n}\n",
+            Some(("}", "}")),
+        ),
+        ("{\nselect x in a; do :; done2 <<<9\n}\n", Some(("}", "}"))),
+        (
+            "case x in x)\nwhile :; do :; done6\n;; esac\n",
+            Some((";;", ";; esac")),
+        ),
+    ];
+    let dir = Path::new("target");
+    fs::create_dir_all(dir).unwrap();
+    let file = format!("unfinished-loop-{}.sh", std::process::id());
+    for (script, boundary) in cases {
+        fs::write(dir.join(&file), script).unwrap();
+        let out = crate::rubash_command()
+            .current_dir(dir)
+            .arg(&file)
+            .output()
+            .unwrap();
+        fs::remove_file(dir.join(&file)).unwrap();
+        let expected = match boundary {
+            Some((token, line)) => format!(
+                "{file}: line 3: syntax error near unexpected token `{token}'\n{file}: line 3: `{line}'\n"
+            ),
+            None => format!(
+                "{file}: line 4: syntax error: unexpected end of file from `for' command on line 1\n"
+            ),
+        };
+        assert_eq!(out.status.code(), Some(2), "{script}");
+        assert!(out.stdout.is_empty(), "{script}");
+        assert_eq!(String::from_utf8_lossy(&out.stderr), expected, "{script}");
+    }
+}

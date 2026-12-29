@@ -388,6 +388,12 @@ pub(in super::super) fn case_body_end(
             break;
         }
 
+        // GNU parse.y:1237 case_clause_sequence: a clause terminator
+        // cannot reduce a pending do-list. Report the current token
+        // (parse.y:6833 report_syntax_error) before scanning to esac.
+        if stack.last() == Some(&"done") && is_case_terminator(tokens, index) {
+            return (index, Some(index));
+        }
         let flat = stack.is_empty() && paren_depth == 0;
         // GNU compound_list (parse.y:1262) has no production for a reserved
         // word that starts no command, so at a command position `in',
