@@ -1917,6 +1917,10 @@ impl Executor {
     /// admissions can never diverge on structure — a second copy would be
     /// a silent-divergence risk every time the CommandNode grows a field.
     pub(in crate::executor) fn command_has_expandable_structure(cmd: &CommandNode) -> bool {
+        Self::has_word_structure(cmd) || Self::has_redirect_structure(cmd)
+    }
+
+    fn has_word_structure(cmd: &CommandNode) -> bool {
         !cmd.assignments.is_empty()
             || !cmd.assignment_raws.is_empty()
             || !cmd.compound_assignments.is_empty()
@@ -1924,7 +1928,10 @@ impl Executor {
             || !cmd.process_substitutions.is_empty()
             || !cmd.extglob_patterns.is_empty()
             || !cmd.pathname_patterns.is_empty()
-            || !cmd.redirects.is_empty()
+    }
+
+    fn has_redirect_structure(cmd: &CommandNode) -> bool {
+        !cmd.redirects.is_empty()
             || cmd.redirect_in.is_some()
             || cmd.redirect_out.is_some()
             || cmd.append.is_some()
@@ -1985,8 +1992,20 @@ impl Executor {
                 return None;
             }
         }
-        if Self::command_has_expandable_structure(cmd) {
+        // GNU subst.c:11229 expand_word_internal handles argv independently
+        // of redir.c:348 heredoc_expand. A stdin body cannot change the
+        // literal words above. Carry the original redirects to the usual
+        // preexpansion step, including their raw text and source stamps.
+        if Self::has_word_structure(cmd) {
             return None;
+        }
+        if Self::has_redirect_structure(cmd) {
+            if cmd.here_string.is_none() && cmd.heredoc.is_none() {
+                return None;
+            }
+            let mut expanded = Self::expansion_node(cmd, Vec::new(), false);
+            expanded.words = cmd.words.clone();
+            return Some(expanded);
         }
         // No ARRAYREF marks possible, by the whitelist's own shape (no
         // call needed): `arrayref_operand_marks` can only set a mark via
@@ -2486,116 +2505,13 @@ impl Executor {
         }
     }
 
-    pub(in crate::executor) fn expand_command_words(
-        &mut self,
+    fn expansion_node(
         cmd: &CommandNode,
-    ) -> Result<CommandNode, ExecuteError> {
-        let mut expanded = self.expand_command_words_unflagged(cmd)?;
-        carry_non_assignment_raws(cmd, &mut expanded);
-        Ok(expanded)
-    }
-
-    fn expand_command_words_unflagged(
-        &mut self,
-        cmd: &CommandNode,
-    ) -> Result<CommandNode, ExecuteError> {
-        let _t = super::exec_profile::PhaseTimer::new(&super::exec_profile::P_EXPAND);
-        // Fast admission (rubash#607): a single literal word with no
-        // redirects, assignments, metadata consumers, or structured
-        // expansions expands to itself — GNU's expand_words is the identity
-        // here, so clone the node and set the expanded words directly
-        // instead of running the full pipeline (measured 1.34us/call saved
-        // on `:` loops). This mirrors the arithmetic-command clone above
-        // and the identity argument of
-        // materialize_expanded_command_word's own fast path. Whitelist
-        // admission, not a symptom guard: any doubt falls through to the
-        // real path below, and downstream code (alias expansion, traps,
-        // dispatch) cannot distinguish the result — it is byte-identical
-        // to what the pipeline produces for this input shape.
-        if let Some(expanded) = Self::try_expand_literal_command(cmd) {
-            return Ok(expanded);
-        }
-        // Multi-word twin of the single-word fast path above (same
-        // whitelist discipline, same constructed shape): an all-literal
-        // command such as `[ 1 -eq 2 ]` runs the per-word pipeline,
-        // per-word materialize, and per-word glob loop for what the
-        // pipeline provably returns unchanged. The admission (every word
-        // fast-literal with raw == word, no expandable structure, no
-        // ARRAYREF marks) is checked up front so the win scales with the
-        // word count instead of costing per word.
-        if let Some(expanded) = self.try_expand_literal_words_command(cmd) {
-            return Ok(expanded);
-        }
-        // Variable-operand twin for `[ $VAR -op N ]` integer comparisons:
-        // the literal path necessarily misses `$` words, so loop conditions
-        // paid the full expansion pipeline per iteration for a single
-        // scalar read. Same whitelist discipline, same constructed shape.
-        if let Some(expanded) = self.try_expand_test_var_int_command(cmd) {
-            return Ok(expanded);
-        }
-        // Whole-word `$(( ... ))` argument twin (function-call recursion
-        // shape `f $(( $1 - 1 ))`): the per-word pipeline's pre-scans cost
-        // more than the pure integer evaluation they wrap.
-        if let Some(expanded) = self.try_expand_arith_arg_command(cmd) {
-            return Ok(expanded);
-        }
-
+        assignments: Vec<(String, String)>,
+        track_sources: bool,
+    ) -> CommandNode {
         let preserve_word_metadata = Self::preserves_word_metadata(cmd);
-        // GNU subst.c:13062 shell_expand_word_list splits each source word
-        // independently. An operand promoted by command/builtin must keep
-        // its own lexical escapes even if another word vanishes or splits.
-        let track_sources = preserve_word_metadata
-            && !cmd.words.first().is_some_and(|word| word == "[[")
-            && cmd.word_metadata.len() == cmd.words.len()
-            && cmd
-                .word_metadata
-                .iter()
-                .skip(1)
-                .any(|m| m.raw.contains('\\'));
-
-        // rubash#353: assignment RHS values get the same read-time locale
-        // re-derivation as command words (GNU decodes the RHS's `$'...'`
-        // backslash-u escapes when the reader pulls the list). The raws are
-        // index-aligned with the assignment values (nodes.rs
-        // push_assignment), and an upfront-lexed raw's lex locale is this
-        // unit's.
-        let assignments = if cmd.assignment_raws.len() == cmd.assignments.len() {
-            cmd.assignments
-                .iter()
-                .zip(cmd.assignment_raws.iter())
-                .map(|((name, value), raw)| {
-                    if crate::lexer::raw_has_ansi_u_escape(raw)
-                        || crate::lexer::raw_has_dolbrace_ansi_c(raw)
-                    {
-                        let unit_locale = self.unit_lex_locale.borrow().clone();
-                        let line_locale =
-                            self.ansi_word_line_locale(unit_locale.as_deref(), cmd.line);
-                        // rubash#2772: same read-time extquote
-                        // re-derivation as the command-words hook.
-                        let extquote_off = crate::lexer::raw_has_dolbrace_ansi_c(raw)
-                            && self.line_extquote_was_off(cmd.line);
-                        if line_locale.is_some() || extquote_off {
-                            // Re-derive the FULL `name=raw` word so the
-                            // assignment dispatch (quoted-RHS markers and
-                            // all) reproduces the lexed pair exactly.
-                            let full = format!("{name}={raw}");
-                            let rederived = self.rederive_word_for_line(
-                                &full,
-                                line_locale.as_deref(),
-                                extquote_off,
-                            );
-                            if let Some((_, rhs)) = rederived.split_once('=') {
-                                return (name.clone(), rhs.to_string());
-                            }
-                        }
-                    }
-                    (name.clone(), value.clone())
-                })
-                .collect::<Vec<_>>()
-        } else {
-            cmd.assignments.clone()
-        };
-        let mut variable_expanded = CommandNode {
+        CommandNode {
             words: Vec::new(),
             word_metadata: if track_sources {
                 Vec::with_capacity(cmd.words.len())
@@ -2651,7 +2567,118 @@ impl Executor {
             first_element_redirect: cmd.first_element_redirect,
             time_prefix_first_element_end_line: cmd.time_prefix_first_element_end_line,
             ..CommandNode::new()
+        }
+    }
+
+    pub(in crate::executor) fn expand_command_words(
+        &mut self,
+        cmd: &CommandNode,
+    ) -> Result<CommandNode, ExecuteError> {
+        let mut expanded = self.expand_command_words_unflagged(cmd)?;
+        carry_non_assignment_raws(cmd, &mut expanded);
+        Ok(expanded)
+    }
+
+    fn expand_command_words_unflagged(
+        &mut self,
+        cmd: &CommandNode,
+    ) -> Result<CommandNode, ExecuteError> {
+        let _t = super::exec_profile::PhaseTimer::new(&super::exec_profile::P_EXPAND);
+        // Fast admission (rubash#607): a single literal word with no
+        // redirects, assignments, metadata consumers, or structured
+        // expansions expands to itself — GNU's expand_words is the identity
+        // here, so clone the node and set the expanded words directly
+        // instead of running the full pipeline (measured 1.34us/call saved
+        // on `:` loops). This mirrors the arithmetic-command clone above
+        // and the identity argument of
+        // materialize_expanded_command_word's own fast path. Whitelist
+        // admission, not a symptom guard: any doubt falls through to the
+        // real path below, and downstream code (alias expansion, traps,
+        // dispatch) cannot distinguish the result — it is byte-identical
+        // to what the pipeline produces for this input shape.
+        if let Some(expanded) = Self::try_expand_literal_command(cmd) {
+            return Ok(expanded);
+        }
+        // Multi-word twin of the single-word fast path above (same
+        // whitelist discipline, same constructed shape): an all-literal
+        // command such as `[ 1 -eq 2 ]` runs the per-word pipeline,
+        // per-word materialize, and per-word glob loop for what the
+        // pipeline provably returns unchanged. The admission (every word
+        // fast-literal with raw == word, no expandable structure, no
+        // ARRAYREF marks) is checked up front so the win scales with the
+        // word count instead of costing per word.
+        if let Some(expanded) = self.try_expand_literal_words_command(cmd) {
+            return Ok(expanded);
+        }
+        // Variable-operand twin for `[ $VAR -op N ]` integer comparisons:
+        // the literal path necessarily misses `$` words, so loop conditions
+        // paid the full expansion pipeline per iteration for a single
+        // scalar read. Same whitelist discipline, same constructed shape.
+        if let Some(expanded) = self.try_expand_test_var_int_command(cmd) {
+            return Ok(expanded);
+        }
+        // Whole-word `$(( ... ))` argument twin (function-call recursion
+        // shape `f $(( $1 - 1 ))`): the per-word pipeline's pre-scans cost
+        // more than the pure integer evaluation they wrap.
+        if let Some(expanded) = self.try_expand_arith_arg_command(cmd) {
+            return Ok(expanded);
+        }
+
+        // rubash#353: assignment RHS values get the same read-time locale
+        // re-derivation as command words (GNU decodes the RHS's `$'...'`
+        // backslash-u escapes when the reader pulls the list). The raws are
+        // index-aligned with the assignment values (nodes.rs
+        // push_assignment), and an upfront-lexed raw's lex locale is this
+        // unit's.
+        let assignments = if cmd.assignment_raws.len() == cmd.assignments.len() {
+            cmd.assignments
+                .iter()
+                .zip(cmd.assignment_raws.iter())
+                .map(|((name, value), raw)| {
+                    if crate::lexer::raw_has_ansi_u_escape(raw)
+                        || crate::lexer::raw_has_dolbrace_ansi_c(raw)
+                    {
+                        let unit_locale = self.unit_lex_locale.borrow().clone();
+                        let line_locale =
+                            self.ansi_word_line_locale(unit_locale.as_deref(), cmd.line);
+                        // rubash#2772: same read-time extquote
+                        // re-derivation as the command-words hook.
+                        let extquote_off = crate::lexer::raw_has_dolbrace_ansi_c(raw)
+                            && self.line_extquote_was_off(cmd.line);
+                        if line_locale.is_some() || extquote_off {
+                            // Re-derive the FULL `name=raw` word so the
+                            // assignment dispatch (quoted-RHS markers and
+                            // all) reproduces the lexed pair exactly.
+                            let full = format!("{name}={raw}");
+                            let rederived = self.rederive_word_for_line(
+                                &full,
+                                line_locale.as_deref(),
+                                extquote_off,
+                            );
+                            if let Some((_, rhs)) = rederived.split_once('=') {
+                                return (name.clone(), rhs.to_string());
+                            }
+                        }
+                    }
+                    (name.clone(), value.clone())
+                })
+                .collect::<Vec<_>>()
+        } else {
+            cmd.assignments.clone()
         };
+        let preserve_word_metadata = Self::preserves_word_metadata(cmd);
+        // GNU subst.c:13062 shell_expand_word_list splits each source word
+        // independently. An operand promoted by command/builtin must keep
+        // its own lexical escapes even if another word vanishes or splits.
+        let track_sources = preserve_word_metadata
+            && !cmd.words.first().is_some_and(|word| word == "[[")
+            && cmd.word_metadata.len() == cmd.words.len()
+            && cmd
+                .word_metadata
+                .iter()
+                .skip(1)
+                .any(|m| m.raw.contains('\\'));
+        let mut variable_expanded = Self::expansion_node(cmd, assignments, track_sources);
         // GNU execute_cmd.c:4366 fix_arrayref_words (called at
         // execute_cmd.c:4612 immediately before expand_words): operand words
         // of ARRAYREF_BUILTINs (mkbuiltins.c:180 arrayvar_builtins) whose
