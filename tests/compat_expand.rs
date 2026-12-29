@@ -54,6 +54,9 @@ mod cond_regex_empty_branch_regressions;
 #[path = "compat_expand/cond_rhs_operator_regressions.rs"]
 mod cond_rhs_operator_regressions;
 
+#[path = "compat_expand/cond_syntax_near_regressions.rs"]
+mod cond_syntax_near_regressions;
+
 #[path = "compat_expand/comsub_nonascii_span_regressions.rs"]
 mod comsub_nonascii_span_regressions;
 
