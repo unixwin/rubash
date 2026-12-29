@@ -31,6 +31,8 @@ mod assignment_chain_regressions;
 #[path = "compat_expand/assignment_quote_roundtrip_regressions.rs"]
 mod assignment_quote_roundtrip_regressions;
 
+#[path = "compat_expand/cond_quoted_operator_regressions.rs"]
+mod cond_quoted_operator_regressions;
 #[path = "compat_expand/fuzz_brace_quoted_at_regressions.rs"]
 mod fuzz_brace_quoted_at_regressions;
 

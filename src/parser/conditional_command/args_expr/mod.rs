@@ -81,7 +81,9 @@ fn collect_conditional_args(tokens: &[Token], mut index: usize, end: usize) -> V
 /// The structural tokens that disqualify a preceding `=~' from opening a
 /// regexp RHS (merge_pattern_rhs_fragments' exclusion list).
 fn is_cond_structure(arg: &CondArg) -> bool {
-    matches!(arg.0.as_str(), "(" | ")" | "!" | "&&" | "||")
+    // The raw spelling: `\(` and `"&&"` are words (GNU reads an operator as
+    // a token type, parse.y:5080 cond_term).
+    matches!(arg.1.as_str(), "(" | ")" | "!" | "&&" | "||")
 }
 
 /// A lexer-folded arithmetic command: the unquoted `((...))` Keyword the
@@ -218,9 +220,7 @@ fn merge_pattern_rhs_fragments(arg_parts: Vec<CondArg>) -> Vec<CondArg> {
         let current = arg_parts[index].clone();
         index += 1;
         let is_op = matches!(current.1.as_str(), "=~" | "==" | "=" | "!=")
-            && args
-                .last()
-                .is_some_and(|prev| !matches!(prev.0.as_str(), "(" | ")" | "!" | "&&" | "||"));
+            && args.last().is_some_and(|prev| !is_cond_structure(prev));
         args.push(current.clone());
         if !is_op || index >= arg_parts.len() {
             continue;
@@ -326,10 +326,19 @@ fn unquoted_paren_delta(part: &CondArg) -> isize {
         return 0;
     }
     let mut delta = 0isize;
-    for ch in value.chars() {
+    // An escaped paren, or one inside `${...}`, is word text to GNU's reader
+    // (parse.y:5305 read_token_word): `${u:-\(}` opens nothing.
+    let mut braces = 0usize;
+    let mut chars = value.chars().peekable();
+    while let Some(ch) = chars.next() {
         match ch {
-            '(' => delta += 1,
-            ')' => delta -= 1,
+            '\\' => {
+                chars.next();
+            }
+            '$' if chars.next_if_eq(&'{').is_some() => braces += 1,
+            '}' => braces = braces.saturating_sub(1),
+            '(' if braces == 0 => delta += 1,
+            ')' if braces == 0 => delta -= 1,
             _ => {}
         }
     }
