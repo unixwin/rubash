@@ -161,6 +161,7 @@ impl Executor {
 
     fn execute_loop_command(&mut self, loop_command: &LoopCommand) -> Result<(), ExecuteError> {
         let mut ran_body = false;
+        let mut body_plan = crate::executor::loop_plan::LoopBodyPlan::new();
         let mut last_body_status = 0;
         // rubash#395: a break consumed by THIS loop ends it with the break
         // builtin's own status (GNU break.def: EXECUTION_FAILURE for an
@@ -253,7 +254,7 @@ impl Executor {
 
             ran_body = true;
             self.shell_state.loop_depth += 1;
-            let result = self.execute_ast_inner(body);
+            let result = self.execute_loop_body_planned(body, &mut body_plan);
             self.shell_state.loop_depth -= 1;
             // GNU execute_cmd.c:3838 REAP() (execute_while_or_until):
             // dead jobs — and, via cleanup_dead_jobs -> coproc_reap,

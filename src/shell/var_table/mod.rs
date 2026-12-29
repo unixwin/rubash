@@ -302,6 +302,7 @@ pub struct VarTable {
     setopt_cache: std::cell::Cell<Option<(u64, u64)>>,
     /// Cached DEBUG trap active state keyed on `trap_generation`.
     debug_trap_active_cache: std::cell::Cell<Option<(u64, bool)>>,
+    loop_trap_cache: std::cell::Cell<Option<(u64, bool)>>,
     /// Cached presence of `HISTTIMEFORMAT`, invalidated on any write to that key or `retain`.
     histtimeformat_known: std::cell::Cell<Option<bool>>,
     /// Set when a mirror write bypassed the typed-cell sync (declare-family
@@ -369,6 +370,7 @@ impl Default for VarTable {
             stdin_rebound: false,
             setopt_cache: std::cell::Cell::new(None),
             debug_trap_active_cache: std::cell::Cell::new(None),
+            loop_trap_cache: std::cell::Cell::new(None),
             histtimeformat_known: std::cell::Cell::new(Some(false)),
             array_cells_dirty: false,
             tracked: FxHashSet::default(),
@@ -406,6 +408,7 @@ impl Clone for VarTable {
             stdin_rebound: self.stdin_rebound,
             setopt_cache: self.setopt_cache.clone(),
             debug_trap_active_cache: self.debug_trap_active_cache.clone(),
+            loop_trap_cache: self.loop_trap_cache.clone(),
             histtimeformat_known: self.histtimeformat_known.clone(),
             array_cells_dirty: self.array_cells_dirty,
             tracked: self.tracked.clone(),
@@ -462,6 +465,15 @@ impl VarTable {
         // funnels through this method (the choke-point methods below
         // and the internal list helpers), so the generations are a
         // complete write log for the two families.
+        // rubash#3232 R1: the process-global ARMED_EPOCH moves for every
+        // `__RUBASH_*` key except the per-command bookkeeping allowlist.
+        // A compiled loop plan (executor::loop_plan) re-validates its
+        // admission whenever the epoch differs from the one it was
+        // admitted under, so an unlisted key costs a recompile, never a
+        // wrong result.
+        if crate::executor::loop_plan::key_moves_armed_epoch(name) {
+            crate::executor::loop_plan::bump_armed_epoch();
+        }
         if name.starts_with("__RUBASH_TRAP_") || name == "__RUBASH_INTERACTIVE" {
             self.trap_generation = self.trap_generation.wrapping_add(1);
         } else if name.starts_with("__RUBASH_SETOPT_") {
@@ -558,6 +570,8 @@ impl VarTable {
         // reconcile / bitmap rebuild per retain.
         self.trap_generation = self.trap_generation.wrapping_add(1);
         self.setopt_generation = self.setopt_generation.wrapping_add(1);
+        // `retain` can drop or rewrite any key: fail safe for the plan epoch.
+        crate::executor::loop_plan::bump_armed_epoch();
         self.histtimeformat_known.set(None);
         self.canonical_stdin = false;
         // The predicate may rewrite any value in place.
@@ -924,6 +938,28 @@ impl VarTable {
         }
     }
 
+    /// Each table owns its cache. Clones start with identical contents
+    /// and independently invalidate on trap mutations and retain.
+    pub(crate) fn has_loop_blocking_trap(&self) -> bool {
+        use crate::builtins::trap::{TRAP_ORIG_IGNORES, TRAP_PREFIX, TRAP_RESET};
+        if let Some((generation, active)) = self.loop_trap_cache.get() {
+            if generation == self.trap_generation {
+                return active;
+            }
+        }
+        // EXIT runs only at shell termination, outside the planned body.
+        let active = self.iter().any(|(key, action)| {
+            key.starts_with(TRAP_PREFIX)
+                && key.as_str() != TRAP_RESET
+                && key.as_str() != TRAP_ORIG_IGNORES
+                && key.as_str() != "__RUBASH_TRAP_EXIT"
+                && !action.is_empty()
+        });
+        self.loop_trap_cache
+            .set(Some((self.trap_generation, active)));
+        active
+    }
+
     /// Cached DEBUG trap active predicate keyed on `trap_generation`.
     pub(crate) fn debug_trap_active(&self) -> bool {
         let generation = self.trap_generation;
@@ -1022,7 +1058,9 @@ impl VarTable {
     /// dropped through its string path; TRACE goes with the rest (the
     /// variable is gone, GNU keeps no trace without a variable).
     pub(crate) fn remove_unset_marks(&mut self, name: &str) {
-        self.attrs.remove(name);
+        if self.attrs.remove(name).is_some() {
+            crate::executor::loop_plan::bump_armed_epoch();
+        }
         self.string_remove(crate::executor::types::ASSOC_128_VARS, name);
     }
 
@@ -1048,6 +1086,7 @@ impl VarTable {
         if new == old {
             return;
         }
+        crate::executor::loop_plan::bump_armed_epoch();
         if new.is_empty() {
             self.attrs.remove(name);
         } else {
@@ -1176,6 +1215,7 @@ impl VarTable {
     }
 
     fn write_flag(&mut self, key: &str, name: &str, value: bool) {
+        crate::executor::loop_plan::bump_armed_epoch();
         let mut attrs = self.attr_of(name);
         if let Some(flag) = attrs.flag_mut(key) {
             *flag = value;

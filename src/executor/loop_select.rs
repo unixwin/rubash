@@ -175,6 +175,7 @@ impl Executor {
                 .get("__RUBASH_CURRENT_LINE")
                 .and_then(|line| line.parse::<usize>().ok())
         });
+        let mut body_plan = super::loop_plan::LoopBodyPlan::new();
         for value in values {
             if let Some(line) = for_line {
                 self.set_current_line_value(line);
@@ -354,7 +355,7 @@ impl Executor {
             // port used deep-cloned every body command on EVERY iteration;
             // execute_ast_inner walks the stored slice.
             self.shell_state.loop_depth += 1;
-            let result = self.execute_ast_inner(&for_command.body);
+            let result = self.execute_loop_body_planned(&for_command.body, &mut body_plan);
             self.shell_state.loop_depth -= 1;
             // GNU execute_cmd.c:3105 REAP(): dead background jobs are
             // silently reaped after every `for` body in a non-interactive

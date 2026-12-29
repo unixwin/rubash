@@ -39,6 +39,7 @@ fn set_option_inner(
     enabled: bool,
     rebind_bashopts: bool,
 ) -> Option<String> {
+    crate::executor::loop_plan::bump_armed_epoch();
     // rubash#2576: GNU builtins/shopt.def:750-757 (set_restricted_shell):
     // a shopt attempt to change restricted_shell is silently forced
     // back to the invocation value (the setter ignores `mode` and
