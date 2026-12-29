@@ -1,6 +1,6 @@
 use super::brace_scan::{
     skip_arith_substitution_corrected, skip_backtick_corrected, skip_braced_unit_scan,
-    skip_parenthesized_unit_corrected,
+    skip_parenthesized_unit_corrected, BracedUnitScan,
 };
 
 mod comsub_eof;
@@ -15,6 +15,7 @@ pub(crate) use dparen_and_spans::{
 };
 use dparen_and_spans::{is_command_position_boundary, paren_group_close, shopt_line_sets_extglob};
 pub use extglob_group_line::unclosed_extglob_group_line;
+pub(crate) use extglob_group_line::ExtglobScan;
 
 /// Return `true` if every top-level `$(...)` command substitution in `input`
 /// is balanced, using the corrected case-depth tracker.  This is a secondary

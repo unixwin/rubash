@@ -808,7 +808,8 @@ impl Executor {
         // rubash#2058: the fork-context stamp (call-stack views,
         // PIPESTATUS cell, ARGV bottom state) — same fork, same
         // transport set (see fork_context_transport_entries).
-        for (key, value) in self.fork_context_transport_entries() {
+        let prelude = self.fork_prelude();
+        for (key, value) in self.fork_context_transport_entries(&prelude.textual) {
             env_map.insert(key, value);
         }
         // rubash#3605: the async child is the same execute_in_subshell
@@ -864,7 +865,7 @@ impl Executor {
             // body line (and every BASH_LINENO call line pushed inside)
             // drifts by the prelude's newline count, which varies
             // with the transported function bodies (rubash#2058).
-            let prelude_newlines = self.background_function_prelude().matches('\n').count();
+            let prelude_newlines = prelude.source.matches('\n').count();
             let line_offset = line
                 .parse::<usize>()
                 .unwrap_or(1)
@@ -950,23 +951,29 @@ impl Executor {
                 .map(|subshell| subshell.body.clone())
                 .unwrap_or_default();
             crate::parser::collect_command_line_spans(&inner, &mut root_spans);
-            self.background_command_source_for_body(&inner)
+            self.background_command_source_for_body(&prelude.source, &inner)
         } else {
             crate::parser::collect_command_line_spans(
                 std::slice::from_ref(&child_command),
                 &mut root_spans,
             );
-            self.background_command_source(&child_command)
+            self.background_command_source(&prelude.source, &child_command)
         };
         if !root_spans.is_empty() {
             // rubash#2543: count exactly the definitions the rendered
             // prelude carries (background_prelude_function_entries),
             // or the child's root-span line math drifts by the skipped
             // env-carried names.
-            let prelude_defs = self.background_prelude_function_entries().len();
+            let prelude_defs = prelude.textual.len();
             env_map.insert(
                 FORK_ROOT_SPANS_TRANSPORT.to_string(),
                 encode_root_line_spans(prelude_defs, &root_spans),
+            );
+        }
+        if !prelude.block.is_empty() {
+            env_map.insert(
+                crate::executor::fork_functions::FORK_FN_BLOCK_TRANSPORT.to_string(),
+                prelude.block,
             );
         }
         env_map.insert(

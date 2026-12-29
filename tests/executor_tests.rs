@@ -644,7 +644,7 @@ mod dirty_flag_semantics {
     }
 
     #[test]
-    fn element_read_keeps_dirty_clear_arith_write_sets_it() {
+    fn element_read_and_completed_arith_write_keep_cells_in_sync() {
         let _cwd_guard = CwdGuard::take();
         let _lock = ENV_LOCK.lock().unwrap();
         let mut executor = Executor::new();
@@ -655,13 +655,13 @@ mod dirty_flag_semantics {
         assert!(!executor.array_cells_dirty());
         assert_eq!(executor.get_env("RUBASH_DIRTY_F3_X"), Some("zero"));
         // An arithmetic element store goes through the parser-context
-        // mirror path (`value.rs` `set_array_element`) and marks dirty.
+        // mirror path (`value.rs` `set_array_element`). The typed cell is
+        // synced at the evaluation boundary, so the flag is clear again
+        // once the command has finished.
         run(&mut executor, "(( RUBASH_DIRTY_F3[1] = 99 ))");
-        assert!(executor.array_cells_dirty());
-        // Sync + clear: the typed cell follows the mirror again, so the
-        // fast path reads the fresh value back.
-        executor.sync_array_cells_from_mirror("RUBASH_DIRTY_F3");
         assert!(!executor.array_cells_dirty());
+        // Read before any explicit synchronization so a stale cell cannot
+        // hide behind a cleared dirty flag.
         run(&mut executor, "RUBASH_DIRTY_F3_Y=${RUBASH_DIRTY_F3[1]}");
         assert_eq!(executor.get_env("RUBASH_DIRTY_F3_Y"), Some("99"));
         assert!(!executor.array_cells_dirty());

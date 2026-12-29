@@ -121,8 +121,12 @@ pub(in super::super) fn strip_word_initial_comment_spans(text: &str) -> Cow<'_, 
 }
 
 pub(in super::super) fn stdin_source_is_function_signature(source: &str) -> bool {
-    let stripped = strip_word_initial_comment_spans(source);
-    let trimmed = stripped.trim();
+    is_function_signature_text(strip_word_initial_comment_spans(source).trim())
+}
+
+/// The shape test of [`stdin_source_is_function_signature`] on comment-free,
+/// trimmed text.
+fn is_function_signature_text(trimmed: &str) -> bool {
     // `name ()` / `name()` signature: peel the trailing parens with
     // optional whitespace (`'a b c' ( )' is still a signature — GNU's
     // grammar accepts any WORD; validity is judged at exec time). A
@@ -143,6 +147,85 @@ pub(in super::super) fn stdin_source_is_function_signature(source: &str) -> bool
         .strip_prefix("function ")
         .map(function_keyword_operand_name)
         .is_some_and(is_stdin_function_keyword_name)
+}
+
+/// [`stdin_source_is_function_signature`] over text that only grows by
+/// appends: [`strip_word_initial_comment_spans`] carried from piece to piece.
+#[derive(Clone)]
+pub(in super::super) struct SignatureScan {
+    single: bool,
+    double: bool,
+    escaped: bool,
+    word_start: bool,
+    in_comment: bool,
+    stripped: String,
+}
+
+impl SignatureScan {
+    pub(in super::super) fn new() -> Self {
+        Self {
+            single: false,
+            double: false,
+            escaped: false,
+            word_start: true,
+            in_comment: false,
+            stripped: String::new(),
+        }
+    }
+
+    pub(in super::super) fn push(&mut self, text: &str) {
+        let mut copy_from = 0;
+        for (index, &byte) in text.as_bytes().iter().enumerate() {
+            if self.in_comment {
+                if byte != b'\n' {
+                    continue;
+                }
+                self.in_comment = false;
+                copy_from = index;
+            }
+            if self.escaped {
+                self.escaped = false;
+                self.word_start = false;
+            } else if self.single {
+                self.single = byte != b'\'';
+            } else if self.double {
+                match byte {
+                    b'"' => self.double = false,
+                    b'\\' => self.escaped = true,
+                    _ => {}
+                }
+            } else {
+                match byte {
+                    b'\\' => {
+                        self.escaped = true;
+                        self.word_start = false;
+                    }
+                    b'\'' => {
+                        self.single = true;
+                        self.word_start = false;
+                    }
+                    b'"' => {
+                        self.double = true;
+                        self.word_start = false;
+                    }
+                    b' ' | b'\t' | b'\r' | b'\n' | b';' | b'&' | b'|' | b'(' | b')' | b'<'
+                    | b'>' => self.word_start = true,
+                    b'#' if self.word_start => {
+                        self.stripped.push_str(&text[copy_from..index]);
+                        self.in_comment = true;
+                    }
+                    _ => self.word_start = false,
+                }
+            }
+        }
+        if !self.in_comment {
+            self.stripped.push_str(&text[copy_from..]);
+        }
+    }
+
+    pub(in super::super) fn is_signature(&self) -> bool {
+        is_function_signature_text(self.stripped.trim())
+    }
 }
 
 pub(super) fn stdin_source_has_unclosed_function_body(source: &str) -> bool {

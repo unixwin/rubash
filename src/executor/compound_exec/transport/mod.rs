@@ -2,10 +2,9 @@ use crate::executor::*;
 
 mod span_and_binary;
 
-use span_and_binary::format_line_spans;
 pub(in crate::executor) use span_and_binary::{
     decode_function_line_spans, decode_root_line_spans, encode_root_line_spans,
-    first_leaf_command_line, respawn_source_needs_file,
+    first_leaf_command_line, format_line_spans, parse_line_spans, respawn_source_needs_file,
 };
 pub(crate) use span_and_binary::{
     test_rubash_binary_from_current_exe, test_rubash_binary_from_env,
@@ -367,7 +366,8 @@ pub(in crate::executor) const FORK_IGNORED_SIGNALS_TRANSPORT: &str =
     "__RUBASH_FORK_IGNORED_SIGNALS";
 
 /// Every FORK_* transport key, for the child's unconditional strip.
-pub(in crate::executor) const FORK_TRANSPORT_KEYS: [&str; 15] = [
+pub(in crate::executor) const FORK_TRANSPORT_KEYS: [&str; 16] = [
+    crate::executor::fork_functions::FORK_FN_BLOCK_TRANSPORT,
     FORK_FUNCNAME_TRANSPORT,
     FORK_SOURCE_TRANSPORT,
     FORK_LINENO_TRANSPORT,
@@ -394,7 +394,10 @@ impl Executor {
     /// re-stamps the full chain. The bottom frame is peeked, never
     /// installed: forking in GNU does not materialize the parent's
     /// arrays, so the stamp must not either.
-    pub(in crate::executor) fn fork_context_transport_entries(&self) -> Vec<(String, String)> {
+    pub(in crate::executor) fn fork_context_transport_entries(
+        &self,
+        textual_functions: &[String],
+    ) -> Vec<(String, String)> {
         let inherited = self.shell_state.inherited_fork_frames.as_ref();
         let mut argv_frames = self.shell_state.bash_argv_stack.clone();
         let mut argc_frames = self.shell_state.bash_argc_stack.clone();
@@ -510,16 +513,22 @@ impl Executor {
         // plus the comma-joined span list format_line_spans renders
         // (0 = None) in collect_command_line_spans traversal order;
         // the set rides the indexed-array codec like its siblings.
-        let span_entries: Vec<String> = self
-            .background_prelude_function_entries()
-            .iter()
-            .map(|(name, body)| {
-                let mut spans = Vec::new();
-                crate::parser::collect_command_line_spans(&body.commands, &mut spans);
-                let rendered = format_line_spans(&spans);
-                format!("{name}={rendered}")
-            })
-            .collect();
+        let textual: std::collections::HashSet<&str> =
+            textual_functions.iter().map(String::as_str).collect();
+        let span_entries: Vec<String> = if textual.is_empty() {
+            Vec::new()
+        } else {
+            self.background_prelude_function_entries()
+                .iter()
+                .filter(|(name, _)| textual.contains(name.as_str()))
+                .map(|(name, body)| {
+                    let mut spans = Vec::new();
+                    crate::parser::collect_command_line_spans(&body.commands, &mut spans);
+                    let rendered = format_line_spans(&spans);
+                    format!("{name}={rendered}")
+                })
+                .collect()
+        };
         if !span_entries.is_empty() {
             entries.push((
                 FORK_FN_SPANS_TRANSPORT.to_string(),

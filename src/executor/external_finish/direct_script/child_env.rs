@@ -199,7 +199,7 @@ impl Executor {
                 .unwrap_or(&[]);
             child.insert(
                 exported_function_env_name(&name),
-                exported_function_env_value(&body.commands, def_redirects),
+                crate::executor::function_body::function_export_value(body, def_redirects),
             );
         }
         child.insert(EXPORTED_VARS.to_string(), exported.join(DATA_DOLLAR_STR));

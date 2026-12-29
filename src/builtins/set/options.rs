@@ -255,6 +255,7 @@ pub(crate) fn shell_option_enabled<S: BuildHasher>(
 ///
 /// Match directly on names in SHELL_OPTIONS order. The table-position
 /// tests pin the mapping when the option list changes.
+#[inline]
 pub(crate) fn shell_option_bit(name: &str) -> Option<u32> {
     if name == "restricted" {
         return Some(SHELL_OPTIONS.len() as u32);

@@ -11,6 +11,7 @@ use brace_scan::{
     update_brace_group_case_depth, SkipBraceScan,
 };
 
+pub(crate) use array_extglob::ExtglobScan;
 pub(crate) use array_extglob::{
     arraysub_span_len, arraysub_span_len_str, command_substitutions_balanced,
     dollar_double_paren_is_arithmetic, dollar_word_group_len, dparen_arith_group_never_closes,
@@ -23,6 +24,7 @@ pub use array_extglob::{
     unclosed_funsub_body_start, UnclosedComsubShape,
 };
 pub use brace_scan::skip_braced_unit_scan;
+pub(crate) use brace_scan::BracedUnitScan;
 pub(crate) use brace_scan::{
     esac_prev_token_char, skip_arith_substitution_corrected, skip_backtick_corrected,
     skip_parenthesized_unit_corrected, update_command_substitution_case_depth,

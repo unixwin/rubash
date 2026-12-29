@@ -248,7 +248,7 @@ impl Executor {
             .and_then(|key| self.runtime_parse_cache.borrow_mut().eval_reads(key));
         if let Some(reads) = recorded {
             let caller_line = self.eval_caller_line();
-            return self.execute_eval_reading(&source, caller_line, cmd, Some(&reads));
+            return self.execute_eval_reading(&source, caller_line, cmd, true, Some(&reads));
         }
         // GNU parse.y: EOF inside a matched-pair construct of the
         // eval string reports "unexpected EOF while looking for
@@ -313,7 +313,7 @@ impl Executor {
                         .collect::<Vec<_>>()
                         .join("\n");
                     if !prefix.trim().is_empty() {
-                        self.execute_eval_source(&prefix, caller_line, cmd)?;
+                        self.execute_eval_source(&prefix, caller_line, cmd, true)?;
                     }
                 }
                 let saved_eval_context = self
@@ -510,7 +510,12 @@ impl Executor {
                         if let Some(off) = tail_start {
                             let tail = &source[off..];
                             if !tail.trim().is_empty() {
-                                return self.execute_eval_source(tail, caller_line + line, cmd);
+                                return self.execute_eval_source(
+                                    tail,
+                                    caller_line + line,
+                                    cmd,
+                                    true,
+                                );
                             }
                         }
                         return Ok(());
@@ -567,7 +572,7 @@ impl Executor {
                         .collect::<Vec<_>>()
                         .join("\n");
                     if !prefix.trim().is_empty() {
-                        self.execute_eval_source(&prefix, caller_line, cmd)?;
+                        self.execute_eval_source(&prefix, caller_line, cmd, true)?;
                     }
                 }
                 let internal = if report_open {
@@ -662,7 +667,7 @@ impl Executor {
                 .insert_eval_reads(key, Rc::clone(&reads));
             reads
         });
-        self.execute_eval_reading(&source, caller_line, cmd, reads.as_deref())
+        self.execute_eval_reading(&source, caller_line, cmd, true, reads.as_deref())
     }
 
     fn eval_caller_line(&self) -> usize {
@@ -737,13 +742,19 @@ impl Executor {
     // pub(in crate::executor): the mapfile -C callback path
     // (mapfile_helpers.rs) runs its command string through this same
     // parse_and_execute unit (rubash#1586).
+    //
+    // `redirects_bound`: the caller already holds `cmd`'s redirections in
+    // the fd table (eval's with_command_input_redirects bracket), so the
+    // body runs against that one binding, as GNU's does. Without it the
+    // unit binds the output redirections itself.
     pub(in crate::executor) fn execute_eval_source(
         &mut self,
         source: &str,
         caller_line: usize,
         cmd: &CommandNode,
+        redirects_bound: bool,
     ) -> Result<(), ExecuteError> {
-        self.execute_eval_reading(source, caller_line, cmd, None)
+        self.execute_eval_reading(source, caller_line, cmd, redirects_bound, None)
     }
 
     /// `execute_eval_source` with the string's recorded reads, if it may
@@ -753,6 +764,7 @@ impl Executor {
         source: &str,
         caller_line: usize,
         cmd: &CommandNode,
+        redirects_bound: bool,
         reads: Option<&EvalReads>,
     ) -> Result<(), ExecuteError> {
         let saved_read_generation = self.enter_read_unit();
@@ -797,14 +809,14 @@ impl Executor {
         // are read all at once at entry; multi-line evals gather and
         // execute group-by-group via `read_next_source_group`.
         let result = if source.contains('\n') {
-            self.execute_eval_source_grouped(source, caller_line, cmd, reads)
+            self.execute_eval_source_grouped(source, caller_line, cmd, redirects_bound, reads)
         } else {
             crate::script_driver::echo_verbose_input_lines(self, source);
             match reads.and_then(|reads| reads.borrow().first().cloned()) {
-                Some(read) => self.execute_eval_read(&read, cmd, true, true).0,
+                Some(read) => self.execute_eval_read(&read, cmd, !redirects_bound, true).0,
                 None => {
                     let record = reads.map(|reads| (reads, 0, 1));
-                    self.execute_eval_source_inner(source, caller_line, cmd, true, true, record)
+                    self.execute_eval_source_inner(source, caller_line, cmd, !redirects_bound, true, record)
                         .0
                 }
             }
@@ -827,13 +839,14 @@ impl Executor {
         source: &str,
         caller_line: usize,
         cmd: &CommandNode,
+        redirects_bound: bool,
         reads: Option<&EvalReads>,
     ) -> Result<(), ExecuteError> {
         // A recorded read stands only while the state it was read under
         // holds, and any group can change that state.
         let entry_state = self.eval_read_state();
         let mut reads = reads.filter(|_| entry_state.is_some());
-        self.with_compound_output_redirects(cmd, |executor| {
+        let mut run = |executor: &mut Executor| {
             let raw_lines: Vec<&str> = source.split_inclusive('\n').collect();
             let mut index = 0usize;
             let mut at = 0usize;
@@ -877,7 +890,12 @@ impl Executor {
                 executor.exit_code = 0;
             }
             Ok(())
-        })
+        };
+        if redirects_bound {
+            run(self)
+        } else {
+            self.with_compound_output_redirects(cmd, run)
+        }
     }
 
     fn execute_eval_source_inner(
@@ -931,7 +949,7 @@ impl Executor {
             aliases_enabled,
             alias_generation,
         );
-        let mut ast = match self.runtime_parse_lookup(&cache_key) {
+        let mut ast = match self.runtime_parse_lookup_shared(&cache_key) {
             Some(ast) => ast,
             None => {
                 let ast = parse_eval_source(source, caller_line, posix_mode);
@@ -953,7 +971,8 @@ impl Executor {
                         );
                     }
                     _ => {
-                        self.runtime_parse_store(cache_key, &ast);
+                        let ast = Rc::new(ast);
+                        self.runtime_parse_store_shared(cache_key, Rc::clone(&ast));
                         ast
                     }
                 }
@@ -964,7 +983,9 @@ impl Executor {
         // function now returns (Result, bool, bool), so the PR's bare
         // `?` would not compile here.
         if wrap_redirects {
-            if let Err(err) = self.apply_command_output_redirects(cmd, &mut ast) {
+            if let Err(err) =
+                self.apply_command_output_redirects(cmd, std::rc::Rc::make_mut(&mut ast))
+            {
                 return (Err(err), false, false);
             }
         }
@@ -1024,7 +1045,9 @@ impl Executor {
                 true,
             );
         }
-        crate::script_driver::apply_parse_error_unit_voiding(&mut ast);
+        if crate::script_driver::has_parse_error_unit(&ast) {
+            crate::script_driver::apply_parse_error_unit_voiding(std::rc::Rc::make_mut(&mut ast));
+        }
         // A syntax error inside the eval string makes eval return 2;
         // it does not abort the calling script the way a top-level
         // parse error does. An inner exit still exits the shell, so
