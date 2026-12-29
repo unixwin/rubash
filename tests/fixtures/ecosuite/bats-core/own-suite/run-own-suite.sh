@@ -179,13 +179,13 @@ for scoped in "${SCOPED_RUNS[@]}"; do
   run_rc=0
   run_start=$SECONDS
   if [ -n "$filter" ]; then
-    timeout "$PER_RUN_WATCHDOG" env -i "${full_env[@]}" \
+    timeout -k 10 "$PER_RUN_WATCHDOG" env -i "${full_env[@]}" \
       PATH="$SHIM:$BATS_ROOT/bin:/usr/bin:/bin" \
       HOME="$SCRATCH" BATS_TMPDIR="$SCRATCH/tmp" \
       "$BATS_BIN" --formatter tap --filter "$filter" \
       "$BATS_ROOT/test/$file" >"$tapfile" 2>"$SCRATCH/tap/$i.err" || run_rc=$?
   else
-    timeout "$PER_RUN_WATCHDOG" env -i "${full_env[@]}" \
+    timeout -k 10 "$PER_RUN_WATCHDOG" env -i "${full_env[@]}" \
       PATH="$SHIM:$BATS_ROOT/bin:/usr/bin:/bin" \
       HOME="$SCRATCH" BATS_TMPDIR="$SCRATCH/tmp" \
       "$BATS_BIN" --formatter tap \
@@ -198,11 +198,16 @@ for scoped in "${SCOPED_RUNS[@]}"; do
     # instead of silently presenting the prefix as a complete ledger.
     parse_tap "$file" "$tapfile" >>"$OUT"
     awk -v f="$file" -v rc="$run_rc" -v OFS='\t' '
-      /^1\.\.[0-9]+$/ { plan = substr($0, 4) }
-      /^(not )?ok [0-9]+ / { n++ }
+      /^1\.\.[0-9]+$/ { plans++; plan = substr($0, 4) }
+      /^Bail out!/ { invalid = 1 }
+      /^(not )?ok [0-9]+ / {
+        n++
+        id = ($1 == "not" ? $3 : $2)
+        if (id + 0 != n) invalid = 1
+      }
       /^not ok / { failures++ }
       END {
-        if (plan == "" || n + 0 != plan + 0 || rc > 1 || (rc == 1 && !failures))
+        if (plans != 1 || invalid || n + 0 != plan + 0 || rc > 1 || (rc == 1 && !failures))
           print f, "<incomplete>", (rc == 124 ? "timeout" : "error"),
                 "rc=" rc " seen=" (n + 0) " plan=" plan
       }
