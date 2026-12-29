@@ -42,10 +42,17 @@ fn split_once_outside_subscript_alloc<'a>(name: &'a str, op: &str) -> Option<(&'
 /// belongs to that operator's word: `${y#[a]-}` removes the pattern `[a]-`,
 /// it is not `${name[a]-}`.
 fn pattern_operator_follows_parameter(bytes: &[u8]) -> bool {
-    let start = usize::from(bytes.first() == Some(&b'!'));
+    // subst.c:9843 parameter_brace_expand consumes a special parameter
+    // before looking for its operator. A lone ! is the last background PID.
+    let start = usize::from(
+        bytes.first() == Some(&b'!')
+            && bytes.get(1).is_some_and(|b| {
+                b.is_ascii_alphanumeric() || matches!(b, b'_' | b'#' | b'?' | b'@' | b'*')
+            }),
+    );
     let run = |test: fn(&u8) -> bool| bytes[start..].iter().take_while(|&b| test(b)).count();
     let mut end = match bytes.get(start) {
-        Some(b'@' | b'*') => start + 1,
+        Some(b'@' | b'*' | b'?' | b'#' | b'-' | b'$' | b'!') => start + 1,
         Some(b) if b.is_ascii_digit() => start + run(u8::is_ascii_digit),
         Some(b) if b.is_ascii_alphabetic() || *b == b'_' => {
             start + run(|b| b.is_ascii_alphanumeric() || *b == b'_')
