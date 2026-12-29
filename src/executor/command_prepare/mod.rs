@@ -1,5 +1,6 @@
 mod ifs_marks;
 mod inert_word;
+mod plain_word;
 mod word_shape;
 pub(in crate::executor) use word_shape::is_unquoted_declaration_builtin;
 
@@ -2413,7 +2414,19 @@ impl Executor {
             .flat_map(|(index, word)| {
                 let metadata = cmd.word_metadata.get(index);
                 let raw = metadata.map(|metadata| metadata.raw.as_str());
-                let suppress_glob = assignment_builtin_receives_assignment_word(cmd, index, word)
+                // Same whitelist as expand_command_word_inner's literal arm;
+                // its bytes hold no glob, so the shape scans below are moot.
+                let literal = raw == Some(word.as_str())
+                    && crate::executor::assignment_helpers::is_expand_fast_literal_word(word);
+                let arrayref_marked = arrayref_marks.get(index).copied().unwrap_or(false);
+                let spliced = if literal || arrayref_marked {
+                    None
+                } else {
+                    self.plain_parameter_word(cmd, index, word, raw)
+                };
+                let suppress_glob = literal
+                    || spliced.is_some()
+                    || assignment_builtin_receives_assignment_word(cmd, index, word)
                     || word.starts_with(crate::executor::markers::QUOTED_WORD_PREFIX)
                     || word.starts_with(STORAGE_WORD_PREFIX)
                     || raw_word_suppresses_pathname_expansion(raw, metadata)
@@ -2437,7 +2450,6 @@ impl Executor {
                         .array_element_assignments
                         .iter()
                         .any(|assignment| assignment.word_index == Some(index));
-                let arrayref_marked = arrayref_marks.get(index).copied().unwrap_or(false);
                 // rubash#353: a word decoded at upfront-lex time under a
                 // locale that differs from its source line's read-time
                 // locale is re-derived under the read-time locale (GNU
@@ -2448,8 +2460,9 @@ impl Executor {
                 let word_owned;
                 let word = match metadata {
                     Some(metadata)
-                        if metadata.lex_locale.is_some()
-                            || crate::lexer::raw_has_dolbrace_ansi_c(&metadata.raw) =>
+                        if !literal
+                            && (metadata.lex_locale.is_some()
+                                || crate::lexer::raw_has_dolbrace_ansi_c(&metadata.raw)) =>
                     {
                         let line_locale =
                             self.ansi_word_line_locale(metadata.lex_locale.as_deref(), cmd.line);
@@ -2484,11 +2497,15 @@ impl Executor {
                 } else {
                     word
                 };
-                let source_glob_pattern = raw.and_then(source_literal_glob_pattern);
+                let source_glob_pattern = raw
+                    .filter(|_| !literal && spliced.is_none())
+                    .and_then(source_literal_glob_pattern);
                 if self.shell_state.parameter_bad_substitution.get()
                     || self.no_closing_brace_failure.get()
                 {
                     Vec::new()
+                } else if let Some(spliced) = spliced {
+                    vec![spliced]
                 } else {
                     self.expand_command_word(cmd, index, word, raw)
                 }
@@ -3053,6 +3070,18 @@ impl Executor {
             && cmd.words.first().is_none_or(|first| first != "[[")
         {
             return vec![word.to_string()];
+        }
+        // An unquoted `NAME=literal$name` operand of a declaration builtin:
+        // the assignment funnel at the end of this pipeline answers it with
+        // this same splice, and no step in between can act on its bytes.
+        if index > 0 && raw == Some(word) && is_unquoted_declaration_builtin(cmd) {
+            if let Some((name, value)) =
+                word.split_once('=').filter(|(name, _)| is_shell_name(name))
+            {
+                if let Some(spliced) = self.fast_assignment_plain_splice(value) {
+                    return vec![format!("{name}={spliced}")];
+                }
+            }
         }
         if let Some(value) = self.expand_typed_command_word(cmd, index, word, raw) {
             return vec![value];

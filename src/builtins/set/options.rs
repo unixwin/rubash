@@ -269,6 +269,37 @@ pub(crate) fn shell_option_bit(name: &str) -> Option<u32> {
         .map(|index| index as u32)
 }
 
+/// The [`shell_option_bitmap`] bits of `names`; fails to compile for a name
+/// outside the bitmap universe.
+pub(crate) const fn shell_option_mask(names: &[&str]) -> u64 {
+    const fn same(a: &[u8], b: &[u8]) -> bool {
+        if a.len() != b.len() {
+            return false;
+        }
+        let mut i = 0;
+        while i < a.len() {
+            if a[i] != b[i] {
+                return false;
+            }
+            i += 1;
+        }
+        true
+    }
+    let mut mask = 0u64;
+    let mut n = 0;
+    while n < names.len() {
+        let name = names[n].as_bytes();
+        let mut bit = 0;
+        while bit < SHELL_OPTIONS.len() && !same(SHELL_OPTIONS[bit].name.as_bytes(), name) {
+            bit += 1;
+        }
+        assert!(bit < SHELL_OPTIONS.len() || same(name, b"restricted"));
+        mask |= 1u64 << bit;
+        n += 1;
+    }
+    mask
+}
+
 /// The whole `set -o` option state as one bitmap (bit layout:
 /// [`shell_option_bit`]): one hash probe per slot through the
 /// precomputed keys. `VarTable` caches this against the SETOPT write

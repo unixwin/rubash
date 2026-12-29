@@ -127,13 +127,17 @@ impl Executor {
     /// fixture's line). Falls back to the script name when the
     /// composed view has no usable frame (the -c face).
     pub(super) fn current_error_file_name(&self) -> Option<String> {
+        self.current_error_file().map(std::borrow::Cow::into_owned)
+    }
+
+    pub(super) fn current_error_file(&self) -> Option<std::borrow::Cow<'_, str>> {
         self.bash_source_first_value()
             .filter(|name| !name.is_empty())
             .or_else(|| {
                 self.shell_state
                     .env_vars
                     .get("__RUBASH_SCRIPT_NAME")
-                    .cloned()
+                    .map(|name| std::borrow::Cow::Borrowed(name.as_str()))
             })
     }
 

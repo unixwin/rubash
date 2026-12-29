@@ -173,3 +173,9 @@ mod oils_spec_bracket_shift_regressions;
 
 #[path = "compat_expand/storage_ansi_c_words_regressions.rs"]
 mod storage_ansi_c_words_regressions;
+
+#[path = "compat_runtime_api/redirected_builtin_descriptors.rs"]
+mod redirected_builtin_descriptors;
+
+#[path = "compat_runtime_api/startup_fd_table.rs"]
+mod startup_fd_table;

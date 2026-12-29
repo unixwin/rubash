@@ -1,6 +1,6 @@
 use std::io::{self, Write};
 
-use super::storage::{format_array_value, format_assoc_value, quote_declare_value};
+use super::storage::{push_array_value, push_assoc_value, push_quoted_value};
 
 #[derive(Clone, Copy)]
 pub(crate) struct DeclarationAttrs {
@@ -17,6 +17,21 @@ pub(crate) struct DeclarationAttrs {
 }
 
 impl DeclarationAttrs {
+    pub(super) fn new(attrs: &crate::shell::var_table::VarAttrs, capcase: bool) -> Self {
+        DeclarationAttrs {
+            exported: attrs.exported,
+            readonly: attrs.readonly,
+            array: attrs.array,
+            assoc: attrs.assoc,
+            integer: attrs.integer,
+            uppercase: attrs.uppercase,
+            lowercase: attrs.lowercase,
+            capcase,
+            nameref: attrs.nameref,
+            trace: attrs.trace,
+        }
+    }
+
     pub(crate) fn has_scalar_attribute(self) -> bool {
         self.exported
             || self.readonly
@@ -29,6 +44,8 @@ impl DeclarationAttrs {
     }
 }
 
+/// Write one declaration line, as ONE write: an ordered output log then
+/// holds one chunk per variable instead of one per format fragment.
 pub(crate) fn print_declaration<W>(
     name: &str,
     value: &str,
@@ -39,177 +56,111 @@ pub(crate) fn print_declaration<W>(
 where
     W: Write,
 {
-    if attrs.assoc {
-        let attrs = declaration_assoc_attrs(attrs);
-        if value.is_empty() {
-            writeln!(stdout, "declare {attrs} {name}")
-        } else {
-            writeln!(
-                stdout,
-                "declare {attrs} {name}={}",
-                format_assoc_value(value, nbuckets)
-            )
-        }
-    } else if attrs.array {
-        let attrs = declaration_array_attrs(attrs);
-        if value.is_empty() {
-            writeln!(stdout, "declare {attrs} {name}")
-        } else {
-            writeln!(
-                stdout,
-                "declare {attrs} {name}={}",
-                format_array_value(value)
-            )
-        }
-    } else if value
-        .strip_prefix(crate::executor::markers::STORAGE_WORD_PREFIX_STR)
-        .is_some_and(|rest| rest.starts_with('('))
-    {
-        let attrs = declaration_array_attrs(attrs);
-        writeln!(
-            stdout,
-            "declare {attrs} {name}={}",
-            format_array_value(value)
-        )
-    } else if let Some(attrs) = declaration_scalar_attrs(attrs) {
-        writeln!(
-            stdout,
-            "declare {attrs} {}={}",
-            name,
-            quote_declare_value(value)
-        )
-    } else {
-        writeln!(stdout, "declare -- {}={}", name, quote_declare_value(value))
-    }
+    let mut line = String::new();
+    push_declaration(&mut line, name, value, attrs, nbuckets);
+    stdout.write_all(line.as_bytes())
 }
 
-pub(crate) fn print_plain_declaration<W>(
+pub(super) fn push_declaration(
+    out: &mut String,
     name: &str,
     value: &str,
     attrs: DeclarationAttrs,
     nbuckets: usize,
-    stdout: &mut W,
-) -> io::Result<()>
-where
-    W: Write,
-{
-    let rendered = if attrs.assoc {
-        format_assoc_value(value, nbuckets)
-    } else if attrs.array {
-        format_array_value(value)
+) {
+    out.push_str("declare ");
+    if attrs.assoc {
+        out.push_str("-A");
+        push_common_flags(out, attrs);
+        out.push(' ');
+        out.push_str(name);
+        if !value.is_empty() {
+            out.push('=');
+            push_assoc_value(out, value, nbuckets);
+        }
+    } else if attrs.array
+        || value
+            .strip_prefix(crate::executor::markers::STORAGE_WORD_PREFIX_STR)
+            .is_some_and(|rest| rest.starts_with('('))
+    {
+        out.push_str("-a");
+        push_common_flags(out, attrs);
+        out.push(' ');
+        out.push_str(name);
+        if !value.is_empty() {
+            out.push('=');
+            push_array_value(out, value);
+        }
     } else {
-        quote_declare_value(value)
-    };
-    writeln!(stdout, "{name}={rendered}")
-}
-
-pub(crate) fn print_unset_declaration<W>(
-    name: &str,
-    attrs: DeclarationAttrs,
-    stdout: &mut W,
-) -> io::Result<()>
-where
-    W: Write,
-{
-    if let Some(attrs) = declaration_scalar_attrs(attrs) {
-        writeln!(stdout, "declare {attrs} {name}")
-    } else {
-        writeln!(stdout, "declare -- {name}")
+        push_scalar_flags(out, attrs);
+        out.push(' ');
+        out.push_str(name);
+        out.push('=');
+        push_quoted_value(out, value);
     }
+    out.push('\n');
 }
 
-fn declaration_scalar_attrs(attrs: DeclarationAttrs) -> Option<String> {
-    let mut flags = String::from("-");
+/// The `name=value` form of the bare listing.
+pub(super) fn push_plain_declaration(
+    out: &mut String,
+    name: &str,
+    value: &str,
+    attrs: DeclarationAttrs,
+    nbuckets: usize,
+) {
+    out.push_str(name);
+    out.push('=');
+    if attrs.assoc {
+        push_assoc_value(out, value, nbuckets);
+    } else if attrs.array {
+        push_array_value(out, value);
+    } else {
+        push_quoted_value(out, value);
+    }
+    out.push('\n');
+}
+
+/// A declaration without a value: `declare -i name`.
+pub(super) fn push_unset_declaration(out: &mut String, name: &str, attrs: DeclarationAttrs) {
+    out.push_str("declare ");
+    push_scalar_flags(out, attrs);
+    out.push(' ');
+    out.push_str(name);
+    out.push('\n');
+}
+
+fn push_scalar_flags(out: &mut String, attrs: DeclarationAttrs) {
+    out.push('-');
+    let bare = out.len();
     // GNU prints a declared-but-unassigned array as "declare -a name" and
     // an associative one as "declare -A name" (declare -p on a size-hint
     // declaration like "declare -a b[256]").
     if attrs.array {
-        flags.push('a');
+        out.push('a');
     }
     if attrs.assoc {
-        flags.push('A');
+        out.push('A');
     }
-    if attrs.integer {
-        flags.push('i');
+    push_common_flags(out, attrs);
+    if out.len() == bare {
+        out.push('-');
     }
-    if attrs.nameref {
-        flags.push('n');
-    }
-    if attrs.readonly {
-        flags.push('r');
-    }
-    if attrs.trace {
-        flags.push('t');
-    }
-    if attrs.exported {
-        flags.push('x');
-    }
-    if attrs.lowercase {
-        flags.push('l');
-    }
-    if attrs.uppercase {
-        flags.push('u');
-    }
-    if attrs.capcase {
-        flags.push('c');
-    }
-    (flags.len() > 1).then_some(flags)
 }
 
-fn declaration_array_attrs(attrs: DeclarationAttrs) -> String {
-    let mut flags = String::from("-a");
-    if attrs.integer {
-        flags.push('i');
+fn push_common_flags(out: &mut String, attrs: DeclarationAttrs) {
+    for (set, flag) in [
+        (attrs.integer, 'i'),
+        (attrs.nameref, 'n'),
+        (attrs.readonly, 'r'),
+        (attrs.trace, 't'),
+        (attrs.exported, 'x'),
+        (attrs.lowercase, 'l'),
+        (attrs.uppercase, 'u'),
+        (attrs.capcase, 'c'),
+    ] {
+        if set {
+            out.push(flag);
+        }
     }
-    if attrs.nameref {
-        flags.push('n');
-    }
-    if attrs.readonly {
-        flags.push('r');
-    }
-    if attrs.trace {
-        flags.push('t');
-    }
-    if attrs.exported {
-        flags.push('x');
-    }
-    if attrs.lowercase {
-        flags.push('l');
-    }
-    if attrs.uppercase {
-        flags.push('u');
-    }
-    if attrs.capcase {
-        flags.push('c');
-    }
-    flags
-}
-
-fn declaration_assoc_attrs(attrs: DeclarationAttrs) -> String {
-    let mut flags = String::from("-A");
-    if attrs.integer {
-        flags.push('i');
-    }
-    if attrs.nameref {
-        flags.push('n');
-    }
-    if attrs.readonly {
-        flags.push('r');
-    }
-    if attrs.trace {
-        flags.push('t');
-    }
-    if attrs.exported {
-        flags.push('x');
-    }
-    if attrs.lowercase {
-        flags.push('l');
-    }
-    if attrs.uppercase {
-        flags.push('u');
-    }
-    if attrs.capcase {
-        flags.push('c');
-    }
-    flags
 }
