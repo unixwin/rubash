@@ -326,7 +326,7 @@ impl Executor {
 
     /// Associative twin of `unset_indexed_element_in_place` (assoc.c
     /// assoc_remove: one hash unlink).
-    fn unset_assoc_element_in_place(&mut self, name: &str, key: &str) -> bool {
+    pub(super) fn unset_assoc_element_in_place(&mut self, name: &str, key: &str) -> bool {
         let state = &mut self.shell_state;
         if state.env_vars.array_cells_dirty() && !state.env_vars.cell_is_fresh(name) {
             return false;
@@ -364,7 +364,7 @@ impl Executor {
     /// node from a live structured cell and its segment from the mirror,
     /// leaving every other element unparsed and unrendered. `false` means
     /// nothing changed and the full parse/render path must run.
-    fn unset_indexed_element_in_place(&mut self, name: &str, index: i128) -> bool {
+    pub(super) fn unset_indexed_element_in_place(&mut self, name: &str, index: i128) -> bool {
         let state = &mut self.shell_state;
         // The same trust gate the typed element reads use.
         if state.env_vars.array_cells_dirty() && !state.env_vars.cell_is_fresh(name) {

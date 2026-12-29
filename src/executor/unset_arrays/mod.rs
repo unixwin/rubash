@@ -27,6 +27,22 @@ fn is_plain_ascii_ident(name: &str) -> bool {
             .all(|&b| b == b'_' || b.is_ascii_alphanumeric())
 }
 
+#[inline]
+fn parse_clean_nonneg_i128(s: &str) -> Option<i128> {
+    let bytes = s.as_bytes();
+    if bytes.is_empty() || bytes.len() > 18 || (bytes.len() > 1 && bytes[0] == b'0') {
+        return None;
+    }
+    let mut acc: i128 = 0;
+    for &b in bytes {
+        if !b.is_ascii_digit() {
+            return None;
+        }
+        acc = acc * 10 + i128::from(b - b'0');
+    }
+    Some(acc)
+}
+
 impl Executor {
     fn unset_name_has_special_hook(&self, name: &str) -> bool {
         let first = name.as_bytes()[0];
@@ -60,18 +76,67 @@ impl Executor {
         cmd: &CommandNode,
     ) -> Result<i32, ExecuteError> {
         let args = &cmd.words[1..];
-        // Fast path for plain `unset a [b ...]` / `unset -v a [b ...]` outside
-        // local variable scopes when every operand is a plain ASCII identifier
-        // with no special/dynamic/nameref/readonly/function hooks.
-        if self.shell_state.local_var_scopes.is_empty()
-            && self.tempenv_frame_snapshots.is_empty()
-            && !args.is_empty()
-        {
-            let (variable_only, operands) = if args[0] == "-v" {
+        let no_redirects = cmd.redirects.is_empty()
+            && cmd.redirect_out.is_none()
+            && cmd.append.is_none()
+            && cmd.redirect_err.is_none()
+            && cmd.redirect_err_append.is_none();
+
+        // Fast path 1: plain `unset -f fn [fn2 ...]` when no readonly functions
+        // are registered.
+        if args.len() >= 2 && args[0] == "-f" {
+            let operands = if args[1] == "--" {
+                &args[2..]
+            } else {
+                &args[1..]
+            };
+            if !operands.is_empty()
+                && self
+                    .shell_state
+                    .env_vars
+                    .get(READONLY_FUNCTIONS)
+                    .is_none_or(String::is_empty)
+                && operands
+                    .iter()
+                    .all(|w| !w.is_empty() && !w.starts_with('-'))
+            {
+                for w in operands {
+                    let name = w.as_str();
+                    if self.shell_state.functions.contains_key(name) {
+                        self.shell_state.functions.remove(name);
+                        self.shell_state.function_definition_redirects.remove(name);
+                        self.shell_state.function_def_infos.remove(name);
+                        unmark_env_name(&mut self.shell_state.env_vars, EXPORTED_FUNCTIONS, name);
+                        unmark_env_name(
+                            &mut self.shell_state.env_vars,
+                            UNSTREAMED_FUNCTION_BODIES,
+                            name,
+                        );
+                    }
+                }
+                if !no_redirects {
+                    let _ = self.write_buffered_builtin_output(cmd, &[], &[]);
+                }
+                return Ok(0);
+            }
+        }
+
+        // Fast paths 2 & 3: plain `unset [-v] [--] ...` when no tempenv frame
+        // is active.
+        if self.tempenv_frame_snapshots.is_empty() && !args.is_empty() {
+            let (variable_only, rest) = if args[0] == "-v" {
                 (true, &args[1..])
             } else {
                 (false, args)
             };
+            let operands = if rest.first().map(String::as_str) == Some("--") {
+                &rest[1..]
+            } else {
+                rest
+            };
+
+            // Fast path 2: plain scalar identifiers (top-level or inside a
+            // function when none of the operands is shadowed by a local scope).
             if !operands.is_empty()
                 && (variable_only
                     || self
@@ -86,6 +151,12 @@ impl Executor {
                         && !is_marked_var(&self.shell_state.env_vars, NAMEREF_VARS, name)
                         && !is_marked_var(&self.shell_state.env_vars, READONLY_VARS, name)
                         && (variable_only || !self.shell_state.functions.contains_key(name))
+                        && (self.shell_state.local_var_scopes.is_empty()
+                            || !self
+                                .shell_state
+                                .local_var_scopes
+                                .iter()
+                                .any(|scope| scope.contains_key(name)))
                 })
             {
                 for w in operands {
@@ -95,10 +166,80 @@ impl Executor {
                     crate::executor::local_helpers::unset_session_env(name);
                     self.shell_state.env_vars.remove_unset_marks(name);
                 }
-                if !cmd.redirects.is_empty() {
+                if !no_redirects {
                     let _ = self.write_buffered_builtin_output(cmd, &[], &[]);
                 }
                 return Ok(0);
+            }
+
+            // Fast path 3: single indexed or associative array element
+            // (`unset "a[$i]"`, `unset "a[i]"`, `unset "m[key]"`).
+            if operands.len() == 1 {
+                let raw_name = crate::builtins::arrayref::take_arrayref_flag(&operands[0]).1;
+                if let Some((base, sub)) = split_oneword_array_subscript(raw_name) {
+                    let clean_sub = !sub.is_empty()
+                        && sub != "*"
+                        && sub != "@"
+                        && sub.bytes().all(|b| {
+                            b.is_ascii_alphanumeric()
+                                || matches!(b, b'_' | b'-' | b'.' | b':' | b'/' | b'+')
+                        });
+                    if clean_sub
+                        && is_plain_ascii_ident(base)
+                        && !self.unset_name_has_special_hook(base)
+                        && (variable_only
+                            || (self
+                                .shell_state
+                                .env_vars
+                                .get(READONLY_FUNCTIONS)
+                                .is_none_or(String::is_empty)
+                                && !self.shell_state.functions.contains_key(raw_name)))
+                    {
+                        let attrs = self.shell_state.env_vars.attr_of(base);
+                        if !attrs.nameref
+                            && !attrs.readonly
+                            && self.shell_state.env_vars.contains_key(base)
+                        {
+                            if attrs.assoc {
+                                if self.unset_assoc_element_in_place(base, sub) {
+                                    if !no_redirects {
+                                        let _ = self.write_buffered_builtin_output(cmd, &[], &[]);
+                                    }
+                                    return Ok(0);
+                                }
+                            } else if attrs.array {
+                                let resolved_idx = parse_clean_nonneg_i128(sub).or_else(|| {
+                                    if is_plain_ascii_ident(sub)
+                                        && !self.unset_name_has_special_hook(sub)
+                                    {
+                                        let sub_attrs = self.shell_state.env_vars.attr_of(sub);
+                                        if !sub_attrs.nameref
+                                            && !sub_attrs.array
+                                            && !sub_attrs.assoc
+                                            && !sub_attrs.declared_unset
+                                        {
+                                            return self
+                                                .shell_state
+                                                .env_vars
+                                                .get(sub)
+                                                .and_then(|v| parse_clean_nonneg_i128(v));
+                                        }
+                                    }
+                                    None
+                                });
+                                if let Some(idx) = resolved_idx {
+                                    if self.unset_indexed_element_in_place(base, idx) {
+                                        if !no_redirects {
+                                            let _ =
+                                                self.write_buffered_builtin_output(cmd, &[], &[]);
+                                        }
+                                        return Ok(0);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
 
