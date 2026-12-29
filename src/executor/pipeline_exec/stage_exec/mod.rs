@@ -244,6 +244,11 @@ impl Executor {
                 .word_metadata
                 .get(index)
                 .map(|metadata| metadata.raw.as_str());
+            let word = if index == 0 {
+                crate::executor::command_prepare::strip_unquoted_command_word_escape(word, raw)
+            } else {
+                word
+            };
             if !self
                 .expand_command_word(command, index, word, raw)
                 .is_empty()
@@ -450,9 +455,12 @@ impl Executor {
         // the external spawner skipped the function table entirely
         // and reported the function as `command not found`
         // (rubash#1823).
-        if let Some(word) = command.words.first() {
+        let stage_first_word = self.expand_stage_first_word(command).into_iter().next();
+        if let Some(word) = stage_first_word.as_deref() {
             let function_shadows = !(self.posix_mode_enabled() && is_posix_special_builtin(word))
-                && self.function_name_for_command_word(word).is_some();
+                && self
+                    .function_name_for_command_word(word)
+                    .is_some_and(|name| !(self.posix_mode_enabled() && name.contains('/')));
             if function_shadows {
                 return self.execute_function_pipeline_stage(command, input, live_stdin);
             }
@@ -485,19 +493,9 @@ impl Executor {
             // external spawner reported `read: command not found` with
             // status 127 where GNU runs the builtin, rubash#525). External
             // programs keep the spawner route below.
-            let first_raw = command
-                .word_metadata
-                .first()
-                .map(|metadata| metadata.raw.as_str());
-            let builtin_stage = command
-                .words
-                .first()
-                .and_then(|name| {
-                    self.expand_command_word(command, 0, name, first_raw)
-                        .into_iter()
-                        .next()
-                })
-                .is_some_and(|expanded| self.routes_as_builtin(&expanded));
+            let builtin_stage = stage_first_word
+                .as_deref()
+                .is_some_and(|expanded| self.routes_as_builtin(expanded));
             if !builtin_stage {
                 return self.execute_external_pipeline_stage(
                     command,
@@ -524,19 +522,9 @@ impl Executor {
         // endpoint's handle into the child. Builtin stages keep the
         // stage-subshell route (their funnel binds fd 0 itself).
         if self.fd0_write_only_dup_source(command).is_some() {
-            let first_raw = command
-                .word_metadata
-                .first()
-                .map(|metadata| metadata.raw.as_str());
-            let builtin_stage = command
-                .words
-                .first()
-                .and_then(|name| {
-                    self.expand_command_word(command, 0, name, first_raw)
-                        .into_iter()
-                        .next()
-                })
-                .is_some_and(|expanded| self.routes_as_builtin(&expanded));
+            let builtin_stage = stage_first_word
+                .as_deref()
+                .is_some_and(|expanded| self.routes_as_builtin(expanded));
             if !builtin_stage {
                 return self.execute_external_pipeline_stage(
                     command,
@@ -564,19 +552,9 @@ impl Executor {
         // numbered fds into the clone's table; {var} entries belong
         // to the dynamic-fd applier, not this gate.
         {
-            let first_raw = command
-                .word_metadata
-                .first()
-                .map(|metadata| metadata.raw.as_str());
-            let builtin_stage = command
-                .words
-                .first()
-                .and_then(|name| {
-                    self.expand_command_word(command, 0, name, first_raw)
-                        .into_iter()
-                        .next()
-                })
-                .is_some_and(|expanded| self.routes_as_builtin(&expanded));
+            let builtin_stage = stage_first_word
+                .as_deref()
+                .is_some_and(|expanded| self.routes_as_builtin(expanded));
             if !builtin_stage
                 && command.redirects.iter().any(|redirect| {
                     redirect.fd_var.is_none()
@@ -609,19 +587,9 @@ impl Executor {
         // (`echo hi < /dev/tcp/... | cat` connected zero times). The
         // external route above already owns non-builtin stages.
         {
-            let first_raw = command
-                .word_metadata
-                .first()
-                .map(|metadata| metadata.raw.as_str());
-            let builtin_stage = command
-                .words
-                .first()
-                .and_then(|name| {
-                    self.expand_command_word(command, 0, name, first_raw)
-                        .into_iter()
-                        .next()
-                })
-                .is_some_and(|expanded| self.routes_as_builtin(&expanded));
+            let builtin_stage = stage_first_word
+                .as_deref()
+                .is_some_and(|expanded| self.routes_as_builtin(expanded));
             if builtin_stage {
                 let has_net_input = command.redirects.iter().any(|redirect| {
                     redirect.kind == crate::parser::RedirectKind::Input
