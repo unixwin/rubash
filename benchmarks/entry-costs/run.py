@@ -84,6 +84,23 @@ def measure(arms, expected, warmup, runs):
                 "ns": v} for k, v in samples.items()}
 
 
+def verify_mapfile(shells, env, home):
+    # Observe every callback and completed array outside the timed workload.
+    source = (ROOT / "mapfile.sh").read_bytes()
+    probe = source.replace(b"mcb() { :; }", b"""mcb() { printf 'cb:%s:%s\\n' "$1" "$2"; }""", 1)
+    probe = probe.replace(b"\ndone\n", b""" || exit "$?"
+printf 'array:%s\\n' "${#ma[@]}"
+printf '<%s>\\n' "${ma[@]}"
+done
+""", 1)
+    script = Path(home) / "verify-mapfile.sh"
+    script.write_bytes(probe)
+    expected = b"cb:0:a\ncb:1:b\ncb:2:c\narray:3\n<a>\n<b>\n<c>\n" * 32
+    for name, exe in shells.items():
+        if cold([exe, script], env, b"") != expected:
+            raise RuntimeError(f"{name}: mapfile callback or array mismatch")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("gnu", type=Path)
@@ -100,6 +117,7 @@ def main():
         env = {"PATH": "/usr/bin:/bin", "LC_ALL": "C", "HOME": home}
         if not cold([shells["gnu"], "--version"], env, b"").startswith(b"GNU bash, version 5.3.20("):
             parser.error("GNU Bash 5.3.20 required")
+        verify_mapfile(shells, env, home)
         report = {"binaries": hashes, "affinity": sorted(os.sched_getaffinity(0))}
         for name, (filename, flags, digest) in CASES.items():
             script = ROOT / filename
