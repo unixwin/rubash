@@ -378,3 +378,14 @@ fn issue2905_pty_ambiguous_list_keeps_the_typed_word() {
         "the typed word must not be replaced by the empty common prefix; got {out:?}"
     );
 }
+
+/// bash-completion waits for the rendered line before sending its marker.
+/// Ctrl-B must move over the trail both before TAB and after the listing.
+/// Inserting at point must also leave that trail visible to the right.
+#[cfg(unix)]
+#[test]
+fn issue4690_pty_completion_at_point_restores_cursor_and_trail() {
+    let out = PtySession::run(b"f foo\x02\x02\x02\tX", "bar foo");
+    let expected = b"f foo\x08\x08\x08\r\nbar\r\nfoo\r\n/@f foo\x08\x08\x08Xfoo\x08\x08\x08";
+    assert!(contains(&out, expected), "unexpected redraw: {out:?}");
+}
