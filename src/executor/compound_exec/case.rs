@@ -1435,6 +1435,7 @@ impl Executor {
             .as_deref()
             .filter(|r| is_stdout_splice_redirect(cmd, r))
         {
+            let open_here = self.open_hidden_targets_before(cmd, redirect)?;
             let target = self.expand_redirect_target(redirect);
             // subst.c:12663-12668 failglob: abort before creating.
             if self.redirect_failglob_aborted() {
@@ -1448,7 +1449,7 @@ impl Executor {
             if let Some(error) = self.redirect_target_arithmetic_error_as_execute_error(redirect) {
                 return Err(error);
             }
-            if redirect_target_fd(&target).is_none() {
+            if redirect_target_fd(&target).is_none() && open_here {
                 self.create_redirect_output_for(Some(redirect), &target, redirect.clobber)?;
             }
         } else if let Some(redirect) = cmd
@@ -1456,6 +1457,7 @@ impl Executor {
             .as_deref()
             .filter(|r| is_stdout_write_redirect(r))
         {
+            self.open_hidden_targets_before(cmd, redirect)?;
             let _target = self.expand_redirect_target(redirect);
             // subst.c:12663-12668 failglob: abort before binding.
             if self.redirect_failglob_aborted() {
@@ -1476,6 +1478,7 @@ impl Executor {
             .as_deref()
             .filter(|r| is_stderr_splice_redirect(cmd, r))
         {
+            let open_here = self.open_hidden_targets_before(cmd, redirect)?;
             let target = self.expand_redirect_target(redirect);
             // subst.c:12663-12668 failglob: abort before creating.
             if self.redirect_failglob_aborted() {
@@ -1489,7 +1492,7 @@ impl Executor {
             if let Some(error) = self.redirect_target_arithmetic_error_as_execute_error(redirect) {
                 return Err(error);
             }
-            if redirect_target_fd(&target).is_none() && !is_null_device(&target) {
+            if redirect_target_fd(&target).is_none() && !is_null_device(&target) && open_here {
                 self.create_redirect_output_for(Some(redirect), &target, redirect.clobber)?;
             }
         } else if let Some(redirect) = cmd
@@ -1497,6 +1500,7 @@ impl Executor {
             .as_deref()
             .filter(|r| is_stderr_splice_redirect(cmd, r))
         {
+            self.open_hidden_targets_before(cmd, redirect)?;
             let _target = self.expand_redirect_target(redirect);
             // subst.c:12663-12668 failglob: abort before binding.
             if self.redirect_failglob_aborted() {

@@ -224,6 +224,9 @@ impl Executor {
                 | RedirectKind::ClobberOutput
                 | RedirectKind::DuplicateOutput
                 | RedirectKind::CloseOutput => {}
+                // `1<>f` / `2<>f` (command.h OUTPUT_REDIRECT lists
+                // r_input_output).
+                RedirectKind::ReadWrite if matches!(redirect.fd, Some(1 | 2)) => {}
                 _ => continue,
             }
             if redirect.fd_var.is_some()
@@ -322,6 +325,18 @@ impl Executor {
                     };
                     slots.insert(1, ExternalStdioSlot::Handle(file));
                     slots.insert(2, stderr);
+                }
+                RedirectKind::ReadWrite => {
+                    // make_cmd.c:682: O_RDWR|O_CREAT, no truncation.
+                    // Adopt the gate's open when it parked one.
+                    let file = match self.take_preopened_stdio_file(&mut preopened, position) {
+                        Some(file) => Some(file),
+                        None => self.readwrite_output_file(redirect)?,
+                    };
+                    let Some(file) = file else {
+                        return Ok(None);
+                    };
+                    slots.insert(fd, ExternalStdioSlot::Handle(file));
                 }
                 RedirectKind::CloseOutput => {
                     // Closing fd 1/2 declines the plan: the legacy route

@@ -182,6 +182,7 @@ impl Executor {
             .as_deref()
             .filter(|r| is_stdout_splice_redirect(command, r))
         {
+            let open_here = self.open_hidden_targets_before(command, redirect)?;
             let target = self.expand_redirect_target(redirect);
             // subst.c:12663-12668 failglob: abort before creating the
             // failed target.
@@ -196,7 +197,7 @@ impl Executor {
             if let Some(error) = self.redirect_target_arithmetic_error_as_execute_error(redirect) {
                 return Err(error);
             }
-            if redirect_target_fd(&target).is_none() {
+            if redirect_target_fd(&target).is_none() && open_here {
                 // rubash#3828: retain the prepare open — the bind walk
                 // adopts it as this entry's one open (GNU
                 // do_redirections opens each entry once).
@@ -226,6 +227,7 @@ impl Executor {
             .as_deref()
             .filter(|r| is_stdout_write_redirect(r))
         {
+            self.open_hidden_targets_before(command, redirect)?;
             let _target = self.expand_redirect_target(redirect);
             // subst.c:12663-12668 failglob: abort before binding.
             if self.redirect_failglob_aborted() {
@@ -253,6 +255,7 @@ impl Executor {
             .as_deref()
             .filter(|r| is_stderr_splice_redirect(command, r))
         {
+            let open_here = self.open_hidden_targets_before(command, redirect)?;
             let target = self.expand_redirect_target(redirect);
             // subst.c:12663-12668 failglob: abort before creating (see
             // the redirect_out arm above).
@@ -267,7 +270,7 @@ impl Executor {
             if let Some(error) = self.redirect_target_arithmetic_error_as_execute_error(redirect) {
                 return Err(error);
             }
-            if redirect_target_fd(&target).is_none() && !is_null_device(&target) {
+            if redirect_target_fd(&target).is_none() && !is_null_device(&target) && open_here {
                 // rubash#3828: retain the prepare open — the bind walk
                 // adopts it as this entry's one open.
                 // rubash#3372: pass the node (see the redirect_out arm
@@ -307,6 +310,7 @@ impl Executor {
             .as_deref()
             .filter(|r| is_stderr_splice_redirect(command, r))
         {
+            self.open_hidden_targets_before(command, redirect)?;
             let target = self.expand_redirect_target(redirect);
             // subst.c:12663-12668 failglob: abort before binding.
             if self.redirect_failglob_aborted() {

@@ -375,6 +375,17 @@ impl Executor {
                 crate::parser::RedirectKind::ReadWrite => {
                     let fd = redirect_fd_or_default(redirect, 0);
                     let bound = self.readwrite_list_bound(redirect);
+                    // `1<>f` / `2<>f` put the command's output on the
+                    // O_RDWR description, at offset 0 without O_TRUNC
+                    // (make_cmd.c:682 r_input_output; command.h
+                    // OUTPUT_REDIRECT lists it).
+                    if matches!(fd, 1 | 2) {
+                        if let ListBound::Target(target) = &bound {
+                            state.fds.insert(fd, target.clone());
+                            state.shared_with.remove(&fd);
+                            state.saw_output_redirect = true;
+                        }
+                    }
                     state.list_binds.insert(fd, bound);
                     if fd >= 3 {
                         state.fds.remove(&fd);

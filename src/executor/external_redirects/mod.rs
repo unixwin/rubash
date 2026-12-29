@@ -307,6 +307,64 @@ impl Executor {
         }
         self.apply_external_stdout_redirect(cmd, process, preopened.as_deref_mut())?;
         self.apply_external_stderr_redirect(cmd, process, preopened)?;
+        self.apply_external_readwrite_output(cmd, process)
+    }
+
+    /// The legacy branches read the stdio mirrors, which carry no `1<>f` /
+    /// `2<>f`. Follow the list in order (redir.c:237 do_redirections) and
+    /// bind fd 1/2 where its final binding is a `<>` open, or a dup of one.
+    fn apply_external_readwrite_output(
+        &mut self,
+        cmd: &CommandNode,
+        process: &mut Command,
+    ) -> Result<(), ExecuteError> {
+        use crate::parser::RedirectKind;
+        let binds_output = |redirect: &crate::parser::Redirect| {
+            redirect.kind == RedirectKind::ReadWrite && matches!(redirect.fd, Some(1 | 2))
+        };
+        if !cmd.redirects.iter().any(binds_output) {
+            return Ok(());
+        }
+        // Per fd 1/2, the index of the `<>` entry it ends on.
+        let mut bound: [Option<usize>; 2] = [None, None];
+        for (index, redirect) in cmd.redirects.iter().enumerate() {
+            let default_fd = u32::from(!redirect.is_input_side());
+            let fd = redirect.fd.unwrap_or(default_fd);
+            if redirect.fd_var.is_some() || !matches!(fd, 1 | 2) {
+                continue;
+            }
+            bound[fd as usize - 1] = match redirect.kind {
+                RedirectKind::ReadWrite => Some(index),
+                RedirectKind::DuplicateOutput => {
+                    match redirect_target_fd(&self.expand_redirect_target(redirect)) {
+                        Some(source @ (1 | 2)) => bound[source as usize - 1],
+                        _ => None,
+                    }
+                }
+                _ => None,
+            };
+        }
+        let mut opened: Option<(usize, crate::fd::RedirectFile)> = None;
+        for (slot, index) in bound.into_iter().enumerate() {
+            let Some(index) = index else {
+                continue;
+            };
+            let file = match &opened {
+                Some((shared, file)) if *shared == index => Some(file.try_clone()?),
+                _ => self.readwrite_output_file(&cmd.redirects[index])?,
+            };
+            let Some(file) = file else {
+                continue;
+            };
+            if opened.is_none() {
+                opened = Some((index, file.try_clone()?));
+            }
+            if slot == 0 {
+                process.stdout(file.into_stdio());
+            } else {
+                process.stderr(file.into_stdio());
+            }
+        }
         Ok(())
     }
 
