@@ -59,11 +59,10 @@ impl StackRaw {
     }
 }
 
-/// Read an inline ASCII decimal width/precision without heap allocation when
-/// it fits in `i32`. Mirrors `digits.parse::<usize>().ok()` + `i32::try_from`:
-/// returns `(Some(val), None)` for an in-range `i32`, `(None, Some(digits))`
-/// when digits fit in `usize` but exceed `i32::MAX`, and `(None, None)` when
-/// no digits were present or they overflowed `usize`.
+/// Read an inline ASCII decimal width/precision. Return `(Some(val), None)`
+/// for values that fit in `i32` and `(None, Some(digits))` for larger values,
+/// including those that overflow `usize`. Return `(None, None)` only when
+/// no digits are present.
 pub(super) fn read_i32_or_overflow<I>(
     chars: &mut std::iter::Peekable<I>,
     raw: &mut StackRaw,
