@@ -4,6 +4,11 @@ mod fd_walk;
 
 use super::*;
 
+pub(super) enum ShellWriterKind<'a> {
+    ProcessSubstitution,
+    Pipeline(Option<&'a CommandNode>),
+}
+
 /// rubash#3467 (Windows only): how a console ^Z against the emulated
 /// `sleep` settled — see `Executor::windows_stop_virtual_sleep`.
 #[cfg(not(unix))]
@@ -6010,8 +6015,7 @@ impl Executor {
             binder_saves,
             spawn_index,
             spawn_plan,
-            true,
-            None,
+            ShellWriterKind::ProcessSubstitution,
         )?;
         let pid = child_proc.id();
         self.background_children
@@ -6039,10 +6043,13 @@ impl Executor {
         binder_saves: &[(usize, u32, u32)],
         spawn_index: usize,
         spawn_plan: Option<&super::external_setup::ProcsubSpawnPlan>,
-        procsub: bool,
-        root: Option<&CommandNode>,
+        kind: ShellWriterKind<'_>,
     ) -> Option<(std::process::Child, Rc<FileFd>)> {
         use std::process::Command;
+        let (payload_face, root) = match kind {
+            ShellWriterKind::ProcessSubstitution => ("procsub", None),
+            ShellWriterKind::Pipeline(root) => ("simple", root),
+        };
         let exe = test_rubash_binary_from_env()
             .or_else(test_rubash_binary_from_current_exe)
             .or_else(|| std::env::current_exe().ok())
@@ -6121,7 +6128,7 @@ impl Executor {
         // gate.
         env_entries.push((
             crate::signals::BACKGROUND_WRAPPER_PAYLOAD_FACE_KEY.to_string(),
-            if procsub { "procsub" } else { "simple" }.to_string(),
+            payload_face.to_string(),
         ));
         // rubash#3300: the per-spawn proof pair (fd number + nonce).
         // Per-spawn, never forwarded — NOT in FORK_TRANSPORT_KEYS /
