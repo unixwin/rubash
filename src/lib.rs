@@ -25,7 +25,12 @@ pub mod lexer;
 pub mod locale;
 pub mod parser;
 pub mod platform;
-pub mod posix_errors;
+// rubash#4207: POSIX/Win32 strerror formatting lives in the
+// `rubash-posix-errors` workspace crate (`crates/posix-errors`,
+// std-only, no backward edge into the shell). This re-export keeps
+// `rubash::posix_errors` and every internal `crate::posix_errors`
+// call site unchanged.
+pub use rubash_posix_errors as posix_errors;
 pub mod proc_vfs;
 pub mod readline_editor;
 pub mod script_driver;
