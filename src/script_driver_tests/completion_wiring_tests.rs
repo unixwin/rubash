@@ -594,3 +594,31 @@ fn issue4691_filename_completion_keeps_duplicate_basenames_from_distinct_dirs() 
     let want = format!("a{}a", gnu_match_list_eol());
     assert_eq!(st.completion_display.as_deref(), Some(want.as_str()));
 }
+
+#[test]
+fn tab_unique_match_before_tail_does_not_append_space() {
+    let mut executor = executor_with("complete -W apple fruit");
+    let mut st = state("fruit aX");
+    st.cursor -= 1;
+    apply_edit_char(&mut executor, &mut st, '\t');
+    assert_eq!(st.buffer, "fruit appleX");
+    assert_eq!(st.cursor, "fruit apple".len());
+}
+
+#[test]
+fn tab_directory_mark_respects_point_and_readline_variable() {
+    let mut executor = executor_with("complete -o filenames -W scripts folder");
+    let mut st = state("folder sc/");
+    st.cursor -= 1;
+    apply_edit_char(&mut executor, &mut st, '\t');
+    assert_eq!(st.buffer, "folder scripts/");
+    assert_eq!(st.cursor, "folder scripts".len());
+
+    run_source(&mut executor, "bind 'set mark-directories off'", false);
+    for prefix in ["folder ", "folder '"] {
+        let mut st = state(&format!("{prefix}sc"));
+        apply_edit_char(&mut executor, &mut st, '\t');
+        assert_eq!(st.buffer, format!("{prefix}scripts"));
+        assert_eq!(st.cursor, st.buffer.len());
+    }
+}
