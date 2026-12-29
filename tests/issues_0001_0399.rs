@@ -1,3 +1,6 @@
+#[path = "common/bash_command.rs"]
+mod bash_command;
+
 #[path = "issues_0001_0399/issue0015_0066_0236_0239_glob_expand_regressions.rs"]
 mod issue0015_0066_0236_0239_glob_expand_regressions;
 #[path = "issues_0001_0399/issue0067_0150_0208_0209_0212_expand_state_regressions.rs"]

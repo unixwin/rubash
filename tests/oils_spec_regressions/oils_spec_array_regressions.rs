@@ -4,7 +4,7 @@
 //!   https://github.com/oils-for-unix/oils/blob/master/spec/array.test.sh
 //!
 //! Transcription rules (see task): the `#### case` / `## STDOUT` / `## OK`
-//! blocks were rewritten as `Command::new(env!("CARGO_BIN_EXE_rubash"))`
+//! blocks were rewritten as `crate::bash_command::rubash_as_bash()`
 //! assertions in this file's style. `argv.py` prints became
 //! `printf '<%s>\n'` lines and `$TMP` fixtures became sandbox-local files.
 //! Expected values were measured with the local GNU bash 5.3.20
@@ -14,7 +14,6 @@
 //! the divergences found while probing are listed in the task report.
 
 use std::fs;
-use std::process::Command;
 
 fn sandbox(tag: &str) -> std::path::PathBuf {
     let dir = std::env::temp_dir().join(format!(
@@ -33,7 +32,7 @@ fn sandbox(tag: &str) -> std::path::PathBuf {
 
 fn run(script: &str) -> (i32, String, String) {
     let dir = sandbox("case");
-    let output = Command::new(env!("CARGO_BIN_EXE_rubash"))
+    let output = crate::bash_command::rubash_as_bash()
         .arg("-c")
         .arg(script)
         .current_dir(&dir)

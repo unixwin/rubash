@@ -21,10 +21,8 @@
 //! Expectations byte-verified against WSL GNU Bash 5.3.0 script-file
 //! probes (target/probe381, 2026-10-02).
 
-use std::process::Command;
-
 fn rubash(script: &str) -> (String, Option<i32>) {
-    let output = Command::new(env!("CARGO_BIN_EXE_rubash"))
+    let output = crate::bash_command::rubash_as_bash()
         .arg("-c")
         .arg(script)
         .output()

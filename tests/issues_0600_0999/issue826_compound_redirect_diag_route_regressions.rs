@@ -30,10 +30,9 @@
 //! `brace-redirect-err-route`, `subshell-redirect-diag-route`).
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 fn rubash_in(script: &str, cwd: &Path) -> (String, String, Option<i32>) {
-    let output = Command::new(env!("CARGO_BIN_EXE_rubash"))
+    let output = crate::bash_command::rubash_as_bash()
         .arg("-c")
         .arg(script)
         .current_dir(cwd)

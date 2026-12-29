@@ -20,7 +20,7 @@
 use std::io::Write;
 use std::process::{Command, Stdio};
 
-/// An external child (this repo's own `bash` bin, run as a fresh process)
+/// An external child (this repo's own `rubash` bin, run as a fresh process)
 /// reports the cwd it was spawned with, after `cd` on a PREVIOUS
 /// interactive line.
 #[test]
@@ -42,13 +42,13 @@ fn interactive_cd_persists_into_later_external_children() {
         .spawn()
         .expect("run rubash -i");
     // The child command must be a REAL process (not a builtin): the `bash`
-    // bin of this crate prints its own process cwd.
-    let bash = env!("CARGO_BIN_EXE_bash").replace('\\', "/");
+    // shim is optional, so invoke the built rubash binary directly.
+    let rubash = env!("CARGO_BIN_EXE_rubash").replace('\\', "/");
     child
         .stdin
         .as_mut()
         .unwrap()
-        .write_all(format!("cd sub\n{bash} -c pwd\nexit\n").as_bytes())
+        .write_all(format!("cd sub\n\"{rubash}\" -c pwd\nexit\n").as_bytes())
         .unwrap();
     let output = child.wait_with_output().unwrap();
     let stdout = String::from_utf8_lossy(&output.stdout);
@@ -83,12 +83,12 @@ fn interactive_cd_and_child_on_one_line_reports_new_dir() {
         .stderr(Stdio::piped())
         .spawn()
         .expect("run rubash -i");
-    let bash = env!("CARGO_BIN_EXE_bash").replace('\\', "/");
+    let rubash = env!("CARGO_BIN_EXE_rubash").replace('\\', "/");
     child
         .stdin
         .as_mut()
         .unwrap()
-        .write_all(format!("cd sub2 && {bash} -c pwd\nexit\n").as_bytes())
+        .write_all(format!("cd sub2 && \"{rubash}\" -c pwd\nexit\n").as_bytes())
         .unwrap();
     let output = child.wait_with_output().unwrap();
     let stdout = String::from_utf8_lossy(&output.stdout);

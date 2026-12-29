@@ -41,7 +41,7 @@ struct PtySession {
 }
 
 fn spawn_session() -> PtySession {
-    let cmdline = format!("{} -i", env!("CARGO_BIN_EXE_rubash"));
+    let cmdline = format!("{} --norc -i", env!("CARGO_BIN_EXE_rubash"));
     let mut child = Command::new("script")
         .args(["-qec", &cmdline, "/dev/null"])
         .env("TERM", "xterm")
@@ -152,21 +152,14 @@ fn ctrl_c_discards(line: &str, forbidden: &[&str]) {
     session.pump(Duration::from_millis(1200));
     session.send_line("echo NEXT_$?");
     session.wait_for("NEXT_130", Duration::from_secs(15));
-    // Assert on the OUTPUT side of the echo, not the raw transcript
-    // (GATE-READJUDICATION B): the PTY necessarily echoes the typed
-    // line, and every forbidden marker is part of that line's text,
-    // so a bare `!transcript.contains(marker)` is false for ANY
-    // product behavior. The line's own echo (its first occurrence)
-    // is stripped; a marker that actually ran would print again in
-    // what remains, so the check keeps its teeth. If the echo is not
-    // found verbatim, fail loudly instead of passing on an
-    // unstripped transcript.
+    // The tty and readline can both echo the entire command. Remove
+    // only verbatim input echoes. A marker printed by echo survives.
     assert!(
         session.transcript.contains(line),
         "typed line's echo not found in transcript; transcript: {:?}",
         session.transcript
     );
-    let output_side = session.transcript.replacen(line, "", 1);
+    let output_side = session.transcript.replace(line, "");
     for marker in forbidden {
         assert!(
             !output_side.contains(marker),

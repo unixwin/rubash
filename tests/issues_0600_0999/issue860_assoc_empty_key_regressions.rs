@@ -28,10 +28,8 @@
 //! pass routes the empty resolution into the token-text class split
 //! (`ArithLValue::AssocEmptyKey`).
 
-use std::process::Command;
-
 fn rubash(script: &str) -> (String, String, Option<i32>) {
-    let output = Command::new(env!("CARGO_BIN_EXE_rubash"))
+    let output = crate::bash_command::rubash_as_bash()
         .arg("-c")
         .arg(script)
         .env("LC_ALL", "C.UTF-8")

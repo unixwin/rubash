@@ -7,7 +7,7 @@
 //!   https://github.com/oils-for-unix/oils/blob/master/spec/arg-parse.test.sh (shift-extra-arg case)
 //!
 //! Transcription rules (see task): the `#### case` / `## STDOUT` / `## OK`
-//! blocks were rewritten as `Command::new(env!("CARGO_BIN_EXE_rubash"))`
+//! blocks were rewritten as `crate::bash_command::rubash_as_bash()`
 //! assertions in this file's style. `argv.py` prints became
 //! `printf '<%s>\n'` lines and `$TMP` fixtures became sandbox-local files.
 //! Expected values were measured with the local GNU bash 5.3.20
@@ -17,7 +17,6 @@
 //! the divergences found while probing are listed in the task report.
 
 use std::fs;
-use std::process::Command;
 
 fn sandbox(tag: &str) -> std::path::PathBuf {
     let dir = std::env::temp_dir().join(format!(
@@ -35,8 +34,13 @@ fn sandbox(tag: &str) -> std::path::PathBuf {
 }
 
 fn run(script: &str) -> (i32, String, String) {
+    run_with_setup(script, |_| {})
+}
+
+fn run_with_setup(script: &str, setup: impl FnOnce(&std::path::Path)) -> (i32, String, String) {
     let dir = sandbox("case");
-    let output = Command::new(env!("CARGO_BIN_EXE_rubash"))
+    setup(&dir);
+    let output = crate::bash_command::rubash_as_bash()
         .arg("-c")
         .arg(script)
         .current_dir(&dir)
@@ -270,27 +274,25 @@ status=1
 #[test]
 fn test_dash_ef() {
     // Oils `####` case: test/dash-ef
-    let (status, stdout, stderr) = run(r"touch left_f right_f
-ln -f left_f hardlink_f
-test left_f -ef left_f && echo same
+    // GNU test.c:351 filecomp(EF) uses same_file. The recording host
+    // denied ln, so the old fixture never tested the positive alias case.
+    let (status, stdout, stderr) = run_with_setup(
+        r"test left_f -ef left_f && echo same
 test left_f -ef hardlink_f && echo same
 test left_f -ef right_f || echo different
-test __nonexistent -ef right_f || echo different");
+test __nonexistent -ef right_f || echo different",
+        |dir| {
+            fs::write(dir.join("left_f"), "").unwrap();
+            fs::write(dir.join("right_f"), "").unwrap();
+            fs::hard_link(dir.join("left_f"), dir.join("hardlink_f")).unwrap();
+        },
+    );
     assert_eq!(status, 0, "test/dash-ef status");
     assert_eq!(
-        stdout,
-        r"same
-different
-different
-",
+        stdout, "same\nsame\ndifferent\ndifferent\n",
         "test/dash-ef stdout"
     );
-    assert_eq!(
-        stderr,
-        r"ln: failed to create hard link 'hardlink_f' => 'left_f': Permission denied
-",
-        "test/dash-ef stderr"
-    );
+    assert_eq!(stderr, "", "test/dash-ef stderr");
 }
 
 #[test]

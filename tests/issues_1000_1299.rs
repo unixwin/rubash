@@ -1,3 +1,5 @@
+#[path = "common/bash_command.rs"]
+mod bash_command;
 mod common;
 
 #[path = "issues_1000_1299/issue1011_embedded_at_slice_regressions.rs"]

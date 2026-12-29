@@ -18,8 +18,6 @@
 //! Expectations were verified byte-for-byte (stdout+stderr+rc) against GNU
 //! Bash 5.3.20 over the export/readonly x -a/-A x OOB matrix.
 
-use std::process::Command;
-
 struct Run {
     stdout: String,
     stderr: String,
@@ -27,7 +25,7 @@ struct Run {
 }
 
 fn run(script: &str) -> Run {
-    let output = Command::new(env!("CARGO_BIN_EXE_rubash"))
+    let output = crate::bash_command::rubash_as_bash()
         .arg("-c")
         .arg(script)
         .output()
