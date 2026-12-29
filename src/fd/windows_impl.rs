@@ -1468,8 +1468,11 @@ fn is_directory_handle(h: HANDLE) -> bool {
     ok && (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0
 }
 
-/// Read up to `n` bytes; ERROR_BROKEN_PIPE (drained anonymous pipe) is EOF.
-pub fn read_some(h: HANDLE, n: usize) -> std::io::Result<Vec<u8>> {
+/// Read up to `buf.len()` bytes into `buf`; ERROR_BROKEN_PIPE is EOF (0).
+pub fn read_into(h: HANDLE, buf: &mut [u8]) -> std::io::Result<usize> {
+    if buf.is_empty() {
+        return Ok(0);
+    }
     while let Err(err) = crate::fault_injection::maybe_inject_read_eintr() {
         if err.kind() == std::io::ErrorKind::Interrupted {
             continue;
@@ -1483,19 +1486,15 @@ pub fn read_some(h: HANDLE, n: usize) -> std::io::Result<Vec<u8>> {
     if is_socket_handle(h) {
         return socket_io(h, |stream| {
             use std::io::Read as _;
-            let mut buf = vec![0u8; n.max(1)];
-            let got = stream.read(&mut buf)?;
-            buf.truncate(got);
-            Ok(buf)
+            stream.read(buf)
         });
     }
-    let mut buf = vec![0u8; n.max(1)];
     let mut got: DWORD = 0;
     let ok = unsafe {
         sys_read_file(
             h,
             buf.as_mut_ptr(),
-            n as DWORD,
+            buf.len() as DWORD,
             &mut got,
             std::ptr::null_mut(),
         )
@@ -1503,7 +1502,7 @@ pub fn read_some(h: HANDLE, n: usize) -> std::io::Result<Vec<u8>> {
     if ok == 0 {
         const ERROR_BROKEN_PIPE: DWORD = 109;
         if std::io::Error::last_os_error().raw_os_error() == Some(ERROR_BROKEN_PIPE as i32) {
-            return Ok(Vec::new());
+            return Ok(0);
         }
         // rubash#3777: ReadFile on a directory handle fails with
         // ERROR_INVALID_FUNCTION (1) where GNU read(2) fails EISDIR
@@ -1518,7 +1517,14 @@ pub fn read_some(h: HANDLE, n: usize) -> std::io::Result<Vec<u8>> {
         }
         return Err(std::io::Error::last_os_error());
     }
-    buf.truncate(got as usize);
+    Ok(got as usize)
+}
+
+/// Read up to `n` bytes; ERROR_BROKEN_PIPE (drained anonymous pipe) is EOF.
+pub fn read_some(h: HANDLE, n: usize) -> std::io::Result<Vec<u8>> {
+    let mut buf = vec![0u8; n.max(1)];
+    let got = read_into(h, &mut buf)?;
+    buf.truncate(got);
     Ok(buf)
 }
 

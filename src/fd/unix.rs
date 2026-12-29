@@ -1028,9 +1028,11 @@ pub fn read_available(file: &std::fs::File) -> std::io::Result<Vec<u8>> {
     Ok(out)
 }
 
-pub fn read_some(h: HANDLE, n: usize) -> std::io::Result<Vec<u8>> {
-    let mut buf = vec![0u8; n.max(1)];
-    let got = loop {
+pub fn read_into(h: HANDLE, buf: &mut [u8]) -> std::io::Result<usize> {
+    if buf.is_empty() {
+        return Ok(0);
+    }
+    loop {
         if let Err(err) = crate::fault_injection::maybe_inject_read_eintr() {
             if err.kind() == std::io::ErrorKind::Interrupted {
                 continue;
@@ -1039,7 +1041,7 @@ pub fn read_some(h: HANDLE, n: usize) -> std::io::Result<Vec<u8>> {
         }
         let got = unsafe { libc::read(h, buf.as_mut_ptr().cast(), buf.len()) };
         if got >= 0 {
-            break got;
+            return Ok(got as usize);
         }
         let err = std::io::Error::last_os_error();
         // A caught signal (the kernel-signal backend, builtins/kill.rs) must
@@ -1051,11 +1053,16 @@ pub fn read_some(h: HANDLE, n: usize) -> std::io::Result<Vec<u8>> {
         // Broken pipe on Unix reads as EPIPE -- an EOF-shaped end for the
         // coproc drain loop, matching the Windows ERROR_BROKEN_PIPE mapping.
         if err.raw_os_error() == Some(libc::EPIPE) {
-            return Ok(Vec::new());
+            return Ok(0);
         }
         return Err(err);
-    };
-    buf.truncate(got as usize);
+    }
+}
+
+pub fn read_some(h: HANDLE, n: usize) -> std::io::Result<Vec<u8>> {
+    let mut buf = vec![0u8; n.max(1)];
+    let got = read_into(h, &mut buf)?;
+    buf.truncate(got);
     Ok(buf)
 }
 
