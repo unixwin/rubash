@@ -132,10 +132,7 @@ pub(in crate::builtins::exec) fn external_exec_process(
     process.env_clear();
     #[cfg(windows)]
     if clean_env && crate::executor::path::external_child_uses_native_env(program, env_vars) {
-        crate::executor::path::clean_windows_env::add_system_directories(
-            &mut process,
-            crate::executor::session_env::active_session_env_var,
-        );
+        crate::executor::path::clean_windows_env::add_from_shell(&mut process, env_vars);
     }
     if !clean_env {
         apply_exported_environment(&mut process, program, env_vars);
@@ -174,17 +171,6 @@ pub(in crate::builtins::exec) fn external_exec_process(
         if !in_subshell_paren {
             process.env("SHLVL", exec_decremented_shlvl(env_vars));
         }
-    } else {
-        // rubash#5189: under `exec -c`, native Windows children still need
-        // SYSTEMROOT and WINDIR so OS libraries (CSPRNG, Winsock, PowerShell)
-        // can initialize. No-op on Unix and for POSIX-aware children.
-        let empty: std::collections::HashMap<String, String> = std::collections::HashMap::new();
-        crate::executor::path::apply_clean_env_native_windows_child_environment(
-            &mut process,
-            program,
-            &empty,
-            env_vars,
-        );
     }
     // rubash#3219: an exec simulation born inside an in-process fork
     // region hands the child the region's recorded ulimit pairs —

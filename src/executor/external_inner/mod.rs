@@ -238,6 +238,7 @@ impl Executor {
             &mut process,
             &program,
             &env_vars,
+            #[cfg(windows)]
             &self.shell_state.env_vars,
             !config.ignore_environment,
         );
