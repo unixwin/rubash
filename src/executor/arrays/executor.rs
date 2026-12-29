@@ -1567,6 +1567,16 @@ impl Executor {
             if let Some(values) = self.indirect_array_reference_word_values(word, true) {
                 return Some(values);
             }
+        }
+        // subst.c:9988 parameter_brace_expand marks the @ list W_DOLLARAT.
+        // With null IFS a scalar join would lose all field boundaries.
+        if quoted_array_word
+            || self
+                .shell_state
+                .env_vars
+                .get("IFS")
+                .is_some_and(|ifs| ifs.is_empty())
+        {
             if let Some(prefix) = word
                 .strip_prefix("${!")
                 .and_then(|word| word.strip_suffix("@}"))
@@ -1590,6 +1600,8 @@ impl Executor {
                 names.sort_unstable();
                 return Some(names);
             }
+        }
+        if quoted_array_word {
             if let Some(prefix) = word
                 .strip_prefix("${!")
                 .and_then(|word| word.strip_suffix("*}"))
