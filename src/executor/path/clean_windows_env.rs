@@ -2,6 +2,22 @@
 //! caller requests an empty export list (exec.def:202 exec_builtin).
 use std::process::Command;
 
+/// Classify the image selected after shebang rewriting. Namespace bridges
+/// preserve POSIX path values but still start through the Win32 loader.
+/// Shell wrappers and WinuxCmd applets retain their clean POSIX environment.
+#[cfg(windows)]
+pub(crate) fn child_needs_windows_system_directories<S: std::hash::BuildHasher>(
+    child: &Command,
+    used_shell: bool,
+    shell_env: &std::collections::HashMap<String, String, S>,
+) -> bool {
+    !used_shell
+        && !super::command_spawn::posix_aware_child(
+            std::path::Path::new(child.get_program()),
+            shell_env,
+        )
+}
+
 // The session view can mask both inherited names after an unset. Query
 // the OS independently of shell exports for the native loader defaults.
 #[cfg(windows)]
