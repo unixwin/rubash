@@ -127,7 +127,11 @@ fn replace_parameter_pattern_inner(
     // Fast single-character ASCII glob paths (`?` and simple ASCII `[...]`)
     // when case-sensitive and gate-clean: O(n) single byte pass with 1 output
     // allocation and zero `Vec<usize>` / `HashSet` allocations.
-    if !nocase && value.is_ascii() && pattern_pair_gates_clean(pattern, value) {
+    if !nocase
+        && (pattern == "?" || pattern.starts_with('['))
+        && value.is_ascii()
+        && pattern_pair_gates_clean(pattern, value)
+    {
         if pattern == "?" {
             if !global {
                 let mut out =
