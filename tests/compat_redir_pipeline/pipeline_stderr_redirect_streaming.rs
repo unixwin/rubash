@@ -1,4 +1,4 @@
-//! A pipeline's fd-2 redirects must not disable the concurrent OS-pipe
+//! A pipeline's stdin and stderr redirects must not disable the concurrent OS-pipe
 //! driver. When the concurrent admission rejected every `2>...`/`2>&1`
 //! member, the pipeline fell to the sequential stage loop, which drains an
 //! unbounded producer to completion before starting the consumer — so
@@ -59,6 +59,20 @@ fn run(s: &Scratch, script: &str) -> (String, String, i32) {
 
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
+        // Fail early if a regression collects the unbounded producer.
+        // Allow room for a debug shell and its shared libraries.
+        #[cfg(target_os = "linux")]
+        if let Ok(status) = fs::read_to_string(format!("/proc/{}/status", child.id())) {
+            let rss_kib = status
+                .lines()
+                .find_map(|line| line.strip_prefix("VmRSS:"))
+                .and_then(|rss| rss.split_whitespace().next()?.parse::<usize>().ok());
+            if rss_kib.is_some_and(|rss| rss > 96 * 1024) {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("pipeline exceeded 96 MiB RSS: {script}");
+            }
+        }
         match child.try_wait().expect("poll shell") {
             Some(_) => break,
             None if Instant::now() >= deadline => {
@@ -174,4 +188,21 @@ fn explicit_device_stdin_streams_through_multiple_pipes() {
     let (out, err, rc) = run(&s, "tr a b 0</dev/zero | head -c 8 | wc -c");
     assert_eq!(rc, 0, "stderr: {err}");
     assert_eq!(out.trim(), "8", "stderr: {err}");
+}
+
+#[test]
+fn plain_yes_stops_when_head_exits() {
+    let s = Scratch::new("plain");
+    let (out, err, rc) = run(&s, "yes | head");
+    assert_eq!(rc, 0, "stderr: {err}");
+    assert_eq!(out, "y\n".repeat(10));
+}
+
+#[test]
+fn middle_input_redirect_replaces_pipe_and_releases_upstream_writer() {
+    let s = Scratch::new("middle");
+    fs::write(s.path().join("input.txt"), b"aaa").unwrap();
+    let (out, err, rc) = run(&s, "yes | tr a b < input.txt | head -c 3");
+    assert_eq!(rc, 0, "stderr: {err}");
+    assert_eq!(out, "bbb");
 }

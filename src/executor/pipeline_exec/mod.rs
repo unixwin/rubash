@@ -2180,39 +2180,75 @@ impl Executor {
             .then(|| stdout.replace(crate::executor::markers::CTLESC, ""))
     }
 
-    // niubash#1497: GNU execute_cmd.c:2620 execute_pipeline connects
-    // the members before waiting. A stream device on fd 0 must go to
-    // the first child directly (redir.c:790 do_redirection_internal):
-    // capturing its output before spawning the reader may never finish.
+    // GNU execute_cmd.c:2620 execute_pipeline connects the members before
+    // waiting. execute_disk_command (5771, 5870-5884) then applies redirects
+    // AFTER do_piping, so a member's own < replaces only its incoming pipe.
     fn try_concurrent_external_pipeline(
         &mut self,
         commands: &[&CommandNode],
     ) -> Result<bool, ExecuteError> {
-        let first = commands[0];
-        let device = first.redirect_in.as_deref().filter(|r| {
-            r.kind == crate::parser::RedirectKind::Input
-                && r.fd.unwrap_or(0) == 0
-                && r.fd_var.is_none()
-                && first.redirects.as_slice() == std::slice::from_ref(*r)
-                && (crate::special_paths::is_random_device(&r.target)
-                    || crate::special_paths::is_zero_device(&r.target)
-                    || crate::special_paths::is_full_device(&r.target))
-        });
-        // Only peel off a single literal device open. Keep the original
-        // AST intact for ordered redirects and any declined fast path.
-        let Some(redirect) = device else {
+        use crate::special_paths::{classify_special_path, SpecialPathClass::*};
+
+        // Separate simple fd-0 opens from the commands used for concurrent
+        // admission. Keep the original AST for any declined pipeline.
+        let mut inputs = Vec::new();
+        let mut stripped = Vec::new();
+        for (index, command) in commands.iter().enumerate() {
+            let Some(r) = command.redirect_in.as_deref() else {
+                continue;
+            };
+            // Ordered redirects, fd aliases, expansions and FIFO rendezvous
+            // need the shell-aware path. Never speculate a blocking open.
+            if r.kind != crate::parser::RedirectKind::Input
+                || r.fd.unwrap_or(0) != 0
+                || r.fd_var.is_some()
+                || command.redirects.as_slice() != std::slice::from_ref(r)
+                || r.target_metadata.raw != r.target
+                || !r
+                    .target
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"/._-:".contains(&b))
+            {
+                return Ok(false);
+            }
+            match classify_special_path(&r.target) {
+                RandomDevice | ZeroDevice | FullDevice | NullDevice => {}
+                Filesystem
+                    if self
+                        .session_path(self.redirect_target_filesystem_path(&r.target))
+                        .is_file() => {}
+                _ => return Ok(false),
+            }
+            inputs.push((index, r.target.as_str()));
+            let mut stage = (*command).clone();
+            stage.redirect_in = None;
+            stage.redirects.clear();
+            stripped.push(stage);
+        }
+        if inputs.is_empty() {
             return Ok(self
-                .execute_external_pipeline_concurrently(commands, None)?
+                .execute_external_pipeline_concurrently(commands, &[])?
                 .is_some());
-        };
-        let mut producer = first.clone();
-        producer.redirect_in = None;
-        producer.redirects.clear();
+        }
         let mut stages = commands.to_vec();
-        stages[0] = &producer;
+        for ((index, _), stage) in inputs.iter().zip(&stripped) {
+            stages[*index] = stage;
+        }
         Ok(self
-            .execute_external_pipeline_concurrently(&stages, Some(&redirect.target))?
+            .execute_external_pipeline_concurrently(&stages, &inputs)?
             .is_some())
+    }
+
+    // Open only after all stage specs succeed, but before any child is
+    // started. On failure the normal redirect path owns the diagnostic.
+    fn open_concurrent_inputs(
+        &self,
+        inputs: &[(usize, &str)],
+    ) -> Option<std::collections::HashMap<usize, crate::fd::RedirectFile>> {
+        inputs
+            .iter()
+            .map(|&(index, path)| Some((index, self.open_input_redirect(path).ok()?)))
+            .collect()
     }
 
     /// Connect a pipeline of native external processes with OS pipes.  The
@@ -2227,7 +2263,7 @@ impl Executor {
     fn execute_external_pipeline_concurrently(
         &mut self,
         commands: &[&CommandNode],
-        device_input: Option<&str>,
+        inputs: &[(usize, &str)],
     ) -> Result<Option<Vec<(String, String, i32)>>, ExecuteError> {
         if commands.len() < 2
             || self.stderr_capture.is_some()
@@ -2336,7 +2372,7 @@ impl Executor {
         // time overlaps, which a sequential frame stack cannot represent.
         let _profiler_external_pipeline = super::profiler::enter_external("pipeline");
         let Some(mut results) =
-            self.spawn_wait_concurrent_external_stages(commands, specs, true, device_input)?
+            self.spawn_wait_concurrent_external_stages(commands, specs, true, inputs)?
         else {
             return Ok(None);
         };
@@ -3741,7 +3777,7 @@ impl Executor {
         commands: &[&CommandNode],
         specs: Vec<(std::path::PathBuf, String, Vec<String>)>,
         allow_stream_stdout: bool,
-        device_input: Option<&str>,
+        inputs: &[(usize, &str)],
     ) -> Result<Option<Vec<(String, String, i32)>>, ExecuteError> {
         let mut pipes: Vec<(Option<os_pipe::PipeReader>, Option<os_pipe::PipeWriter>)> =
             Vec::with_capacity(commands.len() - 1);
@@ -3757,7 +3793,10 @@ impl Executor {
         // fd-alias redirect (concurrent_external_stage_spec declines
         // redirect_in), so the alias fold target cannot exist here.
         let mut stage0_heredoc_death = None;
-        let (stage0_input, stage0_stdin_base, _alias_fold) = if device_input.is_some() {
+        let Some(mut redirected) = self.open_concurrent_inputs(inputs) else {
+            return Ok(None);
+        };
+        let (stage0_input, stage0_stdin_base, _alias_fold) = if redirected.contains_key(&0) {
             (String::new(), None, None)
         } else {
             self.initial_pipeline_input(commands[0], &mut stage0_heredoc_death)
@@ -3775,7 +3814,7 @@ impl Executor {
         // is the inherited process stdin, the child must inherit the real
         // handle rather than a pre-drained payload (which also streams
         // instead of buffering the whole upstream first).
-        let stage0_inherits = device_input.is_none()
+        let stage0_inherits = !redirected.contains_key(&0)
             && stage0_input.is_empty()
             && self.stdin_string_for_command(commands[0]).is_none()
             && match self.fd_table.entries.get(&0) {
@@ -3844,7 +3883,14 @@ impl Executor {
                 None
             };
             let (before, current) = pipes.split_at_mut(index);
-            let dev_stdin = if index == 0 {
+            let mut input = redirected.remove(&index);
+            let dev_stdin = if let Some(file) = input.as_mut() {
+                // No other reader may keep the upstream writer alive.
+                if let Some((reader, _)) = before.last_mut() {
+                    drop(reader.take());
+                }
+                crate::executor::dev_fd_operands::DevOperandStdin::Reader(file)
+            } else if index == 0 {
                 if stage0_inherits {
                     // fd 0 is the live inherited process stdin — an fd-0
                     // operand drains it through the fd-table endpoint.
@@ -3948,10 +3994,10 @@ impl Executor {
             let prefix_arith_status = self.take_prefix_arith_failure(&prefix_arith_before);
             self.restore_spec_env_into_process(saved_env, &mut process);
 
-            if index == 0 {
-                if let Some(target) = device_input {
-                    process.stdin(self.open_input_redirect(target)?.into_stdio());
-                } else if stage0_inherits {
+            if let Some(file) = input {
+                process.stdin(file.into_stdio());
+            } else if index == 0 {
+                if stage0_inherits {
                     process.stdin(Stdio::inherit());
                 } else if stage0_stdin_base.is_some() {
                     let raw = crate::executor::substitution_metadata::shell_text_to_raw_bytes(
@@ -5637,7 +5683,7 @@ impl Executor {
         // The last prefix member's payload becomes the sequential tail's
         // stage input — it must be collected, never streamed away.
         let Some(results) =
-            self.spawn_wait_concurrent_external_stages(commands, specs, false, None)?
+            self.spawn_wait_concurrent_external_stages(commands, specs, false, &[])?
         else {
             return Ok(None);
         };
@@ -6064,7 +6110,7 @@ impl Executor {
     fn execute_external_pipeline_concurrently(
         &mut self,
         commands: &[&CommandNode],
-        device_input: Option<&str>,
+        inputs: &[(usize, &str)],
     ) -> Result<Option<Vec<(String, String, i32)>>, ExecuteError> {
         if commands.len() < 2
             || self.stderr_capture.is_some()
@@ -6251,7 +6297,10 @@ impl Executor {
         // redirect (concurrent_external_stage_spec declines redirect_in),
         // so the alias fold target cannot exist here.
         let mut stage0_heredoc_death = None;
-        let (stage0_input, stage0_stdin_base, _alias_fold) = if device_input.is_some() {
+        let Some(mut redirected) = self.open_concurrent_inputs(inputs) else {
+            return Ok(None);
+        };
+        let (stage0_input, stage0_stdin_base, _alias_fold) = if redirected.contains_key(&0) {
             (String::new(), None, None)
         } else {
             self.initial_pipeline_input(commands[0], &mut stage0_heredoc_death)
@@ -6264,7 +6313,7 @@ impl Executor {
         }
         // Same contract as the Windows path: with no fd-0 binding the
         // first child inherits the shell's real stdin handle.
-        let stage0_inherits = device_input.is_none()
+        let stage0_inherits = !redirected.contains_key(&0)
             && stage0_input.is_empty()
             && self.stdin_string_for_command(commands[0]).is_none()
             && match self.fd_table.entries.get(&0) {
@@ -6372,12 +6421,13 @@ impl Executor {
             let prefix_arith_status = self.take_prefix_arith_failure(&prefix_arith_before);
             self.restore_spec_env_into_process(saved_env, &mut process);
 
-            if let Some(stdout) = previous_stdout.take() {
+            if let Some(file) = redirected.remove(&index) {
+                drop(previous_stdout.take());
+                process.stdin(file.into_stdio());
+            } else if let Some(stdout) = previous_stdout.take() {
                 process.stdin(Stdio::from(stdout));
             } else if index == 0 {
-                if let Some(target) = device_input {
-                    process.stdin(self.open_input_redirect(target)?.into_stdio());
-                } else if stage0_inherits {
+                if stage0_inherits {
                     process.stdin(Stdio::inherit());
                 } else if stage0_stdin_base.is_some() {
                     let raw = crate::executor::substitution_metadata::shell_text_to_raw_bytes(
