@@ -559,6 +559,15 @@ impl super::Executor {
     pub(in crate::executor) fn apply_session_env_base(&self, command: &mut std::process::Command) {
         command.env_clear();
         for (name, value) in self.session_env_pairs() {
+            // subst.c:6426 process_substitute restores caught signals. A
+            // subshell restoring a parent trap can leave its action in the
+            // session mirror even when the spawn snapshot excludes it.
+            // Only startup ignores belong in the base. Explicit runtime
+            // ignores travel through fork_context_transport_entries.
+            if name.starts_with("__RUBASH_TRAP") && name != crate::builtins::trap::TRAP_ORIG_IGNORES
+            {
+                continue;
+            }
             command.env(name, value);
         }
     }
