@@ -2393,7 +2393,7 @@ impl Executor {
 
     /// rubash#4445: true when this stage provably never reads its
     /// stdin — a plain call of a builtin whose handler consumes no
-    /// input (`true`, `false`, `:`, `echo`, `printf`, `pwd`). GNU
+    /// input, or an assignment-only command. GNU
     /// forks such a consumer, which exits without reading, so the
     /// producer's pipe is reader-less and its writes fail once the
     /// pipe capacity is written (BUG_PUTIOERR). Functions (which
@@ -2415,14 +2415,13 @@ impl Executor {
         if command_is_compound_pipeline_stage(command) {
             return false;
         }
-        let Some(name) = command.words.first() else {
-            return false;
-        };
-        if !matches!(
-            name.as_str(),
-            "true" | "false" | ":" | "echo" | "printf" | "pwd"
-        ) {
-            return false;
+        // GNU execute_cmd.c:4468 execute_simple_command also forks a
+        // null command for assignment-only pipeline elements. Its expansions
+        // still have access to the pipe, so keep the checks below.
+        match command.words.first().map(String::as_str) {
+            Some("true" | "false" | ":" | "echo" | "printf" | "pwd" | "exit") => {}
+            None if !command.assignments.is_empty() => {}
+            _ => return false,
         }
         let expansion_may_read_stdin = |text: &str| text.contains("$(") || text.contains('`');
         if command
