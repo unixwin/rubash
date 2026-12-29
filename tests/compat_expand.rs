@@ -147,6 +147,9 @@ mod profiler_regressions;
 #[path = "compat_runtime_api/session_api.rs"]
 mod session_api;
 
+#[path = "compat_runtime_api/session_ast.rs"]
+mod session_ast;
+
 #[path = "compat_runtime_api/session_api_interrupt.rs"]
 mod session_api_interrupt;
 
