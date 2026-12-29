@@ -77,9 +77,23 @@ pub struct VariableStore {
     /// exact outcome, and removal drops the name. Debug-only state:
     /// release builds compile the field and its upkeep out entirely,
     /// like the verifier itself.
+    /// rubash#3232 R2: sticky record that a typed-store mutator named one of
+    /// the three names the per-command boundary probes for a structured cell
+    /// (`BASH_ALIASES`, `BASH_CMDS`, `PIPESTATUS`). A bit is set by every
+    /// method that can create or reshape a cell under that name (the same
+    /// call sites that feed `note_cell_candidate`) and is never cleared, so
+    /// a clear bit proves no such cell exists and the boundary probe — an
+    /// ordered-map walk per name per command — can be skipped. Imported
+    /// cells (`from_environment`, `from_var_table`) are scalars and do not
+    /// count: every probe asks for an array-shaped cell.
+    special_touched: u8,
     #[cfg(debug_assertions)]
     cell_candidates: HashSet<String>,
 }
+
+const TOUCHED_BASH_ALIASES: u8 = 1;
+const TOUCHED_BASH_CMDS: u8 = 2;
+const TOUCHED_PIPESTATUS: u8 = 4;
 
 impl VariableStore {
     /// Unshare the COW map only when it is already unique or `name` is
@@ -146,11 +160,38 @@ impl VariableStore {
 
     #[cfg(debug_assertions)]
     fn note_cell_candidate(&mut self, name: &str) {
+        self.note_special(name);
         self.cell_candidates.insert(name.to_string());
     }
 
     #[cfg(not(debug_assertions))]
-    fn note_cell_candidate(&mut self, _name: &str) {}
+    fn note_cell_candidate(&mut self, name: &str) {
+        self.note_special(name);
+    }
+
+    #[inline]
+    fn note_special(&mut self, name: &str) {
+        self.special_touched |= match name {
+            "BASH_ALIASES" => TOUCHED_BASH_ALIASES,
+            "BASH_CMDS" => TOUCHED_BASH_CMDS,
+            "PIPESTATUS" => TOUCHED_PIPESTATUS,
+            _ => 0,
+        };
+    }
+
+    /// `true` proves no typed cell named `BASH_ALIASES` or `BASH_CMDS` holds
+    /// an associative array (see `special_touched`).
+    #[inline]
+    pub(crate) fn dynamic_assoc_cells_untouched(&self) -> bool {
+        self.special_touched & (TOUCHED_BASH_ALIASES | TOUCHED_BASH_CMDS) == 0
+    }
+
+    /// `true` proves no typed cell named `PIPESTATUS` holds an indexed array
+    /// (see `special_touched`).
+    #[inline]
+    pub(crate) fn pipestatus_cell_untouched(&self) -> bool {
+        self.special_touched & TOUCHED_PIPESTATUS == 0
+    }
 
     /// Drop `name` from the cell registry (it provably holds no cell:
     /// removed, replaced by a scalar, or observed cell-less by the
@@ -601,6 +642,7 @@ impl VariableStore {
         }
         Self {
             variables: Rc::new(variables),
+            special_touched: 0,
             #[cfg(debug_assertions)]
             cell_candidates: HashSet::new(),
         }
@@ -638,6 +680,7 @@ impl VariableStore {
         }
         Self {
             variables: Rc::new(variables),
+            special_touched: 0,
             #[cfg(debug_assertions)]
             cell_candidates: HashSet::new(),
         }
@@ -896,5 +939,76 @@ mod tests {
         assert!(!Rc::ptr_eq(&parent.variables, &child.variables));
         assert!(parent.get("gone").is_some());
         assert!(child.get("gone").is_none());
+    }
+
+    // rubash#3232 R2: the per-command boundary probes skip their ordered-map
+    // walk while the store proves no structured cell can exist under the
+    // probed name. Every mutator that can create or reshape such a cell must
+    // clear the proof; imports and unrelated names must not.
+    #[test]
+    fn special_touched_proof_tracks_every_cell_creating_mutator() {
+        let mut fresh = VariableStore::default();
+        assert!(fresh.dynamic_assoc_cells_untouched());
+        assert!(fresh.pipestatus_cell_untouched());
+        fresh.set_scalar("_", "x").unwrap();
+        fresh.set_scalar("PIPESTATUS", "scalar").unwrap();
+        fresh.set_scalar("BASH_CMDS", "scalar").unwrap();
+        fresh.get_mut("_").unwrap().exported = true;
+        fresh
+            .set_indexed_element("plain", 0, "v")
+            .and_then(|()| fresh.set_associative_element("other", "k", "v"))
+            .unwrap();
+        assert!(fresh.dynamic_assoc_cells_untouched());
+        assert!(fresh.pipestatus_cell_untouched());
+
+        let mut env = HashMap::new();
+        env.insert("BASH_ALIASES".to_string(), "x".to_string());
+        env.insert("PIPESTATUS".to_string(), "0".to_string());
+        let imported = VariableStore::from_environment(&env);
+        assert!(imported.dynamic_assoc_cells_untouched());
+        assert!(imported.pipestatus_cell_untouched());
+
+        let mut aliases = VariableStore::default();
+        aliases
+            .set_associative_element("BASH_ALIASES", "k", "v")
+            .unwrap();
+        assert!(!aliases.dynamic_assoc_cells_untouched());
+        assert!(aliases.pipestatus_cell_untouched());
+        assert!(!aliases.clone().dynamic_assoc_cells_untouched());
+
+        let mut cmds = VariableStore::default();
+        cmds.replace_associative_array("BASH_CMDS", [("a", "b")])
+            .unwrap();
+        assert!(!cmds.dynamic_assoc_cells_untouched());
+
+        let mut via_set = VariableStore::default();
+        via_set
+            .set(
+                "BASH_CMDS",
+                Variable {
+                    value: ShellValue::AssociativeArray(HashMap::new()),
+                    ..Variable::scalar("")
+                },
+            )
+            .unwrap();
+        assert!(!via_set.dynamic_assoc_cells_untouched());
+
+        let mut reshaped = VariableStore::default();
+        reshaped.set_scalar("BASH_ALIASES", "scalar").unwrap();
+        reshaped.get_mut("BASH_ALIASES").unwrap().value =
+            ShellValue::AssociativeArray(HashMap::new());
+        assert!(!reshaped.dynamic_assoc_cells_untouched());
+
+        let mut indexed = VariableStore::default();
+        indexed.set_indexed_element("PIPESTATUS", 0, "0").unwrap();
+        assert!(!indexed.pipestatus_cell_untouched());
+        let mut dense = VariableStore::default();
+        dense.replace_indexed_array("PIPESTATUS", ["0"]).unwrap();
+        assert!(!dense.pipestatus_cell_untouched());
+        let mut sparse = VariableStore::default();
+        sparse
+            .replace_indexed_array_entries("PIPESTATUS", [(2, "0")])
+            .unwrap();
+        assert!(!sparse.pipestatus_cell_untouched());
     }
 }
