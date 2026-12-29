@@ -341,3 +341,14 @@ fn heredoc_in_unclosed_brace_keeps_warning_and_compound_eof() {
          case.sh: line 2: syntax error: unexpected end of file from `{' command on line 1\n",
     );
 }
+
+#[test]
+fn eval_unpaired_backslash_counts_the_eof_read_once_in_a_loop() {
+    expect(
+        &scratch("loop-eof"),
+        "eval 'while :; do \\'\n",
+        2,
+        "",
+        "case.sh: eval: line 3: syntax error: unexpected end of file from `while' command on line 1\n",
+    );
+}
