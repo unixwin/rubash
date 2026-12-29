@@ -108,8 +108,13 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         env = {"PATH": "/usr/bin:/bin", "HOME": tmp, "LC_ALL": "C"}
         version = subprocess.check_output([shells["gnu"], "--version"], env=env, timeout=LIMIT)
-        if not version.startswith(b"GNU bash, version 5.3.20("):
+        if (not version.startswith(b"GNU bash, version 5.3.20(")
+                or any(line.startswith(b"build:") for line in version.splitlines())):
             parser.error("expected GNU Bash 5.3.20")
+        rubash = subprocess.check_output([shells["rubash"], "--version"], env=env, timeout=LIMIT)
+        stamp = rubash.splitlines()[-1].split() if rubash else []
+        if len(stamp) != 3 or stamp[0] != b"build:" or stamp[2] != b"(release)":
+            parser.error("expected a Rubash release build")
         script = Path(tmp) / "query.sh"
         for count in ((2048, 64) if args.reverse else (64, 2048)):
             script.write_bytes(workload(count))
