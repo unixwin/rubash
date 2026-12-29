@@ -269,3 +269,20 @@ fn issue4719_child_interleaved_fd2_and_fd3_dup_share_file_offset() {
     assert_eq!(filed, "one\ntwo\nthree\n");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The reported #4719 command is a brace group. Its builtins use the
+/// current shell's redirected descriptors, with no child shell involved.
+#[test]
+fn issue4719_brace_group_interleaved_fd1_and_fd3_share_file_offset() {
+    let dir = fresh_dir("groupfd1sharedoffset");
+    let out = run_rubash_in_dir(
+        &dir,
+        "{ echo one; echo two >&3; echo three; } >out.txt 3>&1\n",
+    );
+    let bytes = std::fs::read(dir.join("out.txt"));
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(out.status.success(), "{out:?}");
+    assert!(out.stdout.is_empty(), "{out:?}");
+    assert!(out.stderr.is_empty(), "{out:?}");
+    assert_eq!(bytes.expect("out.txt contents"), b"one\ntwo\nthree\n");
+}
