@@ -72,3 +72,43 @@ fn pipeline_midword_backslash_fallback_preserves_quoted_backslash() {
         "expected unresolved ec\\ho diagnostic, got: {stderr:?}"
     );
 }
+
+#[test]
+fn pipeline_dequote_skips_substitution_body_backslashes() {
+    let (stdout, stderr, status) = run_script("ec$(: '\\z')\\ho h\nec$(: '\\z')\\ho h | cat\n");
+    assert_eq!(status, 0, "stderr: {stderr}");
+    assert_eq!(stderr, "", "unexpected stderr: {stderr}");
+    assert_eq!(stdout, "h\nh\n");
+}
+
+#[test]
+fn pipeline_escaped_function_head_with_fd0_redirect_invokes_function() {
+    let temp = std::env::temp_dir().join(format!(
+        "rubash_issue5176_fn_fd0_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos()
+    ));
+    let input_file = temp.join("in.txt");
+    std::fs::create_dir_all(&temp).expect("mkdir temp");
+    std::fs::write(&input_file, "from-file\n").expect("write input");
+    let script = format!("f(){{ cat; }}; echo h | \\f 0<'{}'\n", input_file.display());
+    let (stdout, stderr, status) = run_script(&script);
+    let _ = std::fs::remove_dir_all(&temp);
+    assert_eq!(status, 0, "stderr: {stderr}");
+    assert_eq!(stderr, "", "unexpected stderr: {stderr}");
+    assert_eq!(stdout, "from-file\n");
+}
+
+#[test]
+fn pipeline_variable_value_backslash_stays_literal() {
+    let (stdout, stderr, status) = run_script("x='ec\\ho'; \"$x\" h | cat\n");
+    assert_eq!(status, 0, "stderr: {stderr}");
+    assert_eq!(stdout, "");
+    assert!(
+        stderr.contains("ec\\ho: command not found"),
+        "expected literal ec\\ho diagnostic, got: {stderr:?}"
+    );
+}

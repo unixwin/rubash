@@ -173,6 +173,18 @@ pub(in crate::executor) fn raw_has_unquoted_data_backslash(raw: &str) -> bool {
             index += 1;
             continue;
         }
+        if ch == '$' && chars.get(index + 1) == Some(&'(') {
+            index = skip_raw_command_substitution(&chars, index + 2);
+            continue;
+        }
+        if ch == '$' && chars.get(index + 1) == Some(&'{') {
+            index = skip_raw_braced_parameter(&chars, index + 2);
+            continue;
+        }
+        if ch == '`' {
+            index = skip_raw_backtick(&chars, index + 1);
+            continue;
+        }
         if ch == '\\' {
             let next = chars.get(index + 1).copied();
             if in_double {
@@ -331,6 +343,18 @@ fn dequote_data_backslashes_with_raw(word: &str, raw: &str) -> String {
                 keep_flags.push(true);
             }
             index += 1;
+            continue;
+        }
+        if ch == '$' && chars.get(index + 1) == Some(&'(') {
+            index = skip_raw_command_substitution(&chars, index + 2);
+            continue;
+        }
+        if ch == '$' && chars.get(index + 1) == Some(&'{') {
+            index = skip_raw_braced_parameter(&chars, index + 2);
+            continue;
+        }
+        if ch == '`' {
+            index = skip_raw_backtick(&chars, index + 1);
             continue;
         }
         if ch == '\\' {
