@@ -280,6 +280,12 @@ impl Executor {
                 // this point — a FIFO path classifies as a pipe the
                 // same way the fd probe below would.
                 if !target.starts_with('&') && !is_closed_redirect_target(&target) {
+                    // The gate leaves only regular files open.
+                    if self
+                        .has_pending_preopened(self.redirect_list_position(cmd, redirect), &target)
+                    {
+                        return false;
+                    }
                     let path = self.session_path(crate::executor::path::windows_operand_file_path(
                         shell_path_to_windows(&target, &self.shell_state.env_vars),
                         &self.shell_state.env_vars,

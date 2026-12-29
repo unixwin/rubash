@@ -897,6 +897,9 @@ impl Executor {
         &self,
         redirect: &Redirect,
     ) -> Option<(String, String, i32)> {
+        if super::command_execute::is_literal_input_redirect(redirect) {
+            return None;
+        }
         if let Some(name) = self.redirect_word_nounset_hit(redirect) {
             return Some((
                 name,
@@ -1017,6 +1020,10 @@ impl Executor {
             if operand_is_procsub(&redirect.target)
                 || operand_is_procsub(&redirect.target_metadata.raw)
             {
+                continue;
+            }
+            // Nothing in a literal operand can see the temporary bindings.
+            if super::command_execute::is_literal_input_redirect(redirect) {
                 continue;
             }
             // This query is verdict-only here: the gate's own ordered scan

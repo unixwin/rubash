@@ -332,6 +332,8 @@ mod issue4934_complete_wordlist_trailing_equals;
 mod issue4939_timed_read_nameref_restore;
 
 // issues_5000_5199
+#[path = "issues_5000_5199/read_input_redirect_single_open.rs"]
+mod read_input_redirect_single_open;
 #[path = "issues_5000_5199/issue5080_external_pipeline_stage_stream.rs"]
 mod issue5080_external_pipeline_stage_stream;
 #[path = "issues_5000_5199/issue5085_numbered_heredoc_restore_order.rs"]

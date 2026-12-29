@@ -702,17 +702,14 @@ impl Executor {
                 match self.open_net_redirect(&expanded_target) {
                     Ok(file) => {
                         let file = FileFd::from_redirect_file(file, expanded_target.clone().into());
-                        // rubash#3728: snapshot fd 0 with a kernel dup
-                        // (saved_entry), not a bare Rc clone — the bind
-                        // below retires the displaced descriptor
-                        // (rubash#3213), so a cloned save would restore
-                        // a dead entry (same hazard as #3706). A dup
-                        // failure fails this read (GNU REDIRECTION_ERROR
-                        // on a failed F_DUPFD save, redir.c:965).
-                        let saved = match self.fd_table.saved_entry(0) {
-                            Ok(saved) => saved,
-                            Err(_) => return None,
-                        };
+                        // Move the entry fd 0 holds out of the table for this one
+                        // read and put it back after it. Out of the table it is not
+                        // the displaced descriptor open_input retires (rubash#3213,
+                        // rubash#3728), so it keeps its number. A duplicate would
+                        // come back under another number and leave the script a
+                        // second descriptor on its own stdin; GNU restores fd 0
+                        // itself (redir.c:1296 add_undo_redirect).
+                        let saved = self.fd_table.entries.remove(&0);
                         self.fd_table
                             .open_input(0, FdReadEndpoint::File(file), false);
                         let line = self.read_virtual_fd_stdin(
@@ -822,13 +819,8 @@ impl Executor {
                     return None;
                 };
                 let file = FileFd::from_file(server, path.clone());
-                // rubash#3728: kernel-dup snapshot of fd 0 (see the
-                // /dev/tcp arm above) — the bind below retires the
-                // displaced descriptor (rubash#3213).
-                let saved = match self.fd_table.saved_entry(0) {
-                    Ok(saved) => saved,
-                    Err(_) => return None,
-                };
+                // Move fd 0's entry aside, as the /dev/tcp arm above does.
+                let saved = self.fd_table.entries.remove(&0);
                 self.fd_table
                     .open_input(0, FdReadEndpoint::File(file), false);
                 let line = self.read_virtual_fd_stdin(
@@ -856,9 +848,14 @@ impl Executor {
             // block forever on a device and `read -t` needs the bounded
             // wait. Bind it transiently so fd_table's deadline-aware record
             // reader handles the stream.
-            if !std::fs::metadata(&path)
-                .map(|m| m.is_file())
-                .unwrap_or(anchored_is_file)
+            let position = self.redirect_list_position(cmd, redirect);
+            // A file the gate left open is a regular one
+            // (open_input_redirect_gate).
+            let gate_opened = self.has_pending_preopened(position, &expanded_target);
+            if !gate_opened
+                && !std::fs::metadata(&path)
+                    .map(|m| m.is_file())
+                    .unwrap_or(anchored_is_file)
             {
                 let Ok(file) = FileFd::open_read(path.clone()).map_err(|error| {
                     // rubash#3268: the plain open died with the joined
@@ -883,13 +880,8 @@ impl Executor {
                 }) else {
                     return None;
                 };
-                // rubash#3728: kernel-dup snapshot of fd 0 (see the
-                // /dev/tcp arm above) — the bind below retires the
-                // displaced descriptor (rubash#3213).
-                let saved = match self.fd_table.saved_entry(0) {
-                    Ok(saved) => saved,
-                    Err(_) => return None,
-                };
+                // Move fd 0's entry aside, as the /dev/tcp arm above does.
+                let saved = self.fd_table.entries.remove(&0);
                 self.fd_table
                     .open_input(0, FdReadEndpoint::File(file), false);
                 let line = self.read_virtual_fd_stdin(
@@ -991,7 +983,11 @@ impl Executor {
             if procsub_taken.is_none()
                 && crate::special_paths::synthetic_proc_content(&expanded_target).is_none()
             {
-                let opened = FileFd::open_read(path.clone()).ok();
+                // The gate's open is the entry's one open (GNU redir.c:949
+                // do_redirection_internal -> redir_open).
+                let opened = self
+                    .take_pending_preopened(position, &expanded_target)
+                    .or_else(|| FileFd::open_read(path.clone()).ok());
                 #[cfg(unix)]
                 let opened = opened.or_else(|| {
                     anchored_operand.as_ref().and_then(|operand| {
@@ -1001,12 +997,8 @@ impl Executor {
                     })
                 });
                 if let Some(file) = opened {
-                    // rubash#3728: kernel-dup snapshot of fd 0, exactly
-                    // as the device branch above takes it.
-                    let saved = match self.fd_table.saved_entry(0) {
-                        Ok(saved) => saved,
-                        Err(_) => return None,
-                    };
+                    // Move fd 0's entry aside, as the device branch above does.
+                    let saved = self.fd_table.entries.remove(&0);
                     self.fd_table
                         .open_input(0, FdReadEndpoint::File(file), false);
                     let line = self.read_virtual_fd_stdin(

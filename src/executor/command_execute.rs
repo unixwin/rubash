@@ -25,17 +25,31 @@ pub(in crate::executor) fn raw_may_have_unclosed_comsub(raw: &str) -> bool {
 /// GNU redir.c:298 redirection_expand returns one unchanged word for
 /// an unquoted literal with no expansion syntax. Require the source
 /// spelling too: cooked text alone loses quoting and substitution sites.
+fn has_literal_file_operand(redirect: &Redirect) -> bool {
+    redirect.fd_var.is_none()
+        && redirect.memo_source.is_none()
+        && redirect.target_metadata.process_substitutions.is_empty()
+        && redirect.target_metadata.raw == redirect.target
+        && heredoc_and_errors::is_expansion_inert_literal_word(&redirect.target)
+}
+
+/// `> word` or `>> word` on stdout with a literal operand.
 pub(in crate::executor) fn is_literal_stdout_redirect(redirect: &Redirect) -> bool {
     use crate::parser::RedirectKind;
     matches!(
         (&redirect.kind, redirect.operator.as_str()),
         (RedirectKind::Output, ">") | (RedirectKind::Append, ">>")
     ) && matches!(redirect.fd, None | Some(1))
-        && redirect.fd_var.is_none()
-        && redirect.memo_source.is_none()
-        && redirect.target_metadata.process_substitutions.is_empty()
-        && redirect.target_metadata.raw == redirect.target
-        && heredoc_and_errors::is_expansion_inert_literal_word(&redirect.target)
+        && has_literal_file_operand(redirect)
+}
+
+/// The input side of `is_literal_stdout_redirect`: `[n]< word` whose
+/// word redirection_expand hands to redir_open unchanged (redir.c:932,
+/// :949). Its expansion cannot fail, split, or see a variable.
+pub(in crate::executor) fn is_literal_input_redirect(redirect: &Redirect) -> bool {
+    redirect.kind == crate::parser::RedirectKind::Input
+        && redirect.operator == "<"
+        && has_literal_file_operand(redirect)
 }
 
 pub(in crate::executor) fn hot_test_command_is_fast(cmd: &CommandNode) -> bool {
