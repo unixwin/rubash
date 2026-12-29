@@ -133,7 +133,13 @@ pub(super) fn inverted_command_source_text(inverted_command: &InvertedCommand) -
 }
 
 pub(super) fn arithmetic_command_source_text(arithmetic_command: &ArithmeticCommand) -> String {
-    format!("(( {} ))", arithmetic_command.expression)
+    // GNU print_cmd.c:871 print_arith_command: `((` + the word as written
+    // + `))`.
+    let expression = match arithmetic_command.raw_expression.as_ref() {
+        Some(raw) if !raw.trim().is_empty() => raw.as_str(),
+        _ => arithmetic_command.expression.trim(),
+    };
+    format!("(({expression}))")
 }
 
 pub(super) fn if_command_source_text(if_command: &IfCommand) -> String {
@@ -205,7 +211,10 @@ pub(super) fn conditional_command_source_text(conditional_command: &ConditionalC
         .enumerate()
         .map(|(index, arg)| command_word_source_text(index, arg, &conditional_command.arg_metadata))
         .collect::<Vec<_>>();
-    format!("[[ {}", rendered.join(" "))
+    format!(
+        "[[ {}",
+        crate::parser::ast_print::with_implicit_cond_n(&rendered).join(" ")
+    )
 }
 
 pub(super) fn subshell_command_source_text(subshell_command: &SubshellCommand) -> String {

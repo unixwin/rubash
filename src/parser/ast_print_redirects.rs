@@ -2,6 +2,40 @@
 
 use super::*;
 
+/// The words of a `[[ ]]` body as GNU reprints them.
+pub(crate) fn with_implicit_cond_n(rendered: &[String]) -> Vec<String> {
+    // parse.y:5187-5194: a bare cond TERM whose next token is the end,
+    // `&&`, `||` or `)` is parsed as an explicit COND_UNARY `-n` operand
+    // ("Special case. [[ x ]] is equivalent to [[ -n x ]]"), and
+    // print_cond_node (print_cmd.c:881) prints the stored op — so GNU
+    // re-serializes `[[ x && y ]]` as `[[ -n x && -n y ]]`. Rubash keeps
+    // the [[ ]] body as a flat arg list; reproduce the wrap at print
+    // time. Terms that are OPERANDS of a unary/binary operator (prev is
+    // Unary/Binary) are not wrapped, and operator matching runs on the
+    // rendered word (a quoted `"&&"` keeps its quotes and classifies as
+    // a term, exactly like GNU's token stream).
+    let mut parts: Vec<String> = Vec::with_capacity(rendered.len());
+    let mut prev: Option<CondToken> = None;
+    for (index, word) in rendered.iter().enumerate() {
+        let kind = classify_cond_token(Some(word.as_str()));
+        if matches!(kind, CondToken::Term)
+            && matches!(
+                prev,
+                None | Some(CondToken::Lpar | CondToken::And | CondToken::Or | CondToken::Not)
+            )
+            && matches!(
+                classify_cond_token(rendered.get(index + 1).map(String::as_str)),
+                CondToken::End | CondToken::Rpar | CondToken::And | CondToken::Or | CondToken::Term
+            )
+        {
+            parts.push("-n".to_string());
+        }
+        parts.push(word.clone());
+        prev = Some(kind);
+    }
+    parts
+}
+
 impl Printer {
     pub(super) fn print_conditional_command(&mut self, conditional: &ConditionalCommand) {
         self.cprintf("[[ ");
@@ -13,39 +47,7 @@ impl Printer {
                 self.render_standalone_word(arg, conditional.arg_metadata.get(index))
             })
             .collect();
-        // parse.y:5187-5194: a bare cond TERM whose next token is the end,
-        // `&&`, `||` or `)` is parsed as an explicit COND_UNARY `-n` operand
-        // ("Special case. [[ x ]] is equivalent to [[ -n x ]]"), and
-        // print_cond_node (print_cmd.c:881) prints the stored op — so GNU
-        // re-serializes `[[ x && y ]]` as `[[ -n x && -n y ]]`. Rubash keeps
-        // the [[ ]] body as a flat arg list; reproduce the wrap at print
-        // time. Terms that are OPERANDS of a unary/binary operator (prev is
-        // Unary/Binary) are not wrapped, and operator matching runs on the
-        // rendered word (a quoted `"&&"` keeps its quotes and classifies as
-        // a term, exactly like GNU's token stream).
-        let mut parts: Vec<String> = Vec::with_capacity(rendered.len());
-        let mut prev: Option<CondToken> = None;
-        for (index, word) in rendered.iter().enumerate() {
-            let kind = classify_cond_token(Some(word.as_str()));
-            if matches!(kind, CondToken::Term)
-                && matches!(
-                    prev,
-                    None | Some(CondToken::Lpar | CondToken::And | CondToken::Or | CondToken::Not)
-                )
-                && matches!(
-                    classify_cond_token(rendered.get(index + 1).map(String::as_str)),
-                    CondToken::End
-                        | CondToken::Rpar
-                        | CondToken::And
-                        | CondToken::Or
-                        | CondToken::Term
-                )
-            {
-                parts.push("-n".to_string());
-            }
-            parts.push(word.clone());
-            prev = Some(kind);
-        }
+        let parts = with_implicit_cond_n(&rendered);
         for (index, part) in parts.iter().enumerate() {
             if index > 0 {
                 self.cprintf(" ");
