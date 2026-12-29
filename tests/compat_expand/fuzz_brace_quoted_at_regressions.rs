@@ -107,3 +107,20 @@ set -- '/et[c]' 'x y'; for i in {$@,z}; do p "$i"; done; for i in {"$@",z}; do p
         (0, expected.to_string(), String::new())
     );
 }
+
+#[test]
+fn empty_at_keeps_only_explicit_quoted_nulls_in_brace_products() {
+    let script = r#"set --
+p(){ printf '<%s>' "$#" "$@"; echo; }
+p {"$@",z}
+p {"""$@",z}
+p {"$@"'',z}
+for i in {"$@",z} {"""$@",z} {"$@"'',z}; do printf '[%s]' "$i"; done
+echo
+"#;
+    let expected = "<1><z>\n<2><><z>\n<2><><z>\n[z][][z][][z]\n";
+    assert_eq!(
+        run_script("empty_at_brace_products", script),
+        (0, expected.to_string(), String::new())
+    );
+}

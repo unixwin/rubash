@@ -3569,7 +3569,12 @@ impl Executor {
                             Some(raw_product),
                             None,
                         ) {
-                            values.extend(list);
+                            // GNU subst.c:12026 keeps an explicit quoted null beside empty "$@".
+                            if list.is_empty() && raw_empty_word_keeps_field(raw_product, self) {
+                                values.push(String::new());
+                            } else {
+                                values.extend(list);
+                            }
                             continue;
                         }
                         values.extend(crate::executor::expand_word::with_pending_diagnostic_raw(

@@ -600,7 +600,15 @@ impl Executor {
                             None,
                         )
                     }) {
-                        if suppress_glob {
+                        if list.is_empty()
+                            && product.raw.as_deref().is_some_and(|raw| {
+                                super::command_prepare::raw_quoted_at_word_has_quoted_null(
+                                    raw, self,
+                                )
+                            })
+                        {
+                            values.push(String::new());
+                        } else if suppress_glob {
                             values.extend(list.into_iter().map(finalize_for_list_value));
                         } else {
                             values.extend(self.glob_for_list_fields(list)?);
