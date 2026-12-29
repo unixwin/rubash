@@ -849,7 +849,9 @@ impl Executor {
         // rubash#1026: `N>/dev/tcp/host/port` binds the connected
         // socket, not a filesystem path (redir.c netopen).
         if crate::special_paths::is_net_redirect_target(&target) {
-            let file = self.open_net_redirect(&target)?;
+            let file = self
+                .open_net_redirect(&target)
+                .map_err(|e| crate::posix_errors::path_error(&target, e))?;
             let file_fd = FileFd::from_redirect_file(file, target.clone().into());
             self.fd_table
                 .open_output(fd, FdWriteEndpoint::File(file_fd), dynamic);
