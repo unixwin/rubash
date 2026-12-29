@@ -110,7 +110,7 @@ fn marker_append_preserves_duplicates_and_import_normalization() {
     ] {
         for name in ["", "a", "b", "new", "α"] {
             let old = seed.join(DATA_DOLLAR_STR);
-            vars.values.insert(key.into(), old.clone());
+            vars.insert(key.into(), old.clone());
             let expected = if seed.contains(&name) {
                 old
             } else {
@@ -421,4 +421,31 @@ fn a_string_with_a_marker_character_admits_no_overwrite() {
     // Private-use data outside the marker block does not block the splice.
     table.insert("n".to_string(), "([d]=\"\u{f015}\")".to_string());
     assert!(table.admits_segment("n", "", true));
+}
+
+#[test]
+fn fork_shares_maps_until_each_store_is_written() {
+    let mut parent = table();
+    parent.insert("x".into(), "parent".into());
+    parent.track_cell("x");
+    assert!(parent.admits_segment("x", "", true));
+    let mut child = parent.clone();
+    assert!(Arc::ptr_eq(&parent.values, &child.values));
+    assert!(Arc::ptr_eq(&parent.shadowed, &child.shadowed));
+    assert!(Arc::ptr_eq(&parent.attrs, &child.attrs));
+    assert!(Arc::ptr_eq(&parent.tracked, &child.tracked));
+    assert!(Arc::ptr_eq(&parent.stale, &child.stale));
+    assert!(Arc::ptr_eq(&parent.mirror_epoch, &child.mirror_epoch));
+    assert!(Arc::ptr_eq(&parent.synced_epoch, &child.synced_epoch));
+    child.get_mut("x").unwrap().push('!');
+    assert!(parent.shadowed.contains("x"));
+    assert!(!child.shadowed.contains("x"));
+    assert_eq!(parent["x"], "parent");
+    assert!(!child.cell_is_fresh("x"));
+    assert!(parent.cell_is_fresh("x"));
+    assert!(Arc::ptr_eq(&parent.attrs, &child.attrs));
+    parent.mark_name(READONLY_VARS, "x");
+    assert!(!Arc::ptr_eq(&parent.attrs, &child.attrs));
+    assert_eq!(child["x"], "parent!");
+    assert!(!child.contains_key(READONLY_VARS));
 }

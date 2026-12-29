@@ -1635,7 +1635,7 @@ impl Executor {
                 // a respawned child re-derives it there too.
                 forced_interactive: false,
                 history_comment_char_armed: history_comment_char_armed_seed,
-                aliases: HashMap::new(),
+                aliases: Default::default(),
                 alias_generation: 0,
                 functions: imported_functions.into(),
                 function_definition_redirects: HashMap::new().into(),

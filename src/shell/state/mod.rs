@@ -125,6 +125,25 @@ pub(crate) struct CwdAnchor {
     pub(crate) identity: std::cell::OnceCell<(u64, u64)>,
 }
 
+/// Alias builtins need mutable map access, including get_mut and clear.
+/// Detach before handing them that access so fork snapshots stay isolated.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct AliasTable(Rc<HashMap<String, Alias>>);
+
+impl std::ops::Deref for AliasTable {
+    type Target = HashMap<String, Alias>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for AliasTable {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        Rc::make_mut(&mut self.0)
+    }
+}
+
 /// Function bodies, definition redirects, print forms and locations have
 /// independent restore rules (notably in execute_direct_shell_script).
 /// Snapshot each map by reference. GNU subst.c:7258 command_substitute
@@ -320,7 +339,7 @@ pub struct ShellState {
     /// a forked child inherits the parent's comment char.
     pub(crate) history_comment_char_armed: bool,
     /// alias.c aliases.
-    pub(crate) aliases: HashMap<String, Alias>,
+    pub(crate) aliases: AliasTable,
     /// Monotonic counter bumped whenever `aliases` is mutated, used to
     /// key/invalidate the runtime parse cache (`eval` / `trap` / `source`).
     pub(crate) alias_generation: u64,
@@ -938,3 +957,23 @@ pub struct ShellState {
 
 mod snapshot_and_clone;
 pub(crate) use snapshot_and_clone::*;
+
+#[test]
+fn alias_fork_detaches_on_mutable_lookup_and_clear() {
+    let mut parent = AliasTable::default();
+    parent.insert("ll".into(), Alias::new("ls "));
+    let mut child = parent.clone();
+    assert!(Rc::ptr_eq(&parent.0, &child.0));
+
+    child.get_mut("ll").unwrap().update_from("ls -l");
+    assert!(!Rc::ptr_eq(&parent.0, &child.0));
+    assert_eq!(parent["ll"].value, "ls ");
+    assert!(parent["ll"].expand_next);
+    assert!(!child["ll"].expand_next);
+
+    let snapshot = parent.clone();
+    parent.clear();
+    assert!(parent.is_empty());
+    assert_eq!(snapshot["ll"].value, "ls ");
+    assert_eq!(child["ll"].value, "ls -l");
+}

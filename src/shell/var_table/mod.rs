@@ -251,8 +251,11 @@ fn unstable_text(text: &str) -> bool {
 /// typed cell stale. Attribute operations MUST use the methods below.
 #[derive(Debug)]
 pub struct VarTable {
-    values: FxHashMap<String, String>,
-    attrs: FxHashMap<String, VarAttrs>,
+    // #2245: share each backing store independently until its first write.
+    // Keep table identity, invalidation counters and caches local. Arc keeps
+    // VarTable Send even when a host transfers a snapshot to another thread.
+    values: Arc<FxHashMap<String, String>>,
+    attrs: Arc<FxHashMap<String, VarAttrs>>,
     /// Identity of this logical table (rubash#3232). Assigned at
     /// construction — and re-assigned by `Clone` (see the manual impl
     /// below): every table object owns a unique id for its whole life.
@@ -314,18 +317,18 @@ pub struct VarTable {
     /// (`shell_state.variables`). Only tracked names participate in the
     /// per-name freshness protocol; untracked writes skip the stale set
     /// entirely so marker/housekeeping keys never pollute it.
-    tracked: FxHashSet<String>,
+    tracked: Arc<FxHashSet<String>>,
     /// Tracked names with an unsynced mirror write pending. A name is
     /// fresh when it is tracked and absent here (plus epoch equality, see
     /// below). Cleared per name by `mark_cell_synced`.
-    stale: FxHashSet<String>,
+    stale: Arc<FxHashSet<String>>,
     /// Per-name mirror-write epoch, bumped by every choked write to a
     /// tracked name. Lets read gates compare versions instead of only set
     /// membership (P1b/P1c).
-    mirror_epoch: FxHashMap<String, u64>,
+    mirror_epoch: Arc<FxHashMap<String, u64>>,
     /// Epoch the typed cell was last synced at (P1b sync helpers record
     /// here via `mark_cell_synced`).
-    synced_epoch: FxHashMap<String, u64>,
+    synced_epoch: Arc<FxHashMap<String, u64>>,
     /// Per-name parsed views of array storage. The content-addressed parse
     /// memos hash and compare the whole storage string on every hit, so a
     /// length or element read cost O(array size); a view keyed by NAME is
@@ -336,7 +339,7 @@ pub struct VarTable {
     parsed: RefCell<FxHashMap<String, ParsedArray>>,
     /// Arrays whose storage string holds an element twice since its last
     /// whole-string write, and no `\'` (see `admits_segment`).
-    shadowed: FxHashSet<String>,
+    shadowed: Arc<FxHashSet<String>>,
 }
 
 impl<'a> IntoIterator for &'a VarTable {
@@ -360,8 +363,8 @@ impl Deref for VarTable {
 impl Default for VarTable {
     fn default() -> Self {
         VarTable {
-            values: FxHashMap::default(),
-            attrs: FxHashMap::default(),
+            values: Arc::default(),
+            attrs: Arc::default(),
             instance_id: NEXT_TABLE_INSTANCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             trap_generation: 0,
             setopt_generation: 0,
@@ -373,12 +376,12 @@ impl Default for VarTable {
             loop_trap_cache: std::cell::Cell::new(None),
             histtimeformat_known: std::cell::Cell::new(Some(false)),
             array_cells_dirty: false,
-            tracked: FxHashSet::default(),
-            stale: FxHashSet::default(),
-            mirror_epoch: FxHashMap::default(),
-            synced_epoch: FxHashMap::default(),
+            tracked: Arc::default(),
+            stale: Arc::default(),
+            mirror_epoch: Arc::default(),
+            synced_epoch: Arc::default(),
             parsed: RefCell::default(),
-            shadowed: FxHashSet::default(),
+            shadowed: Arc::default(),
         }
     }
 }
@@ -425,7 +428,7 @@ impl Clone for VarTable {
 impl From<HashMap<String, String>> for VarTable {
     fn from(values: HashMap<String, String>) -> Self {
         let mut table = VarTable {
-            values: values.into_iter().collect(),
+            values: Arc::new(values.into_iter().collect()),
             histtimeformat_known: std::cell::Cell::new(None),
             ..VarTable::default()
         };
@@ -456,7 +459,7 @@ impl VarTable {
             parsed.remove(name);
         }
         if !self.shadowed.is_empty() {
-            self.shadowed.remove(name);
+            Arc::make_mut(&mut self.shadowed).remove(name);
         }
         // rubash#3232: family generations bump FIRST, before the
         // tracked-name early return — trap/option keys are never
@@ -486,8 +489,8 @@ impl VarTable {
         if !self.tracked.contains(name) {
             return;
         }
-        self.stale.insert(name.to_string());
-        self.mirror_epoch
+        Arc::make_mut(&mut self.stale).insert(name.to_string());
+        Arc::make_mut(&mut self.mirror_epoch)
             .entry(name.to_string())
             .and_modify(|epoch| *epoch = epoch.wrapping_add(1))
             .or_insert(1);
@@ -519,7 +522,7 @@ impl VarTable {
     /// Mirror `HashMap::insert` through the choke-point.
     pub(crate) fn insert(&mut self, key: String, value: String) -> Option<String> {
         self.note_mirror_write(&key);
-        self.values.insert(key, value)
+        Arc::make_mut(&mut self.values).insert(key, value)
     }
 
     /// Mirror `HashMap::remove` through the choke-point. A mirror removal
@@ -527,7 +530,7 @@ impl VarTable {
     /// but the read gates must not trust a cell with no mirror behind it).
     pub(crate) fn remove(&mut self, key: &str) -> Option<String> {
         self.note_mirror_write(key);
-        self.values.remove(key)
+        Arc::make_mut(&mut self.values).remove(key)
     }
 
     /// Mirror `HashMap::get_mut` through the choke-point. Conservative:
@@ -538,7 +541,7 @@ impl VarTable {
         if key == crate::executor::types::FUNCTION_STDIN {
             self.stdin_rewrites += 1;
         }
-        self.values.get_mut(key)
+        Arc::make_mut(&mut self.values).get_mut(key)
     }
 
     /// Mirror `HashMap::entry` through the choke-point. Conservative like
@@ -550,7 +553,7 @@ impl VarTable {
         key: String,
     ) -> std::collections::hash_map::Entry<'_, String, String> {
         self.note_mirror_write(&key);
-        self.values.entry(key)
+        Arc::make_mut(&mut self.values).entry(key)
     }
 
     /// Mirror `HashMap::retain` through the choke-point. The predicate
@@ -577,7 +580,7 @@ impl VarTable {
         // The predicate may rewrite any value in place.
         self.parsed.get_mut().clear();
         if self.tracked.is_empty() {
-            self.values.retain(f);
+            Arc::make_mut(&mut self.values).retain(f);
             return;
         }
         let maybe_touched: Vec<String> = self
@@ -586,7 +589,7 @@ impl VarTable {
             .filter(|name| self.values.contains_key(*name))
             .cloned()
             .collect();
-        self.values.retain(f);
+        Arc::make_mut(&mut self.values).retain(f);
         for name in maybe_touched {
             self.note_mirror_write(&name);
         }
@@ -677,7 +680,7 @@ impl VarTable {
             if !self.get(name).is_some_and(splices) {
                 return false;
             }
-            self.shadowed.insert(name.to_string());
+            Arc::make_mut(&mut self.shadowed).insert(name.to_string());
         }
         true
     }
@@ -733,7 +736,7 @@ impl VarTable {
     ) -> bool {
         let taken = self.parsed.get_mut().remove(name);
         // `get_mut` forgets the mark like any write; this edit keeps it.
-        let shadowed = self.shadowed.take(name);
+        let shadowed = Arc::make_mut(&mut self.shadowed).take(name);
         let Some(value) = self.get_mut(name) else {
             return false;
         };
@@ -743,7 +746,7 @@ impl VarTable {
         });
         let done = edit(value);
         if let Some(name) = shadowed {
-            self.shadowed.insert(name);
+            Arc::make_mut(&mut self.shadowed).insert(name);
         }
         let Some(mut view) = taken else {
             return done;
@@ -809,19 +812,19 @@ impl VarTable {
     /// construction; the writer synced it).
     #[cfg(any(debug_assertions, test))]
     pub(crate) fn track_cell(&mut self, name: &str) {
-        self.tracked.insert(name.to_string());
-        self.stale.remove(name);
+        Arc::make_mut(&mut self.tracked).insert(name.to_string());
+        Arc::make_mut(&mut self.stale).remove(name);
         let mirror = self.mirror_epoch.get(name).copied().unwrap_or(0);
-        self.synced_epoch.insert(name.to_string(), mirror);
+        Arc::make_mut(&mut self.synced_epoch).insert(name.to_string(), mirror);
     }
 
     /// Drop all per-name state for `name` (typed cell destroyed).
     #[cfg(test)]
     pub(crate) fn untrack_cell(&mut self, name: &str) {
-        self.tracked.remove(name);
-        self.stale.remove(name);
-        self.mirror_epoch.remove(name);
-        self.synced_epoch.remove(name);
+        Arc::make_mut(&mut self.tracked).remove(name);
+        Arc::make_mut(&mut self.stale).remove(name);
+        Arc::make_mut(&mut self.mirror_epoch).remove(name);
+        Arc::make_mut(&mut self.synced_epoch).remove(name);
     }
 
     /// Record that the typed cell was (re)synced with the mirror: clears
@@ -832,9 +835,9 @@ impl VarTable {
         if !self.tracked.contains(name) {
             return;
         }
-        self.stale.remove(name);
+        Arc::make_mut(&mut self.stale).remove(name);
         let mirror = self.mirror_epoch.get(name).copied().unwrap_or(0);
-        self.synced_epoch.insert(name.to_string(), mirror);
+        Arc::make_mut(&mut self.synced_epoch).insert(name.to_string(), mirror);
     }
 
     /// Whether the typed cell for `name` may be trusted: tracked, not
@@ -873,13 +876,13 @@ impl VarTable {
     fn import_attr_strings(&mut self) {
         for key in ATTR_KEYS {
             for name in self.string_marked_names(key) {
-                let attrs = self.attrs.entry(name).or_default();
+                let attrs = Arc::make_mut(&mut self.attrs).entry(name).or_default();
                 if let Some(flag) = attrs.flag_mut(key) {
                     *flag = true;
                 }
             }
         }
-        self.attrs.retain(|_, attrs| !attrs.is_empty());
+        Arc::make_mut(&mut self.attrs).retain(|_, attrs| !attrs.is_empty());
     }
 
     /// The value map itself (the `Deref` target, named for call sites
@@ -1058,7 +1061,7 @@ impl VarTable {
     /// dropped through its string path; TRACE goes with the rest (the
     /// variable is gone, GNU keeps no trace without a variable).
     pub(crate) fn remove_unset_marks(&mut self, name: &str) {
-        if self.attrs.remove(name).is_some() {
+        if Arc::make_mut(&mut self.attrs).remove(name).is_some() {
             crate::executor::loop_plan::bump_armed_epoch();
         }
         self.string_remove(crate::executor::types::ASSOC_128_VARS, name);
@@ -1088,9 +1091,9 @@ impl VarTable {
         }
         crate::executor::loop_plan::bump_armed_epoch();
         if new.is_empty() {
-            self.attrs.remove(name);
+            Arc::make_mut(&mut self.attrs).remove(name);
         } else {
-            self.attrs.insert(name.to_string(), new);
+            Arc::make_mut(&mut self.attrs).insert(name.to_string(), new);
         }
     }
 
@@ -1109,10 +1112,9 @@ impl VarTable {
             .collect();
         self.note_mirror_write(key);
         if names.is_empty() {
-            self.values.remove(key);
+            Arc::make_mut(&mut self.values).remove(key);
         } else {
-            self.values
-                .insert(key.to_string(), names.join(DATA_DOLLAR_STR));
+            Arc::make_mut(&mut self.values).insert(key.to_string(), names.join(DATA_DOLLAR_STR));
         }
         if VarAttrs::default().flag(key).is_some() {
             // Ten-key family: rebuild the structured bits. Clear the bit
@@ -1128,18 +1130,23 @@ impl VarTable {
                 .collect();
             for name in flagged {
                 if !members.contains(name.as_str()) {
-                    if let Some(flag) = self.attrs.get_mut(&name).and_then(|a| a.flag_mut(key)) {
+                    if let Some(flag) = Arc::make_mut(&mut self.attrs)
+                        .get_mut(&name)
+                        .and_then(|a| a.flag_mut(key))
+                    {
                         *flag = false;
                     }
                 }
             }
             for name in &members {
-                let attrs = self.attrs.entry(name.to_string()).or_default();
+                let attrs = Arc::make_mut(&mut self.attrs)
+                    .entry(name.to_string())
+                    .or_default();
                 if let Some(flag) = attrs.flag_mut(key) {
                     *flag = true;
                 }
             }
-            self.attrs.retain(|_, attrs| !attrs.is_empty());
+            Arc::make_mut(&mut self.attrs).retain(|_, attrs| !attrs.is_empty());
         }
     }
 
@@ -1189,7 +1196,7 @@ impl VarTable {
     pub(crate) fn restore_attr_string(&mut self, key: &str, value: Option<String>) {
         let Some(value) = value else {
             self.note_mirror_write(key);
-            self.values.remove(key);
+            Arc::make_mut(&mut self.values).remove(key);
             if VarAttrs::default().flag(key).is_some() {
                 let flagged: Vec<String> = self
                     .attrs
@@ -1198,11 +1205,14 @@ impl VarTable {
                     .map(|(name, _)| name.clone())
                     .collect();
                 for name in flagged {
-                    if let Some(flag) = self.attrs.get_mut(&name).and_then(|a| a.flag_mut(key)) {
+                    if let Some(flag) = Arc::make_mut(&mut self.attrs)
+                        .get_mut(&name)
+                        .and_then(|a| a.flag_mut(key))
+                    {
                         *flag = false;
                     }
                 }
-                self.attrs.retain(|_, attrs| !attrs.is_empty());
+                Arc::make_mut(&mut self.attrs).retain(|_, attrs| !attrs.is_empty());
             }
             return;
         };
@@ -1221,9 +1231,9 @@ impl VarTable {
             *flag = value;
         }
         if attrs.is_empty() {
-            self.attrs.remove(name);
+            Arc::make_mut(&mut self.attrs).remove(name);
         } else {
-            self.attrs.insert(name.to_string(), attrs);
+            Arc::make_mut(&mut self.attrs).insert(name.to_string(), attrs);
         }
     }
 
@@ -1268,13 +1278,12 @@ impl VarTable {
         if normalize {
             let mut names = self.string_marked_names(key);
             names.push(name.to_owned());
-            self.values
-                .insert(key.to_owned(), names.join(DATA_DOLLAR_STR));
-        } else if let Some(value) = self.values.get_mut(key) {
+            Arc::make_mut(&mut self.values).insert(key.to_owned(), names.join(DATA_DOLLAR_STR));
+        } else if let Some(value) = Arc::make_mut(&mut self.values).get_mut(key) {
             value.push_str(DATA_DOLLAR_STR);
             value.push_str(name);
         } else {
-            self.values.insert(key.to_owned(), name.to_owned());
+            Arc::make_mut(&mut self.values).insert(key.to_owned(), name.to_owned());
         }
     }
 
@@ -1291,10 +1300,9 @@ impl VarTable {
         // removes the entry; no consumer distinguishes "" from absent).
         self.note_mirror_write(key);
         if names.is_empty() {
-            self.values.remove(key);
+            Arc::make_mut(&mut self.values).remove(key);
         } else {
-            self.values
-                .insert(key.to_string(), names.join(DATA_DOLLAR_STR));
+            Arc::make_mut(&mut self.values).insert(key.to_string(), names.join(DATA_DOLLAR_STR));
         }
     }
 }

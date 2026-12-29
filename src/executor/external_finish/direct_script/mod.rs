@@ -290,7 +290,7 @@ impl Executor {
             self.shell_state.functions = imported_funcs.into();
             self.shell_state.function_definition_redirects = HashMap::new().into();
             self.shell_state.function_def_infos = imported_def_infos.into();
-            self.shell_state.aliases = HashMap::new();
+            self.shell_state.aliases = Default::default();
             self.shell_state.bump_alias_generation();
             // Exec-model child (fresh process): empty job table — the
             // registry itself is emptied by the mem::take below; here only
