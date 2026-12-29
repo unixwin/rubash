@@ -120,7 +120,14 @@ impl Executor {
             }
         }
 
-        if let Some(redirect) = &cmd.redirect_out {
+        // A leg injected by an enclosing compound or function call was opened
+        // once by that scope (redir.c:790 do_redirection_internal); opening
+        // it again here would re-create a target the body has unlinked.
+        if let Some(redirect) = cmd
+            .redirect_out
+            .as_deref()
+            .filter(|redirect| !self.injected_redirect_fd_is_bound(redirect, 1))
+        {
             let target = self.expand_redirect_target(redirect);
             // subst.c:12663-12668 failglob: the diagnostic already
             // printed at the expansion; the null-command redirect pass
@@ -167,7 +174,11 @@ impl Executor {
             }
         }
 
-        if let Some(redirect) = &cmd.append {
+        if let Some(redirect) = cmd
+            .append
+            .as_deref()
+            .filter(|redirect| !self.injected_redirect_fd_is_bound(redirect, 1))
+        {
             let target = self.expand_redirect_target(redirect);
             // subst.c:12663-12668 failglob: the diagnostic already
             // printed at the expansion; the null-command redirect pass
@@ -198,7 +209,11 @@ impl Executor {
             }
         }
 
-        if let Some(redirect) = &cmd.redirect_err {
+        if let Some(redirect) = cmd
+            .redirect_err
+            .as_deref()
+            .filter(|redirect| !self.injected_redirect_fd_is_bound(redirect, 2))
+        {
             let target = self.expand_redirect_target(redirect);
             // subst.c:12663-12668 failglob: the diagnostic already
             // printed at the expansion; the null-command redirect pass
@@ -225,7 +240,11 @@ impl Executor {
             }
         }
 
-        if let Some(redirect) = &cmd.redirect_err_append {
+        if let Some(redirect) = cmd
+            .redirect_err_append
+            .as_deref()
+            .filter(|redirect| !self.injected_redirect_fd_is_bound(redirect, 2))
+        {
             let target = self.expand_redirect_target(redirect);
             // subst.c:12663-12668 failglob: the diagnostic already
             // printed at the expansion; the null-command redirect pass

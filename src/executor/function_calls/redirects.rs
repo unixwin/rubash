@@ -11,12 +11,18 @@ impl Executor {
     /// a File) would be clobbered by an injected `2>>e` from the call site
     /// (`f(){ echo ERR >&2; } 2>&1; f 2>e` must print ERR, not write e —
     /// rubash#726).
+    ///
+    /// Returns the files this walk opened, keyed by list position. GNU
+    /// opens each entry once (redir.c:790 do_redirection_internal), so
+    /// the scope that binds the list must adopt them: a second open fails
+    /// on a file the umask created without owner-write.
     pub(in crate::executor) fn apply_function_call_redirects(
         &self,
         body: &mut [CommandNode],
         call_cmd: &CommandNode,
         suppress_stdio_fds: &[u32],
-    ) -> Result<(), ExecuteError> {
+    ) -> Result<Vec<OpenedFunctionRedirect>, ExecuteError> {
+        let mut opened = Vec::new();
         let suppress_stdout = suppress_stdio_fds.contains(&1);
         let suppress_stderr = suppress_stdio_fds.contains(&2);
         // GNU execute_cmd.c execute_function applies the call's redirections
@@ -91,7 +97,10 @@ impl Executor {
                 // transport sibling's string record (e.g. an earlier
                 // `>>"$a"` expansion would make `2>"$b"` truncate
                 // the raw-byte file instead of creating the UTF-8 one).
-                if !redirect.append && redirect_target_fd(&target).is_none() {
+                if !redirect.append
+                    && redirect_target_fd(&target).is_none()
+                    && !is_null_device(&target)
+                {
                     // rubash#3875: an earlier walk of this call (a
                     // pipeline stage gate, the reject gate) may
                     // already have performed this entry's one open
@@ -106,10 +115,11 @@ impl Executor {
                         .get(&call_position)
                         .is_some_and(|(recorded, _, _)| recorded == &target)
                     {
-                        self.create_redirect_output_prepared_for(
-                            Some(redirect),
+                        self.open_function_redirect_once(
+                            call_position,
+                            redirect,
                             &target,
-                            redirect.clobber,
+                            &mut opened,
                         )?;
                     }
                 }
@@ -190,10 +200,11 @@ impl Executor {
                         .get(&call_position)
                         .is_some_and(|(recorded, _, _)| recorded == &target)
                     {
-                        self.create_redirect_output_prepared_for(
-                            Some(redirect),
+                        self.open_function_redirect_once(
+                            call_position,
+                            redirect,
                             &target,
-                            redirect.clobber,
+                            &mut opened,
                         )?;
                     }
                 }
@@ -211,7 +222,49 @@ impl Executor {
             apply_stderr_append_redirect(body, leg);
         }
 
+        Ok(opened)
+    }
+
+    /// Perform one entry's open and keep the file for the binding scope.
+    /// Net, FIFO and special targets yield nothing to keep: their bind
+    /// performs the entry's open itself.
+    fn open_function_redirect_once(
+        &self,
+        position: usize,
+        redirect: &Redirect,
+        target: &str,
+        opened: &mut Vec<OpenedFunctionRedirect>,
+    ) -> Result<(), ExecuteError> {
+        let Some(file) = self.create_redirect_output_prepared_open_for(
+            Some(redirect),
+            target,
+            redirect.clobber,
+        )?
+        else {
+            return Ok(());
+        };
+        if matches!(
+            crate::special_paths::classify_special_path(target),
+            crate::special_paths::SpecialPathClass::Filesystem
+        ) {
+            // The bind adopts this file instead of consuming the
+            // noclobber record (rubash#1025); left behind, the record
+            // would let a later command overwrite the target.
+            self.take_noclobber_prepared_target(target);
+            opened.push(OpenedFunctionRedirect {
+                position,
+                target: target.to_string(),
+                file: self.preopened_file_fd(Some(redirect), target, file),
+            });
+        }
         Ok(())
+    }
+
+    /// Hand opened files to the bind walk that runs next.
+    pub(super) fn park_function_redirects(&self, opened: Vec<OpenedFunctionRedirect>) {
+        for entry in opened {
+            self.store_pending_preopened(entry.position, &entry.target, entry.file);
+        }
     }
 
     pub(super) fn restore_function_call_fd0(&mut self, binding: FunctionCallStdinBinding) {
@@ -229,6 +282,14 @@ impl Executor {
             restore_optional_env_var(&mut self.shell_state.env_vars, &key, value);
         }
     }
+}
+
+/// A file opened for one entry of a function's redirect list, waiting for
+/// the scope that binds that list.
+pub(in crate::executor) struct OpenedFunctionRedirect {
+    pub(super) position: usize,
+    target: String,
+    file: std::rc::Rc<crate::executor::fd_table::FileFd>,
 }
 
 /// A live fd-0 binding installed for a function call whose `<` target is

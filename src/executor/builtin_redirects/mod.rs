@@ -229,6 +229,17 @@ impl Executor {
         target: &str,
         file: crate::fd::RedirectFile,
     ) {
+        let file_fd = self.preopened_file_fd(redirect, target, file);
+        self.store_pending_preopened(position, target, file_fd);
+    }
+
+    /// Wrap a walk-opened File with the path its entry resolves to.
+    pub(in crate::executor) fn preopened_file_fd(
+        &self,
+        redirect: Option<&crate::parser::Redirect>,
+        target: &str,
+        file: crate::fd::RedirectFile,
+    ) -> std::rc::Rc<crate::executor::fd_table::FileFd> {
         let output_target = self.redirect_output_path_target(target);
         let path = self.session_path(match redirect {
             Some(redirect) => self.redirect_target_filesystem_path_for(redirect, &output_target),
@@ -237,8 +248,7 @@ impl Executor {
                 &self.shell_state.env_vars,
             ),
         });
-        let file_fd = crate::executor::fd_table::FileFd::from_filesystem_file(file, path);
-        self.store_pending_preopened(position, target, file_fd);
+        crate::executor::fd_table::FileFd::from_filesystem_file(file, path)
     }
 
     /// rubash#4325: record that a setup walk of this command probed

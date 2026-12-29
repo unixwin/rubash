@@ -2136,6 +2136,7 @@ impl Executor {
                     let pending_fd = self.take_pending_preopened(start + offset, &target);
                     let probed = if pending_fd.is_none()
                         && !append
+                        && !is_null_device(&target)
                         && !self.take_noclobber_prepared_target(&target)
                     {
                         crate::executor::shell_options::probe_output_redirect_file(
@@ -2300,6 +2301,7 @@ impl Executor {
                     let pending_fd = self.take_pending_preopened(start + offset, &target);
                     let probed = if pending_fd.is_none()
                         && !redirect.append
+                        && !is_null_device(&target)
                         && !self.take_noclobber_prepared_target(&target)
                     {
                         crate::executor::shell_options::probe_output_redirect_file(
