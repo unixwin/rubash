@@ -298,12 +298,10 @@ impl ConditionalArithParser<'_> {
             if digits.is_empty() || !digits.len().is_multiple_of(2) || out_len > decoded_buf.len() {
                 return None;
             }
-            for (slot, pair) in decoded_buf[..out_len]
-                .iter_mut()
-                .zip(digits.chunks_exact(2))
-            {
-                let hi = hex_nibble(pair[0])?;
-                let lo = hex_nibble(pair[1])?;
+            let (pairs, _) = digits.as_chunks::<2>();
+            for (slot, &[hi_byte, lo_byte]) in decoded_buf[..out_len].iter_mut().zip(pairs) {
+                let hi = hex_nibble(hi_byte)?;
+                let lo = hex_nibble(lo_byte)?;
                 let byte = (hi << 4) | lo;
                 if !((0x20..=0x7e).contains(&byte) || byte == b'\t' || byte == b'\n') {
                     return None;
