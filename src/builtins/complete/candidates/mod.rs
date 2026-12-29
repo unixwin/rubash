@@ -224,7 +224,7 @@ pub(super) fn path_completion_candidates<S: BuildHasher>(
     if word.starts_with("~/") {
         if let Some(home) = env_vars.get("HOME").filter(|home| !home.is_empty()) {
             let expanded = format!("{home}{}", &word[1..]);
-            let rewritten = path_completion_candidates(&expanded, kind, env_vars, settings)
+            let rewritten = list_path_candidates(&expanded, kind, env_vars, settings)
                 .into_iter()
                 .map(|mut candidate| {
                     candidate.text = candidate
@@ -240,6 +240,17 @@ pub(super) fn path_completion_candidates<S: BuildHasher>(
             }
         }
     }
+    list_path_candidates(word, kind, env_vars, settings)
+}
+
+// bashline.c:2073 and lib/readline/complete.c:2547 expand at bounded
+// lookup stages. Never feed a HOME starting with "~/" back into expansion.
+fn list_path_candidates<S: BuildHasher>(
+    word: &str,
+    kind: PathCompletionKind,
+    env_vars: &HashMap<String, String, S>,
+    settings: &ReadlineCompletionSettings,
+) -> Vec<Candidate> {
     let (search_dir, display_prefix) = path_completion_base(word);
     // The directory part is a shell-namespace relative path whenever it
     // does not lead with `/`: GNU's generator hands it verbatim to

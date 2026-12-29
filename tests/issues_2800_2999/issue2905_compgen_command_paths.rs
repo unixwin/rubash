@@ -207,3 +207,21 @@ fn issue2905_compgen_command_path_preserves_explicit_dot_order() {
     }
     fs::remove_dir_all(&root).unwrap();
 }
+
+#[test]
+fn issue2905_compgen_command_path_does_not_reexpand_home() {
+    let root = std::env::temp_dir().join(format!("rubash-2905-home-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    fs::create_dir_all(root.join("~/bin/app")).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_rubash"))
+        .args(["--noprofile", "--norc", "-c", "compgen -c -- '~/bin/a'"])
+        .current_dir(&root)
+        .env("HOME", "~")
+        .env_remove("BASH_ENV")
+        .output()
+        .unwrap();
+    fs::remove_dir_all(&root).unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert!(output.stderr.is_empty(), "{output:?}");
+    assert_eq!(output.stdout, b"~/bin/app\n");
+}
