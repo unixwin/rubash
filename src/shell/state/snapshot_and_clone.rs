@@ -313,6 +313,28 @@ impl ShellState {
         saved
     }
 
+    /// `clone_for_child_save` for a region that runs in place and ends in
+    /// `restore_flat_subshell`: the two variable stores are not copied, they
+    /// journal their writes until the restore rolls them back.
+    pub(crate) fn save_for_in_place_child(&mut self) -> Self {
+        // A shared fd 0 needs the original buffer and cursor for child_stdin_position.
+        if self
+            .env_vars
+            .contains_key(crate::executor::types::FUNCTION_STDIN)
+        {
+            return self.clone_for_child_save();
+        }
+        let mut env_vars = std::mem::take(&mut self.env_vars);
+        let mut variables = std::mem::take(&mut self.variables);
+        let mut saved = self.clone_for_child_save();
+        saved.env_vars = env_vars.open_boundary();
+        env_vars.set_stdin_rebound(false);
+        saved.variables = variables.open_boundary();
+        self.env_vars = env_vars;
+        self.variables = variables;
+        saved
+    }
+
     /// Restore a snapshot taken by `snapshot_interior`.
     pub(crate) fn restore_interior(&self, snapshot: &InteriorSnapshot) {
         self.subshell_depth.set(snapshot.subshell_depth);

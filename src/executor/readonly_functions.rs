@@ -403,7 +403,7 @@ impl Executor {
                 .unwrap_or(&[]);
             pairs.push((
                 exported_function_env_name(&name),
-                exported_function_env_value(&body.commands, def_redirects),
+                crate::executor::function_body::function_export_value(body, def_redirects),
             ));
         }
         pairs

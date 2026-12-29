@@ -450,8 +450,10 @@ impl Executor {
         // TWICE — the first draws discarded, the second evaluated
         // (arith3.sub `(( dice[$RANDOM...]++ ))` lost its dice[6]/dice[7]
         // hits to doubled draws).
+        // Borrowed for `(( ))`: nothing below rewrites it without aliases or
+        // here-document bodies, and the node clone was a large share of it.
         let mut expanded = if cmd.arithmetic_command.is_some() {
-            cmd.clone()
+            Cow::Borrowed(cmd)
         } else {
             // rubash#3605: GNU raises comsub_ignore_return around
             // expand_words when the command carries CMD_IGNORE_RETURN
@@ -470,7 +472,7 @@ impl Executor {
                 self.comsub_ignore_return -= 1;
             }
             match expansion_result {
-                Ok(expanded) => expanded,
+                Ok(expanded) => Cow::Owned(expanded),
                 // GNU expr.c expr_streval: an unbound variable under `set -u`
                 // raises FORCE_EOF from ANY expansion position — the word
                 // expansion's DISCARD classification (ExpansionFailure) must
@@ -498,8 +500,10 @@ impl Executor {
             }
         };
         Self::note_simple_command_plan(cmd, &expanded);
-        if let Some(result) = self.execute_expanded_short(cmd, &mut expanded) {
-            return result;
+        if let Cow::Owned(ref mut node) = expanded {
+            if let Some(result) = self.execute_expanded_short(cmd, node) {
+                return result;
+            }
         }
         // Same FORCE_EOF mapping when word expansion completed without an
         // error result but latched the nounset flag. The `(( ))` command
@@ -604,8 +608,15 @@ impl Executor {
             .word_metadata
             .first()
             .map(|metadata| metadata.raw.clone());
-        let alias_expanded =
-            self.apply_alias_expansion_after_word_expansion(expanded, &original_raws);
+        let alias_expanded = match expanded {
+            Cow::Borrowed(node) if aliases_empty => {
+                self.alias_introduced_words.set(0);
+                Cow::Borrowed(node)
+            }
+            node => Cow::Owned(
+                self.apply_alias_expansion_after_word_expansion(node.into_owned(), &original_raws),
+            ),
+        };
         let alias_expansion_changed_words = match pre_alias_words {
             Some(pre) => alias_expanded.words != pre,
             None => false,
@@ -738,7 +749,13 @@ impl Executor {
         // with the same expand_word_error classification. Expand once here
         // and mark the results so the stdin paths return them verbatim
         // instead of re-running embedded substitutions.
-        let heredoc_forked_exit = self.preexpand_command_stdin(&mut cmd);
+        let has_stdin_bodies =
+            cmd.heredoc.is_some() || !cmd.heredoc_redirects.is_empty() || cmd.here_string.is_some();
+        let heredoc_forked_exit = if has_stdin_bodies {
+            self.preexpand_command_stdin(cmd.to_mut())
+        } else {
+            None
+        };
         // rubash#2763: take the main-shell latch NOW, before
         // abort_on_expansion_errors can return early — otherwise a
         // funsub `exit` latched by a main-shell body would leak into

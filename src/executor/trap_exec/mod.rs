@@ -2456,10 +2456,10 @@ impl Executor {
             // exported variables, so the trap action's $(kill -l
             // $BASH_TRAPSIG) would otherwise see nothing. Export it for the
             // duration of the action; this is invisible to the script.
-            let bash_trapsig_was_exported =
-                marked_env_names(&self.shell_state.env_vars, EXPORTED_VARS)
-                    .iter()
-                    .any(|name| name == "BASH_TRAPSIG");
+            let bash_trapsig_was_exported = self
+                .shell_state
+                .env_vars
+                .is_marked(EXPORTED_VARS, "BASH_TRAPSIG");
             if !bash_trapsig_was_exported {
                 mark_env_name(
                     &mut self.shell_state.env_vars,
@@ -3748,9 +3748,10 @@ impl Executor {
         self.shell_state
             .env_vars
             .insert("BASH_TRAPSIG".to_string(), signal.to_string());
-        let bash_trapsig_was_exported = marked_env_names(&self.shell_state.env_vars, EXPORTED_VARS)
-            .iter()
-            .any(|name| name == "BASH_TRAPSIG");
+        let bash_trapsig_was_exported = self
+            .shell_state
+            .env_vars
+            .is_marked(EXPORTED_VARS, "BASH_TRAPSIG");
         if !bash_trapsig_was_exported {
             mark_env_name(
                 &mut self.shell_state.env_vars,
@@ -6060,29 +6061,17 @@ impl Executor {
         // order is preserved exactly; spill + apply happen just
         // before the spawn below.
         let mut env_entries: Vec<(String, String)> = Vec::new();
-        // rubash#2486: the snapshot materializes the attribute markers the
-        // write-behind live table no longer carries; the process-substitute
+        // rubash#2486: the attribute lists are rendered from the structured
+        // flags; the process-substitute
         // fork (subst.c:6362) inherits the parent's attributes whole.
-        for (key, value) in self.env_vars_snapshot() {
-            if !key.starts_with("__RUBASH_")
-                || super::compound_exec::rubash_spawn_inherited_state(&key)
-            {
-                env_entries.push((key, value));
-            }
-        }
-        for (name, body) in self.shell_state.functions.iter() {
-            if !is_exportable_function_name(name) {
-                continue;
-            }
-            let def_redirects = self
-                .shell_state
-                .function_def_infos
-                .get(name)
-                .map(|info| info.def_redirects.as_slice())
-                .unwrap_or(&[]);
+        env_entries.extend(self.fork_variable_entries());
+        let functions = self.fork_exported_functions();
+        env_entries.extend(functions.entries.iter().cloned());
+        let function_block = functions.block.clone();
+        if !function_block.is_empty() {
             env_entries.push((
-                exported_function_env_name(name),
-                exported_function_env_value(&body.commands, def_redirects),
+                crate::executor::fork_functions::FORK_FN_BLOCK_TRANSPORT.to_string(),
+                function_block,
             ));
         }
         // rubash#1184 f4: seed the child's line frame from the
@@ -6159,7 +6148,7 @@ impl Executor {
         // rubash#2058: the fork-context stamp (call-stack views,
         // PIPESTATUS cell, ARGV bottom state) — same fork, same
         // transport set (see fork_context_transport_entries).
-        for (key, value) in self.fork_context_transport_entries() {
+        for (key, value) in self.fork_context_transport_entries(&functions.textual) {
             env_entries.push((key, value));
         }
         // rubash#2456: process_substitute's fork (subst.c:6412-6445)
@@ -8236,6 +8225,11 @@ impl Executor {
         &mut self,
         parent_env: &crate::shell::var_table::VarTable,
     ) {
+        // An in-place region's saved table is a placeholder for its journal.
+        let parent_value = |key: &str| match parent_env.boundary_mark() {
+            Some(mark) => self.shell_state.env_vars.value_at(mark, key),
+            None => parent_env.get(key),
+        };
         let mut owned: Vec<u32> = self
             .fd_table
             .entries
@@ -8250,15 +8244,12 @@ impl Executor {
                     return false;
                 };
                 let path_text = path.to_string_lossy();
-                parent_env
-                    .get(&super::command_text::fd_output_process_substitution_key(
-                        **fd,
-                    ))
-                    .map(String::as_str)
+                parent_value(&super::command_text::fd_output_process_substitution_key(
+                    **fd,
+                ))
+                .map(String::as_str)
                     != Some(command.as_str())
-                    || parent_env
-                        .get(&super::command_text::fd_output_key(**fd))
-                        .map(String::as_str)
+                    || parent_value(&super::command_text::fd_output_key(**fd)).map(String::as_str)
                         != Some(path_text.as_ref())
             })
             .map(|(fd, _)| *fd)
@@ -11840,9 +11831,10 @@ impl Executor {
                 .to_vec();
             let env_name = exported_function_env_name(&name);
             let prior_value = self.shell_state.env_vars.get(&env_name).cloned();
-            let prior_marked = marked_env_names(&self.shell_state.env_vars, EXPORTED_VARS)
-                .iter()
-                .any(|marked| marked == &env_name);
+            let prior_marked = self
+                .shell_state
+                .env_vars
+                .is_marked(EXPORTED_VARS, &env_name);
             saved.push((env_name.clone(), prior_value, prior_marked));
             let value = exported_function_env_value(&body.commands, &def_redirects);
             self.shell_state.env_vars.insert(env_name.clone(), value);

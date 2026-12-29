@@ -626,6 +626,7 @@ pub(super) fn command_substitution_reserved_word_allows_next(word: &str) -> bool
 
 mod unit_scans;
 pub use unit_scans::skip_braced_unit_scan;
+pub(crate) use unit_scans::BracedUnitScan;
 pub(crate) use unit_scans::{
     skip_arith_substitution_corrected, skip_backtick_corrected, skip_parenthesized_unit_corrected,
 };

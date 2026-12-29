@@ -26,7 +26,8 @@ impl Executor {
         // The forked child keeps the parent's functions
         // (background_function_prelude serializes them ahead of the body),
         // so `>(myfunc)` resolves the same definition GNU's fork would see.
-        let mut source = self.background_function_prelude();
+        let prelude = self.fork_prelude();
+        let mut source = prelude.source.clone();
         // The body's first line sits this many lines into the `-c`
         // source; the line-offset seed below compensates for it.
         let prelude_newlines = source.matches('\n').count();
@@ -58,14 +59,9 @@ impl Executor {
             .into_iter()
             .filter(|(key, _)| !key.starts_with("__RUBASH_") || rubash_spawn_inherited_state(key))
             .collect();
-        // rubash#2486: the snapshot, not the write-behind live table, so
-        // the attribute markers (`__RUBASH_*_VARS`) ride to the respawned
-        // child (same reason as the `cmd &` site in compound_exec.rs).
-        for (key, value) in self.env_vars_snapshot() {
-            if !key.starts_with("__RUBASH_") || rubash_spawn_inherited_state(&key) {
-                env_map.insert(key, value);
-            }
-        }
+        // rubash#2486: rendered attribute lists included, as at the `cmd &`
+        // site.
+        env_map.extend(self.fork_variable_entries());
         env_map.retain(|key, _| {
             !(key.starts_with("__RUBASH_TRAP") && key != crate::builtins::trap::TRAP_ORIG_IGNORES)
         });
@@ -97,7 +93,13 @@ impl Executor {
         // rubash#2058: the fork-context stamp (call-stack views,
         // PIPESTATUS cell, ARGV bottom state) — same fork, same
         // transport set (see fork_context_transport_entries).
-        for (key, value) in self.fork_context_transport_entries() {
+        if !prelude.block.is_empty() {
+            env_map.insert(
+                crate::executor::fork_functions::FORK_FN_BLOCK_TRANSPORT.to_string(),
+                prelude.block.clone(),
+            );
+        }
+        for (key, value) in self.fork_context_transport_entries(&prelude.textual) {
             env_map.insert(key, value);
         }
         // rubash#2456: the output form is the same process_substitute

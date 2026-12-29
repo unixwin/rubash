@@ -49,7 +49,7 @@ pub(super) fn parse_conditional_command(
     if let Some((spec, echo_line)) = conditional_syntax_error_spec(
         &merged_args,
         true,
-        stream_eof_line(tokens, diagnostic_text, source_line_offset),
+        &|| stream_eof_line(tokens, diagnostic_text, source_line_offset),
         cond_follower_text(tokens, end),
         diagnostic_text,
         source_line_offset,
@@ -195,7 +195,7 @@ fn cond_follower_text(tokens: &[Token], end: usize) -> Option<String> {
 pub(super) fn conditional_syntax_error_spec(
     args: &[CondArg],
     closed: bool,
-    stream_eof_line: usize,
+    stream_eof_line: &dyn Fn() -> usize,
     follower: Option<String>,
     diagnostic_text: Option<&std::rc::Rc<str>>,
     source_line_offset: usize,
@@ -959,10 +959,11 @@ struct CondCursor<'a> {
     index: usize,
     closed: bool,
     /// Line of the input stream's EOF (one past its last newline).
+    /// Computed only when a diagnostic needs it: it reads the whole input.
     /// parse_matched_pair scans the raw regex word to EOF, so GNU's
     /// follow-up diagnostic lands on the stream's EOF line, not on
     /// the last collected conditional argument (rubash#1290 residual).
-    stream_eof_line: usize,
+    stream_eof_line: &'a dyn Fn() -> usize,
     /// The arg index whose leading `\n' token was already consumed, so each
     /// physical newline surfaces exactly once (GNU read_token returns it as
     /// a token in operand slots).
@@ -1253,7 +1254,7 @@ fn cond_term(cursor: &mut CondCursor) -> Result<(), CondFail> {
                         unclosed_regex_paren_line_in_raw(raw, *arg_line)
                     };
                     if let Some(paren_line) = paren_line {
-                        let eof_line = cursor.stream_eof_line;
+                        let eof_line = (cursor.stream_eof_line)();
                         return Err(CondFail {
                             messages: vec![
                                 (
@@ -1290,7 +1291,7 @@ fn cond_term(cursor: &mut CondCursor) -> Result<(), CondFail> {
                         unclosed_pattern_group_line_in_raw(raw, *arg_line)
                     };
                     if let Some(group_line) = group_line {
-                        let eof_line = cursor.stream_eof_line;
+                        let eof_line = (cursor.stream_eof_line)();
                         return Err(CondFail {
                             messages: vec![
                                 (

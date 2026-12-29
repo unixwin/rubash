@@ -585,7 +585,7 @@ impl Executor {
             .get("__RUBASH_CURRENT_LINE")
             .and_then(|value| value.parse().ok())
             .unwrap_or(1);
-        self.execute_eval_source(&source, caller_line, cmd)
+        self.execute_eval_source(&source, caller_line, cmd, false)
     }
 
     /// GNU builtins/mapfile.def:181-214 read_array: zgetline pulls one

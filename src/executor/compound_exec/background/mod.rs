@@ -639,26 +639,10 @@ impl Executor {
                 "subshell".to_string(),
             );
         }
-        // rubash#2486: iterate the SNAPSHOT, not the live table. The
-        // VarTable is write-behind for the attribute keys (#916): the
-        // serialized `__RUBASH_*_VARS` strings inside it are stale/absent
-        // and only env_vars_snapshot materializes them from the structured
-        // flags. Iterating the raw table shipped a bg child that had lost
-        // every variable attribute — `declare -A building=()` imported as a
-        // plain string, so `building[app]=1` took the INDEXED path, whose
-        // subscript is arithmetic (arrayfunc.c:425 array_expand_index ->
-        // evalexp), where a bare `app` under `set -u` raised `app: unbound
-        // variable`. GNU's async child is a FORK (execute_cmd.c:1761-1763
-        // execute_in_subshell), inheriting the attribute table whole; for
-        // assoc arrays the subscript is word-expanded
-        // (arrayfunc.c:396 expand_subscript_string, subst.c:11063) and used
-        // literally as the key (arrayfunc.c:408 bind_assoc_variable) — no
-        // unbound check of the expanded key ever runs.
-        for (key, value) in self.env_vars_snapshot() {
-            if !key.starts_with("__RUBASH_") || rubash_spawn_inherited_state(&key) {
-                env_map.insert(key, value);
-            }
-        }
+        // rubash#2486: the attribute lists are rendered from the structured
+        // flags (the live table is write-behind for them), so `declare -A`
+        // and friends reach the child.
+        env_map.extend(self.fork_variable_entries());
         // POSIX 2.11 (Signals and Error Handling): caught traps reset to
         // their default in a subshell, and GNU's fork+exec background child
         // never reaches the parent's exit-trap path. The child inherits this
@@ -695,7 +679,7 @@ impl Executor {
         // (including the save/restore idiom `eval "$(trap -p ...)"`).
         // The retain above ran first, so only the live table's entries
         // can land here — no stale OS-env copies.
-        let mut child_trap_table = self.shell_state.env_vars.clone();
+        let mut child_trap_table = self.fork_trap_table();
         crate::builtins::trap::reset_for_subshell_child(&mut child_trap_table);
         // rubash#2982: the wrapper child re-defines the parent's
         // functions from a textual prelude — its table is empty until
@@ -808,7 +792,8 @@ impl Executor {
         // rubash#2058: the fork-context stamp (call-stack views,
         // PIPESTATUS cell, ARGV bottom state) — same fork, same
         // transport set (see fork_context_transport_entries).
-        for (key, value) in self.fork_context_transport_entries() {
+        let prelude = self.fork_prelude();
+        for (key, value) in self.fork_context_transport_entries(&prelude.textual) {
             env_map.insert(key, value);
         }
         // rubash#3605: the async child is the same execute_in_subshell
@@ -864,7 +849,7 @@ impl Executor {
             // body line (and every BASH_LINENO call line pushed inside)
             // drifts by the prelude's newline count, which varies
             // with the transported function bodies (rubash#2058).
-            let prelude_newlines = self.background_function_prelude().matches('\n').count();
+            let prelude_newlines = prelude.source.matches('\n').count();
             let line_offset = line
                 .parse::<usize>()
                 .unwrap_or(1)
@@ -950,23 +935,29 @@ impl Executor {
                 .map(|subshell| subshell.body.clone())
                 .unwrap_or_default();
             crate::parser::collect_command_line_spans(&inner, &mut root_spans);
-            self.background_command_source_for_body(&inner)
+            self.background_command_source_for_body(&prelude.source, &inner)
         } else {
             crate::parser::collect_command_line_spans(
                 std::slice::from_ref(&child_command),
                 &mut root_spans,
             );
-            self.background_command_source(&child_command)
+            self.background_command_source(&prelude.source, &child_command)
         };
         if !root_spans.is_empty() {
             // rubash#2543: count exactly the definitions the rendered
             // prelude carries (background_prelude_function_entries),
             // or the child's root-span line math drifts by the skipped
             // env-carried names.
-            let prelude_defs = self.background_prelude_function_entries().len();
+            let prelude_defs = prelude.textual.len();
             env_map.insert(
                 FORK_ROOT_SPANS_TRANSPORT.to_string(),
                 encode_root_line_spans(prelude_defs, &root_spans),
+            );
+        }
+        if !prelude.block.is_empty() {
+            env_map.insert(
+                crate::executor::fork_functions::FORK_FN_BLOCK_TRANSPORT.to_string(),
+                prelude.block.clone(),
             );
         }
         env_map.insert(
