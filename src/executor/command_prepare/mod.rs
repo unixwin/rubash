@@ -2764,6 +2764,17 @@ impl Executor {
         word: &str,
         raw: Option<&str>,
     ) -> Vec<String> {
+        self.expand_command_word_pass(cmd, index, word, raw, true)
+    }
+
+    fn expand_command_word_pass(
+        &mut self,
+        cmd: &CommandNode,
+        index: usize,
+        word: &str,
+        raw: Option<&str>,
+        expand_braces: bool,
+    ) -> Vec<String> {
         // rubash#4190: stamp this word's comsub site frame for the
         // duration of its expansion — the element identity (dispatch
         // generation, word slot, the word's physical start line) the
@@ -2819,7 +2830,7 @@ impl Executor {
                 slot: crate::executor::ComsubElementSlot::CommandWord(index as u32),
                 line: frame_line,
             }));
-        let expanded = self.expand_command_word_inner(cmd, index, word, raw);
+        let expanded = self.expand_command_word_inner(cmd, index, word, raw, expand_braces);
         self.comsub_site_frame.set(saved_frame);
         if let (Some(mut map), Some(memo_key)) = (saved_memo, memo_key) {
             map.insert(memo_key, expanded.clone());
@@ -2834,6 +2845,7 @@ impl Executor {
         index: usize,
         word: &str,
         raw: Option<&str>,
+        expand_braces: bool,
     ) -> Vec<String> {
         // Provably-trivial literal word (rubash#117 whitelist admission, not
         // a blacklist guard): when the cooked token is byte-identical to its
@@ -3517,7 +3529,8 @@ impl Executor {
         // word (`declare e=({1..3})`) must NOT undergo outer brace expansion at
         // command-word time; its element list is brace-expanded inside
         // expand_compound_array_assignment -> expand_words_no_vars (rubash#3970).
-        if !compound_assignment_operand_word(cmd, index, word)
+        if expand_braces
+            && !compound_assignment_operand_word(cmd, index, word)
             && (!quoted_whole_word || raw_has_braces)
             && raw.is_some()
             && self.is_brace_expand_enabled()
@@ -3589,15 +3602,15 @@ impl Executor {
                             continue;
                         }
                     }
-                    if let Some(raw_product) = product.raw.as_deref() {
-                        values.extend(crate::executor::expand_word::with_pending_diagnostic_raw(
-                            raw_product,
-                            false,
-                            || self.expand_command_word(cmd, index, &product.text, None),
-                        ));
-                    } else {
-                        values.extend(self.expand_command_word(cmd, index, &product.text, None));
-                    }
+                    // subst.c:13250 expand_word_list_internal runs braces once.
+                    // Keep product quotes for expand_word_internal (11952).
+                    values.extend(self.expand_command_word_pass(
+                        cmd,
+                        index,
+                        &product.text,
+                        product.raw.as_deref(),
+                        false,
+                    ));
                     if self.shell_state.parameter_bad_substitution.get()
                         || self.no_closing_brace_failure.get()
                     {

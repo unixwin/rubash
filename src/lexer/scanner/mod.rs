@@ -334,8 +334,9 @@ impl<'a> Lexer<'a> {
                     // words when not isolated as the `!` pipeline negation
                     // keyword. Splitting `!!` into two `!` keywords makes
                     // `eval echo '!!'` print `! !` (histexp).
-                    self.skip_word_at(start);
-                    Some(Token::new(TokenKind::Word, self.slice(start), start))
+                    // parse.y:5305 read_token_word: non-reserved words still
+                    // need normal quote handling before IFS splitting.
+                    Some(self.finish_word_token(start, false))
                 } else {
                     Some(Token::new(TokenKind::Keyword, "!", start))
                 }
