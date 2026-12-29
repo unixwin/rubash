@@ -2,6 +2,7 @@ mod live_runtime;
 mod wordlist_scan;
 
 use super::*;
+use crate::executor::trap_stack_builtins::OrderedOutputLog;
 
 impl Executor {
     pub(in crate::executor) fn execute_completion_builtin(
@@ -81,8 +82,11 @@ impl Executor {
                         }
                     }
                 } else if !parsed.operands.is_empty() {
-                    // print_cmd_completions (complete.def:630-650): argument
-                    // order, unknown names error and fail the builtin.
+                    // GNU print_cmd_completions (complete.def:631-650) prints or
+                    // diagnoses each operand in turn. Keep that order for 2>&1.
+                    let log = OrderedOutputLog::new();
+                    let mut stdout = log.stdout_writer();
+                    let mut stderr = log.stderr_writer();
                     for target in &parsed.operands {
                         match self.shell_state.completion_specs.get(target.as_str()) {
                             Some(cs) => {
@@ -101,6 +105,8 @@ impl Executor {
                             }
                         }
                     }
+                    self.write_buffered_builtin_output_chunks(cmd, &log)?;
+                    return Ok(status);
                 } else {
                     for (name, cs) in self.shell_state.completion_specs.iter() {
                         crate::builtins::complete::print_compspec_line(name, cs, &mut stdout)?;
@@ -270,6 +276,11 @@ impl Executor {
             } else {
                 pseudo_ref
             };
+            // GNU compopt_builtin (complete.def:893-911) likewise interleaves
+            // print_compopts and builtin_error as it visits the names.
+            let log = OrderedOutputLog::new();
+            let mut stdout = log.stdout_writer();
+            let mut stderr = log.stderr_writer();
             for (report_name, diag_name, key) in targets {
                 match self.shell_state.completion_specs.get_mut(key) {
                     None => {
@@ -298,7 +309,7 @@ impl Executor {
                     }
                 }
             }
-            self.write_buffered_builtin_output(cmd, &stdout, &stderr)?;
+            self.write_buffered_builtin_output_chunks(cmd, &log)?;
             return Ok(status);
         }
         let function_names: Vec<String> = self.shell_state.functions.keys().cloned().collect();
