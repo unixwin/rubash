@@ -645,7 +645,9 @@ fn glob_filename_expand<S: BuildHasher>(
                     || crate::special_paths::synthetic_proc_dir_entries_with_fds(&dname, open_fds)
                         .is_some()
                 {
-                    out.push(format!("{dname}/"));
+                    // glob_dir_to_array adds the `/` only when the
+                    // directory lacks one (`*//` globs `*/` first).
+                    out.push(join_dir_to_name(&dname, ""));
                 }
             } else {
                 for name in glob_vector_expand(

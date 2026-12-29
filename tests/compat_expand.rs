@@ -108,6 +108,9 @@ mod array_write_path_regressions;
 #[path = "compat_expand/fuzz_suffix_replace_underflow_regressions.rs"]
 mod fuzz_suffix_replace_underflow_regressions;
 
+#[path = "compat_expand/fuzz_glob_double_slash_regressions.rs"]
+mod fuzz_glob_double_slash_regressions;
+
 #[path = "compat_expand/glob_patsub_single_pass_regressions.rs"]
 mod glob_patsub_single_pass_regressions;
 
