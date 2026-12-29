@@ -338,8 +338,16 @@ pub struct HostExternalCommandOutput {
 
 // nested aggregate named by its use sites; an alias would only restate it
 #[allow(clippy::type_complexity)]
+#[derive(Clone)]
 struct HostExternalCommandHandler(
-    Box<dyn FnMut(&[String], &HashMap<String, String>) -> Option<HostExternalCommandOutput>>,
+    std::rc::Rc<
+        dyn Fn(
+            &[String],
+            &HashMap<String, String>,
+            &std::path::Path,
+            Option<&[u8]>,
+        ) -> Option<HostExternalCommandOutput>,
+    >,
 );
 
 impl std::fmt::Debug for HostExternalCommandHandler {

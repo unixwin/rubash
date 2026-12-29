@@ -985,7 +985,24 @@ impl Executor {
         F: FnMut(&[String], &HashMap<String, String>) -> Option<HostExternalCommandOutput>
             + 'static,
     {
-        self.host_external_command_handler = Some(HostExternalCommandHandler(Box::new(handler)));
+        let handler = std::cell::RefCell::new(handler);
+        self.set_host_external_command_handler_with_cwd(move |argv, env, _, _| {
+            handler.borrow_mut()(argv, env)
+        });
+    }
+
+    pub(crate) fn set_host_external_command_handler_with_cwd<F>(&mut self, handler: F)
+    where
+        F: Fn(
+                &[String],
+                &HashMap<String, String>,
+                &std::path::Path,
+                Option<&[u8]>,
+            ) -> Option<HostExternalCommandOutput>
+            + 'static,
+    {
+        self.host_external_command_handler =
+            Some(HostExternalCommandHandler(std::rc::Rc::new(handler)));
     }
 
     #[cfg(windows)]

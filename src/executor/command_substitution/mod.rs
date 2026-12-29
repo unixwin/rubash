@@ -2134,7 +2134,9 @@ impl Executor {
             pipeline_stage_spawn_dead: Cell::new(false),
             external_stdio_outcome: None,
             external_stdio_piped_fallback: false,
-            host_external_command_handler: None,
+            // subst.c:7258 command_substitute forks the current execution
+            // environment. The host callback is a shared session capability.
+            host_external_command_handler: self.host_external_command_handler.clone(),
             own_input_bindings: std::collections::HashMap::new(),
             // A forked comsub child starts with no pending stdin fold:
             // the fold belongs to the parent's in-flight external
