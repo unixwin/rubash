@@ -37,6 +37,7 @@ suite's PS1). Only frames whose prompt tail matches are normalized.
 import fcntl
 import os
 import re
+import signal
 import struct
 import sys
 import termios
@@ -144,6 +145,19 @@ def main(argv):
         except OSError as e:
             sys.stderr.write("relay: exec %s failed: %s\n" % (shell_argv[0], e))
             os._exit(127)
+    # pexpect closes its outer PTY between fixtures. Keep this parent
+    # alive through waitpid so the inner shell cannot become an orphan.
+    def terminate_shell(signum, _frame):
+        try:
+            # Interactive niu ignores TERM. On outer PTY teardown the
+            # fixture is already gone and pexpect will kill the relay
+            # shortly, so end its private child before we lose waitpid.
+            os.kill(pid, signal.SIGKILL if niu else signum)
+        except ProcessLookupError:
+            pass
+
+    signal.signal(signal.SIGHUP, terminate_shell)
+    signal.signal(signal.SIGTERM, terminate_shell)
     set_winsize(master_fd)
     # Forward SIGWINCH-less: size is fixed by the suite (24x240).
 

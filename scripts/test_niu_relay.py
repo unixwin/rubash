@@ -1,5 +1,9 @@
 """Run with python3 scripts/test_niu_relay.py."""
 from pathlib import Path
+import os
+import signal
+import subprocess
+import sys
 import runpy
 import unittest
 
@@ -18,6 +22,19 @@ class RelayTests(unittest.TestCase):
             self.assertEqual(decoder.feed(stream[:cut]) + decoder.feed(stream[cut:]),
                              expected, cut)
             self.assertFalse(decoder.pending)
+
+    def test_hangup_reaps_inner_shell(self):
+        relay = Path(__file__).with_name("ecosuite-bash-completion-relay.py")
+        with subprocess.Popen(
+            [sys.executable, str(relay), "/bin/sh", "-c", "echo $$; exec sleep 10"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+        ) as proc:
+            child = int(proc.stdout.readline())
+            proc.send_signal(signal.SIGHUP)
+            self.assertEqual(proc.wait(timeout=3), 128 + signal.SIGHUP)
+            with self.assertRaises(ProcessLookupError):
+                os.kill(child, 0)
 
     def test_candidate_bytes_are_preserved(self):
         listing = b"\r\nfoo/  bar bar.d/  \x1b[32mother\x1b[0m\r\n"
