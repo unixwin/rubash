@@ -1088,6 +1088,17 @@ impl Executor {
             }
             let expanded_value = assignment_result.value;
             let substitution_status = assignment_result.substitution_status;
+            // GNU subst.c:3524 do_assignment_internal expands the RHS before
+            // binding it. A parameter error inside arithmetic jumps DISCARD
+            // (call_expand_word_internal, 4296) and remains subject to -e.
+            if assignment_result.arithmetic_nonfatal_error
+                && self.shell_state.arithmetic_nonfatal_errexit.take()
+            {
+                self.bind_empty_array_for_failed_compound_assignment(name, value);
+                self.exit_code = 1;
+                self.command_expansion_failed.set(true);
+                return Err(ExecuteError::ExpansionFailure(1));
+            }
             if assignment_result.arithmetic_error && !assignment_result.arithmetic_nonfatal_error {
                 // A fatal arithmetic expansion error in an assignment word
                 // aborts the current command list in Bash. Do not install a

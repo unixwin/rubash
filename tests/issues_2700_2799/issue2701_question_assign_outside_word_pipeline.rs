@@ -220,3 +220,40 @@ fn issue2701_main_word_assign_control() {
     );
     check("word-a", &run, "zz\nvar=<zz>\n", "", 0, &[]);
 }
+
+#[test]
+fn arithmetic_bad_substitution_discards_only_the_current_list() {
+    for (tag, command) in [
+        ("arith-word", "echo $((${${x}}))"),
+        ("arith-quoted", "echo \"$((${${x}}))\""),
+        ("arith-assign", "v=$((${${x}}))"),
+        ("arith-command", "((${${x}}))"),
+    ] {
+        let run = run_file(
+            tag,
+            &format!("{command}; echo skipped\necho status=$? v=${{v-unset}}"),
+            b"",
+        );
+        check(
+            tag,
+            &run,
+            "status=1 v=unset\n",
+            "case.sh: line 1: ${${x}}: bad substitution\n",
+            0,
+            &[],
+        );
+    }
+}
+
+#[test]
+fn arithmetic_bad_substitution_respects_errexit() {
+    let run = run_file("arith-e", "set -e\necho $((${${x}}))\necho skipped", b"");
+    check(
+        "arith-e",
+        &run,
+        "",
+        "case.sh: line 2: ${${x}}: bad substitution\n",
+        1,
+        &[],
+    );
+}
