@@ -203,7 +203,7 @@ fn parse_bitwise_xor_with<B: ArithBackend + ?Sized>(b: &mut B) -> Option<B::Val>
 
 /// GNU expr.c:766-780 expbitand.
 fn parse_bitwise_and_with<B: ArithBackend + ?Sized>(b: &mut B) -> Option<B::Val> {
-    let mut left = parse_comparison_with(b)?;
+    let mut left = parse_equality_with(b)?;
     loop {
         b.skip_ws();
         if b.starts_with("&&") || assignment_operator_at(b.input(), b.pos()).is_some() {
@@ -212,7 +212,7 @@ fn parse_bitwise_and_with<B: ArithBackend + ?Sized>(b: &mut B) -> Option<B::Val>
         if b.peek() == Some(b'&') {
             b.note_op(b.pos());
             b.set_pos(b.pos() + 1);
-            let rhs = parse_comparison_with(b)?;
+            let rhs = parse_equality_with(b)?;
             left = b.binary(ArithBinOp::BitAnd, left, rhs)?;
         } else {
             return Some(left);
@@ -220,7 +220,28 @@ fn parse_bitwise_and_with<B: ArithBackend + ?Sized>(b: &mut B) -> Option<B::Val>
     }
 }
 
-/// GNU expr.c:783-831 expcompar.
+/// GNU expr.c:790-809 expeq: `==` and `!=` bind looser than the relational
+/// operators, so each operand is a whole `expcompare`.
+fn parse_equality_with<B: ArithBackend + ?Sized>(b: &mut B) -> Option<B::Val> {
+    let mut left = parse_comparison_with(b)?;
+    loop {
+        b.skip_ws();
+        let op_start = b.pos();
+        let op = if b.starts_with("==") {
+            ArithBinOp::Eq
+        } else if b.starts_with("!=") {
+            ArithBinOp::Ne
+        } else {
+            return Some(left);
+        };
+        b.note_op(op_start);
+        b.set_pos(op_start + 2);
+        let rhs = parse_comparison_with(b)?;
+        left = b.binary(op, left, rhs)?;
+    }
+}
+
+/// GNU expr.c:812-839 expcompare.
 fn parse_comparison_with<B: ArithBackend + ?Sized>(b: &mut B) -> Option<B::Val> {
     let mut left = parse_shift_with(b)?;
     loop {
@@ -231,11 +252,7 @@ fn parse_comparison_with<B: ArithBackend + ?Sized>(b: &mut B) -> Option<B::Val> 
         if assignment_operator_at(b.input(), op_start).is_some() {
             return Some(left);
         }
-        let (op, len) = if b.starts_with("==") {
-            (ArithBinOp::Eq, 2)
-        } else if b.starts_with("!=") {
-            (ArithBinOp::Ne, 2)
-        } else if b.starts_with(">=") {
+        let (op, len) = if b.starts_with(">=") {
             (ArithBinOp::Ge, 2)
         } else if b.starts_with("<=") {
             (ArithBinOp::Le, 2)
