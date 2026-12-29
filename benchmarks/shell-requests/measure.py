@@ -103,8 +103,13 @@ def main():
     with tempfile.TemporaryDirectory() as home:
         env = {"PATH": "/usr/bin:/bin", "LC_ALL": "C", "HOME": home}
         version = fresh([shells["gnu"], "--version"], env, b"")
-        if not version.startswith(b"GNU bash, version 5.3.20("):
+        if (not version.startswith(b"GNU bash, version 5.3.20(")
+                or any(line.startswith(b"build:") for line in version.splitlines())):
             parser.error("use GNU Bash 5.3.20 from the pinned submodule")
+        rubash = fresh([shells["rubash"], "--version"], env, b"")
+        stamp = rubash.splitlines()[-1].split() if rubash else []
+        if len(stamp) != 3 or stamp[0] != b"build:" or stamp[2] != b"(release)":
+            parser.error("expected a Rubash release build")
         for key, (file, request, digest) in CASES.items():
             argv = {k: [exe, ROOT / file] for k, exe in shells.items()}
             once = {k: lambda a=a: fresh(a, env, request) for k, a in argv.items()}
