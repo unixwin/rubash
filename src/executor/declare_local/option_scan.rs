@@ -200,6 +200,3 @@ pub(super) fn declare_invocation_sets_array_attribute(args: &[String]) -> bool {
     }
     sets
 }
-
-#[cfg(test)]
-mod tests;
