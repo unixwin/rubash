@@ -1802,6 +1802,13 @@ impl Executor {
             let _ = take_arith_unbound_name();
             return (Some(literal), None);
         }
+        if let Some(number) =
+            crate::executor::declare_local::live_arithmetic(value, &self.shell_state.env_vars)
+        {
+            let _ = take_arith_eval_error();
+            let _ = take_arith_unbound_name();
+            return (Some(i128::from(number)), None);
+        }
         self.reconcile_pipestatus_mirror();
         self.shell_state
             .env_vars
