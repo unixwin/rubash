@@ -135,6 +135,11 @@ fn conpty_ctrld_read_eof_niubash684() {
     run_conpty_legs(&["ctrld-read-eof", "ctrld-midline-flush"]);
 }
 
+#[test]
+fn issue5199_conpty_preserves_arrow_and_bare_escape() {
+    run_conpty_legs(&["escape-keys"]);
+}
+
 /// The whole suite in one pass — same legs, one ConPTY session per leg, the
 /// shape the ticket acceptance calls for (`--test-threads=1` comes from the
 /// repo's .cargo/config.toml). Each leg bounds its own wall clock with an
@@ -146,6 +151,7 @@ fn conpty_read_faces_full_pass() {
         "n1-while-waiting",
         "n1-enter-icrnl",
         "t-key-in-window",
+        "escape-keys",
         "t-line-complete",
         "line-atomic",
         "plain-queued",
