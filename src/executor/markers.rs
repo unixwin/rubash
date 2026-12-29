@@ -581,9 +581,29 @@ pub(crate) fn decode_word_position_carriers(value: &str) -> String {
 // `#[path]`, where no `crate::executor` module exists. Still
 // crate-internal — no public surface.
 pub(crate) fn contains_word_marker_bytes(value: &str) -> bool {
-    value
-        .bytes()
-        .any(|byte| (0x11..=0x1f).contains(&byte) || byte == 0xEE)
+    let bytes = value.as_bytes();
+    if bytes.len() >= 16 {
+        let (chunks, rem) = bytes.as_chunks::<8>();
+        for chunk in chunks {
+            let word = u64::from_ne_bytes(*chunk);
+            // If every byte is in 0x20..=0x7f, none can be in 0x11..=0x1f or 0xEE.
+            if ((word | word.wrapping_sub(0x2020_2020_2020_2020)) & 0x8080_8080_8080_8080) == 0 {
+                continue;
+            }
+            if chunk
+                .iter()
+                .any(|&byte| (0x11..=0x1f).contains(&byte) || byte == 0xEE)
+            {
+                return true;
+            }
+        }
+        return rem
+            .iter()
+            .any(|&byte| (0x11..=0x1f).contains(&byte) || byte == 0xEE);
+    }
+    bytes
+        .iter()
+        .any(|&byte| (0x11..=0x1f).contains(&byte) || byte == 0xEE)
 }
 
 /// Field separator inside the `__RUBASH_DIR_STACK` env serialization
@@ -1382,7 +1402,7 @@ pub(crate) fn push_literal_char(output: &mut String, c: char) {
 /// named markers) stays encoded; only the inert literal-char escape is
 /// folded so the printed text shows the user's original source chars.
 pub(crate) fn fold_literal_char_escapes(text: &str) -> String {
-    if !text.contains(LITERAL_CHAR_ESCAPE) {
+    if text.is_ascii() || !text.contains(LITERAL_CHAR_ESCAPE) {
         return text.to_string();
     }
     let mut out = String::with_capacity(text.len());
@@ -1409,6 +1429,9 @@ pub(crate) fn fold_literal_char_escapes(text: &str) -> String {
 /// family alone leaves E400 pairs unfolded whenever no unrelated
 /// raw-byte pair is present in the same text (rubash#3038).
 pub(crate) fn contains_decodable_transport(text: &str) -> bool {
+    if text.is_ascii() {
+        return false;
+    }
     char::from_u32(RAW_BYTE_MARKER_ESCAPE).is_some_and(|escape| text.contains(escape))
         || text.contains(LITERAL_CHAR_ESCAPE)
 }
@@ -1424,7 +1447,7 @@ pub(crate) fn contains_decodable_transport(text: &str) -> bool {
 /// Replace every bare (unescaped) ANSI_C_IFS_GUARD with `replacement`,
 /// copying E400-escaped pairs verbatim.
 pub(crate) fn replace_ansi_c_ifs_guard(value: &str, replacement: &str) -> String {
-    if !value.contains(ANSI_C_IFS_GUARD) {
+    if value.is_ascii() || !value.contains(ANSI_C_IFS_GUARD) {
         return value.to_string();
     }
     let mut out = String::with_capacity(value.len());
@@ -1465,7 +1488,7 @@ pub(crate) fn strip_ansi_c_ifs_guard(value: &str) -> String {
 /// Borrowing form of [`strip_ansi_c_ifs_guard`] for hot paths: a value with
 /// no guard byte is returned borrowed.
 pub(crate) fn strip_ansi_c_ifs_guard_cow(value: &str) -> std::borrow::Cow<'_, str> {
-    if !value.contains(ANSI_C_IFS_GUARD) {
+    if value.is_ascii() || !value.contains(ANSI_C_IFS_GUARD) {
         return std::borrow::Cow::Borrowed(value);
     }
     std::borrow::Cow::Owned(strip_ansi_c_ifs_guard(value))
@@ -1536,7 +1559,15 @@ pub(crate) fn cow_replace<'a>(s: &'a str, from: &str, to: &str) -> std::borrow::
 /// chars (they ride raw-byte marker pairs), so `.replace()` on C0
 /// carriers stays correct.
 pub(crate) fn restore_bare_sentinels(value: &str, rules: &[(char, &str)]) -> String {
-    if rules.iter().all(|(sentinel, _)| !value.contains(*sentinel)) {
+    if value.is_ascii() {
+        let bytes = value.as_bytes();
+        if rules
+            .iter()
+            .all(|&(sentinel, _)| !sentinel.is_ascii() || !bytes.contains(&(sentinel as u8)))
+        {
+            return value.to_string();
+        }
+    } else if rules.iter().all(|(sentinel, _)| !value.contains(*sentinel)) {
         return value.to_string();
     }
     let mut output = String::with_capacity(value.len());
@@ -1567,7 +1598,7 @@ pub(crate) fn restore_bare_sentinel_cow<'a>(
     sentinel: char,
     replacement: &str,
 ) -> std::borrow::Cow<'a, str> {
-    if !value.contains(sentinel) {
+    if (!sentinel.is_ascii() && value.is_ascii()) || !value.contains(sentinel) {
         return std::borrow::Cow::Borrowed(value);
     }
     std::borrow::Cow::Owned(restore_bare_sentinels(value, &[(sentinel, replacement)]))
@@ -1582,7 +1613,15 @@ pub(crate) fn restore_bare_sentinel_cow<'a>(
 /// `restore_bare_sentinels` instead (its pair-preserving contract keeps
 /// user chars escaped in flight).
 pub(crate) fn decode_bare_sentinels(value: &str, rules: &[(char, &str)]) -> String {
-    if !value.contains(LITERAL_CHAR_ESCAPE)
+    if value.is_ascii() {
+        let bytes = value.as_bytes();
+        if rules
+            .iter()
+            .all(|&(sentinel, _)| !sentinel.is_ascii() || !bytes.contains(&(sentinel as u8)))
+        {
+            return value.to_string();
+        }
+    } else if !value.contains(LITERAL_CHAR_ESCAPE)
         && rules.iter().all(|(sentinel, _)| !value.contains(*sentinel))
     {
         return value.to_string();
@@ -1620,7 +1659,15 @@ pub(crate) fn decode_bare_sentinels_keep_raw_byte_pairs(
     value: &str,
     rules: &[(char, &str)],
 ) -> String {
-    if !value.contains(LITERAL_CHAR_ESCAPE)
+    if value.is_ascii() {
+        let bytes = value.as_bytes();
+        if rules
+            .iter()
+            .all(|&(sentinel, _)| !sentinel.is_ascii() || !bytes.contains(&(sentinel as u8)))
+        {
+            return value.to_string();
+        }
+    } else if !value.contains(LITERAL_CHAR_ESCAPE)
         && rules.iter().all(|(sentinel, _)| !value.contains(*sentinel))
     {
         return value.to_string();
@@ -1656,7 +1703,9 @@ pub(crate) fn decode_bare_sentinels_keep_raw_byte_pairs(
 /// user char (rubash#840). A leading pair can never collide (the head
 /// char is E400, not the sentinel), so `trim_start_matches` stays safe.
 pub(crate) fn trim_bare_sentinel_suffix(value: &str, sentinel: char) -> &str {
-    if !value.ends_with(sentinel) {
+    if (!sentinel.is_ascii() && value.as_bytes().last().is_none_or(|&b| b < 0x80))
+        || !value.ends_with(sentinel)
+    {
         return value;
     }
     // Byte offset where the trailing run of BARE sentinels begins. An
@@ -1685,6 +1734,9 @@ pub(crate) fn trim_bare_sentinel_suffix(value: &str, sentinel: char) -> &str {
 /// edge). `str::ends_with` reads the escaped member of a trailing
 /// `E400 + sentinel` pair as a hit (rubash#840).
 pub(crate) fn ends_with_bare_sentinel(value: &str, sentinel: char) -> bool {
+    if !sentinel.is_ascii() && value.as_bytes().last().is_none_or(|&b| b < 0x80) {
+        return false;
+    }
     value.ends_with(sentinel) && trim_bare_sentinel_suffix(value, sentinel).len() < value.len()
 }
 
@@ -1695,7 +1747,7 @@ pub(crate) fn ends_with_bare_sentinel(value: &str, sentinel: char) -> bool {
 /// `command_substitution_value_needs_payload_protection` actually ask.
 /// `value.contains(sentinel)` reads the pair's second char as a hit.
 pub(crate) fn contains_bare_sentinel(value: &str, sentinel: char) -> bool {
-    if !value.contains(sentinel) {
+    if (!sentinel.is_ascii() && value.is_ascii()) || !value.contains(sentinel) {
         return false;
     }
     let mut chars = value.chars();
