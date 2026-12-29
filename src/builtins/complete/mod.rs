@@ -1290,8 +1290,18 @@ fn is_assignment_word(token: &str) -> bool {
 /// separates; a maximal run of non-whitespace break characters is a
 /// word of its own.
 fn tokenize_completion_region(region: &str, wordbreaks: &str) -> Vec<(usize, usize, String)> {
+    tokenize_completion_region_with_kind(region, wordbreaks)
+        .into_iter()
+        .map(|(ts, te, text, _)| (ts, te, text))
+        .collect()
+}
+
+fn tokenize_completion_region_with_kind(
+    region: &str,
+    wordbreaks: &str,
+) -> Vec<(usize, usize, String, bool)> {
     let is_break = |c: char| wordbreaks.contains(c);
-    let mut tokens: Vec<(usize, usize, String)> = Vec::new();
+    let mut tokens: Vec<(usize, usize, String, bool)> = Vec::new();
     let mut current = String::new();
     let mut current_start = 0usize;
     let mut current_is_break_run = false;
@@ -1316,7 +1326,12 @@ fn tokenize_completion_region(region: &str, wordbreaks: &str) -> Vec<(usize, usi
             // single quotes a backslash is literal and never sets
             // escape_next (the in_single arm runs first).
             if in_token && current_is_break_run {
-                tokens.push((current_start, off, std::mem::take(&mut current)));
+                tokens.push((
+                    current_start,
+                    off,
+                    std::mem::take(&mut current),
+                    current_is_break_run,
+                ));
                 in_token = false;
             }
             if !in_token {
@@ -1348,7 +1363,12 @@ fn tokenize_completion_region(region: &str, wordbreaks: &str) -> Vec<(usize, usi
         }
         if c.is_whitespace() {
             if in_token {
-                tokens.push((current_start, off, std::mem::take(&mut current)));
+                tokens.push((
+                    current_start,
+                    off,
+                    std::mem::take(&mut current),
+                    current_is_break_run,
+                ));
                 in_token = false;
             }
             current_is_break_run = false;
@@ -1376,7 +1396,12 @@ fn tokenize_completion_region(region: &str, wordbreaks: &str) -> Vec<(usize, usi
                 continue;
             }
             if in_token && !current_is_break_run {
-                tokens.push((current_start, off, std::mem::take(&mut current)));
+                tokens.push((
+                    current_start,
+                    off,
+                    std::mem::take(&mut current),
+                    current_is_break_run,
+                ));
                 in_token = false;
             }
             if !in_token {
@@ -1387,7 +1412,12 @@ fn tokenize_completion_region(region: &str, wordbreaks: &str) -> Vec<(usize, usi
             current_is_break_run = true;
         } else {
             if in_token && current_is_break_run {
-                tokens.push((current_start, off, std::mem::take(&mut current)));
+                tokens.push((
+                    current_start,
+                    off,
+                    std::mem::take(&mut current),
+                    current_is_break_run,
+                ));
                 in_token = false;
             }
             if !in_token {
@@ -1399,7 +1429,7 @@ fn tokenize_completion_region(region: &str, wordbreaks: &str) -> Vec<(usize, usi
         }
     }
     if in_token {
-        tokens.push((current_start, region.len(), current));
+        tokens.push((current_start, region.len(), current, current_is_break_run));
     }
     tokens
 }
@@ -1530,14 +1560,31 @@ pub(crate) fn split_for_completion(line: &str, cursor: usize, wordbreaks: &str) 
     }
 }
 
-/// The byte span, in `line` coordinates, of the word a completion
-/// attempt at `cursor` edits: the token [`split_for_completion`]
-/// selects as the current word, as a `[start, end)` pair. An editor
-/// applying the attempt's candidates replaces `[start, cursor)` and
-/// preserves the rest of the line (including any token tail past the
-/// cursor). When the cursor sits in a whitespace gap or on an empty
-/// segment — the shapes where the split completes an inserted empty
-/// word — the span is the empty range at the cursor.
+/// The byte span, in `line` coordinates, of the text a completion
+/// attempt at `cursor` replaces when its candidates are inserted, as a
+/// `[start, end)` pair. An editor applying the attempt's candidates
+/// replaces `[start, cursor)` and preserves the rest of the line
+/// (including any token tail past the cursor). When the cursor sits in
+/// a whitespace gap or on an empty segment — the shapes where the
+/// split completes an inserted empty word — the span is the empty
+/// range at the cursor.
+///
+/// The span follows readline's insertion range, which is NOT always
+/// the split's current-word token (lib/readline/complete.c:1137
+/// `_rl_find_completion_word`): readline scans back to an unquoted
+/// word-break character and then advances PAST it ("If we are at an
+/// unquoted word break, then advance past it" — `rl_point++`), while
+/// the COMP_WORDS split reports that same break token as the current
+/// word on an abutting boundary (`f a=` -> [f a =], COMP_CWORD 2;
+/// split_for_completion matches GNU bash 5.3.20 there and must keep
+/// doing so). With the token used as the replaced range, an ambiguous
+/// attempt's empty common prefix deleted the break character from the
+/// edit line (`fio --unlink=` -> `fio --unlink`; GNU repaints
+/// `fio --unlink=`), and a unique match landed in front of it
+/// (`f ax ` where GNU gives `f a=x `) — the rubash#2905 battery's five
+/// `fio` faces timed out on that repaint. A token made of word-break
+/// characters only is therefore never replaced: the text a candidate
+/// replaces starts at the cursor.
 pub(crate) fn completion_word_span(line: &str, cursor: usize, wordbreaks: &str) -> (usize, usize) {
     let cursor = line.floor_char_boundary(cursor.min(line.len()));
     let (seg_start, seg_end) = completion_segment_bounds(line, cursor);
@@ -1549,8 +1596,11 @@ pub(crate) fn completion_word_span(line: &str, cursor: usize, wordbreaks: &str) 
     };
     let region = &line[list_start..seg_end];
     let sentinel = cursor - list_start;
-    for (ts, te, _) in tokenize_completion_region(region, wordbreaks) {
+    for (ts, te, _text, is_break_run) in tokenize_completion_region_with_kind(region, wordbreaks) {
         if ts <= sentinel && sentinel <= te {
+            if is_break_run {
+                return (cursor, cursor);
+            }
             return (list_start + ts, list_start + te);
         }
     }
@@ -2014,12 +2064,22 @@ pub(crate) fn complete_line_candidates_with_dynamic_detailed(
     if settings.disable_completion {
         return (Vec::new(), completion_policy(0));
     }
-    let split = split_for_completion(line, cursor, &comp_wordbreaks(env_vars));
+    let wordbreaks = comp_wordbreaks(env_vars);
+    let split = split_for_completion(line, cursor, &wordbreaks);
     let (words, cur_idx, cur_word) = (split.words, split.cur_idx, split.cur_word);
+    // rubash#4934: lib/readline/complete.c:1137 `_rl_find_completion_word`
+    // advances past an unquoted word-break character (`mycmd --opt=` ->
+    // empty `text` at cursor), while `COMP_WORDS` keeps the break token
+    // (`=`). Derive readline's word slice from `completion_word_span` so
+    // static generators (including `complete -W`) filter against `""`
+    // after a trailing unquoted word-break rather than against `"="`.
+    let clamped_cursor = line.floor_char_boundary(cursor.min(line.len()));
+    let (span_start, _span_end) = completion_word_span(line, clamped_cursor, &wordbreaks);
+    let rl_word = &line[span_start..clamped_cursor];
     // lib/readline/complete.c:2103: the generators receive readline's own
     // view of the word — the text after an unclosed opening quote, which
     // they match dequoted when the line holds any quoting (rubash#4686).
-    let quote = completion_quote_context(line, cursor, &cur_word);
+    let quote = completion_quote_context(line, cursor, rl_word);
     let generators_word = completion_generators_word(&quote);
     // rubash#2576: GNU bashline.c:1681 — programmable completion is
     // attempted only when prog_completion_enabled (the progcomp
@@ -2135,7 +2195,7 @@ pub(crate) fn complete_line_candidates_with_dynamic_detailed(
                 .filter(|candidate| {
                     let name = candidate
                         .text
-                        .rsplit('/')
+                        .rsplit(['/', '\\'])
                         .next()
                         .unwrap_or(candidate.text.as_str());
                     !suffixes.iter().any(|suffix| name.ends_with(suffix))
@@ -2363,11 +2423,34 @@ fn bash_default_candidates(
 /// gen_compspec_completions — the word arrives with shell quotes stripped,
 /// an unterminated quote simply quotes the rest), so `compgen -W ... --
 /// '"al'` matches `alpha` (rubash#1087).
+#[inline]
+fn is_windows_path_segment_char(ch: char) -> bool {
+    ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_')
+}
+
+#[inline]
+fn is_assignment_prefix(s: &str) -> bool {
+    let b = s.as_bytes();
+    let Some(eq) = b.iter().position(|&c| c == b'=') else {
+        return false;
+    };
+    if eq != b.len() - 1 {
+        return false;
+    }
+    let mut name = &b[..eq];
+    if name.last() == Some(&b'+') {
+        name = &name[..name.len() - 1];
+    }
+    !name.is_empty()
+        && (name[0] == b'_' || name[0].is_ascii_alphabetic())
+        && name.iter().all(|&c| c.is_ascii_alphanumeric() || c == b'_')
+}
+
 fn dequote_completion_word(word: &str) -> String {
     let mut out = String::with_capacity(word.len());
-    let mut chars = word.chars();
+    let mut chars = word.char_indices();
     let mut quote: Option<char> = None;
-    while let Some(ch) = chars.next() {
+    while let Some((idx, ch)) = chars.next() {
         match quote {
             Some('\'') => {
                 if ch == '\'' {
@@ -2381,7 +2464,7 @@ fn dequote_completion_word(word: &str) -> String {
                     quote = None;
                 } else if ch == '\\' {
                     match chars.next() {
-                        Some(next) => out.push(next),
+                        Some((_, next)) => out.push(next),
                         None => out.push('\\'),
                     }
                 } else {
@@ -2391,7 +2474,26 @@ fn dequote_completion_word(word: &str) -> String {
             _ => match ch {
                 '\'' | '"' => quote = Some(ch),
                 '\\' => match chars.next() {
-                    Some(next) => out.push(next),
+                    // rubash#4763 / rubash#2919: preserve unquoted Windows path
+                    // separators and leading UNC `\\` so path_completion_base
+                    // receives intact backslash paths while shell-special escapes
+                    // (`\ `, `\'`, `\&`, etc.) keep GNU semantics.
+                    Some((_, '\\')) => {
+                        let unc_leading = (idx == 0 || is_assignment_prefix(&word[..idx]))
+                            && chars
+                                .clone()
+                                .next()
+                                .is_some_and(|(_, after)| is_windows_path_segment_char(after));
+                        out.push('\\');
+                        if unc_leading {
+                            out.push('\\');
+                        }
+                    }
+                    Some((_, next)) if is_windows_path_segment_char(next) => {
+                        out.push('\\');
+                        out.push(next);
+                    }
+                    Some((_, next)) => out.push(next),
                     None => out.push('\\'),
                 },
                 _ => out.push(ch),
@@ -2416,11 +2518,29 @@ fn dequote_completion_word(word: &str) -> String {
 /// backslash has nothing to quote and stays.
 fn glob_unescape_word(word: &str) -> String {
     let mut out = String::with_capacity(word.len());
-    let mut chars = word.chars();
-    while let Some(ch) = chars.next() {
+    let mut chars = word.char_indices();
+    while let Some((idx, ch)) = chars.next() {
         if ch == '\\' {
             match chars.next() {
-                Some(next) => out.push(next),
+                // rubash#4763 / rubash#2919: keep Windows path separators and
+                // leading UNC `\\` intact while unescaping shell specials
+                // (`\ `, `\&`, `\$`, etc.) for bash-completion filedir.
+                Some((_, '\\')) => {
+                    let unc_leading = (idx == 0 || is_assignment_prefix(&word[..idx]))
+                        && chars
+                            .clone()
+                            .next()
+                            .is_some_and(|(_, after)| is_windows_path_segment_char(after));
+                    out.push('\\');
+                    if unc_leading {
+                        out.push('\\');
+                    }
+                }
+                Some((_, next)) if is_windows_path_segment_char(next) => {
+                    out.push('\\');
+                    out.push(next);
+                }
+                Some((_, next)) => out.push(next),
                 None => out.push('\\'),
             }
         } else {

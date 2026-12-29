@@ -158,7 +158,7 @@ fn issue2235_last_numbered_input_wins_both_producers_run() {
     // ran — its side effect must be observable.
     let dir = test_dir("lastwins");
     let script = format!(
-        "cd {dir}\ncat 3< <(printf 'A\\n'; touch markerA) 3< <(printf 'B\\n') <&3\n",
+        "cd {dir}\ncat 3< <(touch markerA; printf 'A\\n') 3< <(printf 'B\\n') <&3\n",
         dir = dir.display()
     );
     let (stdout, stderr, code) = rubash_stdin(&script);

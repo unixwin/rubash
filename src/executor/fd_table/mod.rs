@@ -4,9 +4,12 @@
 //! Native Windows handles remain an executor/backend concern.
 
 mod endpoints;
+mod entries;
+use entries::FdEntries;
 
 pub(crate) use endpoints::*;
 
+#[cfg(test)]
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
@@ -14,7 +17,7 @@ use crate::executor::substitution_metadata::bytes_to_shell_text;
 
 #[derive(Debug, Clone)]
 pub(crate) struct FdTable {
-    pub(crate) entries: BTreeMap<u32, FdEntry>,
+    pub(crate) entries: FdEntries,
     /// builtins/read.def read_timeout: while `read -t N` runs, handle-backed
     /// reads wait at most until this deadline for input. `None` means an
     /// unbounded read. Only the blocking endpoints (File/CoprocStdout)
@@ -99,7 +102,7 @@ pub(crate) struct FdTable {
 impl FdTable {
     pub(crate) fn new() -> Self {
         let mut table = Self {
-            entries: BTreeMap::new(),
+            entries: FdEntries::default(),
             read_deadline: None,
             read_timed_out: false,
             read_eof_no_delimiter: false,
@@ -345,17 +348,10 @@ impl FdTable {
         if upper <= 10 {
             return None;
         }
-        let mut candidate: usize = 10;
-        for (&fd, entry) in &self.entries {
-            if (fd as usize) < candidate || !Self::occupied(entry) {
-                continue;
-            }
-            if fd as usize == candidate {
-                candidate += 1;
-            } else {
-                break;
-            }
-        }
+        let candidate = match self.entries.occupied_through(10) {
+            Some(last) => last as usize + 1,
+            None => 10,
+        };
         if candidate >= upper {
             return None;
         }
@@ -463,7 +459,10 @@ impl FdTable {
     #[cfg(unix)]
     fn evict_adopted_copy_from(&mut self, target: crate::fd::HANDLE) -> bool {
         let mut victims: Vec<Rc<FileFd>> = Vec::new();
-        for entry in self.entries.values() {
+        for fd in self.entries.naming(target) {
+            let Some(entry) = self.entries.get(&fd) else {
+                continue;
+            };
             for f in [
                 match &entry.read {
                     Some(FdReadEndpoint::File(f)) => Some(f),
@@ -532,7 +531,10 @@ impl FdTable {
     /// the kernel number the alias still resolves through).
     #[cfg(unix)]
     fn other_entry_holds_kernel_fd(&self, exclude_fd: u32, target: crate::fd::HANDLE) -> bool {
-        self.entries.iter().any(|(other, entry)| {
+        self.entries.naming(target).iter().any(|other| {
+            let Some(entry) = self.entries.get(other) else {
+                return false;
+            };
             *other != exclude_fd
                 && !entry.closed
                 && (matches!(&entry.read,
@@ -799,6 +801,12 @@ impl FdTable {
         if entry.closed {
             return entry;
         }
+        // rubash#4696: if this saved text stream was promoted to a kernel
+        // FileFd while parked on a redirect save stack, restore the promoted
+        // FileFd so the restored slot still shares the kernel offset.
+        if let Some(read) = entry.read.as_ref() {
+            entry.read = Some(read.resolve_promoted());
+        }
         // Read arm first, then the write arm. A shared two-arm entry
         // (both arms name ONE duplicate - a saved `<>` pair is one Rc
         // across the arms) lands ONCE: the read pass dup2's it onto
@@ -898,7 +906,12 @@ impl FdTable {
     }
 
     #[cfg(not(unix))]
-    pub(crate) fn land_restored_entry(&mut self, _fd: u32, entry: FdEntry) -> FdEntry {
+    pub(crate) fn land_restored_entry(&mut self, _fd: u32, mut entry: FdEntry) -> FdEntry {
+        if !entry.closed {
+            if let Some(read) = entry.read.as_ref() {
+                entry.read = Some(read.resolve_promoted());
+            }
+        }
         entry
     }
 
@@ -1392,7 +1405,10 @@ impl FdTable {
         if file.is_retired() {
             return;
         }
-        let still_bound = self.entries.values().any(|entry| {
+        let still_bound = self.entries.naming(file.handle).iter().any(|fd| {
+            let Some(entry) = self.entries.get(fd) else {
+                return false;
+            };
             let read_shares = match &entry.read {
                 Some(FdReadEndpoint::File(other))
                 | Some(FdReadEndpoint::CoprocStdout { fd: other, .. }) => Rc::ptr_eq(other, &file),
@@ -1972,7 +1988,7 @@ impl FdTable {
         self.entries
             .get(&fd)
             .filter(|entry| !entry.closed)
-            .and_then(|entry| entry.read.clone())
+            .and_then(|entry| entry.read.as_ref().map(FdReadEndpoint::resolve_promoted))
     }
 
     pub(crate) fn write_endpoint(&self, fd: u32) -> Option<FdWriteEndpoint> {
@@ -2024,7 +2040,7 @@ impl FdTable {
         raw: bool,
     ) -> Option<Vec<u8>> {
         self.read_error = None;
-        let endpoint = self.entries.get(&fd)?.read.clone()?;
+        let endpoint = self.entries.get(&fd)?.read.as_ref()?.resolve_promoted();
         self.sync_text_handout(fd);
         // rubash#1937: a directory descriptor fails every read with
         // EISDIR (read.def:911) — record the strerror the read
@@ -2171,7 +2187,7 @@ impl FdTable {
     /// fd-0 binding serving a process-substitution stream starts at the
     /// stream's shared offset, not at 0). No-op for other endpoint
     /// kinds.
-    pub(crate) fn set_input_offset(&mut self, fd: u32, offset: usize) {
+    pub(crate) fn set_input_offset(&self, fd: u32, offset: usize) {
         if let Some(FdReadEndpoint::Text(input) | FdReadEndpoint::ProcessSubstitution(input)) =
             self.entries.get(&fd).and_then(|entry| entry.read.as_ref())
         {
@@ -2469,7 +2485,7 @@ impl FdTable {
     }
 
     pub(crate) fn read_all_bytes(&mut self, fd: u32) -> Option<Vec<u8>> {
-        let endpoint = self.entries.get(&fd)?.read.clone()?;
+        let endpoint = self.entries.get(&fd)?.read.as_ref()?.resolve_promoted();
         self.sync_text_handout(fd);
         if let FdReadEndpoint::File(file) | FdReadEndpoint::CoprocStdout { fd: file, .. } = endpoint
         {
@@ -2520,7 +2536,10 @@ impl FdTable {
     /// `&self` variant of consume_all_text for the pure-read serving
     /// paths (Text/ProcessSubstitution carry their offset in a RefCell).
     pub(crate) fn drain_input_to_eof(&self, fd: u32) {
-        let endpoint = self.entries.get(&fd).and_then(|entry| entry.read.clone());
+        let endpoint = self
+            .entries
+            .get(&fd)
+            .and_then(|entry| entry.read.as_ref().map(FdReadEndpoint::resolve_promoted));
         if let Some(FdReadEndpoint::Text(input) | FdReadEndpoint::ProcessSubstitution(input)) =
             endpoint
         {
@@ -2581,7 +2600,7 @@ impl FdTable {
     }
 
     pub(crate) fn consume_all_text(&mut self, fd: u32) -> Option<usize> {
-        let endpoint = self.entries.get(&fd)?.read.clone()?;
+        let endpoint = self.entries.get(&fd)?.read.as_ref()?.resolve_promoted();
         endpoint.consume_deferred()
     }
 
@@ -2598,17 +2617,18 @@ impl FdTable {
     /// (perf-round F6: subst.lad_procsub_read@20000 at 27x GNU).
     pub(crate) fn input_offset(&self, fd: u32) -> Option<usize> {
         self.sync_text_handout(fd);
-        let endpoint = self.entries.get(&fd)?.read.as_ref()?;
+        let endpoint = self.entries.get(&fd)?.read.as_ref()?.resolve_promoted();
         let input = match endpoint {
             FdReadEndpoint::Text(input) | FdReadEndpoint::ProcessSubstitution(input) => input,
             _ => return None,
         };
-        Some(input.borrow().offset)
+        let offset = input.borrow().offset;
+        Some(offset)
     }
 
     pub(crate) fn input_snapshot_bytes(&self, fd: u32) -> Option<(Vec<u8>, usize)> {
         self.sync_text_handout(fd);
-        let endpoint = self.entries.get(&fd)?.read.as_ref()?;
+        let endpoint = self.entries.get(&fd)?.read.as_ref()?.resolve_promoted();
         let input = match endpoint {
             FdReadEndpoint::Text(input) | FdReadEndpoint::ProcessSubstitution(input) => input,
             _ => return None,
@@ -2650,11 +2670,13 @@ impl FdTable {
     /// text endpoint, `Some(vec![])` at end of the buffer.
     pub(crate) fn take_buffered_input_line(&self, fd: u32) -> Option<Vec<u8>> {
         self.sync_text_handout(fd);
+        let resolved = self
+            .entries
+            .get(&fd)
+            .filter(|entry| !entry.closed)
+            .and_then(|entry| entry.read.as_ref().map(FdReadEndpoint::resolve_promoted));
         if let Some(FdReadEndpoint::File(file) | FdReadEndpoint::CoprocStdout { fd: file, .. }) =
-            self.entries
-                .get(&fd)
-                .filter(|entry| !entry.closed)
-                .and_then(|entry| entry.read.clone())
+            resolved
         {
             let mut line = Vec::new();
             loop {
@@ -2788,7 +2810,7 @@ impl FdTable {
     }
 
     fn entry_mut(&mut self, fd: u32, dynamic: bool) -> &mut FdEntry {
-        self.entries.entry(fd).or_insert_with(|| FdEntry {
+        self.entries.get_or_insert_with(fd, || FdEntry {
             read: None,
             write: None,
             closed: false,
@@ -2802,7 +2824,8 @@ impl FdTable {
 }
 
 fn materialize_read(endpoint: &FdReadEndpoint) -> MaterializedRead {
-    match endpoint {
+    let resolved = endpoint.resolve_promoted();
+    match &resolved {
         FdReadEndpoint::Text(input) | FdReadEndpoint::ProcessSubstitution(input) => {
             let input = input.borrow();
             MaterializedRead::Bytes(input.data[input.offset..].to_vec())

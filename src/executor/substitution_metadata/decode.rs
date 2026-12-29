@@ -1,0 +1,311 @@
+//! Raw-byte marker decoding, field materialization, and span skippers.
+
+use super::*;
+
+pub(super) fn decode_raw_byte_markers_with_protocol(
+    bytes: &[u8],
+) -> (Vec<u8>, Vec<SplitByteOrigin>) {
+    let mut output = Vec::with_capacity(bytes.len());
+    let mut origins = Vec::with_capacity(bytes.len());
+    let mut index = 0usize;
+    while index < bytes.len() {
+        let Some((ch, char_len)) = next_char(bytes, index) else {
+            output.push(bytes[index]);
+            origins.push(SplitByteOrigin::Data);
+            index += 1;
+            continue;
+        };
+        if ch == crate::executor::markers::LITERAL_CHAR_ESCAPE {
+            // E400 + c is the literal-char escape: emit c verbatim — it
+            // is data even when c is itself a carrier char.
+            match next_char(bytes, index + char_len) {
+                Some((_, next_len)) => {
+                    output.extend_from_slice(&bytes[index + char_len..index + char_len + next_len]);
+                    origins.resize(output.len(), SplitByteOrigin::Data);
+                    index += char_len + next_len;
+                }
+                None => {
+                    output.extend_from_slice(&bytes[index..index + char_len]);
+                    origins.resize(output.len(), SplitByteOrigin::Data);
+                    index += char_len;
+                }
+            }
+            continue;
+        }
+        if ch == crate::executor::markers::QUOTED_NULL_MARKER {
+            output.push(0);
+            origins.push(SplitByteOrigin::QuotedNull);
+            index += char_len;
+            continue;
+        }
+        if ch as u32 != RAW_BYTE_MARKER_ESCAPE {
+            let origin = if ch == crate::executor::markers::IFS_GLUE {
+                SplitByteOrigin::Glue
+            } else if (ch as u32) < 0x80 && is_carrier_byte(ch as u32) {
+                SplitByteOrigin::BareCarrier
+            } else {
+                SplitByteOrigin::Data
+            };
+            output.extend_from_slice(&bytes[index..index + char_len]);
+            origins.resize(output.len(), origin);
+            index += char_len;
+            continue;
+        }
+        match next_char(bytes, index + char_len) {
+            Some((next_ch, next_len)) if next_ch as u32 == RAW_BYTE_MARKER_ESCAPE => {
+                output.extend_from_slice(&bytes[index..index + char_len]);
+                origins.resize(output.len(), SplitByteOrigin::Data);
+                index += char_len + next_len;
+            }
+            Some((next_ch, next_len))
+                if (RAW_BYTE_MARKER_FIRST..=RAW_BYTE_MARKER_LAST).contains(&(next_ch as u32)) =>
+            {
+                output.push((next_ch as u32 - RAW_BYTE_MARKER_FIRST) as u8);
+                origins.push(SplitByteOrigin::Data);
+                index += char_len + next_len;
+            }
+            // E000 + <non-payload char> is user data, not a marker: a
+            // literal U+E000 that reached the boundary unescaped
+            // (rubash#1060). Emit the E000 bytes; the next char decodes
+            // on its own.
+            Some(_) => {
+                output.extend_from_slice(&bytes[index..index + char_len]);
+                origins.resize(output.len(), SplitByteOrigin::Data);
+                index += char_len;
+            }
+            _ => {
+                output.extend_from_slice(&bytes[index..index + char_len]);
+                origins.resize(output.len(), SplitByteOrigin::Data);
+                index += char_len;
+            }
+        }
+    }
+    (output, origins)
+}
+
+pub(super) fn next_char(bytes: &[u8], index: usize) -> Option<(char, usize)> {
+    if index >= bytes.len() {
+        return None;
+    }
+    let len = utf8_sequence_len(bytes[index])?;
+    if index + len > bytes.len() {
+        return None;
+    }
+    let chunk = std::str::from_utf8(&bytes[index..index + len]).ok()?;
+    Some((chunk.chars().next()?, len))
+}
+
+pub(super) fn utf8_sequence_len(lead: u8) -> Option<usize> {
+    match lead {
+        0x00..=0x7f => Some(1),
+        0xc2..=0xdf => Some(2),
+        0xe0..=0xef => Some(3),
+        0xf0..=0xf4 => Some(4),
+        _ => None,
+    }
+}
+pub(crate) fn bytes_to_assignment_shell_text(bytes: &[u8]) -> String {
+    // bytes_to_shell_text already marker-tags every carrier byte
+    // (is_carrier_byte covers 0x0c/0x11/0x13 plus the whole 0x14..=0x1f
+    // block), so the storage-domain encoding is the general encoding.
+    bytes_to_shell_text(bytes)
+}
+
+pub(crate) fn bytes_to_shell_text(bytes: &[u8]) -> String {
+    let mut output = String::new();
+    let mut remaining = bytes;
+    while !remaining.is_empty() {
+        match std::str::from_utf8(remaining) {
+            Ok(text) => {
+                push_escaped_text_with_carriers(&mut output, text);
+                break;
+            }
+            Err(error) => {
+                let valid = error.valid_up_to();
+                push_escaped_text_with_carriers(
+                    &mut output,
+                    std::str::from_utf8(&remaining[..valid]).unwrap_or_default(),
+                );
+                push_raw_byte_marker(&mut output, remaining[valid]);
+                remaining = &remaining[valid + 1..];
+            }
+        }
+    }
+    output
+}
+
+/// Script-entry byte decoding. GNU shell.c reads script files as raw bytes
+/// with no encoding gate — general.c:718 check_binary_file (ELF magic /
+/// NUL within the first line, two when `#!`) is the only rejection — so a
+/// script carrying ISO-8859/CJK stray bytes runs normally (rubash#132).
+/// Unlike `bytes_to_shell_text` this leaves valid UTF-8 untouched (no
+/// carrier escaping: script bytes like form feed must keep whatever lexer
+/// meaning they already have) and rides each byte of an invalid sequence
+/// as a raw-byte marker pair, so the output boundary
+/// (`decode_raw_byte_markers`, e.g. echo) restores the original byte.
+///
+/// One entry-side escape DOES apply to valid UTF-8 spans (rubash#856): a
+/// literal marker-zone char (U+E000..=U+E401 — RAW_BYTE_MARKER_ESCAPE,
+/// raw-byte payloads, the E301.. registry block, LITERAL_CHAR_ESCAPE
+/// itself) is user data per the #296 ownership contract but is
+/// indistinguishable from a stray marker introducer at every later decode
+/// boundary — `v="a<U+E000>b"` stored `ab` and `${v//a/ZZ}` emitted `ZZb`
+/// where GNU 5.3.0 keeps the PUA glyph verbatim. Those chars can only be
+/// told apart from live markers at THIS boundary (script bytes are fresh
+/// source — transport text never enters through file reads), so they are
+/// E400-escaped here exactly like `push_escaped_text_with_carriers` does
+/// for the stdin path (`read_unbuffered_line`).
+///
+/// The `-c` operand has its own entry escaping — see
+/// `command_string_entry_text` below (rubash#948), applied in
+/// `run_command_string_with_init` (main.rs). The boundary, in words:
+/// the respawn exclusion is a DOUBLE-ESCAPE exclusion only, not an
+/// all-`-c` exclusion. A respawned `&`/coproc child (`RESPAWNED_CHILD`,
+/// the `__RUBASH_SHELL_PID` / `__RUBASH_COPROC_CHILD` env markers,
+/// including the `__RUBASH_CMD_FILE` file-transport variant) receives
+/// serialized AST source (compound_exec `bash_command_source_text`) whose
+/// words already carry transport spelling (E400 pairs and raw-byte
+/// markers); re-escaping that text would prefix already-escaped pairs
+/// again, so the respawned arm skips entry escaping entirely. Every other
+/// `-c` string is fresh source — the same class as a script file or
+/// stdin — and is escaped, with the one nuance that an existing
+/// `E400` + zone-char pair is protocol emitted by a rubash parent's argv
+/// materialization and is preserved rather than re-escaped.
+pub(crate) fn bytes_to_script_text(bytes: &[u8]) -> String {
+    if let Ok(text) = std::str::from_utf8(bytes) {
+        if !text.contains(crate::executor::markers::is_marker_zone_char) {
+            // Zero-change fast path: every currently-runnable script decodes
+            // to exactly the String String::from_utf8 produced.
+            return text.to_string();
+        }
+        return escape_marker_zone_chars(text);
+    }
+    let mut output = String::new();
+    let mut remaining = bytes;
+    while !remaining.is_empty() {
+        match std::str::from_utf8(remaining) {
+            Ok(text) => {
+                push_marker_zone_escaped(&mut output, text);
+                break;
+            }
+            Err(error) => {
+                let valid = error.valid_up_to();
+                push_marker_zone_escaped(
+                    &mut output,
+                    std::str::from_utf8(&remaining[..valid]).unwrap_or_default(),
+                );
+                push_raw_byte_marker(&mut output, remaining[valid]);
+                remaining = &remaining[valid + 1..];
+            }
+        }
+    }
+    output
+}
+
+/// `-c` operand entry escaping (rubash#948). A user-supplied command string
+/// is fresh source — the same class as a script file or stdin — so literal
+/// marker-zone chars must be E400-escaped before the lexer sees them or they
+/// are read as live protocol (`rubash -c 'echo "x<U+E319>41;y"'` decoded the
+/// payload and printed `xAy`; stdin/script faces were already covered by
+/// `bytes_to_script_text`/`bytes_to_shell_text`).
+///
+/// Unlike script files, `-c` text can already be PARTIALLY transport-spelled:
+/// a rubash parent's argv materialization keeps `E400` + zone-char pairs
+/// verbatim when it launches another `rubash -c`, so an existing
+/// `LITERAL_CHAR_ESCAPE` + `is_marker_zone_char` pair here is protocol, not
+/// user data, and is copied unchanged. Re-escaping it would double-encode
+/// (E400+E400, E400+zone) and leak the pair into output. A lone typed
+/// `U+E400` still gets the literal escape — the `-c` channel's documented
+/// ambiguous seam, since transport text is indistinguishable from user data
+/// at this boundary. Whole-operand transport spelling (respawned `&`/coproc
+/// children, `RESPAWNED_CHILD`) is skipped entirely at the call site in
+/// `run_command_string_with_init` — this escaping is idempotent only within
+/// one text, it does not make already-spelled respawn source safe to
+/// re-escape.
+pub(crate) fn command_string_entry_text(command: &str) -> String {
+    use crate::executor::markers::{is_marker_zone_char, LITERAL_CHAR_ESCAPE};
+    if !command.chars().any(is_marker_zone_char) {
+        return command.to_string();
+    }
+    let mut output = String::with_capacity(command.len());
+    let mut chars = command.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == LITERAL_CHAR_ESCAPE && chars.peek().is_some_and(|next| is_marker_zone_char(*next))
+        {
+            output.push(ch);
+            if let Some(next) = chars.next() {
+                output.push(next);
+            }
+        } else {
+            crate::executor::markers::push_literal_char(&mut output, ch);
+        }
+    }
+    output
+}
+
+/// Value-entry encoding for text that arrives as DATA (not source):
+/// the stored spelling every other value channel produces — stdin
+/// lines, `read` input, and comsub assignment RHS all enter through
+/// `bytes_to_shell_text`, whose valid-text arm is exactly this escape.
+/// Environment import (rubash#2884) was the one entry that skipped it;
+/// `env_helpers::entry_encode_imported_env` routes imported user
+/// values here. Fast path: text with no marker-zone char and no
+/// carrier byte is already in stored spelling.
+pub(crate) fn entry_encode_value_text(text: &str) -> String {
+    if !text.chars().any(|ch| {
+        crate::executor::markers::is_marker_zone_char(ch)
+            || (ch as u32) < 0x80 && is_carrier_byte(ch as u32)
+    }) {
+        return text.to_string();
+    }
+    let mut output = String::with_capacity(text.len());
+    push_escaped_text_with_carriers(&mut output, text);
+    output
+}
+
+/// E400-escape every marker-zone char in `text` (script-source literal
+/// boundary — see `bytes_to_script_text`).
+pub(super) fn push_marker_zone_escaped(output: &mut String, text: &str) {
+    for ch in text.chars() {
+        crate::executor::markers::push_literal_char(output, ch);
+    }
+}
+
+pub(crate) fn escape_marker_zone_chars(text: &str) -> String {
+    let mut output = String::with_capacity(text.len());
+    push_marker_zone_escaped(&mut output, text);
+    output
+}
+
+/// Display-boundary spelling for a decoded (visible) value (rubash#3921
+/// rework): re-spell as transport text ONLY when the downstream flush
+/// decode will run. `declare -p` output leaves the shell through the
+/// stdout flush, whose decode (`decode_raw_byte_marker_bytes`) runs only
+/// when the chunk contains a bare U+E000 — otherwise it returns the chunk
+/// unchanged. Feeding transport text unconditionally (the PR's blanket
+/// escape) is correct only when the visible text contains U+E000: then the
+/// flush decodes the pairs exactly once and the glyphs round-trip. When
+/// the visible text has no U+E000 the flush never decodes, so the E400
+/// introducers leak verbatim in front of every glyph (rubash#2884/#824/
+/// #843: `declare -p` showed `U+E400 U+E301` for a stored `U+E301`).
+/// With no U+E000 the visible text is already the final spelling — feed
+/// it as-is (the pre-PR behaviour, which the flush leaves untouched).
+pub(crate) fn escape_marker_zone_chars_for_display(visible: &str) -> String {
+    if visible
+        .chars()
+        .any(|ch| ch as u32 == crate::executor::markers::RAW_BYTE_MARKER_ESCAPE)
+    {
+        escape_marker_zone_chars(visible)
+    } else {
+        visible.to_string()
+    }
+}
+
+mod fields;
+pub(in crate::executor) use fields::split_expanded_fragments;
+pub(super) use fields::{materialize_field_text, CTLESC_MARKER_BYTE};
+
+mod spans;
+pub(in crate::executor) use spans::{
+    scan_substitution_spans, split_raw_word_fragments, SubstitutionSpan,
+};

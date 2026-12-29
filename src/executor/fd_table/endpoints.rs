@@ -33,6 +33,11 @@ pub(crate) struct TextInput {
     /// alone must not move it — the rubash#4720 item-4 hand-out
     /// drain did, emptying streams whose child never read.
     pub(super) handout: Option<TextHandout>,
+    /// rubash#4696: when `promote_ambient_numbered_text_inputs` promotes
+    /// this stream to a kernel `FileFd`, record it here so any alias
+    /// parked on a redirect save stack adopts the same `FileFd` when
+    /// restored.
+    pub(in crate::executor) promoted: Option<Rc<FileFd>>,
 }
 
 /// rubash#4729: one live hand-out of a text stream to a child
@@ -69,6 +74,7 @@ impl TextInput {
             timing: None,
             origin_path: None,
             handout: None,
+            promoted: None,
         }
     }
 
@@ -313,6 +319,29 @@ impl FileFd {
     /// handle to the table's close discipline.
     pub(crate) fn from_redirect_file(file: crate::fd::RedirectFile, path: PathBuf) -> Rc<Self> {
         let is_socket = file.is_socket();
+        Self::adopt_redirect_file(file, path, is_socket)
+    }
+
+    /// [`Self::from_redirect_file`] for a File that open(2) returned for
+    /// a plain filesystem path. That is never a socket (opening a socket
+    /// node fails ENXIO, /proc/self/fd/N of a socket included), so on
+    /// Linux the fstat that would ask is skipped.
+    pub(crate) fn from_filesystem_file(file: crate::fd::RedirectFile, path: PathBuf) -> Rc<Self> {
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        {
+            Self::adopt_redirect_file(file, path, false)
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "android")))]
+        {
+            Self::from_redirect_file(file, path)
+        }
+    }
+
+    fn adopt_redirect_file(
+        file: crate::fd::RedirectFile,
+        path: PathBuf,
+        is_socket: bool,
+    ) -> Rc<Self> {
         let handle = file.into_raw();
         Rc::new(Self {
             handle,
@@ -515,6 +544,23 @@ pub(crate) enum FdWriteEndpoint {
 }
 
 impl FdReadEndpoint {
+    /// rubash#4696: when a `TextInput` was promoted in place to a kernel
+    /// `FileFd` (for example inside a command substitution or sibling
+    /// `saved_table` copy), follow the promotion pointer so parent/sibling
+    /// tables and redirect save records share the same OS open-file
+    /// description and read offset.
+    pub(crate) fn resolve_promoted(&self) -> Self {
+        match self {
+            Self::Text(text_rc) => text_rc
+                .borrow()
+                .promoted
+                .clone()
+                .map(Self::File)
+                .unwrap_or_else(|| self.clone()),
+            other => other.clone(),
+        }
+    }
+
     /// rubash#2212: the (handle, path label) backing this endpoint for
     /// cross-process fd delivery when the endpoint names one of the
     /// process's own standard descriptors. GNU's forked children
@@ -576,7 +622,8 @@ impl FdEntry {
     /// write arm reuses the read arm's duplicate — so closing one
     /// direction still retires the shared descriptor.
     pub(crate) fn dup_file_endpoints(&self) -> std::io::Result<Self> {
-        let read = match &self.read {
+        let resolved_read = self.read.as_ref().map(FdReadEndpoint::resolve_promoted);
+        let read = match &resolved_read {
             // A retired kernel endpoint is already dead — its descriptor
             // number may have been recycled onto an unrelated file, so
             // there is no live descriptor to duplicate; share the dead
@@ -999,6 +1046,7 @@ impl FdReadEndpoint {
             timing: None,
             origin_path: None,
             handout: None,
+            promoted: None,
         })))
     }
 
@@ -1015,6 +1063,7 @@ impl FdReadEndpoint {
             timing: None,
             origin_path,
             handout: None,
+            promoted: None,
         })))
     }
 
@@ -1057,6 +1106,7 @@ impl FdReadEndpoint {
             timing: None,
             origin_path: None,
             handout: None,
+            promoted: None,
         })))
     }
 
@@ -1069,6 +1119,7 @@ impl FdReadEndpoint {
             timing: None,
             origin_path: None,
             handout: None,
+            promoted: None,
         })))
     }
 }

@@ -14,14 +14,17 @@ disappears also fails (a silently dropped build-dependency would leave
 pinned too, so a new crate cannot join the workspace without a matching
 entry here and therefore without a reviewable diff to this file.
 
-Today's graph (Slice 1, issue #4207):
+Today's graph (issue #4207):
     rubash -> rubash-build-info   (build-dependency only)
+    rubash -> rubash-token-str    (normal)
 
 The build script needs the stamp crate at build time; the library and
 the binary must not depend on it yet, because `src/build_info.rs` still
-reads the two env vars the root build script re-emits. Slice 2 changes
-that edge on purpose, and this gate is where that change becomes
-visible.
+reads the two env vars the root build script re-emits. That edge stays
+build-only until it flips on purpose, and this gate is where the change
+becomes visible. The token-str edge is the first functional-area member:
+the lexer's TokStr moved out of the monolith (Slice 2), and `src/lib.rs`
+re-exports the crate as `token_str` so the public path is unchanged.
 
 Usage:
     python3 scripts/check-workspace-deps.py [--repo-root DIR]
@@ -48,6 +51,7 @@ from pathlib import Path
 # "normal" (the JSON `null` kind), "build", or "dev".
 WHITELIST = {
     ("rubash", "rubash-build-info", "build"),
+    ("rubash", "rubash-token-str", "normal"),
 }
 
 # Every package that may live in the workspace. Adding a member is a
@@ -55,6 +59,7 @@ WHITELIST = {
 KNOWN_MEMBERS = {
     "rubash",
     "rubash-build-info",
+    "rubash-token-str",
 }
 
 EXIT_OK = 0
@@ -196,13 +201,21 @@ def dep(name, kind=None, path=True):
 
 SELF_TEST_CASES = [
     (
-        "today's graph (build-dep only) passes",
+        "today's graph (build-dep + token-str) passes",
         fixture(
             [
-                ("rubash", [dep("rubash-build-info", "build"), dep("regex", path=False)]),
+                (
+                    "rubash",
+                    [
+                        dep("rubash-build-info", "build"),
+                        dep("rubash-token-str"),
+                        dep("regex", path=False),
+                    ],
+                ),
                 ("rubash-build-info", [dep("sha2", path=False)]),
+                ("rubash-token-str", []),
             ],
-            {"rubash", "rubash-build-info"},
+            {"rubash", "rubash-build-info", "rubash-token-str"},
         ),
         EXIT_OK,
     ),
@@ -210,18 +223,30 @@ SELF_TEST_CASES = [
         "forbidden normal dependency on the stamp crate fails",
         fixture(
             [
-                ("rubash", [dep("rubash-build-info", "build"), dep("rubash-build-info")]),
+                (
+                    "rubash",
+                    [
+                        dep("rubash-build-info", "build"),
+                        dep("rubash-token-str"),
+                        dep("rubash-build-info"),
+                    ],
+                ),
                 ("rubash-build-info", []),
+                ("rubash-token-str", []),
             ],
-            {"rubash", "rubash-build-info"},
+            {"rubash", "rubash-build-info", "rubash-token-str"},
         ),
         EXIT_VIOLATION,
     ),
     (
         "missing expected build-dependency fails",
         fixture(
-            [("rubash", [dep("regex", path=False)]), ("rubash-build-info", [])],
-            {"rubash", "rubash-build-info"},
+            [
+                ("rubash", [dep("rubash-token-str")]),
+                ("rubash-build-info", []),
+                ("rubash-token-str", []),
+            ],
+            {"rubash", "rubash-build-info", "rubash-token-str"},
         ),
         EXIT_VIOLATION,
     ),
@@ -229,11 +254,19 @@ SELF_TEST_CASES = [
         "unknown edge between members fails",
         fixture(
             [
-                ("rubash", [dep("rubash-build-info", "build"), dep("rubash-core")]),
+                (
+                    "rubash",
+                    [
+                        dep("rubash-build-info", "build"),
+                        dep("rubash-token-str"),
+                        dep("rubash-core"),
+                    ],
+                ),
                 ("rubash-build-info", []),
                 ("rubash-core", []),
+                ("rubash-token-str", []),
             ],
-            {"rubash", "rubash-build-info", "rubash-core"},
+            {"rubash", "rubash-build-info", "rubash-core", "rubash-token-str"},
         ),
         EXIT_VIOLATION,
     ),
@@ -241,11 +274,27 @@ SELF_TEST_CASES = [
         "unknown member without edges fails",
         fixture(
             [
-                ("rubash", [dep("rubash-build-info", "build")]),
+                (
+                    "rubash",
+                    [dep("rubash-build-info", "build"), dep("rubash-token-str")],
+                ),
                 ("rubash-build-info", []),
                 ("rubash-driver", []),
+                ("rubash-token-str", []),
             ],
-            {"rubash", "rubash-build-info", "rubash-driver"},
+            {"rubash", "rubash-build-info", "rubash-driver", "rubash-token-str"},
+        ),
+        EXIT_VIOLATION,
+    ),
+    (
+        "backward edge from a leaf crate to the shell fails",
+        fixture(
+            [
+                ("rubash", [dep("rubash-build-info", "build"), dep("rubash-token-str")]),
+                ("rubash-build-info", []),
+                ("rubash-token-str", [dep("rubash")]),
+            ],
+            {"rubash", "rubash-build-info", "rubash-token-str"},
         ),
         EXIT_VIOLATION,
     ),

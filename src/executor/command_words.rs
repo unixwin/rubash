@@ -188,13 +188,11 @@ impl Executor {
         // whitespace (`declare A[$k]=v` stays one word). The check must use
         // the raw token — the expanded text has already lost the quoting
         // that would prove it is not an assignment word.
-        if matches!(
-            cmd.words.first().map(String::as_str),
-            Some("export" | "readonly" | "declare" | "typeset" | "local")
-        ) && cmd
-            .word_metadata
-            .get(index)
-            .is_some_and(|metadata| Self::raw_word_is_assignment(&metadata.raw))
+        if crate::executor::command_prepare::is_unquoted_declaration_builtin(cmd)
+            && cmd
+                .word_metadata
+                .get(index)
+                .is_some_and(|metadata| Self::raw_word_is_assignment(&metadata.raw))
         {
             return false;
         }
@@ -666,7 +664,7 @@ impl Executor {
                     .env_vars
                     .get("IFS")
                     .map(String::as_str)
-                    .unwrap_or("");
+                    .unwrap_or(" \t\n");
                 marked = super::command_prepare::mark_quoted_ifs_from_raw(
                     raw,
                     &super::command_prepare::mark_literal_ifs_chars(expand_input, ifs),
@@ -704,7 +702,17 @@ impl Executor {
             // (rubash#316: the aliases completion and its
             // _bash-it-component-completion-callback-on-init-aliases were
             // never sourced).
-            let fields = self.field_split_values(&expanded);
+            let fields = if crate::executor::markers::contains_bare_sentinel(
+                &expanded,
+                crate::executor::markers::QUOTED_NULL_MARKER,
+            ) {
+                super::command_prepare::field_split_values_with_quoted_nulls(
+                    &crate::executor::markers::ansi_c_ifs_guard_to_ifs_glue(&expanded),
+                    self.shell_state.env_vars.get("IFS").map(String::as_str),
+                )
+            } else {
+                self.field_split_values(&expanded)
+            };
             if suppress_glob {
                 return Ok(fields.into_iter().map(finalize_for_list_value).collect());
             }

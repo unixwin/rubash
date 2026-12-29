@@ -5,11 +5,14 @@
 //! - test.c
 //! - test.h
 
+mod fast_eval;
 #[cfg(test)]
 #[path = "test_tests.rs"]
 mod tests;
 mod variable;
 
+use fast_eval::apply_arith_op;
+pub(crate) use fast_eval::{fast_decimal, fast_test_eval};
 pub(crate) use variable::variable_is_set;
 
 use crate::builtins::diagnostic::diagnostic_prefix;
@@ -987,181 +990,6 @@ fn parse_int(value: &str) -> Result<i64, String> {
     valid_number(value).ok_or_else(|| format!("{}: integer expected", value))
 }
 
-/// Whitelist fast path for pure-decimal integer operands (GNU test.c
-/// `arithcomp`, test.c:340-396, via `valid_number`, general.c:248-281).
-///
-/// Accepts only the canonical form: an optional `-` followed by 1..=18
-/// ASCII digits with no leading zero (a lone `0`/`-0` is allowed).
-/// Everything else — empty, whitespace, `+`, leading zeros (`007`),
-/// non-digits, or >=19-digit strings that could overflow i64 — returns
-/// `None` so the caller falls back to `valid_number`, which implements
-/// the full GNU `strtoimax`-base-10 semantics. Allocation-free single
-/// byte pass: skips the `trim` + `String` collect + generic-radix
-/// `from_str_radix` that `valid_number` pays twice per comparison.
-/// All `Some` results agree with `valid_number` (<=18 digits always fit
-/// i64: max 999999999999999999 < 9223372036854775807), and `-0` maps to
-/// `0`, equal under every comparison.
-///
-/// `pub(crate)` so the `[ $VAR -op N ]` expansion fast path
-/// (`command_prepare.rs`) can gate on the same canonical shape instead
-/// of a second copy (a `$VAR` operand that is not canonical keeps the
-/// slow pipeline, where `valid_number` owns the diagnostics).
-pub(crate) fn fast_decimal(s: &str) -> Option<i64> {
-    let bytes = s.as_bytes();
-    if bytes.is_empty() {
-        return None;
-    }
-    let (negative, digits) = match bytes[0] {
-        b'-' => (true, &bytes[1..]),
-        b'0'..=b'9' => (false, bytes),
-        _ => return None,
-    };
-    if digits.is_empty() || digits.len() > 18 {
-        return None;
-    }
-    if digits.len() > 1 && digits[0] == b'0' {
-        return None;
-    }
-    let mut value: i64 = 0;
-    for &b in digits {
-        if !b.is_ascii_digit() {
-            return None;
-        }
-        value = value * 10 + i64::from(b - b'0');
-    }
-    Some(if negative { -value } else { value })
-}
-
-/// Integer comparison for the six arithmetic test operators (GNU test.c
-/// `arithcomp` switch, test.c:384-393).
-fn apply_arith_op(op: &str, left: i64, right: i64) -> bool {
-    match op {
-        "-eq" => left == right,
-        "-ne" => left != right,
-        "-lt" => left < right,
-        "-le" => left <= right,
-        "-gt" => left > right,
-        // Callers only pass the six whitelisted operators; the remainder
-        // is `-ge`.
-        _ => left >= right,
-    }
-}
-
-/// Three-argument arithmetic fast path used by `eval_expr_with_bracket`:
-/// `Some` only when `op` is an integer comparison and both sides are
-/// canonical pure decimals; `None` (unknown op or non-canonical side)
-/// falls through to the full parser with identical semantics.
-pub(crate) fn fast_arith_three(left: &str, op: &str, right: &str) -> Option<bool> {
-    if !matches!(op, "-eq" | "-ne" | "-lt" | "-le" | "-gt" | "-ge") {
-        return None;
-    }
-    Some(apply_arith_op(
-        op,
-        fast_decimal(left)?,
-        fast_decimal(right)?,
-    ))
-}
-
-/// Fast 1-stat/1-access file test for plain Unix filesystem paths (no
-/// `/dev/`, `/proc/`, E400 escapes, or backslashes); returns `None` to fall
-/// back to the full `eval_unary` virtual-path / Windows pipeline.
-fn fast_file_unary(
-    op: &str,
-    operand: &str,
-    env_vars: &crate::shell::var_table::VarTable,
-) -> Option<bool> {
-    #[cfg(not(unix))]
-    {
-        let _ = (op, operand, env_vars);
-        None
-    }
-    #[cfg(unix)]
-    {
-        if !matches!(
-            op,
-            "-e" | "-a" | "-f" | "-d" | "-s" | "-h" | "-L" | "-r" | "-w" | "-x"
-        ) {
-            return None;
-        }
-        if operand.is_empty() {
-            return Some(false);
-        }
-        if operand.starts_with("/dev/")
-            || operand.starts_with("/proc/")
-            || operand.contains('\\')
-            || operand.as_bytes().contains(&0xee)
-        {
-            return None;
-        }
-        let owned_path;
-        let path: &std::path::Path = if operand.starts_with('/') {
-            std::path::Path::new(operand)
-        } else if let Some(pwd) = env_vars.get("PWD") {
-            if pwd.contains('\\') || pwd.as_bytes().contains(&0xee) {
-                return None;
-            }
-            owned_path = std::path::Path::new(pwd).join(operand);
-            &owned_path
-        } else {
-            std::path::Path::new(operand)
-        };
-        Some(match op {
-            "-e" | "-a" => fs::metadata(path).is_ok(),
-            "-f" => fs::metadata(path).is_ok_and(|m| m.is_file()),
-            "-d" => fs::metadata(path).is_ok_and(|m| m.is_dir()),
-            "-s" => fs::metadata(path).is_ok_and(|m| m.len() > 0),
-            "-h" | "-L" => fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()),
-            "-r" | "-w" | "-x" => {
-                let flag = match op {
-                    "-r" => libc::R_OK,
-                    "-w" => libc::W_OK,
-                    _ => libc::X_OK,
-                };
-                test_unix_eaccess_path(path, flag)
-            }
-            _ => unreachable!(),
-        })
-    }
-}
-
-/// Early dispatch for common 1-3 arg `test` / `[` forms (without trailing `]`)
-/// preserving exact GNU `TestParser` precedence; `None` falls back to
-/// `TestParser` so all diagnostics, `-t`/`-v`/`-o`/`-R`, virtual paths, and
-/// complex expressions remain untouched.
-pub(crate) fn fast_test_eval(
-    args: &[&str],
-    env_vars: &crate::shell::var_table::VarTable,
-) -> Option<bool> {
-    match args {
-        [single] => Some(!single.is_empty()),
-        [op, operand] => match *op {
-            "!" | "-z" => Some(operand.is_empty()),
-            "-n" => Some(!operand.is_empty()),
-            _ => fast_file_unary(op, operand, env_vars),
-        },
-        [left, mid, right] => match *mid {
-            "=" | "==" => Some(left == right),
-            "!=" => Some(left != right),
-            "<" => Some(left < right),
-            ">" => Some(left > right),
-            "-eq" | "-ne" | "-lt" | "-le" | "-gt" | "-ge" => fast_arith_three(left, mid, right),
-            "-a" => Some(!left.is_empty() && !right.is_empty()),
-            "-o" => Some(!left.is_empty() || !right.is_empty()),
-            // Check `-nt`/`-ot`/`-ef`? They are binary operators so must NOT
-            // fall into the leading `!` / `(` arms below.
-            "-nt" | "-ot" | "-ef" => None,
-            _ if *left == "!" => match *mid {
-                "!" | "-z" => Some(!right.is_empty()),
-                "-n" => Some(right.is_empty()),
-                _ => fast_file_unary(mid, right, env_vars).map(|b| !b),
-            },
-            _ if *left == "(" && *right == ")" => Some(!mid.is_empty()),
-            _ => None,
-        },
-        _ => None,
-    }
-}
-
 /// GNU `valid_number()` (general.c:248-281): base-10 `strtoimax` with
 /// leading whitespace skipped by strtoimax, trailing whitespace skipped
 /// manually, and the entire input must be consumed.  Rejects overflow,
@@ -1171,19 +999,12 @@ pub(crate) fn valid_number(s: &str) -> Option<i64> {
     if trimmed.is_empty() {
         return None;
     }
-    // strtoimax base 10: optional sign, then digits only.
-    let mut chars = trimmed.chars().peekable();
-    match chars.peek() {
-        Some('+') => {
-            chars.next();
-        }
-        Some('-') => {
-            chars.next();
-        }
-        _ => {}
-    }
-    let digits: String = chars.collect();
-    if digits.is_empty() || !digits.chars().all(|c| c.is_ascii_digit()) {
+    // strtoimax base 10: optional sign, then ASCII digits only (zero-alloc).
+    let digits = trimmed
+        .strip_prefix('+')
+        .or_else(|| trimmed.strip_prefix('-'))
+        .unwrap_or(trimmed);
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
     // Rust's i64::from_str_radix matches strtoimax base 10 for valid digit

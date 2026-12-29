@@ -159,6 +159,14 @@ pub(crate) const PATTERN_LITERAL_BACKSLASH_STR: &str = "\u{18}";
 /// payloads, never word text).
 pub(crate) const PARSE_ERROR_FIELD_SEP: char = '\u{1e}';
 
+/// Field separator inside a `__RUBASH_PARSE_ERROR_COND__` follow-on
+/// diagnostic field (`{line}\u{1}{message}`; parser/conditional_command.rs
+/// producer; command_execute.rs, public_accessors/parse_diagnostics.rs,
+/// command_substitution/body_scan.rs and parser/parse_error_view.rs
+/// consumers). A domain-local 0x01 record separator: it never enters word
+/// text (the COND payload is an assignment value on the error node only).
+pub(crate) const PARSE_ERROR_DIAG_SEP: char = '\u{1}';
+
 /// Prefix on a HereDocBody token whose delimiter was found but emitted a
 /// warning (lexer/mod.rs producer; execution_misc.rs and
 /// parser/parse_loop.rs consumers). Shares the SUBSCRIPT_CARRIER
@@ -1087,6 +1095,12 @@ pub(crate) const MARKERS: &[MarkerInfo] = &[
         user_reachable: true,
     },
     MarkerInfo {
+        name: "PARSE_ERROR_DIAG_SEP",
+        code: PARSE_ERROR_DIAG_SEP as u32,
+        boundaries: &[Boundary::Storage],
+        user_reachable: true,
+    },
+    MarkerInfo {
         name: "HEREDOC_WARNED_BODY_PREFIX",
         code: HEREDOC_WARNED_BODY_PREFIX as u32,
         boundaries: &[Boundary::Reparse],
@@ -1929,10 +1943,13 @@ mod tests {
     /// A new marker below U+0100 that fits neither fails here.
     #[test]
     fn word_marker_byte_predicate_scope_is_enforced() {
-        const OUT_OF_SCOPE_DOMAINS: [&str; 9] = [
+        const OUT_OF_SCOPE_DOMAINS: [&str; 10] = [
             // readline prompt-ignore layer
             "PROMPT_IGNORE_START",
             "PROMPT_IGNORE_END",
+            // parse-error COND follow-on field separator: assignment values
+            // on the error node only, never word text
+            "PARSE_ERROR_DIAG_SEP",
             // compound-assignment / heredoc / array-element transport
             "DEFERRED_COMPOUND_BODY",
             "PREEXPANDED_STDIN_BODY",

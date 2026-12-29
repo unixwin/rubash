@@ -202,7 +202,9 @@ impl Executor {
         // printed its own diagnostic during expand_arith_string and the
         // evaluation was abandoned before parsing (evalerror); do not
         // synthesize a second message from the raw text.
-        if self.shell_state.arithmetic_fatal_error.get() {
+        if self.shell_state.arithmetic_fatal_error.get()
+            || self.shell_state.arithmetic_nonfatal_error.get()
+        {
             return;
         }
         let display = raw_display.trim_start_matches([' ', '\t']);
@@ -343,6 +345,7 @@ impl Executor {
             self.shell_state.arithmetic_expansion_error.set(false);
             self.shell_state.arithmetic_fatal_error.set(false);
             self.shell_state.arithmetic_nonfatal_error.set(false);
+            self.shell_state.arithmetic_nonfatal_errexit.set(false);
             self.exit_code = 1;
             self.command_expansion_failed.set(true);
             return Ok(1);
@@ -401,6 +404,7 @@ impl Executor {
                     self.shell_state.arithmetic_fatal_error.set(false);
                     self.shell_state.arithmetic_expansion_error.set(false);
                     self.shell_state.arithmetic_nonfatal_error.set(false);
+                    self.shell_state.arithmetic_nonfatal_errexit.set(false);
                     self.exit_code = 1;
                     // rubash#439: an expansion error, not a failed
                     // command — no ERR trap.
@@ -408,6 +412,17 @@ impl Executor {
                     // rubash#1518: the arithmetic evalerror class — the
                     // reader's errexit promotion skips it.
                     self.evalerror_arith_pending.set(true);
+                    Err(ExecuteError::ExpansionFailure(1))
+                } else if self.shell_state.arithmetic_nonfatal_error.get() {
+                    // rubash#4689: non-fatal expansion error (e.g. `${#arr[@]}`
+                    // under `set -u`, GNU subst.c:7510-7516 `&expand_wdesc_error`)
+                    // abandons the `(( ))` command and the rest of its line with
+                    // status 1 without leaking the flag to the next command.
+                    self.shell_state.arithmetic_nonfatal_error.set(false);
+                    self.shell_state.arithmetic_nonfatal_errexit.set(false);
+                    self.shell_state.arithmetic_expansion_error.set(false);
+                    self.exit_code = 1;
+                    self.command_expansion_failed.set(true);
                     Err(ExecuteError::ExpansionFailure(1))
                 } else {
                     Ok(1)
@@ -576,18 +591,21 @@ impl Executor {
         while index < expressions.len() {
             // W_ARRAYREF (in-band ARRAYREF_FLAG) is a no-op for let — GNU
             // marks `let a[k]` operands but let.def never consults it.
-            let mut expression = crate::builtins::arrayref::take_arrayref_flag(&expressions[index])
-                .1
-                .to_string();
-            if expression.contains(COMPOUND_ASSIGNMENT_MARKER)
-                && expressions
+            let raw = crate::builtins::arrayref::take_arrayref_flag(&expressions[index]).1;
+            let expression: std::borrow::Cow<'_, str> = if raw.contains(COMPOUND_ASSIGNMENT_MARKER)
+            {
+                let mut joined = raw.to_string();
+                if expressions
                     .get(index + 1)
                     .is_some_and(|word| arithmetic_assignment_suffix(word))
-            {
-                expression.push_str(&expressions[index + 1]);
-                index += 1;
-            }
-            let expression = arithmetic_expression_arg(&expression);
+                {
+                    joined.push_str(&expressions[index + 1]);
+                    index += 1;
+                }
+                std::borrow::Cow::Owned(arithmetic_expression_arg(&joined))
+            } else {
+                std::borrow::Cow::Borrowed(raw)
+            };
             // GNU let.def:102 evalexp(arg, EXP_EXPANDED): the operand was
             // word-expanded once already — top-level `$name`/`$(...)` is
             // readtok junk ("operand expected"), never re-expanded. Indexed
@@ -662,7 +680,7 @@ impl Executor {
 
         for (index, word) in words.iter().enumerate() {
             let raw = raws.get(index).copied().flatten();
-            if expand_next && !crate::executor::command_prepare::raw_word_is_quoted(raw) {
+            if expand_next && !raw_word_suppresses_alias_expansion(raw) {
                 let mut seen = Vec::new();
                 let (mut alias_words, alias_expand_next) = self.expand_alias_word(word, &mut seen);
                 // The word came from an alias VALUE only when the table has
@@ -828,13 +846,12 @@ impl Executor {
             return Ok(false);
         }
 
-        // Bash never expands a quoted word as an alias (`'hi'` / `"hi"`).
+        // Bash never expands a quoted or backslash-escaped word as an alias
+        // (`'hi'`, `"hi"`, `\hi`).
         let word_is_quoted = cmd
             .word_metadata
             .first()
-            .map(|metadata| {
-                crate::executor::command_prepare::raw_word_is_quoted(Some(&metadata.raw))
-            })
+            .map(|metadata| raw_word_suppresses_alias_expansion(Some(&metadata.raw)))
             .unwrap_or(false);
         if word_is_quoted {
             return Ok(false);
@@ -1086,4 +1103,14 @@ fn alias_value_starts_reserved_word(value: &str) -> bool {
                 | "coproc",
         )
     )
+}
+
+/// Bash suppresses alias expansion for both quoted command words (`'hi'`,
+/// `"hi"`) and unquoted leading-backslash escapes (`\hi`, rubash#4684).
+/// `raw_word_is_quoted` only checks quote delimiters, so direct-AST execution
+/// (which does not set `__RUBASH_ALIAS_STREAMED`) must also check for a
+/// leading unquoted backslash on the raw command word.
+fn raw_word_suppresses_alias_expansion(raw: Option<&str>) -> bool {
+    crate::executor::command_prepare::raw_word_is_quoted(raw)
+        || raw.is_some_and(|raw| raw.starts_with('\\'))
 }

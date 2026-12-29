@@ -18,7 +18,7 @@ Because `rubash` is embedded as a library via `rubash::api::Session`, a panic on
 ### Eliminated in this audit
 - `src/executor/spawn_cwd.rs:104`: replaced `ALIAS_LOCK.lock().expect(...)` with `.unwrap_or_else(|e| e.into_inner())` so a poisoned mutex cannot panic a host process.
 - `src/executor/read_split.rs:18`: replaced `write!(rendered, ...).expect(...)` with `let _ = write!(rendered, ...);`.
-- `src/lexer/heredoc_scan.rs:386`: replaced `chars.next().unwrap()` after `chars.peek()` with `let Some(open) = chars.next() else { break; };`.
+- `src/lexer/heredoc_scan/dequote.rs:75`: replaced `chars.next().unwrap()` after `chars.peek()` with `let Some(open) = chars.next() else { break; };`.
 
 ## 2. Remaining Production Panic-Site Inventory
 

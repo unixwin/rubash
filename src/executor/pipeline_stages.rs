@@ -1955,6 +1955,7 @@ impl Executor {
         if let Some(status) = self.take_prefix_arith_failure_absolute(&prefix_arith_before) {
             return Ok(self.dead_member_stage_result(String::new(), String::new(), status));
         }
+        let mut measured_stdin: Option<crate::executor::external_setup::MeasuredStdinFile> = None;
         if fd0_redirect_wins {
             self.apply_external_stdin_redirect(command, &mut process)?;
         } else if stdin_inherit {
@@ -1970,6 +1971,17 @@ impl Executor {
             let duplicated =
                 crate::fd::duplicate_handle_inheritable(handle).map_err(ExecuteError::IoError)?;
             process.stdin(stdio_from_fd_handle(duplicated));
+        } else if self.pipeline_stage_measure_stdin.get() {
+            let payload = crate::executor::substitution_metadata::shell_text_to_raw_bytes(input);
+            if let Some((dup, tracker)) = self.create_measured_stdin_file(&payload) {
+                // rubash#4924: share one open file description with stage 0 so
+                // `pipeline_stdin_consumed` reports actual bytes read rather
+                // than unconditionally claiming `input.len()`.
+                process.stdin(Stdio::from(dup));
+                measured_stdin = Some(tracker);
+            } else {
+                process.stdin(Stdio::piped());
+            }
         } else {
             process.stdin(Stdio::piped());
         }
@@ -2451,6 +2463,37 @@ impl Executor {
                     .is_some_and(|error| super::shell_options::is_broken_pipe_error(&error))
             })
         });
+        // rubash#4620: when this external stage writes to the stage pipe
+        // (`fd1_target == Stdout`, unstreamed) and the downstream stage never
+        // reads stdin (`pipeline_stage_dead_pipe`), draining the capture pipe
+        // to EOF hides the broken pipe from the child — so under `trap '' PIPE`
+        // the child exits 0 and the post-stage boundary check blindly rewrites
+        // PIPESTATUS to silent 141 instead of letting the child observe EPIPE
+        // and emit its own write-error diagnostic. Close the parent's read end
+        // before waiting so the child gets a real kernel EPIPE / SIGPIPE
+        // respecting its inherited SIGPIPE disposition (on non-Unix, which has
+        // no kernel SIGPIPE, only close early when SIGPIPE is ignored so
+        // default/caught dispositions keep silent 141 via the boundary check).
+        let dead_pipe_stage_stdout = self.pipeline_stage_dead_pipe
+            && matches!(fd1_target, OutputTarget::Stdout)
+            && merged_shared_file.is_none()
+            && self.pipeline_stdout_stream.is_none()
+            && {
+                #[cfg(unix)]
+                {
+                    true
+                }
+                #[cfg(not(unix))]
+                {
+                    matches!(
+                        crate::builtins::trap::get_trap_action(
+                            &self.shell_state.env_vars,
+                            "SIGPIPE"
+                        ),
+                        Some(action) if action.is_empty()
+                    )
+                }
+            };
         if let Some(reader) = merged_stage_reader {
             // One pipe carries the merged stream in true write order; drain
             // it while the child runs, then reap. rubash#2020: on Windows
@@ -2460,8 +2503,15 @@ impl Executor {
             // end); unix keeps the plain blocking read-to-EOF-then-wait
             // (the kernel already records group deliveries).
             self.note_foreground_wait();
-            let (status, mut merged) =
-                super::pipeline_exec::wait_pipeline_stage_merged_output(self, &mut child, reader)?;
+            let (status, mut merged) = if dead_pipe_stage_stdout {
+                drop(reader);
+                (
+                    super::pipeline_exec::wait_pipeline_member_interruptibly(self, &mut child)?,
+                    Vec::new(),
+                )
+            } else {
+                super::pipeline_exec::wait_pipeline_stage_merged_output(self, &mut child, reader)?
+            };
             // The child is gone; its stdin pipe is broken, so the payload
             // writer thread (spawned above) has finished or is about to.
             if stdin_writer
@@ -2469,6 +2519,14 @@ impl Executor {
                 .unwrap_or_default()
             {
                 self.pipeline_stage_feed_sigpipe.set(true);
+            }
+            if let Some(tracker) = measured_stdin {
+                let consumed_raw = tracker.finish().unwrap_or(0);
+                let delta = crate::executor::substitution_metadata::shell_text_prefix_for_raw_len(
+                    input,
+                    consumed_raw,
+                );
+                self.pipeline_stdin_consumed.set(Some(delta));
             }
             merged.extend(self.finish_dev_fd_operands(dev_ops));
             if let Some(target) = merged_shared_file {
@@ -2533,6 +2591,9 @@ impl Executor {
             )));
         }
         self.note_foreground_wait();
+        if dead_pipe_stage_stdout {
+            drop(child.stdout.take());
+        }
         // rubash#2020: the drain+wait face of a sequential stage member. On
         // Windows the captured stdout/stderr drain on reader threads while
         // the child wait polls the engine signal mailbox between slices (a
@@ -2549,6 +2610,14 @@ impl Executor {
             .unwrap_or_default()
         {
             self.pipeline_stage_feed_sigpipe.set(true);
+        }
+        if let Some(tracker) = measured_stdin {
+            let consumed_raw = tracker.finish().unwrap_or(0);
+            let delta = crate::executor::substitution_metadata::shell_text_prefix_for_raw_len(
+                input,
+                consumed_raw,
+            );
+            self.pipeline_stdin_consumed.set(Some(delta));
         }
 
         // rubash#2293: stash the dup carriers' payloads for the
@@ -2777,7 +2846,7 @@ impl Executor {
         if command.pipe.is_none() || command.words.len() != 1 {
             return Ok(None);
         }
-        if self.shell_state.aliases.is_empty() {
+        if self.aliases_inactive() {
             return Ok(None);
         }
 

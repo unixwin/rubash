@@ -691,8 +691,6 @@ pub unsafe fn raw_read(h: HANDLE, buf: *mut u8, n: DWORD, got: *mut DWORD) -> BO
 
 // ---- engine-facing free functions (FdTable-independent) ----
 
-const FILE_APPEND_DATA: DWORD = 0x0000_0004;
-const SYNCHRONIZE: DWORD = 0x0010_0000;
 const CREATE_NEW: DWORD = 1;
 const OPEN_ALWAYS: DWORD = 4;
 const FILE_END: DWORD = 2;
@@ -912,21 +910,48 @@ pub fn is_dos_device_path(path: &std::path::Path) -> bool {
         && (upper.starts_with("COM") || upper.starts_with("LPT")))
 }
 
-/// `N>>file` — O_WRONLY|O_CREAT|O_APPEND. A handle must carry
-/// FILE_APPEND_DATA and NOT FILE_WRITE_DATA for Windows to force every
-/// write to end-of-file regardless of the shared offset (MSDN:
-/// FILE_APPEND_DATA "and not FILE_WRITE_DATA"); GENERIC_WRITE includes
-/// FILE_WRITE_DATA, so a GENERIC_WRITE handle wrote at offset 0 and
-/// `cmd >>existing` overwrote the head instead of appending.
+/// `N>>file` — O_WRONLY|O_CREAT|O_APPEND.
+///
+/// rubash#4793: MSYS2/Cygwin probes inherited handles with
+/// `NtQueryInformationFile(FileAccessInformation)` and requires
+/// `FILE_WRITE_DATA` to mark the descriptor writable; handles carrying
+/// only `FILE_APPEND_DATA` cause MSYS children (Git Bash and its tools)
+/// to fail every write with `EBADF` (`Bad file descriptor`). Open with
+/// `GENERIC_WRITE` (which grants both `FILE_WRITE_DATA` and
+/// `FILE_APPEND_DATA`) and seek disk files to EOF so writes append
+/// rather than overwriting from offset 0.
 pub fn open_file_append(path: &std::path::Path) -> std::io::Result<HANDLE> {
-    // niubash#519: DOS devices reject FILE_APPEND_DATA; appending to a
-    // stream device is a no-op anyway, so GENERIC_WRITE carries `exec
-    // 3>>/dev/tty` (redir.c redir_open's open() — O_APPEND on a POSIX tty
-    // succeeds, the Windows adaptation must not fail the open).
+    // niubash#519: DOS devices reject FILE_APPEND_DATA and have no file
+    // offset; appending to a stream device is a no-op, so GENERIC_WRITE
+    // carries `exec 3>>/dev/tty`.
     if is_dos_device_path(path) {
         return open_file_write(path);
     }
-    create_file(path, FILE_APPEND_DATA | SYNCHRONIZE, OPEN_ALWAYS)
+    let h = create_file(path, GENERIC_WRITE, OPEN_ALWAYS)?;
+    if is_disk_file(h) {
+        if let Err(err) = seek_end(h) {
+            close_handle(h);
+            return Err(err);
+        }
+    }
+    Ok(h)
+}
+
+/// Existing-file append open (`O_WRONLY|O_APPEND` without `O_CREAT`)
+/// using `GENERIC_WRITE` + EOF seek so inherited handles stay writable
+/// by MSYS2/Git Bash children (rubash#4793).
+pub fn open_file_append_existing(path: &std::path::Path) -> std::io::Result<HANDLE> {
+    if is_dos_device_path(path) {
+        return open_file_write(path);
+    }
+    let h = create_file(path, GENERIC_WRITE, OPEN_EXISTING)?;
+    if is_disk_file(h) {
+        if let Err(err) = seek_end(h) {
+            close_handle(h);
+            return Err(err);
+        }
+    }
+    Ok(h)
 }
 
 /// GENERIC_WRITE on an existing path — the device-open shape: DOS
@@ -1501,9 +1526,13 @@ pub fn write_all(h: HANDLE, bytes: &[u8]) -> std::io::Result<()> {
 /// Move the shared file offset to end-of-file (append-by-seek for `<>`
 /// readers, or `consume` semantics).
 pub fn seek_end(h: HANDLE) -> std::io::Result<()> {
-    let r = unsafe { sys_set_file_pointer(h, 0, std::ptr::null_mut(), FILE_END) };
+    let mut high: i32 = 0;
+    let r = unsafe { sys_set_file_pointer(h, 0, &mut high, FILE_END) };
     if r == 0xFFFF_FFFF {
-        return Err(std::io::Error::last_os_error());
+        let err = std::io::Error::last_os_error();
+        if err.raw_os_error() != Some(0) {
+            return Err(err);
+        }
     }
     Ok(())
 }

@@ -69,6 +69,26 @@ impl Executor {
         // the scan ever recorded without setting a status.
         diag.flush_with(|| self.diagnostic_prolog());
         drop(diag);
+        // rubash#4755 rule (b): the name behind a `builtin` prefix gets
+        // the same literal-first dequote fallback as a plain command
+        // word; only a builtin-table hit counts as a literal resolution
+        // on this path, and the fallback fires only when the dequoted
+        // form IS a builtin (anything else keeps the historical
+        // not-a-shell-builtin report under the literal name).
+        let mut operands = operands;
+        if let Some(first) = operands.first().cloned() {
+            if let Some(dequoted) = super::command_prepare::midword_backslash_fallback_builtin_word(
+                self,
+                &first,
+                cmd.word_metadata
+                    .get(1)
+                    .map(|metadata| metadata.raw.as_str()),
+            ) {
+                if crate::executor::builtin_names::is_shell_builtin_name(&dequoted) {
+                    operands[0] = dequoted;
+                }
+            }
+        }
         let args: &[String] = &operands;
         let Some(name) = args.first().map(String::as_str) else {
             // rubash#1643: a bare `builtin` runs no builtin, but GNU still

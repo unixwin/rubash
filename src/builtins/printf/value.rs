@@ -3,6 +3,7 @@ use super::float::format_float;
 use super::longdouble::FloatVal;
 use super::number::{invalid_number_error, parse_i64, parse_long_double, parse_u64};
 use super::FormatSpec;
+use std::borrow::Cow;
 
 /// One queued diagnostic: the bare builtin_error body plus whether it is
 /// fatal (GNU conversion_error -> exit status 1). The tescape missing-digit
@@ -68,7 +69,7 @@ pub(super) fn format_value(
         spec.precision
     };
     let rendered = match spec.specifier {
-        's' | 'S' => truncate_precision_locale(value.to_string(), effective_precision, byte_mode),
+        's' | 'S' => truncate_precision_str(value, effective_precision, byte_mode).into_owned(),
         'b' => {
             let (expanded, stop, diagnostic) = expand_percent_b(value);
             stop_output = stop;
@@ -84,10 +85,10 @@ pub(super) fn format_value(
             effective_precision,
             byte_mode,
         ),
-        'Q' => shell_quote_form(
-            &truncate_precision_locale(value.to_string(), effective_precision, byte_mode),
-            spec.alternate_form,
-        ),
+        'Q' => {
+            let truncated = truncate_precision_str(value, effective_precision, byte_mode);
+            shell_quote_form(&truncated, spec.alternate_form)
+        }
         'c' | 'C' => first_char_or_byte(value, byte_mode),
         'd' | 'i' => {
             let parsed = parse_i64(value);
@@ -127,15 +128,15 @@ pub(super) fn format_value(
         }
     };
 
-    let mut width_spec = spec.clone();
+    let mut effective_zero_pad = spec.zero_pad;
     if spec.precision.is_some() && matches!(spec.specifier, 'd' | 'i' | 'u' | 'x' | 'X' | 'o') {
-        width_spec.zero_pad = false;
+        effective_zero_pad = false;
     }
     // The '0' flag has no effect on a non-finite result: glibc pads
     // inf/nan with spaces and keeps any sign adjacent to the word
     // (`%010a` of nan is `       nan`, not `0000000nan`).
     if nonfinite {
-        width_spec.zero_pad = false;
+        effective_zero_pad = false;
     }
     // The '0' flag is defined only for numeric conversions. GNU hands
     // %s/%c to libc printf via the PF macro (builtins/printf.def), where
@@ -143,7 +144,7 @@ pub(super) fn format_value(
     // through printstr (printf.def:861), which honors only '-' among the
     // flags and always pads with spaces (rubash#2336).
     if matches!(spec.specifier, 's' | 'S' | 'c' | 'C' | 'b' | 'q' | 'Q') {
-        width_spec.zero_pad = false;
+        effective_zero_pad = false;
     }
     // GNU getintmax/getuintmax (printf.def:1416+): a PRESENT but empty
     // numeric operand makes strtoimax leave ep==s, so chk_converror calls
@@ -161,7 +162,14 @@ pub(super) fn format_value(
         diagnostics.push((invalid_number_error(&value), true));
     }
     (
-        apply_width_locale(rendered, &width_spec, byte_mode),
+        apply_width_locale(
+            rendered,
+            spec.width,
+            spec.left_adjust,
+            effective_zero_pad,
+            spec.specifier,
+            byte_mode,
+        ),
         stop_output,
         diagnostics,
     )
@@ -177,12 +185,84 @@ pub(super) fn truncate_precision(value: String, precision: Option<usize>) -> Str
 /// Locale-aware precision: character count in a multibyte locale, raw byte
 /// count otherwise. Byte truncation is not rewound to a character boundary,
 /// which is why a cut can leave a dangling multibyte lead byte behind.
-fn truncate_precision_locale(value: String, precision: Option<usize>, byte_mode: bool) -> String {
+#[inline]
+fn has_raw_byte_marker(value: &str) -> bool {
+    if value.is_ascii() {
+        return false;
+    }
+    char::from_u32(crate::executor::substitution_metadata::RAW_BYTE_MARKER_ESCAPE)
+        .is_some_and(|sentinel| value.contains(sentinel))
+}
+
+fn truncate_precision_str<'a>(
+    value: &'a str,
+    precision: Option<usize>,
+    byte_mode: bool,
+) -> Cow<'a, str> {
+    let Some(precision) = precision else {
+        return Cow::Borrowed(value);
+    };
+    if !byte_mode {
+        if value.is_ascii() {
+            return if value.len() <= precision {
+                Cow::Borrowed(value)
+            } else {
+                Cow::Borrowed(&value[..precision])
+            };
+        }
+        return Cow::Owned(value.chars().take(precision).collect());
+    }
+    if !has_raw_byte_marker(value) {
+        if value.len() <= precision {
+            return Cow::Borrowed(value);
+        }
+        if value.is_char_boundary(precision) {
+            return Cow::Borrowed(&value[..precision]);
+        }
+        return Cow::Owned(crate::executor::substitution_metadata::bytes_to_shell_text(
+            &value.as_bytes()[..precision],
+        ));
+    }
+    let raw = locale_byte_span(value);
+    if raw.len() <= precision {
+        return Cow::Borrowed(value);
+    }
+    Cow::Owned(crate::executor::substitution_metadata::bytes_to_shell_text(
+        &raw[..precision],
+    ))
+}
+
+/// Locale-aware precision: character count in a multibyte locale, raw byte
+/// count otherwise. Byte truncation is not rewound to a character boundary,
+/// which is why a cut can leave a dangling multibyte lead byte behind.
+fn truncate_precision_locale(
+    mut value: String,
+    precision: Option<usize>,
+    byte_mode: bool,
+) -> String {
     let Some(precision) = precision else {
         return value;
     };
     if !byte_mode {
+        if value.is_ascii() {
+            if value.len() > precision {
+                value.truncate(precision);
+            }
+            return value;
+        }
         return value.chars().take(precision).collect();
+    }
+    if !has_raw_byte_marker(&value) {
+        if value.len() <= precision {
+            return value;
+        }
+        if value.is_char_boundary(precision) {
+            value.truncate(precision);
+            return value;
+        }
+        return crate::executor::substitution_metadata::bytes_to_shell_text(
+            &value.as_bytes()[..precision],
+        );
     }
     let raw = locale_byte_span(&value);
     if raw.len() <= precision {
@@ -201,6 +281,13 @@ fn first_char_or_byte(value: &str, byte_mode: bool) -> String {
     if !byte_mode {
         return value.chars().next().unwrap_or('\0').to_string();
     }
+    let bytes = value.as_bytes();
+    if bytes.is_empty() {
+        return crate::executor::substitution_metadata::bytes_to_shell_text(&[0]);
+    }
+    if bytes[0] < 0x80 && bytes[0] != 0 {
+        return char::from(bytes[0]).to_string();
+    }
     let raw = locale_byte_span(value);
     if raw.is_empty() {
         return crate::executor::substitution_metadata::bytes_to_shell_text(&[0]);
@@ -210,13 +297,26 @@ fn first_char_or_byte(value: &str, byte_mode: bool) -> String {
 
 /// Locale-aware width: counts bytes in a single-byte locale so the padding
 /// reaches the byte target, not the character target.
-fn apply_width_locale(value: String, spec: &FormatSpec, byte_mode: bool) -> String {
-    let Some(width) = spec.width else {
+fn apply_width_locale(
+    value: String,
+    width: Option<usize>,
+    left_adjust: bool,
+    zero_pad: bool,
+    specifier: char,
+    byte_mode: bool,
+) -> String {
+    let Some(width) = width else {
         return value;
     };
 
     let len = if byte_mode {
-        locale_byte_span(&value).len()
+        if !has_raw_byte_marker(&value) {
+            value.len()
+        } else {
+            locale_byte_span(&value).len()
+        }
+    } else if value.is_ascii() {
+        value.len()
     } else {
         value.chars().count()
     };
@@ -225,26 +325,23 @@ fn apply_width_locale(value: String, spec: &FormatSpec, byte_mode: bool) -> Stri
     }
 
     let pad = width - len;
-    let pad_char = if spec.zero_pad && !spec.left_adjust {
-        '0'
-    } else {
-        ' '
-    };
-    let padding: String = std::iter::repeat_n(pad_char, pad).collect();
+    let pad_char = if zero_pad && !left_adjust { '0' } else { ' ' };
+    let mut out = String::with_capacity(value.len() + pad);
 
-    if spec.left_adjust {
-        format!("{value}{padding}")
-    } else if spec.zero_pad {
+    if left_adjust {
+        out.push_str(&value);
+        out.extend(std::iter::repeat_n(pad_char, pad));
+    } else if zero_pad {
         // glibc pads a zero-padded number after its sign and any 0x/0X
         // prefix: `%015a` of 5 is `0x000000000ap-1`, `%#010x` of 255 is
         // `0x000000ff` (oracle probes, issue #879). Only the hex-prefix
         // conversions can carry such a prefix here, so every other
         // specifier keeps the previous sign-only split byte-for-byte.
-        let (sign, rest) = match value.chars().next() {
-            Some('+' | '-' | ' ') => value.split_at(1),
+        let (sign, rest) = match value.as_bytes().first() {
+            Some(b'+' | b'-' | b' ') => value.split_at(1),
             _ => ("", value.as_str()),
         };
-        let (prefix, digits) = match spec.specifier {
+        let (prefix, digits) = match specifier {
             'x' | 'X' | 'a' | 'A' => {
                 match rest.strip_prefix("0x").or_else(|| rest.strip_prefix("0X")) {
                     Some(stripped) => (&rest[..2], stripped),
@@ -253,10 +350,15 @@ fn apply_width_locale(value: String, spec: &FormatSpec, byte_mode: bool) -> Stri
             }
             _ => ("", rest),
         };
-        format!("{sign}{prefix}{padding}{digits}")
+        out.push_str(sign);
+        out.push_str(prefix);
+        out.extend(std::iter::repeat_n(pad_char, pad));
+        out.push_str(digits);
     } else {
-        format!("{padding}{value}")
+        out.extend(std::iter::repeat_n(pad_char, pad));
+        out.push_str(&value);
     }
+    out
 }
 
 /// The byte view of a word: raw-byte marker pairs (substitution_metadata)
@@ -277,55 +379,73 @@ pub(super) fn locale_byte_span(value: &str) -> Vec<u8> {
     }
 }
 
+/// Format an unsigned integer into a stack buffer (base 8, 10, or 16) and
+/// return the slice of ASCII digits.
+#[inline]
+fn format_u64_stack(mut value: u64, radix: u64, uppercase: bool, buf: &mut [u8; 32]) -> &str {
+    const LOWER: &[u8; 16] = b"0123456789abcdef";
+    const UPPER: &[u8; 16] = b"0123456789ABCDEF";
+    let table = if uppercase { UPPER } else { LOWER };
+    if value == 0 {
+        buf[31] = b'0';
+        return "0";
+    }
+    let mut pos = buf.len();
+    while value > 0 {
+        pos -= 1;
+        buf[pos] = table[(value % radix) as usize];
+        value /= radix;
+    }
+    std::str::from_utf8(&buf[pos..]).unwrap_or("0")
+}
+
 fn format_unsigned_integer(value: u64, radix: u32, uppercase: bool, spec: &FormatSpec) -> String {
-    let mut rendered = match (radix, uppercase) {
-        (10, _) => value.to_string(),
-        (8, _) => format!("{value:o}"),
-        (16, false) => format!("{value:x}"),
-        (16, true) => format!("{value:X}"),
-        _ => value.to_string(),
+    let mut buf = [0u8; 32];
+    let digits = if value == 0 && spec.precision == Some(0) {
+        ""
+    } else {
+        format_u64_stack(value, u64::from(radix), uppercase, &mut buf)
     };
-
-    rendered = apply_integer_precision(rendered, value == 0, spec.precision);
-
-    if !spec.alternate_form {
-        return rendered;
-    }
-
-    match (radix, uppercase) {
-        (8, _) if !rendered.starts_with('0') => format!("0{rendered}"),
-        (16, false) if value != 0 => format!("0x{rendered}"),
-        (16, true) if value != 0 => format!("0X{rendered}"),
-        _ => rendered,
-    }
+    let prec_zeros = spec.precision.map_or(0, |p| p.saturating_sub(digits.len()));
+    let prefix = if !spec.alternate_form {
+        ""
+    } else {
+        match (radix, uppercase) {
+            (8, _) if prec_zeros == 0 && !digits.starts_with('0') => "0",
+            (16, false) if value != 0 => "0x",
+            (16, true) if value != 0 => "0X",
+            _ => "",
+        }
+    };
+    let mut out = String::with_capacity(prefix.len() + prec_zeros + digits.len());
+    out.push_str(prefix);
+    out.extend(std::iter::repeat_n('0', prec_zeros));
+    out.push_str(digits);
+    out
 }
 
 fn format_signed_integer(value: i64, spec: &FormatSpec) -> String {
-    let mut rendered =
-        apply_integer_precision(value.unsigned_abs().to_string(), value == 0, spec.precision);
-    if value < 0 {
-        rendered.insert(0, '-');
-    } else if spec.explicit_sign {
-        rendered.insert(0, '+');
-    } else if spec.leading_space_sign {
-        rendered.insert(0, ' ');
-    }
-    rendered
-}
-
-fn apply_integer_precision(mut digits: String, is_zero: bool, precision: Option<usize>) -> String {
-    let Some(precision) = precision else {
-        return digits;
+    let mut buf = [0u8; 32];
+    let digits = if value == 0 && spec.precision == Some(0) {
+        ""
+    } else {
+        format_u64_stack(value.unsigned_abs(), 10, false, &mut buf)
     };
-    if precision == 0 && is_zero {
-        return String::new();
-    }
-    let len = digits.chars().count();
-    if len < precision {
-        let padding: String = std::iter::repeat_n('0', precision - len).collect();
-        digits = format!("{padding}{digits}");
-    }
-    digits
+    let prec_zeros = spec.precision.map_or(0, |p| p.saturating_sub(digits.len()));
+    let sign = if value < 0 {
+        "-"
+    } else if spec.explicit_sign {
+        "+"
+    } else if spec.leading_space_sign {
+        " "
+    } else {
+        ""
+    };
+    let mut out = String::with_capacity(sign.len() + prec_zeros + digits.len());
+    out.push_str(sign);
+    out.extend(std::iter::repeat_n('0', prec_zeros));
+    out.push_str(digits);
+    out
 }
 
 pub(super) fn apply_width(value: String, spec: &FormatSpec) -> String {
@@ -333,7 +453,11 @@ pub(super) fn apply_width(value: String, spec: &FormatSpec) -> String {
         return value;
     };
 
-    let len = value.chars().count();
+    let len = if value.is_ascii() {
+        value.len()
+    } else {
+        value.chars().count()
+    };
     if len >= width {
         return value;
     }
@@ -344,16 +468,64 @@ pub(super) fn apply_width(value: String, spec: &FormatSpec) -> String {
     } else {
         ' '
     };
-    let padding: String = std::iter::repeat_n(pad_char, pad).collect();
+    let mut out = String::with_capacity(value.len() + pad);
 
     if spec.left_adjust {
-        format!("{value}{padding}")
-    } else if spec.zero_pad && matches!(value.chars().next(), Some('+' | '-' | ' ')) {
-        let mut chars = value.chars();
-        let sign = chars.next().unwrap_or_default();
-        let rest: String = chars.collect();
-        format!("{sign}{padding}{rest}")
+        out.push_str(&value);
+        out.extend(std::iter::repeat_n(pad_char, pad));
+    } else if spec.zero_pad && matches!(value.as_bytes().first(), Some(b'+' | b'-' | b' ')) {
+        let (sign, rest) = value.split_at(1);
+        out.push_str(sign);
+        out.extend(std::iter::repeat_n(pad_char, pad));
+        out.push_str(rest);
     } else {
-        format!("{padding}{value}")
+        out.extend(std::iter::repeat_n(pad_char, pad));
+        out.push_str(&value);
+    }
+    out
+}
+
+#[cfg(test)]
+mod printf_value_zero_alloc_tests {
+    use super::format_value;
+    use crate::builtins::printf::FormatSpec;
+
+    fn spec(specifier: char) -> FormatSpec {
+        FormatSpec {
+            specifier,
+            ..FormatSpec::default()
+        }
+    }
+
+    #[test]
+    fn precision_width_and_integer_formatting_match_gnu() {
+        let mut s = spec('s');
+        s.precision = Some(5);
+        s.width = Some(8);
+        s.left_adjust = true;
+        assert_eq!(format_value("hello world", &s, true).0, "hello   ");
+
+        let mut d = spec('d');
+        d.width = Some(6);
+        d.zero_pad = true;
+        assert_eq!(format_value("-42", &d, true).0, "-00042");
+
+        let mut d_prec = spec('d');
+        d_prec.precision = Some(0);
+        assert_eq!(format_value("0", &d_prec, true).0, "");
+
+        let mut x = spec('x');
+        x.alternate_form = true;
+        x.width = Some(8);
+        x.zero_pad = true;
+        assert_eq!(format_value("255", &x, true).0, "0x0000ff");
+
+        let mut o = spec('o');
+        o.alternate_form = true;
+        o.precision = Some(0);
+        assert_eq!(format_value("0", &o, true).0, "0");
+
+        let c = spec('c');
+        assert_eq!(format_value("hello", &c, true).0, "h");
     }
 }

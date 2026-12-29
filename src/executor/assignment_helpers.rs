@@ -654,9 +654,7 @@ pub(in crate::executor) fn assoc_entries(value: &str) -> Vec<(String, String)> {
 /// array hits the previous write's render instead of re-scanning it
 /// (perf: assoc parse was ~244us/call; an OMB-style 256-entry fill paid it
 /// per write, O(n^2) overall, 192x slower than GNU assoc.c hash inserts).
-pub(in crate::executor) fn assoc_entries_cached(
-    value: &str,
-) -> std::sync::Arc<Vec<(String, String)>> {
+pub(crate) fn assoc_entries_cached(value: &str) -> std::sync::Arc<Vec<(String, String)>> {
     let cache = assoc_parse_cache()
         .lock()
         .unwrap_or_else(|e| e.into_inner());
@@ -708,7 +706,7 @@ fn unquote_assoc_stored_segment(value: &str) -> String {
     unquote_stored_element_value(value)
 }
 
-fn assoc_entries_uncached(value: &str) -> Vec<(String, String)> {
+pub(crate) fn assoc_entries_uncached(value: &str) -> Vec<(String, String)> {
     let Some(inner) = value
         .strip_prefix('(')
         .and_then(|value| value.strip_suffix(')'))

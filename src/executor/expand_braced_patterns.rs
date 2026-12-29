@@ -202,6 +202,13 @@ impl Executor {
                     .unwrap_or_default(),
             );
         }
+        if matches!(var_name, "#" | "?" | "-" | "$" | "!") {
+            return Some(
+                self.parameter_error_value(var_name)
+                    .map(|value| self.apply_parameter_transform_value(&value, transform))
+                    .unwrap_or_default(),
+            );
+        }
         if let Some(value) = self.array_element_parameter_value(var_name) {
             return Some(self.apply_parameter_transform_value(&value, transform));
         }
@@ -374,6 +381,17 @@ impl Executor {
             }
             return Some(apply_parameter_case_mod(value, operation, pattern));
         }
+        let values = self.indirect_target_values(target_name);
+        if !values.is_empty() {
+            let values = values
+                .into_iter()
+                .map(|value| apply_parameter_case_mod(&value, operation, pattern))
+                .collect::<Vec<_>>();
+            if target_name == "*" {
+                return Some(values.join(&self.ifs_first_char_separator()));
+            }
+            return Some(self.join_expanded_array_values(values, target_name));
+        }
 
         Some(String::new())
     }
@@ -386,8 +404,14 @@ fn split_top_level_pattern_operator(name: &str) -> Option<(&str, &str, PatternRe
     }
     // In `${##word}` and `${#%word}`, the first `#` names `$#`; the
     // following operator must retain that special-parameter name.
-    if let Some(pattern) = name.strip_prefix("##") {
+    if let Some(pattern) = name.strip_prefix("###") {
         return Some(("#", pattern, PatternRemoval::LongestPrefix));
+    }
+    if let Some(pattern) = name.strip_prefix("##") {
+        return Some(("#", pattern, PatternRemoval::ShortestPrefix));
+    }
+    if let Some(pattern) = name.strip_prefix("#%%") {
+        return Some(("#", pattern, PatternRemoval::LongestSuffix));
     }
     if let Some(pattern) = name.strip_prefix("#%") {
         return Some(("#", pattern, PatternRemoval::ShortestSuffix));
@@ -430,7 +454,7 @@ fn split_top_level_pattern_operator(name: &str) -> Option<(&str, &str, PatternRe
             index += 1;
             continue;
         }
-        if nested == 0 && matches!(b, b'#' | b'%') {
+        if nested == 0 && index > 0 && matches!(b, b'#' | b'%') {
             let repeated = bytes.get(index + 1) == Some(&b);
             let operator = match (b, repeated) {
                 (b'#', true) => PatternRemoval::LongestPrefix,
@@ -455,8 +479,14 @@ mod pattern_split_equiv_tests {
         if name.starts_with('!') {
             return None;
         }
-        if let Some(pattern) = name.strip_prefix("##") {
+        if let Some(pattern) = name.strip_prefix("###") {
             return Some(("#", pattern, PatternRemoval::LongestPrefix));
+        }
+        if let Some(pattern) = name.strip_prefix("##") {
+            return Some(("#", pattern, PatternRemoval::ShortestPrefix));
+        }
+        if let Some(pattern) = name.strip_prefix("#%%") {
+            return Some(("#", pattern, PatternRemoval::LongestSuffix));
         }
         if let Some(pattern) = name.strip_prefix("#%") {
             return Some(("#", pattern, PatternRemoval::ShortestSuffix));
@@ -493,7 +523,7 @@ mod pattern_split_equiv_tests {
                 index += 1;
                 continue;
             }
-            if nested == 0 && matches!(ch, '#' | '%') {
+            if nested == 0 && byte_index > 0 && matches!(ch, '#' | '%') {
                 let repeated = chars.get(index + 1).is_some_and(|(_, next)| *next == ch);
                 let operator = match (ch, repeated) {
                     ('#', true) => PatternRemoval::LongestPrefix,

@@ -176,6 +176,42 @@ impl ConditionalArithParser<'_> {
     /// `a[0] ++` is a valid post-increment.
     pub(super) fn parse_variable(&mut self) -> Option<i128> {
         let tok_start = self.pos;
+        // Fast path for plain scalar reads (no `[` subscript, no trailing `++`/`--`):
+        // avoids allocating two `String`s inside `ArithLValue::Scalar`.
+        let mut scan = self.pos;
+        if let Some(&first) = self.input.get(scan) {
+            if first == b'_' || first.is_ascii_alphabetic() {
+                scan += 1;
+                while self
+                    .input
+                    .get(scan)
+                    .is_some_and(|&ch| ch == b'_' || ch.is_ascii_alphanumeric())
+                {
+                    scan += 1;
+                }
+                if self.input.get(scan) != Some(&b'[') {
+                    let mut after = scan;
+                    while self.input.get(after).is_some_and(u8::is_ascii_whitespace) {
+                        after += 1;
+                    }
+                    let rest = &self.input[after..];
+                    if !rest.starts_with(b"++") && !rest.starts_with(b"--") {
+                        let name = std::str::from_utf8(&self.input[tok_start..scan]).ok()?;
+                        self.pos = after;
+                        self.note_operand(tok_start);
+                        if self.noeval > 0 {
+                            return Some(0);
+                        }
+                        let resolved = self.resolved_lvalue_name_cow(name);
+                        let value = self.variable_value(resolved.as_ref());
+                        if value.is_none() && self.error.is_none() {
+                            self.fail_operand_expected();
+                        }
+                        return value;
+                    }
+                }
+            }
+        }
         let lvalue = self.parse_lvalue()?;
         // GNU expr.c:1458-1459: `++`/`--` directly after the STR token
         // (whitespace already skipped by readtok) is POSTINC/POSTDEC; exp0

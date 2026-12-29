@@ -342,18 +342,24 @@ pub(in crate::executor) fn char_is_text_non_ascii(ch: char) -> bool {
     (ch as u32) >= 0x80 && !matches!(ch as u32, 0xE000..=0xEFFF)
 }
 
+// Both gates test the pure character scan FIRST: `is_utf8()` resolves the
+// locale variable chain (LC_ALL/LC_CTYPE/LC_MESSAGES/LANG, falling back to
+// the process environment block) on every call, while ASCII-only sides,
+// the common case, can never need byte units whatever the locale. GNU
+// resolves the locale once at assignment (locale.c set_locale_var), never
+// per match; `help 'c*'` spent 56% of its time here (78 topic matches).
 pub(in crate::executor) fn sides_need_byte_locale_units(pattern: &str, word: &str) -> bool {
-    !crate::locale::is_utf8()
-        && (pattern.chars().any(char_is_text_non_ascii) || word.chars().any(char_is_text_non_ascii))
+    (pattern.chars().any(char_is_text_non_ascii) || word.chars().any(char_is_text_non_ascii))
+        && !crate::locale::is_utf8()
 }
 
 pub(in crate::executor) fn sides_need_byte_locale_units_staged(
     pattern: &str,
     word_chars: &[char],
 ) -> bool {
-    !crate::locale::is_utf8()
-        && (pattern.chars().any(char_is_text_non_ascii)
-            || word_chars.iter().copied().any(char_is_text_non_ascii))
+    (pattern.chars().any(char_is_text_non_ascii)
+        || word_chars.iter().copied().any(char_is_text_non_ascii))
+        && !crate::locale::is_utf8()
 }
 
 /// Split every ordinary non-ASCII char in an already-staged unit buffer
@@ -708,7 +714,7 @@ pub(in crate::executor) fn case_pattern_matches_at_with_case(
     pattern_index == pattern.len()
 }
 
-fn case_pattern_atom_matches(
+pub(in crate::executor) fn case_pattern_atom_matches(
     pattern: &[char],
     pattern_index: usize,
     candidate: char,
@@ -1134,7 +1140,62 @@ fn bracket_posix_class_matches(
     let mut end = start + 2;
     while end + 1 < pattern.len() {
         if pattern[end] == ':' && pattern[end + 1] == ']' {
-            let class: String = pattern[start + 2..end].iter().collect();
+            // lib/glob/sm_loop.c:460-474 BRACKMATCH: the class name is the
+            // span between `[:` and the first `:]` copied VERBATIM, and then
+            // DEQUOTE_PATHNAME (ccname) — glob.c:431 udequote_pathname /
+            // glob.c:452 wcdequote_pathname — removes the escape carrier in
+            // front of each character ("As a result of a POSIX discussion,
+            // char class names are allowed to be quoted", sm_loop.c:471).
+            // That is bash 5.3's "quoted character classes work as if they
+            // were unquoted now" (glob3.sub): `[[:"al"p"ha":]]` and
+            // `[[:al\pha:]]` both classify as `alpha`, while an invalid name
+            // still yields no match (sm_loop.c:475-486).
+            //
+            // Every other byte of the span is DATA: GNU never drops a quote
+            // character there, so an unquoted expansion that produces one
+            // makes the name invalid (`q='"'; case x in [[:${q}alpha${q}:]])`
+            // is `bad` on 5.3.20). Quote characters written in the SOURCE
+            // never reach this matcher — the pattern builders remove them
+            // and protect what they quoted (compound_exec/case.rs
+            // escape_case_pattern_literal, glob.rs compound_element_glob_
+            // pattern), which is where GNU's parser leaves CTLESC too
+            // (parse.y:5694-5706).
+            //
+            // GNU's matcher never sees a CTLESC: quote_string_for_globbing
+            // (pathexp.c:212) has already turned each quoted character into
+            // `\c` or a bare `c` before strmatch. Rubash's patterns keep the
+            // CTLESC carrier and this matcher reads it as an escape
+            // everywhere else (case_pattern_atom_matches and the member loop
+            // in case_bracket_expression_matches_with_case), so the
+            // class-name dequote folds the two quoting carriers that loop
+            // reads: `\` and the CTLESC port. A carrier at the very end of
+            // the span has nothing to quote and is dropped, like
+            // udequote_pathname's trailing backslash (glob.c:436-440).
+            //
+            // PATTERN_LITERAL_BACKSLASH (\x18) is deliberately NOT folded.
+            // It names an already-dequoted literal backslash: GNU's
+            // quote_string_for_globbing spells a quoted backslash as TWO
+            // pattern backslashes (pathexp.c:271-274) precisely so that
+            // DEQUOTE_PATHNAME leaves one in the name, and a backslash in a
+            // class name is an invalid name (`[[:al\\pha:]]` matches nothing
+            // on 5.3.20). The staged path already presents the marker that
+            // way (flatten_pattern_to_byte_chars turns it into the
+            // backslash byte-char); on the unstaged glob path it only ever
+            // arrives as a raw U+0018 byte written in the source, which GNU
+            // keeps as data (parse.y:5695-5699 quotes a raw carrier byte at
+            // read time) — folding it turned `echo [[:al\x18pha:]]` beside a
+            // file `x` into a match.
+            let mut class = String::new();
+            let mut scan = start + 2;
+            while scan < end {
+                let carrier = matches!(pattern[scan], '\\' | crate::executor::markers::CTLESC);
+                scan += usize::from(carrier);
+                if scan >= end {
+                    break;
+                }
+                class.push(pattern[scan]);
+                scan += 1;
+            }
             return Some((posix_class_matches(&class, candidate), end + 2));
         }
         end += 1;

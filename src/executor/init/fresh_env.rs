@@ -133,6 +133,27 @@ impl Executor {
                 if value.contains('\\') {
                     *value = value.replace('\\', "/");
                 }
+                // niubash#1363: HOME additionally takes the POSIX
+                // display form $PWD is born with (shell_pwd_display:
+                // `C:/...` -> `/c/...`). The MSYS runtime presents
+                // HOME in that form in both birth cases -- derived
+                // from the profile when absent (the USERPROFILE seed
+                // in Executor::new lands here before this
+                // finalization) and converted when inherited in
+                // native drive spelling (Git Bash probe: HOME unset
+                // and HOME=C:\Users\... both yield /c/Users/...).
+                // Prefix consumers that fold $PWD against $HOME --
+                // starship's directory module is the field report --
+                // need the two spellings to agree. Native-child
+                // materialization converts back at the spawn
+                // boundary (shell_path_to_windows), so no consumer
+                // depends on the drive spelling here. TMPDIR keeps
+                // the slash-only normalization above: only its
+                // injected default is form-managed, and that default
+                // is already POSIX by construction.
+                if name == "HOME" {
+                    *value = shell_pwd_display(value);
+                }
             }
         }
         // Whether SHELL/PATH arrived with the environment: the fabricated

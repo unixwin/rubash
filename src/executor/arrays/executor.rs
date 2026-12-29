@@ -8,6 +8,112 @@ use crate::executor::{
     IndexedSubscript, SubscriptSource, DECLARED_UNSET_VARS, NAMEREF_VARS,
 };
 
+/// Returns true if `name` is a dynamic/special shell variable whose arithmetic
+/// evaluation may depend on live shell state or have side effects (e.g. `RANDOM`),
+/// so it must not bypass the full `evalexp` pipeline.
+#[inline]
+fn is_dynamic_subscript_var(name: &str) -> bool {
+    matches!(
+        name,
+        "RANDOM"
+            | "SRANDOM"
+            | "SECONDS"
+            | "LINENO"
+            | "EPOCHSECONDS"
+            | "EPOCHREALTIME"
+            | "BASHPID"
+            | "PPID"
+            | "UID"
+            | "EUID"
+            | "SHLVL"
+            | "BASH_SUBSHELL"
+            | "OPTIND"
+            | "PIPESTATUS"
+            | "FUNCNAME"
+            | "BASH_LINENO"
+            | "BASH_ARGC"
+            | "BASH_ARGV"
+            | "BASH_SOURCE"
+            | "DIRSTACK"
+            | "GROUPS"
+            | "COMP_WORDS"
+            | "BASH_REMATCH"
+            | "HISTCMD"
+            | "PWD"
+            | "OLDPWD"
+    )
+}
+
+/// Strict decimal integer parser (`0`, `[1-9][0-9]*`, or `-[1-9][0-9]*`, up to
+/// 18 digits) with no octal leading-zero ambiguity, whitespace, or overflow risk.
+/// Any other form returns `None` and falls back to full `evalexp`.
+#[inline]
+fn parse_clean_decimal_i64(s: &str) -> Option<i64> {
+    let bytes = s.as_bytes();
+    if bytes.is_empty() {
+        return None;
+    }
+    let (neg, digits) = if bytes[0] == b'-' {
+        (true, &bytes[1..])
+    } else {
+        (false, bytes)
+    };
+    if digits.is_empty() || digits.len() > 18 {
+        return None;
+    }
+    if digits.len() > 1 && digits[0] == b'0' {
+        return None;
+    }
+    if neg && digits == b"0" {
+        return None;
+    }
+    let mut acc: i64 = 0;
+    for &b in digits {
+        if !b.is_ascii_digit() {
+            return None;
+        }
+        acc = acc * 10 + (b - b'0') as i64;
+    }
+    Some(if neg { -acc } else { acc })
+}
+
+/// Parse a simple variable or `<var> <op> <uint>` subscript expression (with
+/// optional `$` prefix on `<var>` and optional ASCII spaces around `<op>`).
+/// Returns `(var_name, Option<(op_byte, rhs_nonneg_i64)>)`.
+#[inline]
+fn parse_simple_var_arith_subscript(key: &str) -> Option<(&str, Option<(u8, i64)>)> {
+    let trimmed = key.trim_matches(|c: char| c == ' ' || c == '\t');
+    let rest = trimmed.strip_prefix('$').unwrap_or(trimmed);
+    let bytes = rest.as_bytes();
+    if bytes.is_empty() || !(bytes[0].is_ascii_alphabetic() || bytes[0] == b'_') {
+        return None;
+    }
+    let mut name_end = 1usize;
+    while name_end < bytes.len()
+        && (bytes[name_end].is_ascii_alphanumeric() || bytes[name_end] == b'_')
+    {
+        name_end += 1;
+    }
+    let var_name = &rest[..name_end];
+    let after_name = rest[name_end..].trim_start_matches([' ', '\t']);
+    if after_name.is_empty() {
+        return Some((var_name, None));
+    }
+    let op = after_name.as_bytes()[0];
+    if !matches!(op, b'+' | b'-' | b'*' | b'/' | b'%') {
+        return None;
+    }
+    let rhs_str = after_name[1..].trim_start_matches([' ', '\t']);
+    if rhs_str.starts_with('-') {
+        return None;
+    }
+    let rhs = parse_clean_decimal_i64(rhs_str)?;
+    if matches!(op, b'/' | b'%') && rhs == 0 {
+        return None;
+    }
+    Some((var_name, Some((op, rhs))))
+}
+
 impl Executor {
     pub(in crate::executor) fn indexed_array_stack(&self, name: &str) -> Vec<String> {
         match name {
@@ -634,6 +740,73 @@ impl Executor {
                     }
                 }
             }
+            // Simple variable / `<var> <op> <uint>` subscript fast lane
+            // (`${a[i]}`, `${a[$i]}`, `${a[i%10]}`, `${a[i+1]}`, etc.):
+            // when no pending subscript writes exist, the variable is a plain
+            // non-dynamic scalar holding a clean decimal integer, and the
+            // computed index is in-range (non-negative or resolves against
+            // `max_index`), read straight from the structured cell without
+            // allocating `key`, building an arith context, or invoking evalexp.
+            if let Some((var_name, op_rhs)) = parse_simple_var_arith_subscript(key) {
+                if !is_dynamic_subscript_var(var_name)
+                    && crate::executor::expand_braced_indices::PENDING_SUBSCRIPT_WRITES
+                        .with(|w| w.borrow().is_empty())
+                {
+                    let var_attrs = self.shell_state.env_vars.attr_of(var_name);
+                    if !var_attrs.nameref && !var_attrs.array && !var_attrs.assoc {
+                        if let Some(raw_val) = self.shell_state.env_vars.get(var_name) {
+                            if let Some(lhs) = parse_clean_decimal_i64(raw_val) {
+                                let computed = match op_rhs {
+                                    None => Some(lhs),
+                                    Some((b'+', rhs)) => lhs.checked_add(rhs),
+                                    Some((b'-', rhs)) => lhs.checked_sub(rhs),
+                                    Some((b'*', rhs)) => lhs.checked_mul(rhs),
+                                    Some((b'/', rhs)) => lhs.checked_div(rhs),
+                                    Some((b'%', rhs)) => lhs.checked_rem(rhs),
+                                    Some(_) => None,
+                                };
+                                if let Some(raw_index) = computed {
+                                    let resolved_index = if raw_index >= 0 {
+                                        Some(raw_index)
+                                    } else {
+                                        self.shell_state
+                                            .variables
+                                            .indexed_array_shape(storage_name)
+                                            .and_then(|(_, max_opt)| max_opt)
+                                            .and_then(|max_idx| {
+                                                max_idx
+                                                    .checked_add(1)
+                                                    .and_then(|base| base.checked_add(raw_index))
+                                            })
+                                            .filter(|&n| n >= 0)
+                                    };
+                                    if let Some(typed_index) = resolved_index {
+                                        if let Some(cell_value) = self
+                                            .shell_state
+                                            .variables
+                                            .indexed_element(storage_name, typed_index)
+                                        {
+                                            return Some(
+                                                crate::executor::arrays::normalize_array_expanded_value(
+                                                    cell_value.to_string(),
+                                                ),
+                                            );
+                                        }
+                                        if self
+                                            .shell_state
+                                            .variables
+                                            .indexed_array_cell(storage_name)
+                                            .is_some()
+                                        {
+                                            return None;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
         // Use expand_arithmetic_special_parameters for array subscripts so that
         // $- expands to 0 (not shell flags) in arithmetic contexts. See array.tests line 60.
@@ -641,9 +814,8 @@ impl Executor {
         // evaluate the arithmetic in a cloned env (losing side effects like
         // count++). Instead, detect $((...)) and evaluate directly with
         // eval_conditional_arith_value_with_writes which captures side effects.
-        let key = if key
-            .strip_prefix("$((")
-            .is_some_and(|rest| rest.strip_suffix("))").is_some())
+        let key: std::borrow::Cow<'_, str> = if let Some(raw_expr) =
+            crate::executor::parameter_ops::whole_word_arithmetic_substitution_body(key)
         {
             // The resolved subscript text dedups across the layered `${}`
             // passes (SUB_RES_XPASS): the `:=` pre-scan, the assignment
@@ -653,20 +825,14 @@ impl Executor {
                 .as_ref()
                 .and_then(crate::executor::expand_braced_indices::sub_res_lookup)
             {
-                hit
+                std::borrow::Cow::Owned(hit)
             } else {
-                let expr = key
-                    .strip_prefix("$((")
-                    .and_then(|s| s.strip_suffix("))"))
-                    .unwrap_or(key)
-                    .trim();
-                // Still expand special parameters ($#, $-) inside the expression.
-                let expr = expr
-                    .replace(
-                        "$#",
-                        &self.shell_state.positional_window().len().to_string(),
-                    )
-                    .replace("$-", "0");
+                // rubash#4768: GNU expand_arith_string expands nested
+                // parameter/command/arithmetic substitutions (`${#words[@]}`,
+                // `${i}`, `$(...)`, `$((...))`) as well as `$#`/`$-` inside
+                // `$((...))` before evalexp.
+                let expr = self.expand_arithmetic_special_parameters(raw_expr.trim());
+                let expr = self.expand_embedded_parameters(&expr);
                 let overlaid =
                     crate::executor::expand_braced_indices::env_vars_with_pending_subscript_writes(
                         &self.shell_state.env_vars,
@@ -706,7 +872,7 @@ impl Executor {
                                 resolved.clone(),
                             );
                         }
-                        resolved
+                        std::borrow::Cow::Owned(resolved)
                     }
                     // GNU evalexp raises the arithmetic expansion error for a
                     // failing subscript expression (`${a[$((1/0))]}` reports
@@ -765,7 +931,7 @@ impl Executor {
             // subscript writes, and its pre-scan resolution is the text
             // itself in every environment). Hand the text to the
             // evaluator unchanged.
-            key.to_string()
+            std::borrow::Cow::Borrowed(key)
         } else {
             // GNU subst.c array_variable_part expands the subscript in a
             // double-quoted context: `"x"` loses its quotes before evalexp,
@@ -826,7 +992,7 @@ impl Executor {
                 crate::executor::expand_braced_indices::scan_carry_peek(key)
             };
             match carried {
-                Some(expanded) => expanded,
+                Some(expanded) => std::borrow::Cow::Owned(expanded),
                 None => {
                     let writes_before =
                         crate::executor::expand_braced_indices::PENDING_SUBSCRIPT_WRITES
@@ -859,7 +1025,7 @@ impl Executor {
                             expanded.clone(),
                         );
                     }
-                    expanded
+                    std::borrow::Cow::Owned(expanded)
                 }
             }
         };
@@ -1097,6 +1263,20 @@ impl Executor {
                 }
             }
         }
+        // Count through the per-name parsed view: no storage clone, no rehash.
+        // The typed cell above stays limited to what it already answered:
+        // some writers (`wait -p 'm[k]'`) leave an assoc cell behind the
+        // string, so the string's parse is the only truth for the rest.
+        if let Some(storage_name) = self.plain_array_storage_name(name) {
+            let env = &self.shell_state.env_vars;
+            return if self.is_assoc_parameter_array(&storage_name) {
+                env.assoc_view(&storage_name).map_or(0, |view| view.len())
+            } else {
+                env.indexed_view(&storage_name).map_or(0, |view| view.len())
+            };
+        }
+        // Left over: synthesized storage (a dynamic array, directly or through
+        // a nameref) and unresolvable namerefs.
         // rubash#618: the storage string can carry a transient duplicated
         // `[k]=v` segment while an element-write burst runs ahead of its next
         // canonical render, and `array_values` counts segments. A GNU assoc
@@ -1112,6 +1292,23 @@ impl Executor {
         self.parameter_array_storage(name)
             .map(|value| array_values(&value).len())
             .unwrap_or(0)
+    }
+
+    /// The `env_vars` key whose string IS `parameter_array_storage(name)`:
+    /// the nameref is followed once here, and the dynamic arrays (whose
+    /// storage is synthesized per read) are not admitted. Length reads use it
+    /// to work on the table's own value instead of a clone of it.
+    pub(in crate::executor) fn plain_array_storage_name<'a>(
+        &self,
+        name: &'a str,
+    ) -> Option<std::borrow::Cow<'a, str>> {
+        let storage_name = if is_marked_var(&self.shell_state.env_vars, NAMEREF_VARS, name) {
+            std::borrow::Cow::Owned(self.resolved_variable_name(name)?)
+        } else {
+            std::borrow::Cow::Borrowed(name)
+        };
+        (!crate::executor::dynamic_arrays::is_dynamic_array_name(&storage_name))
+            .then_some(storage_name)
     }
 
     /// GNU subst.c get_var_and_type / arrayfunc.c valid_array_reference:
@@ -1255,17 +1452,26 @@ impl Executor {
     }
 
     pub(in crate::executor) fn array_at_word_values(&self, word: &str) -> Option<Vec<String>> {
-        let quoted_array_word =
-            (word.starts_with('"') && word.ends_with('"')) || word.starts_with(STORAGE_WORD_PREFIX);
+        self.array_at_word_values_with_raw_quote(word, false)
+    }
+
+    pub(in crate::executor) fn array_at_word_values_with_raw_quote(
+        &self,
+        word: &str,
+        raw_quoted: bool,
+    ) -> Option<Vec<String>> {
+        let quoted_array_word = raw_quoted
+            || (word.starts_with('"') && word.ends_with('"'))
+            || word.starts_with(STORAGE_WORD_PREFIX);
         let word = word
             .strip_prefix('"')
             .and_then(|word| word.strip_suffix('"'))
             .unwrap_or(word);
         let word = word.strip_prefix(STORAGE_WORD_PREFIX).unwrap_or(word);
-        if let Some(values) = self.array_transform_word_values(word, quoted_array_word) {
+        if let Some(values) = self.array_transform_word_values(word, quoted_array_word, true) {
             return Some(values);
         }
-        if let Some(values) = self.array_pattern_word_values(word, quoted_array_word) {
+        if let Some(values) = self.array_pattern_word_values(word, quoted_array_word, true) {
             return Some(values);
         }
         if let Some(body) = crate::executor::parameter_ops::whole_word_braced_parameter_body(word) {
@@ -1523,14 +1729,72 @@ impl Executor {
         Some(array_values(&storage))
     }
 
-    fn array_transform_word_values(
+    pub(in crate::executor) fn array_transform_word_values(
         &self,
         word: &str,
         quoted_array_word: bool,
+        split_indirect: bool,
     ) -> Option<Vec<String>> {
-        let (var_name, transform) =
+        let (raw_var_name, transform) =
             crate::executor::parameter_ops::whole_word_braced_parameter_body(word)
                 .and_then(parse_parameter_transform)?;
+        let resolved_owned = self.resolve_array_pattern_target(raw_var_name)?;
+        let var_name = resolved_owned.as_str();
+        if matches!(var_name, "@" | "*") {
+            let effective_transform = match transform {
+                ParameterTransform::KeyValueQuoted | ParameterTransform::KeyValueSplit => {
+                    ParameterTransform::Quote
+                }
+                other if array_value_transform_splits_words(other) => other,
+                _ => return None,
+            };
+            let starred = var_name == "*";
+            let values = self
+                .shell_state
+                .positional_window()
+                .iter()
+                .map(|value| {
+                    if effective_transform == ParameterTransform::Attributes {
+                        String::new()
+                    } else {
+                        self.apply_parameter_transform_value(value, effective_transform)
+                    }
+                })
+                .collect::<Vec<_>>();
+            if quoted_array_word {
+                if starred {
+                    // GNU parameter_brace_transform serializes indirect `*`
+                    // positional transforms with a literal space separator
+                    // regardless of IFS.
+                    return Some(vec![values.join(" ")]);
+                }
+                // GNU parameter_brace_transform serializes indirect `@`
+                // positional transforms with space and re-splits on IFS;
+                // when IFS does not contain `' '`, the space-joined result
+                // remains a single word.
+                let ifs_contains_space = self
+                    .shell_state
+                    .env_vars
+                    .get("IFS")
+                    .map(|ifs| ifs.contains(' '))
+                    .unwrap_or(true);
+                if !ifs_contains_space {
+                    return if values.is_empty() {
+                        Some(Vec::new())
+                    } else {
+                        Some(vec![values.join(" ")])
+                    };
+                }
+                return Some(values);
+            }
+            if raw_var_name.starts_with('!') {
+                return Some(field_split_array_values_with_ifs(
+                    values,
+                    self.shell_state.env_vars.get("IFS").map(String::as_str),
+                ));
+            }
+            return Some(values);
+        }
         let (array_name, starred) = var_name
             .strip_suffix("[@]")
             .map(|name| (name, false))
@@ -1579,6 +1843,12 @@ impl Executor {
                 // quoted `*` joins every key/value word with IFS[0] into a
                 // single word (dollar_star) while `@` stays per-word.
                 return Some(vec![values.join(&self.ifs_first_char_separator())]);
+            }
+            if raw_var_name.starts_with('!') && !quoted_array_word {
+                return Some(field_split_array_values_with_ifs(
+                    values,
+                    self.shell_state.env_vars.get("IFS").map(String::as_str),
+                ));
             }
             return Some(values);
         }
@@ -1637,6 +1907,12 @@ impl Executor {
             // word list that the caller field-splits (W_SPLITSPACE).
             return Some(vec![values.join(&self.ifs_first_char_separator())]);
         }
+        if split_indirect && raw_var_name.starts_with('!') && !quoted_array_word {
+            return Some(field_split_array_values_with_ifs(
+                values,
+                self.shell_state.env_vars.get("IFS").map(String::as_str),
+            ));
+        }
         Some(values)
     }
 
@@ -1644,20 +1920,23 @@ impl Executor {
         &self,
         word: &str,
         quoted_array_word: bool,
+        split_indirect: bool,
     ) -> Option<Vec<String>> {
         let inner = crate::executor::parameter_ops::whole_word_braced_parameter_body(word)?;
 
-        // array_modified_word_values only handles `name[@]`/`name[*]`
-        // targets; validate that before expanding the pattern/replacement
-        // text. Expanding first runs expansion side effects
-        // (`${a[$((i++))],,}` evaluated the subscript) on a probe that then
-        // returns None — GNU expands the `${}` body exactly once.
-        let array_target = |var_name: &str| var_name.ends_with("[@]") || var_name.ends_with("[*]");
+        let finish_indirect = |values: Vec<String>, var_name: &str| -> Vec<String> {
+            if split_indirect && var_name.starts_with('!') && !quoted_array_word {
+                field_split_array_values_with_ifs(
+                    values,
+                    self.shell_state.env_vars.get("IFS").map(String::as_str),
+                )
+            } else {
+                values
+            }
+        };
 
         if let Some((var_name, pattern, operation)) = parse_indirect_pattern_removal(inner) {
-            if !array_target(var_name) {
-                return None;
-            }
+            let target = self.resolve_array_pattern_target(var_name)?;
             // GNU subst.c:10320-10327 (`case '#': case '%':`): removal
             // skips the pattern expansion entirely when the parameter
             // word is absent or empty (rubash#3501). The gate reads the
@@ -1670,15 +1949,15 @@ impl Executor {
                 return Some(vec![]);
             }
             let pattern = self.expand_parameter_pattern_word(pattern);
-            return self.array_modified_word_values(var_name, quoted_array_word, |value| {
-                remove_parameter_pattern(value, &pattern, operation, self.extglob_enabled())
-            });
+            return self
+                .array_modified_word_values(&target, quoted_array_word, |value| {
+                    remove_parameter_pattern(value, &pattern, operation, self.extglob_enabled())
+                })
+                .map(|values| finish_indirect(values, var_name));
         }
 
         if let Some((var_name, pattern, replacement, global)) = parse_parameter_replacement(inner) {
-            if !array_target(var_name) {
-                return None;
-            }
+            let target = self.resolve_array_pattern_target(var_name)?;
             // GNU subst.c:9362-9367 parameter_brace_patsub returns NULL
             // before getpattern when the value is absent (rubash#3501):
             // an empty list is absent, but a one-"" list is present.
@@ -1687,27 +1966,55 @@ impl Executor {
             }
             let pattern = self.expand_parameter_pattern_word(pattern);
             let replacement = self.expand_patsub_replacement_text(replacement);
-            return self.array_modified_word_values(var_name, quoted_array_word, |value| {
-                self.replace_patsub_pattern(value, &pattern, &replacement, global)
-            });
+            return self
+                .array_modified_word_values(&target, quoted_array_word, |value| {
+                    self.replace_patsub_pattern(value, &pattern, &replacement, global)
+                })
+                .map(|values| finish_indirect(values, var_name));
         }
 
         if let Some((var_name, operation, pattern)) = parse_parameter_case_mod(inner) {
-            if !array_target(var_name) {
-                return None;
-            }
+            let target = self.resolve_array_pattern_target(var_name)?;
             // GNU subst.c:9604-9608 parameter_brace_casemod: same
             // absent-value gate as patsub (rubash#3501).
             if self.pattern_word_is_silent(var_name, false, false) {
                 return Some(vec![]);
             }
-            let pattern = self.expand_embedded_parameters(pattern);
-            return self.array_modified_word_values(var_name, quoted_array_word, |value| {
-                apply_parameter_case_mod(value, operation, &pattern)
-            });
+            let pattern = self.expand_parameter_pattern_word(pattern);
+            return self
+                .array_modified_word_values(&target, quoted_array_word, |value| {
+                    apply_parameter_case_mod(value, operation, &pattern)
+                })
+                .map(|values| finish_indirect(values, var_name));
         }
 
         None
+    }
+
+    /// rubash#4833: resolve a direct `name[@]`/`name[*]` subject or an
+    /// indirect `!holder` (positional or named) whose target is `name[@]`,
+    /// `name[*]`, `@`, or `*` so per-element operators preserve word
+    /// boundaries instead of collapsing into the scalar path.
+    fn resolve_array_pattern_target(&self, var_name: &str) -> Option<String> {
+        if var_name.ends_with("[@]") || var_name.ends_with("[*]") {
+            return Some(var_name.to_string());
+        }
+        let indirect_name = var_name.strip_prefix('!')?;
+        if is_shell_name(indirect_name) && self.nameref_target_name(indirect_name).is_some() {
+            return None;
+        }
+        let target = self.indirect_holder_target_name(indirect_name)?;
+        if !Self::is_valid_indirect_target(&target) {
+            return None;
+        }
+        if matches!(target.as_str(), "@" | "*")
+            || target.ends_with("[@]")
+            || target.ends_with("[*]")
+        {
+            Some(target)
+        } else {
+            None
+        }
     }
 
     fn array_modified_word_values<F>(
@@ -1719,6 +2026,18 @@ impl Executor {
     where
         F: Fn(&str) -> String,
     {
+        if matches!(var_name, "@" | "*") {
+            let values = self
+                .shell_state
+                .positional_window()
+                .iter()
+                .map(|value| modify(value))
+                .collect::<Vec<_>>();
+            if quoted_array_word && var_name == "*" {
+                return Some(vec![values.join(&self.ifs_first_char_separator())]);
+            }
+            return Some(values);
+        }
         let (array_name, starred) = var_name
             .strip_suffix("[@]")
             .map(|name| (name, false))

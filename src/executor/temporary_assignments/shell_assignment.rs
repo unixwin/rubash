@@ -1,4 +1,7 @@
+use super::shell_assignment_helpers::render_indexed_outcome;
 use super::*;
+
+mod scalar_append;
 
 impl Executor {
     pub(super) fn apply_shell_assignment_inner(
@@ -15,6 +18,8 @@ impl Executor {
             if let Some(done) = self.bind_marks_free_scalar(base_name, &value) {
                 return done;
             }
+        } else if let Some(done) = self.append_marks_free_scalar(base_name, &value) {
+            return done;
         }
         // A subscript inside the operand itself (`read a[$x]`, `a[$x]=v`
         // reaching this path) is ExpandedOnce argv data; a subscript that
@@ -559,8 +564,11 @@ impl Executor {
                 .get(base_name)
                 .map(String::as_str)
                 .unwrap_or_default();
+            let is_indexed_array_target =
+                is_marked_var(&self.shell_state.env_vars, ARRAY_VARS, base_name)
+                    || current.starts_with(STORAGE_WORD_PREFIX);
             if is_marked_var(&self.shell_state.env_vars, ASSOC_VARS, base_name) {
-                if value.starts_with('(') && value.ends_with(')') {
+                if compound_assignment && value.starts_with('(') && value.ends_with(')') {
                     element_values_converted = true;
                     append_assoc_value(
                         current,
@@ -579,9 +587,32 @@ impl Executor {
                         base_name,
                     )
                 }
-            } else if is_array_storage(current)
-                || is_marked_var(&self.shell_state.env_vars, ARRAY_VARS, base_name)
-                || (value.starts_with('(') && value.ends_with(')'))
+            } else if is_indexed_array_target && !compound_assignment {
+                // GNU variables.c:3128-3142 bind_variable_internal: a scalar
+                // `arr+=val` append onto an existing indexed array updates
+                // element 0 verbatim (even if `val` looks like `(...)`).
+                let mut entries = indexed_array_entries(current);
+                let prior = entries.get(&0).cloned().unwrap_or_default();
+                let updated = if is_marked_var(&self.shell_state.env_vars, INTEGER_VARS, base_name)
+                {
+                    let Some(lhs) = self.eval_integer_assignment_checked(&prior) else {
+                        return false;
+                    };
+                    let Some(rhs) = self.eval_integer_assignment_checked(&value) else {
+                        return false;
+                    };
+                    crate::executor::arithmetic::intmax_append_sum(lhs, rhs).to_string()
+                } else {
+                    self.apply_case_assignment_attributes(
+                        base_name,
+                        append_scalar_value(&prior, &value),
+                    )
+                };
+                entries.insert(0, updated);
+                element_values_converted = true;
+                format_indexed_array_storage(entries)
+            } else if is_indexed_array_target
+                || (compound_assignment && value.starts_with('(') && value.ends_with(')'))
             {
                 // GNU subst.c:3611-3620 do_assignment_internal: a compound
                 // `name+=(list)` word has assign_list set, so it ALWAYS goes
@@ -591,21 +622,36 @@ impl Executor {
                 // one: unset binds a fresh array (make_new_array_variable,
                 // arrayfunc.c:478), an existing scalar converts with its
                 // value as element 0 (convert_var_to_array, arrayfunc.c:498
-                // — `s=abc; s+=("x y")` yields ([0]="abc" [1]="x y")), and
-                // an integer scalar converts too, keeping the attribute and
-                // evaluating each element (`declare -i i; i+=(1+2)` yields
-                // declare -ai i=([0]="3"); assign_compound_array_list starts
-                // at last_ind = array_max_index+1 = 0 for the fresh array,
-                // arrayfunc.c:743). array_values("") is empty, so an unset
-                // current seeds no phantom element 0. The store tail below
-                // marks ARRAY_VARS from the STORAGE_WORD_PREFIX render
-                // append_array_value returns, exactly like the non-append
-                // compound branch (rubash#214: v+=("word") on an unset
-                // variable used to fall through to append_scalar_value and
-                // store the serialized `("word")` literal as a scalar).
+                // — `s=abc; s+=("x y")` yields ([0]="abc" [1]="x y"), and
+                // `e=''; e+=(1)` yields ([0]="" [1]="1"), and a scalar whose
+                // text is `(...)` stays literal element 0).
+                let converted_scalar_base = if !is_indexed_array_target {
+                    let present = self.shell_state.env_vars.contains_key(base_name)
+                        && !is_marked_var(
+                            &self.shell_state.env_vars,
+                            DECLARED_UNSET_VARS,
+                            base_name,
+                        );
+                    if present {
+                        Some(format_indexed_array_storage(BTreeMap::from([(
+                            0,
+                            current.to_string(),
+                        )])))
+                    } else {
+                        Some("()".to_string())
+                    }
+                } else {
+                    None
+                };
+                let append_current = converted_scalar_base.as_deref().unwrap_or(current);
+                let append_cell = if converted_scalar_base.is_some() {
+                    None
+                } else {
+                    self.shell_state.variables.indexed_array_cell(base_name)
+                };
                 match append_array_value(
-                    current,
-                    self.shell_state.variables.indexed_array_cell(base_name),
+                    append_current,
+                    append_cell,
                     &value,
                     base_name,
                     is_marked_var(&self.shell_state.env_vars, INTEGER_VARS, base_name),
@@ -615,43 +661,16 @@ impl Executor {
                 ) {
                     Ok(outcome) => {
                         element_values_converted = true;
-                        // rubash#631: the scan stopped on an out-of-range
-                        // negative subscript; the renders below still carry
-                        // every element written before it.
                         bad_subscript = outcome.bad_subscript.clone();
-                        // rubash#616 (plan Phase 1c): an append-only compound
-                        // write onto a canonical mirror with a structured cell
-                        // is applied in place — the decode is seeded from the
-                        // cell, so no O(n) element map is built, no render is
-                        // produced and the mirror is never re-parsed. Every
-                        // other shape (a subscript that overwrites, an integer
-                        // array, no cell, a non-canonical mirror) renders
-                        // exactly as before.
-                        if outcome.appended_only
+                        if converted_scalar_base.is_none()
+                            && outcome.appended_only
                             && self.apply_compound_append_in_place(base_name, &outcome)
                         {
-                            // No ARRAY_VARS mark here: the render path this
-                            // replaces does not set one either, and array-ness
-                            // is recognised by `is_array_storage` on the mirror
-                            // (see the arm condition above). The in-place write
-                            // must leave the same observable state as the
-                            // render + tail it short-circuits.
                             mirror_written_in_place = true;
                             String::new()
+                        } else if let Some(base_storage) = converted_scalar_base {
+                            render_indexed_outcome(&base_storage, outcome)
                         } else {
-                            // Render fallback: re-fetch the mirror text
-                            // (the pre-append borrow ended before the
-                            // in-place attempt). When the attempt was
-                            // refused nothing was written, so this is the
-                            // pre-append text exactly as before; when
-                            // the mirror was extended but the cell
-                            // refused, this is the extended text, whose
-                            // parse folds to the same entries as the
-                            // pre-append text plus the outcome (the
-                            // segment writer appends exactly the
-                            // outcome's segments), so the render — and
-                            // the cell re-sync in the tail — lands on
-                            // the same state either way.
                             let current = self
                                 .shell_state
                                 .env_vars
@@ -1017,333 +1036,5 @@ impl Executor {
             return false;
         }
         true
-    }
-
-    /// #609 slice 2: marks-free plain scalar bind. GNU subst.c:3524
-    /// do_assignment_internal -> variables.c:3225 bind_variable (->:3054)
-    /// is one hash insert with the value moved once; rubash pays two
-    /// stores plus ten attribute probes. One attr_of probe (variables.h
-    /// att_* word) whitelists the shape; identical values skip both
-    /// stores, otherwise both are written together so the #616/#618
-    /// mirror-must-never-go-stale rule holds. None = fall through.
-    ///
-    /// F7 widening: admission is by attribute SHAPE plus a closed
-    /// registry of names whose bind semantics live INSIDE
-    /// apply_shell_assignment_inner itself.
-    /// - Attributes: only att_exported may be set, plus ONE further
-    ///   shape — att_integer alone (with or without att_exported) when
-    ///   the RHS is a pure numeric literal, whose evalexp result the
-    ///   lane computes in closed form (eval_integer_literal, after
-    ///   expr.c strlong()); every non-literal integer RHS still falls
-    ///   through to the real evalexp. Every other bit makes the
-    ///   generic tail perform work this lane must not skip
-    ///   (att_integer with an expression RHS -> variables.c:2937
-    ///   make_variable_value evalexp; att_uppercase / att_lowercase /
-    ///   capcase -> the case conversion in the same function;
-    ///   att_nameref -> find_variable_nameref resolution; att_array /
-    ///   att_assoc -> arrayfunc.c storage machinery; att_readonly ->
-    ///   the readonly refusal; att_declared_unset -> the tail's
-    ///   DECLARED_UNSET unmark). An exported-only variable's generic
-    ///   tail is exactly this lane's dual store: children are served
-    ///   from the spawn env built off the EXPORTED mark (#916), and
-    ///   set_session_env is gated to the process-env name set, which
-    ///   is excluded separately below.
-    /// - The name registry below holds only names with an INNER bind
-    ///   arm in apply_shell_assignment_inner: dynamic write-back
-    ///   (SECONDS / RANDOM / SRANDOM), swallow dynamics and noassign
-    ///   arrays (BASHPID, BASH_SUBSHELL, FUNCNAME, LINENO, BASH_COMMAND,
-    ///   BASH_ARGC / BASH_ARGV, BASH_LINENO, BASH_SOURCE, PIPESTATUS),
-    ///   and the sv_ignoreeof option sync (IGNOREEOF / ignoreeof,
-    ///   variables.c:6205). GLOBIGNORE is the one funnel-side name in
-    ///   the registry: its sv_globignore dotglob sync (variables.c:5778)
-    ///   runs in apply_shell_assignment AFTER the inner call, so a bind
-    ///   performed here would still see the hook on the inner path —
-    ///   but this lane's other caller (command_prepare's
-    ///   bare-assignment fast path) never runs the funnel, so the name
-    ///   is refused here to keep every bind of it on a hook-running
-    ///   path. OPTIND is deliberately NOT in it: GNU
-    ///   creates OPTIND with att_integer (`declare -i OPTIND="1"`),
-    ///   so it reaches this lane through the integer-literal shape
-    ///   above, not as a plain name — its only inner act beyond the
-    ///   integer evaluation is dropping the __RUBASH_GETOPTS_OFFSET
-    ///   shadow, and the sv_optind hook (variables.c:5817) is carried
-    ///   by apply_shell_assignment's funnel, which drops BOTH getopts
-    ///   shadows after every bind attempt on every path — so the dual
-    ///   store of the evaluated value here is the whole observable
-    ///   effect of an OPTIND bind.
-    ///   (The tempenv shadow gate keeps its own copy of the wider list
-    ///   for a different decision — whether a tempvar may shadow at
-    ///   all — and is not synced with this registry.)
-    /// - allexport no longer excludes: the generic tail's only extra
-    ///   act for this shape is applying att_exported after the store
-    ///   (GNU bind_variable_internal does the same under
-    ///   mark_modified_vars, variables.c:3170), which the lane performs
-    ///   on its success exits below.
-    pub(in crate::executor) fn bind_marks_free_scalar(
-        &mut self,
-        base: &str,
-        value: &str,
-    ) -> Option<bool> {
-        // Attribute shape: no att_* bit other than att_exported — plus
-        // one shape more: att_integer ALONE (with or without exported)
-        // whose RHS is a pure numeric literal. A GNU integer bind runs
-        // evalexp (variables.c:2937-2946); for a literal-only RHS that
-        // evaluation is a closed-form digit accumulation, reproduced
-        // exactly by eval_integer_literal below (checked i64: overflow
-        // or any non-literal shape falls through to the generic evalexp
-        // path, so expression shapes, name references and every
-        // error/DISCARD shape keep the generic behaviour bit-for-bit).
-        // This is also OPTIND's lane: GNU creates OPTIND with
-        // att_integer (`declare -i OPTIND="1"`), so `OPTIND=1` is an
-        // integer-literal bind, not a plain one.
-        let mut non_export_attrs = self.shell_state.env_vars.attr_of(base);
-        non_export_attrs.exported = false;
-        let integer_literal = if non_export_attrs.integer {
-            let mut only_integer = non_export_attrs;
-            only_integer.integer = false;
-            if only_integer == VarAttrs::default() {
-                Self::eval_integer_literal(value)
-            } else {
-                None
-            }
-        } else {
-            None
-        };
-        if base.contains('[')
-            || value.starts_with(COMPOUND_ASSIGNMENT_MARKER)
-            || value.starts_with(STORAGE_WORD_PREFIX)
-            || matches!(
-                base,
-                "IGNOREEOF"
-                    | "ignoreeof"
-                    | "SECONDS"
-                    | "RANDOM"
-                    | "SRANDOM"
-                    | "BASHPID"
-                    | "BASH_SUBSHELL"
-                    | "FUNCNAME"
-                    | "LINENO"
-                    | "BASH_COMMAND"
-                    | "BASH_ARGC"
-                    | "BASH_ARGV"
-                    | "BASH_LINENO"
-                    | "BASH_SOURCE"
-                    | "PIPESTATUS"
-                    | "GLOBIGNORE"
-            )
-            || shell_assignment_needs_session_env(base)
-            || (non_export_attrs != VarAttrs::default() && integer_literal.is_none())
-            || is_marked_var(&self.shell_state.env_vars, CAPCASE_VARS, base)
-        {
-            return None;
-        }
-        let allexport = self.shell_state.env_vars.shell_option_enabled("allexport");
-        self.pending_scalar_assignment = false;
-        // For an integer-literal bind the stored form is the evaluated
-        // canonical decimal, exactly what the generic tail stores; the
-        // skip/store logic below then runs on that value unchanged.
-        let canonical_value;
-        let value = match integer_literal {
-            Some(evaluated) => {
-                canonical_value = evaluated.to_string();
-                canonical_value.as_str()
-            }
-            None => value,
-        };
-        // Single lookup per store: check readonly, update in place only when
-        // the existing string differs (skipping allocations and writes on
-        // identical rebinds without doing separate `get` probes first).
-        match self.shell_state.variables.get_mut(base) {
-            Some(v) => {
-                // The in-place write below skips VariableStore::set, so
-                // enforce its readonly refusal here (the word above should
-                // already have excluded it).
-                if v.readonly {
-                    return None;
-                }
-                match &mut v.value {
-                    crate::shell::ShellValue::Scalar(cur) => {
-                        if cur != value {
-                            cur.clear();
-                            cur.push_str(value);
-                        }
-                    }
-                    _ => return None,
-                }
-            }
-            None => {
-                if self
-                    .shell_state
-                    .variables
-                    .set(base.to_string(), crate::shell::Variable::scalar(value))
-                    .is_err()
-                {
-                    return None;
-                }
-            }
-        }
-        if let Some(cur) = self.shell_state.env_vars.get_mut(base) {
-            if cur != value {
-                cur.clear();
-                cur.push_str(value);
-            }
-        } else {
-            self.shell_state
-                .env_vars
-                .insert(base.to_string(), value.to_string());
-        }
-        if allexport {
-            self.mark_exported(base);
-        }
-        Some(true)
-    }
-
-    /// Closed-form evalexp for a PURE numeric literal RHS — the only
-    /// integer-bind shape the scalar lane evaluates itself. The grammar
-    /// is GNU expr.c `strlong()`'s single-literal token: optional
-    /// surrounding whitespace, one optional sign, then decimal /
-    /// 0-octal / 0x-hex / base#digits with strlong's digit values
-    /// (bases <= 36 read letters case-insensitively; above that
-    /// a-z = 10..35, A-Z = 36..61, @ = 62, _ = 63) and its base range
-    /// (2..=64, written in plain decimal). Accumulation is CHECKED
-    /// i64: overflow, an invalid digit for the base, an out-of-range
-    /// or leading-zero base, or ANY other shape (names, operators,
-    /// internal whitespace, empty) returns None, and the generic
-    /// evalexp path then reproduces the true result or error — so
-    /// this can only ever skip work, never change an outcome.
-    fn eval_integer_literal(value: &str) -> Option<i64> {
-        fn digit_value(c: char, base: i64) -> Option<i64> {
-            let v = match c {
-                '0'..='9' => i64::from(c as u32 - '0' as u32),
-                'a'..='z' => 10 + i64::from(c as u32 - 'a' as u32),
-                'A'..='Z' => {
-                    if base <= 36 {
-                        10 + i64::from(c as u32 - 'A' as u32)
-                    } else {
-                        36 + i64::from(c as u32 - 'A' as u32)
-                    }
-                }
-                '@' => 62,
-                '_' => 63,
-                _ => return None,
-            };
-            (v < base).then_some(v)
-        }
-        fn accumulate(digits: &str, base: i64) -> Option<i64> {
-            let mut acc: i64 = 0;
-            for c in digits.chars() {
-                acc = acc.checked_mul(base)?.checked_add(digit_value(c, base)?)?;
-            }
-            Some(acc)
-        }
-        let text = value.trim_matches(|c: char| c.is_ascii_whitespace());
-        let (negative, rest) = match text.strip_prefix('-') {
-            Some(rest) => (true, rest),
-            None => (false, text.strip_prefix('+').unwrap_or(text)),
-        };
-        if rest.is_empty() {
-            return None;
-        }
-        let magnitude = if let Some((base_text, digits)) = rest.split_once('#') {
-            if digits.is_empty()
-                || base_text.is_empty()
-                || !base_text.bytes().all(|b| b.is_ascii_digit())
-                || (base_text.len() > 1 && base_text.starts_with('0'))
-            {
-                return None;
-            }
-            let base: i64 = base_text.parse().ok()?;
-            if !(2..=64).contains(&base) {
-                return None;
-            }
-            accumulate(digits, base)?
-        } else if let Some(hex) = rest.strip_prefix("0x").or_else(|| rest.strip_prefix("0X")) {
-            if hex.is_empty() {
-                return None;
-            }
-            accumulate(hex, 16)?
-        } else if rest.len() > 1 && rest.starts_with('0') {
-            accumulate(rest, 8)?
-        } else {
-            accumulate(rest, 10)?
-        };
-        if negative {
-            magnitude.checked_neg()
-        } else {
-            Some(magnitude)
-        }
-    }
-
-    /// rubash#616 (plan Phase 1c): apply an append-only compound write
-    /// (`a+=(...)`) straight to the canonical mirror and the structured cell.
-    /// The decode was seeded from that same cell (`indexed_array_cell`), so
-    /// `outcome.appended` is exactly the tail GNU's assign_compound_array_list
-    /// (arrayfunc.c:700) inserted past `array_max_index` (arrayfunc.c:743);
-    /// the mirror therefore grows by those segments alone.
-    ///
-    /// Returns `false` — leaving the mirror and the cell untouched — when the
-    /// cell is absent or readonly, or when the mirror is not the canonical
-    /// `STORAGE_WORD_PREFIX(...)` render the in-place segment patch requires,
-    /// so every other shape falls back to `render_indexed_outcome`. The mirror
-    /// is extended BEFORE the cell: if the cell write is then refused, the
-    /// caller's fallback re-renders and re-syncs from the mirror, landing on
-    /// the correct value rather than a stale one.
-    fn apply_compound_append_in_place(
-        &mut self,
-        name: &str,
-        outcome: &super::arrays::IndexedAppendOutcome,
-    ) -> bool {
-        if outcome.appended.is_empty() {
-            return false;
-        }
-        let Some((len, _)) = self.shell_state.variables.indexed_array_shape(name) else {
-            return false;
-        };
-        if self
-            .shell_state
-            .variables
-            .get(name)
-            .is_some_and(|variable| variable.readonly)
-        {
-            return false;
-        }
-        if !append_indexed_mirror_segments(
-            &mut self.shell_state.env_vars,
-            name,
-            outcome
-                .appended
-                .iter()
-                .map(|(index, value)| (*index, value.as_str())),
-        ) {
-            return false;
-        }
-        for (offset, (index, value)) in outcome.appended.iter().enumerate() {
-            let typed_index = i64::try_from(*index).unwrap_or(i64::MAX);
-            if !self.shell_state.variables.extend_indexed_element(
-                name,
-                typed_index,
-                value,
-                len + offset + 1,
-            ) {
-                return false;
-            }
-        }
-        true
-    }
-}
-
-/// rubash#616 (plan Phase 1c): the render for an `append_array_value` outcome
-/// that was NOT applied in place. A pure append carries no full element map
-/// (see `IndexedAppendOutcome::entries`), so the map is rebuilt from the
-/// mirror `current` and the appended tail is folded back in — byte-identical
-/// to what the scan would have rendered itself.
-fn render_indexed_outcome(current: &str, outcome: super::arrays::IndexedAppendOutcome) -> String {
-    match outcome.entries {
-        Some(entries) => format_indexed_array_storage(entries),
-        None => {
-            let mut entries = indexed_array_entries(current);
-            entries.extend(outcome.appended);
-            format_indexed_array_storage(entries)
-        }
     }
 }

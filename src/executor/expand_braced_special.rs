@@ -192,6 +192,10 @@ impl Executor {
                         }) {
                             assoc_keys(&value, assoc_nbuckets(&self.shell_state.env_vars, resolved))
                                 .join(&separator)
+                        } else if !self.parameter_is_array_variable(array_name) {
+                            // rubash#755 / rubash#4689: a set scalar base has
+                            // sole key `0` even when its text is `()` or `(a b)`.
+                            "0".to_string()
                         } else {
                             array_indices(&value).join(&separator)
                         }

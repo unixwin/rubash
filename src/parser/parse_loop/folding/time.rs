@@ -1,0 +1,380 @@
+use super::super::super::*;
+use crate::lexer::{Token, TokenKind};
+
+pub(in crate::parser::parse_loop) fn fold_time_pipeline_commands(
+    commands: Vec<CommandNode>,
+) -> Vec<CommandNode> {
+    commands
+        .into_iter()
+        .map(|mut command| {
+            // parse.y: the timespec production is recursive
+            // (pipeline_command: timespec pipeline_command), so strip
+            // EVERY recorded timespec head off the pipeline's first
+            // stage — innermost head first — and wrap one TimeCommand
+            // frame per head (rubash#1805: `time time cmd | …`).
+            let mut prefixes = Vec::new();
+            while let Some(pipeline) = command.pipeline_command.as_mut() {
+                let Some(prefix) = time_prefix_from_pipeline(pipeline) else {
+                    break;
+                };
+                prefixes.push(prefix);
+            }
+            if prefixes.is_empty() {
+                return command;
+            }
+
+            let line = command.line;
+            let inverted = command.inverted;
+            let and_or = command.and_or.take();
+            let background = command.background;
+            let logical_line = command.logical_line;
+            command.inverted = false;
+            command.background = false;
+            command.and_or = None;
+            // The pipeline node's own modifiers belong to the whole
+            // unit, so they land on the OUTERMOST frame (built last);
+            // each frame's TimeCommand.inverted is its own head's
+            // window verdict.
+            let mut timed = command;
+            for prefix in prefixes.into_iter().rev() {
+                let mut frame = CommandNode::new();
+                frame.line = line;
+                frame.logical_line = logical_line;
+                frame.time_command = Some(TimeCommand {
+                    keyword: prefix.keyword,
+                    keyword_metadata: prefix.keyword_metadata,
+                    prefix_words: prefix.prefix_words,
+                    prefix_word_metadata: prefix.prefix_word_metadata,
+                    command: Box::new(timed),
+                    posix_format: prefix.posix_format,
+                    inverted: prefix.inverted,
+                    keyword_was_plain_word: false,
+                });
+                timed = frame;
+            }
+            timed.inverted = inverted;
+            timed.and_or = and_or;
+            timed.background = background;
+            timed
+        })
+        .collect()
+}
+
+/// rubash#1548: the outcome of scanning the operand tokens/words that
+/// follow a `time` head. `next` is the index of the first word of the
+/// timed command (relative to the same slice the caller scanned).
+pub(crate) struct TimePrefixScan {
+    pub next: usize,
+    pub posix_format: bool,
+    pub inverted: bool,
+}
+
+/// GNU decides which words after `time` are its OWN operands in the
+/// lexer, not at execution time (parse.y `special_case_tokens`):
+/// `-p` is returned as TIMEOPT only when the immediately preceding
+/// token was TIME, and `--` as TIMEIGN only when the preceding token
+/// was TIME or TIMEOPT; the grammar (timespec) admits at most one of
+/// each, in that order, and TIMEIGN also selects the POSIX report
+/// format (TIME TIMEIGN -> CMD_TIME_POSIX). The comparison is against
+/// the token's RAW spelling, so a quoted or escaped spelling ('-p',
+/// "-p", \-p, -'p') never matches: it is an ordinary word — the timed
+/// command's name. `!` is not part of the timespec at all (it is the
+/// pipeline's BANG); the crate folds it into the prefix, but once a
+/// `!` — or any non-option word — intervenes, the option window is
+/// closed for good: in `time ! -p x` and `time -p ! -p x` the second
+/// `-p` is the command name (oracle-verified, GNU 5.3.20).
+struct TimePrefixWindow {
+    seen_opt: bool,
+    seen_ign: bool,
+    options_open: bool,
+    posix_format: bool,
+    inverted: bool,
+}
+
+impl TimePrefixWindow {
+    fn new() -> Self {
+        Self {
+            seen_opt: false,
+            seen_ign: false,
+            options_open: true,
+            posix_format: false,
+            inverted: false,
+        }
+    }
+
+    /// Consume one PLAIN-spelled word (see the raw-spelling gate at the
+    /// call sites). Returns true when the word belongs to the prefix.
+    fn step(&mut self, text: &str) -> bool {
+        match text {
+            "-p" if self.options_open && !self.seen_opt && !self.seen_ign => {
+                self.seen_opt = true;
+                self.posix_format = true;
+                true
+            }
+            "--" if self.options_open && !self.seen_ign => {
+                self.seen_ign = true;
+                self.posix_format = true;
+                true
+            }
+            "!" => {
+                self.inverted = !self.inverted;
+                self.options_open = false;
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
+/// The plain spelling of a token: its value when the raw source text
+/// is exactly the value (an unquoted token), or when no raw text was
+/// recorded (synthetic tokens keep the legacy value-based reading). A
+/// quoted/escaped token's raw text carries the quote characters, so it
+/// never reports a plain spelling for the option words.
+fn token_plain_text(token: &Token) -> Option<&str> {
+    if token.raw.is_empty() || token.raw == token.value {
+        Some(token.value.as_str())
+    } else {
+        None
+    }
+}
+
+/// Scan the tokens following the `time` token at `start`.
+pub(crate) fn scan_time_prefix_tokens(tokens: &[Token], start: usize) -> TimePrefixScan {
+    let mut window = TimePrefixWindow::new();
+    let mut next = start + 1;
+    while let Some(token) = tokens.get(next) {
+        match token_plain_text(token) {
+            Some(text) if window.step(text) => next += 1,
+            _ => break,
+        }
+    }
+    TimePrefixScan {
+        next,
+        posix_format: window.posix_format,
+        inverted: window.inverted,
+    }
+}
+
+/// Scan the words following the `time` head word of a parsed command.
+/// `metadata`, when aligned with `words`, supplies each word's raw
+/// source spelling for the same raw gate the token scanner applies;
+/// without it (synthesized words) the reading is value-based.
+pub(crate) fn scan_time_prefix_words(
+    words: &[String],
+    metadata: Option<&[WordMetadata]>,
+) -> TimePrefixScan {
+    let aligned = metadata.filter(|entries| entries.len() == words.len());
+    let mut window = TimePrefixWindow::new();
+    let mut next = 1;
+    while let Some(word) = words.get(next) {
+        let plain = match aligned {
+            Some(entries) => {
+                let raw = &entries[next].raw;
+                if raw.is_empty() || raw == word {
+                    Some(word.as_str())
+                } else {
+                    None
+                }
+            }
+            None => Some(word.as_str()),
+        };
+        match plain {
+            Some(text) if window.step(text) => next += 1,
+            _ => break,
+        }
+    }
+    TimePrefixScan {
+        next,
+        posix_format: window.posix_format,
+        inverted: window.inverted,
+    }
+}
+
+struct TimePipelinePrefix {
+    keyword: String,
+    keyword_metadata: Box<WordMetadata>,
+    prefix_words: Vec<String>,
+    prefix_word_metadata: Vec<WordMetadata>,
+    posix_format: bool,
+    inverted: bool,
+}
+
+fn time_prefix_from_pipeline(pipeline: &mut PipelineCommand) -> Option<TimePipelinePrefix> {
+    let first = pipeline.stages.first_mut()?;
+    time_prefix_from_command(first)
+}
+
+pub(in crate::parser::parse_loop) fn fold_time_simple_commands(
+    commands: Vec<CommandNode>,
+) -> Vec<CommandNode> {
+    commands
+        .into_iter()
+        .map(|mut command| {
+            if !command_is_time_simple_candidate(&command) {
+                return command;
+            }
+            // parse.y: the timespec production is recursive
+            // (pipeline_command: timespec pipeline_command), so strip
+            // EVERY recorded timespec head — innermost head first —
+            // and wrap one TimeCommand frame per head (rubash#1805:
+            // `time time x=1` applies the assignment, as GNU does).
+            let mut prefixes = Vec::new();
+            while let Some(prefix) = time_prefix_from_command(&mut command) {
+                prefixes.push(prefix);
+            }
+            if prefixes.is_empty() {
+                return command;
+            }
+
+            let line = command.line;
+            let inverted = command.inverted;
+            let and_or = command.and_or.take();
+            let background = command.background;
+            let logical_line = command.logical_line;
+            command.inverted = false;
+            command.background = false;
+            // The command's own modifiers belong to the whole unit,
+            // so they land on the OUTERMOST frame (built last); each
+            // frame's TimeCommand.inverted is its own head's window
+            // verdict.
+            let mut timed = command;
+            for prefix in prefixes.into_iter().rev() {
+                let mut frame = CommandNode::new();
+                frame.line = line;
+                frame.logical_line = logical_line;
+                frame.time_command = Some(TimeCommand {
+                    keyword: prefix.keyword,
+                    keyword_metadata: prefix.keyword_metadata,
+                    prefix_words: prefix.prefix_words,
+                    prefix_word_metadata: prefix.prefix_word_metadata,
+                    command: Box::new(timed),
+                    posix_format: prefix.posix_format,
+                    inverted: prefix.inverted,
+                    keyword_was_plain_word: false,
+                });
+                timed = frame;
+            }
+            timed.inverted = inverted;
+            timed.and_or = and_or;
+            timed.background = background;
+            timed
+        })
+        .collect()
+}
+
+fn command_is_time_simple_candidate(command: &CommandNode) -> bool {
+    command.pipeline_command.is_none()
+        && command.and_or_list.is_none()
+        && command.time_command.is_none()
+        && command.background_command.is_none()
+        && command.inverted_command.is_none()
+        && command.for_command.is_none()
+        && command.arithmetic_command.is_none()
+        && command.if_command.is_none()
+        && command.loop_command.is_none()
+        && command.conditional_command.is_none()
+        && command.subshell_command.is_none()
+        && command.case_command.is_none()
+        && command.select_command.is_none()
+        && command.function_command.is_none()
+        && command.brace_group.is_none()
+        && command.coproc_command.is_none()
+}
+
+fn time_prefix_from_command(command: &mut CommandNode) -> Option<TimePipelinePrefix> {
+    if command.words.first().map(String::as_str) != Some("time") {
+        return None;
+    }
+    // rubash#1355: GNU parse.y — an assignment word is a prefix of a
+    // SIMPLE command only; after `A=1` the word `time` is the command
+    // NAME (an ordinary word, PATH-resolved, 127 when absent), never
+    // the TIME reserved word. A node carrying assignment prefixes
+    // therefore never folds into a TimeCommand.
+    if !command.assignments.is_empty()
+        || !command.compound_assignments.is_empty()
+        || !command.array_element_assignments.is_empty()
+    {
+        return None;
+    }
+    // rubash#1520: only a head the parser recorded as the reserved word
+    // folds into a TimeCommand. A plain-word head — quoted in the
+    // source, or reclassified by the lexer under a POSIX pass because a
+    // dash word followed (parse.y:3286 time_command_acceptable) — is an
+    // ordinary command name and stays a simple command. Nodes whose
+    // word_kinds were not recorded keep the legacy fold.
+    if command.time_head_plain_word
+        || (command.word_kinds.len() == command.words.len()
+            && command.word_kinds.first() != Some(&TokenKind::Keyword))
+    {
+        return None;
+    }
+
+    // rubash#1548: the operand window follows parse.y
+    // special_case_tokens (see scan_time_prefix_words): `-p`/`--` are
+    // time's own operands only in the opening window and only when
+    // spelled plainly — a quoted '-p' is the timed command's name.
+    let aligned_metadata = if command.word_metadata.len() == command.words.len() {
+        Some(command.word_metadata.as_slice())
+    } else {
+        None
+    };
+    let scan = scan_time_prefix_words(&command.words, aligned_metadata);
+    let index = scan.next;
+    let posix_format = scan.posix_format;
+    let inverted = scan.inverted;
+    let mut prefix_words = Vec::new();
+    let mut prefix_word_metadata = Vec::new();
+    for word_index in 1..index {
+        let word = &command.words[word_index];
+        let raw =
+            aligned_metadata.map_or(word.as_str(), |entries| entries[word_index].raw.as_str());
+        prefix_word_metadata.push(build_word_metadata(prefix_words.len(), word, raw));
+        prefix_words.push(word.clone());
+    }
+    let keyword = command.words[0].clone();
+    let keyword_metadata = Box::new(build_word_metadata(0, &keyword, &keyword));
+    let old_word_len = command.words.len();
+    command.words = command.words[index..].to_vec();
+    if command.word_kinds.len() == old_word_len {
+        command.word_kinds = command.word_kinds[index..].to_vec();
+    }
+    // rubash#2237: word_metadata entries address words by
+    // WordMetadata::word_index and the vector is sparse (a
+    // process-substitution word carries no entry), so drop the folded
+    // prefix's entries and shift the survivors' keys — slicing by
+    // count covers only the dense case and left stale keys on the
+    // inner command, so `time [ -r <( ) ]` materialized nothing.
+    command.word_metadata = command
+        .word_metadata
+        .iter()
+        .filter_map(|metadata| {
+            metadata.word_index.checked_sub(index).map(|shifted| {
+                let mut metadata = metadata.clone();
+                metadata.word_index = shifted;
+                metadata
+            })
+        })
+        .collect();
+    // rubash#3053: the strip above is the moment the timed command's
+    // first element becomes the node's first element — apply the
+    // candidate its intake recorded (the end line of the first word,
+    // assignment word, or redirection target after the prefix
+    // chain). A candidate exists only when every recorded element
+    // was the chain plus that one element, so applying it here —
+    // inside the fold, under the fold's own admission — leaves
+    // every non-folded node byte-identical.
+    if command.time_prefix_first_element_end_line != 0 {
+        command.first_word_end_line = Some(command.time_prefix_first_element_end_line);
+        command.time_prefix_first_element_end_line = 0;
+    }
+    reclassify_leading_assignment_words(command);
+    Some(TimePipelinePrefix {
+        keyword,
+        keyword_metadata,
+        prefix_words,
+        prefix_word_metadata,
+        posix_format,
+        inverted,
+    })
+}
