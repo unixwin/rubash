@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 
 const RUBASH: &str = env!("CARGO_BIN_EXE_rubash");
 
-fn run_pty_case(script: &str, input: &[u8]) -> (i32, String) {
+fn capture_pty_case(script: &str, input: &[u8]) -> (i32, String, Vec<u8>) {
     unsafe {
         let mut master = -1;
         let mut slave = -1;
@@ -37,7 +37,7 @@ fn run_pty_case(script: &str, input: &[u8]) -> (i32, String) {
             .env("TERM", "dumb")
             .stdin(Stdio::from(stdin_f))
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .spawn()
             .expect("spawn rubash on pty");
         let mut master_f = File::from_raw_fd(master);
@@ -78,8 +78,15 @@ fn run_pty_case(script: &str, input: &[u8]) -> (i32, String) {
             }
             std::thread::sleep(Duration::from_millis(20));
         };
-        (exit_code, String::from_utf8_lossy(&out).into_owned())
+        let mut err = Vec::new();
+        child.stderr.take().unwrap().read_to_end(&mut err).unwrap();
+        (exit_code, String::from_utf8_lossy(&out).into_owned(), err)
     }
+}
+
+fn run_pty_case(script: &str, input: &[u8]) -> (i32, String) {
+    let (rc, out, _) = capture_pty_case(script, input);
+    (rc, out)
 }
 
 #[test]
@@ -110,4 +117,36 @@ fn issue5124_consecutive_read_e_preserves_multibyte_utf8_lines() {
     );
     assert_eq!(rc, 0);
     assert_eq!(out, "a=[héllo] b=[wörld]\n");
+}
+
+#[test]
+fn poll_respects_file_redirect_over_idle_tty() {
+    let (rc, out) = run_pty_case(
+        "read -t 0 < /etc/passwd; echo file=$?; read -t 0; echo tty=$?",
+        b"",
+    );
+    assert_eq!(rc, 0);
+    assert_eq!(out, "file=0\ntty=1\n");
+}
+
+#[test]
+fn empty_editor_timeout_does_not_repaint() {
+    let (rc, out, err) = capture_pty_case(
+        "bind 'set enable-bracketed-paste off' 2>/dev/null; read -e -t 0.05 v; echo timeout=$?",
+        b"",
+    );
+    assert_eq!(rc, 0);
+    assert!(err.is_empty(), "{err:?}");
+    assert_eq!(out, "timeout=142\n");
+}
+
+#[test]
+fn heredoc_shadows_pty_for_read_prompt() {
+    let (rc, out, err) = capture_pty_case(
+        "read -p prompt -a a <<END\nfirst second\nEND\necho \"${a[1]}\"",
+        b"",
+    );
+    assert_eq!(rc, 0);
+    assert_eq!(out, "second\n");
+    assert!(err.is_empty(), "{err:?}");
 }

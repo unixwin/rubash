@@ -77,7 +77,19 @@ impl Executor {
         cmd: &CommandNode,
         read_fd: Option<u32>,
     ) -> bool {
-        if self.shell_state.env_vars.contains_key(FUNCTION_STDIN)
+        // read.def:476-491 checks the effective input, including here
+        // documents that are materialized outside the process fd table.
+        let fd = read_fd.unwrap_or(0);
+        if cmd
+            .heredoc_redirects
+            .iter()
+            .any(|r| r.fd.unwrap_or(0) == fd)
+            || (fd == 0
+                && (cmd.heredoc.is_some()
+                    || cmd.heredoc_body.is_some()
+                    || cmd.here_string.is_some()
+                    || cmd.here_string_carrier.is_some()))
+            || self.shell_state.env_vars.contains_key(FUNCTION_STDIN)
             || command_redirects_stdin(cmd)
             || command_closes_stdin(cmd)
         {
@@ -91,7 +103,6 @@ impl Executor {
         // #1255). The old blanket ban on script runs
         // (__RUBASH_SCRIPT_NAME) inverted that rule. Probe the bound
         // endpoint the way redirect_target_is_terminal does.
-        let fd = read_fd.unwrap_or(0);
         match self.fd_table.read_endpoint(fd) {
             Some(FdReadEndpoint::File(file)) => crate::fd::is_console_handle(file.handle),
             Some(FdReadEndpoint::InheritedProcessStdin) => {
@@ -273,6 +284,11 @@ impl Executor {
             {
                 return 0;
             }
+        }
+        // read.def:398 polls the redirected descriptor. A regular file
+        // attached to this command shadows the ambient terminal or pipe.
+        if self.read_redirect_is_regular_file(cmd, fd) {
+            return 0;
         }
         if let Some(status) = self.read_timeout_zero_poll(fd) {
             return status;
@@ -459,8 +475,12 @@ impl Executor {
             Some(_) => return false,
             None => {}
         }
+        self.read_redirect_is_regular_file(cmd, fd)
+    }
+
+    fn read_redirect_is_regular_file(&self, cmd: &CommandNode, fd: u32) -> bool {
         if fd == 0 {
-            if let Some(redirect) = &cmd.redirect_in {
+            if let Some(redirect) = cmd.redirect_in.as_ref().filter(|r| r.fd.unwrap_or(0) == fd) {
                 let target = self.expand_redirect_target(redirect);
                 if !target.starts_with('&')
                     && !target.starts_with("<(")

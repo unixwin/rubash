@@ -501,7 +501,15 @@ impl Executor {
             return None;
         }
         let _tty_guard = crate::readline_editor::TtyRawGuard::new(fd)?;
-        if !silent {
+        // read.def:1291 edit_line starts readline with an empty prompt
+        // by default. With no initial text there is nothing to redraw.
+        if !silent
+            && (!editor.buffer().is_empty()
+                || self
+                    .read_edit_prompt
+                    .as_deref()
+                    .is_some_and(|p| !p.is_empty()))
+        {
             self.repaint_read_editor(editor, false);
         }
         let mut pending: Vec<u8> = Vec::new();
@@ -620,7 +628,15 @@ impl Executor {
             return None;
         }
         let mut console = crate::console_readline::RawConsole::acquire()?;
-        if !silent {
+        // read.def:1291 edit_line starts readline with an empty prompt
+        // by default. With no initial text there is nothing to redraw.
+        if !silent
+            && (!editor.buffer().is_empty()
+                || self
+                    .read_edit_prompt
+                    .as_deref()
+                    .is_some_and(|p| !p.is_empty()))
+        {
             self.repaint_read_editor(editor, false);
         }
         loop {
