@@ -8,6 +8,8 @@ mod issue5094_exit_trap_fd_restore_order;
 mod issue5097_5123_comsub_exit_trap_fd_combo;
 #[path = "issues_5000_5199/issue5122_comsub_exit_trap_ran_isolation.rs"]
 mod issue5122_comsub_exit_trap_ran_isolation;
+#[path = "issues_5000_5199/issue5124_read_e_multiline_retention.rs"]
+mod issue5124_read_e_multiline_retention;
 #[path = "issues_5000_5199/issue5175_assignment_expanded_name_backslashes.rs"]
 mod issue5175_assignment_expanded_name_backslashes;
 #[path = "issues_5000_5199/issue5176_pipeline_backslash_command_word.rs"]
