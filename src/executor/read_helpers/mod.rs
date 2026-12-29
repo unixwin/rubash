@@ -97,6 +97,16 @@ impl StdinCharDecoder {
     /// unit (`nr++` per byte, read.def:880-886) and `read -n 1` over
     /// `é` (c3 a9) takes just the lead byte (rubash#3334).
     pub(in crate::executor) fn next_unit(&mut self) -> Option<StdinUnit> {
+        // At a unit boundary ASCII (including NUL) decodes identically in
+        // both locales. Avoid a locale lookup and UTF-8 buffer construction
+        // per byte. A pending lead can consume an invalidating ASCII byte
+        // as part of its unit (GNU builtins/read.def:874, read_mbchar).
+        if self.pending.is_empty() && self.lookahead.front().is_some_and(u8::is_ascii) {
+            return self
+                .lookahead
+                .pop_front()
+                .map(|b| StdinUnit::Char(char::from(b)));
+        }
         if crate::locale::is_multi_byte() {
             let mut avail = std::mem::take(&mut self.pending);
             avail.extend(self.lookahead.drain(..));

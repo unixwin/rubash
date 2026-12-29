@@ -73,3 +73,23 @@ fn read_d_delimiter_matches_decoded_char_not_byte() {
     );
     assert_eq!(stdout, "[ab]\n<cd>\n".as_bytes());
 }
+
+#[test]
+fn read_ascii_after_incomplete_lead_and_adjacent_nul_records() {
+    // GNU read_mbchar consumes the invalidating A with the lead byte.
+    // Only the subsequent ASCII bytes start independent units.
+    let stdout = run_with_stdin(
+        &[
+            "-c",
+            r#"export LC_ALL=C.UTF-8
+               IFS= read -r -n 1 a
+               printf '%s[%s]\n' "$?" "$a"
+               for i in 1 2 3; do
+                   IFS= read -r -d '' b
+                   printf '%s[%s]\n' "$?" "$b"
+               done"#,
+        ],
+        b"\xc3Axyz\0\0tail",
+    );
+    assert_eq!(stdout, b"0[\xc3A]\n0[xyz]\n0[]\n1[tail]\n");
+}
