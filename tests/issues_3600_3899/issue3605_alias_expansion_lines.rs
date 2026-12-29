@@ -14,7 +14,10 @@ use std::io::Write;
 fn run_script(lines: &[&str]) -> (String, i32) {
     let dir = std::env::temp_dir().join(format!("rubash-3605-alias-lines-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("probe.sh");
+    // Parallel tests share the process ID. Give each invocation its own script.
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let path = dir.join(format!("probe-{id}.sh"));
     let mut file = std::fs::File::create(&path).unwrap();
     writeln!(file, "{}", lines.join("\n")).unwrap();
     drop(file);
@@ -22,6 +25,7 @@ fn run_script(lines: &[&str]) -> (String, i32) {
         .arg(&path)
         .output()
         .unwrap();
+    std::fs::remove_file(path).unwrap();
     (
         String::from_utf8_lossy(&out.stderr).to_string(),
         out.status.code().unwrap_or(-1),
