@@ -3,7 +3,8 @@
 //! materialized collected (in-process) for these forms instead of
 //! spawning a producer shell, because their serve through the text
 //! channel slurps the stream to EOF by construction. The bounded
-//! forms (`-n`, `-C`, other consumers) keep the streamed producer.
+//! forms (`-n`, `-C`) can prefill a pipe for small literal producers
+//! and otherwise keep the streamed producer.
 //! These pins lock the GNU-visible behavior of both families.
 //!
 //! GNU bash 5.3.20 oracle behavior (script-file probes, 2026-12-02):
@@ -116,9 +117,8 @@ fn mapfile_drain_form_large_output() {
 }
 
 #[test]
-fn mapfile_bounded_forms_stay_streamed_and_correct() {
-    // -n bound and -C callback forms keep the streamed producer;
-    // their GNU behavior is unchanged either way — pin it.
+fn mapfile_bounded_forms_preserve_records_and_callbacks() {
+    // The caller sees the same records and callback indexes on a prefilled pipe.
     let (stdout, _, code) = rubash(
         "mapfile -t -n 2 arr < <(printf 'a\\nb\\nc\\nd\\n'); echo \"n=${#arr[@]} v=${arr[*]}\"",
     );

@@ -119,12 +119,8 @@ impl Session {
     /// route; an interactive run, or one whose text uses
     /// history or live aliases, takes the grouped history
     /// driver; anything else takes the line-offset source
-    /// route. Parse→transform→execute is **not** part of this
-    /// contract: `run` takes source text (the design's §5.2
-    /// shape), and a host that must rewrite between parse and
-    /// execute has no tier-A seam — the recorded API gap of
-    /// the consumption audit (§3.2), unchanged by this
-    /// publication.
+    /// route. Hosts that rewrite a tier-B AST before execution
+    /// can pass it to [`Session::execute_ast`] instead.
     pub fn run(&mut self, source: &str, options: &RunOptions) -> Result<RunOutcome, SessionError> {
         let source_name = options.source_name.clone().or_else(|| self.argv0.clone());
         let event = CommandEvent {
@@ -366,6 +362,10 @@ impl Session {
 
     /// History-expand one interactive line before execution
     /// (§8's tier-A form of `pre_process_interactive_line`).
+    /// If the editor already saved this line in the history provider,
+    /// expansion hides that entry and replaces it with the expanded text.
+    /// Pass [`PreparedLine::Execute`] text directly to [`Session::run`]
+    /// with the document offset. [`Session::run_line`] would prepare it again.
     pub fn prepare_line(&mut self, line: &str) -> PreparedLine {
         match script_driver::pre_process_interactive_line(&mut self.executor, line) {
             script_driver::InteractiveExpansion::Execute(text) => PreparedLine::Execute(text),
@@ -521,16 +521,13 @@ impl Session {
         AstRunOutcome::classify(self.executor.execute_ast(ast))
     }
 
-    /// Give the engine one command-boundary signal poll with
-    /// nothing to run (rubash#4249 Phase 1): the contract face
-    /// for the silent pending-trap drain hosts used to spell as
-    /// an empty [`crate::parser::Ast`] through the tier-C seam.
-    /// Nothing executes, nothing is recorded, and no DEBUG trap
-    /// or hook observes a synthetic command; only the poll at
-    /// the walk's tail runs, dispatching whatever signal
-    /// deliveries are pending (a trapped action runs, an
-    /// untrapped termsig death unwinds as
-    /// [`AstRunOutcome::ExitCode`]).
+    /// Poll pending signals between submissions without recording input
+    /// or exposing a synthetic command to DEBUG traps or hooks.
+    ///
+    /// A trap can print or exit. Inspect the outcome even on an idle tick.
+    /// For [`AstRunOutcome::ExitCode`], drain [`Session::take_classification`]
+    /// before deciding to exit. An interactive SIGINT discard also carries
+    /// status 130, but the session can continue when `signal_discard` is set.
     pub fn poll_pending_traps(&mut self) -> AstRunOutcome {
         let empty = crate::parser::Ast {
             commands: Vec::new(),
@@ -949,25 +946,6 @@ impl Session {
     // Cancellation and signals (§6.4)
     // ----------------------------------------------------------
 
-    /// Cooperative cancellation: queue SIGINT for this process
-    /// through the engine's delivery machinery — the call a
-    /// host's console/Ctrl+C path makes while a run executes.
-    ///
-    /// Adjudication is the engine's own, and it is GNU's: the
-    /// boundary poll of a run in progress dispatches **trapped**
-    /// signals to their actions; an interactive session routes
-    /// SIGINT through its handler pin (rubash#1662), where an
-    /// untrapped delivery unwinds the current input as a
-    /// DISCARD and the run ends with status 130 while the
-    /// session continues. An untrapped fatal signal in a
-    /// non-interactive session is adjudicated by kernel
-    /// disposition, never by this queue — a queued copy is
-    /// dropped as stale, because its kernel form is what ends
-    /// the process. The delivery queue is process-level, so the
-    /// injecting call may sit on a peer session; a signal queued
-    /// while no run is in progress is consumed by the
-    /// idle-input DISCARD discipline and does not carry into
-    /// the next run.
     /// Cooperative cancellation without signals (rubash#2810):
     /// the session's cancellation token, cloned for the host's
     /// write end. The token is the session's own (installed at
@@ -989,6 +967,15 @@ impl Session {
         self.executor.cancel_token().unwrap_or_default()
     }
 
+    /// Queue SIGINT in the process-wide signal mailbox. This does not
+    /// target the session that queued it. For console forwarding from
+    /// another thread, use [`Session::console_signal_handle`].
+    ///
+    /// At a command boundary or [`Session::poll_pending_traps`], a trapped
+    /// SIGINT runs its action. In an interactive session an untrapped
+    /// SIGINT discards the input with status 130. In a non-interactive
+    /// session the kernel handles fatal signals and the queued copy is
+    /// dropped. For cooperative cancellation use [`Session::cancellation_token`].
     pub fn interrupt(&mut self) {
         self.executor.interrupt();
     }
@@ -1526,21 +1513,10 @@ impl Session {
     /// The session's executor, read-only: a **tier-C** seam,
     /// recorded in the API ledger (`docs/api-ledger.md`) and
     /// explicitly outside the tier-A contract's stability
-    /// promise. It exists for the faces the contract does not
-    /// cover, each recorded in the ledger with its reason: the
-    /// tier-C bind registry behind the host's gated bind
-    /// surface, and the parse→transform→execute routes of the
-    /// consumption audit's §3.2 gap (the contract takes source
-    /// text only). (The post-build history-provider install
-    /// the interactive single-stream discipline requires was
-    /// the third recorded reason; it is a contract face since
-    /// GAP-10 — [`Session::set_history_provider`] is its
-    /// install home, and the seam no longer carries it.)
-    /// Hosts must prefer the contract faces (the run methods,
-    /// the §5.3 views, the capability traits) wherever one
-    /// exists; this seam is the recorded remainder, and its
-    /// consumer set is expected to shrink, never grow, as the
-    /// contract's coverage grows.
+    /// promise. The former niubash callers now use [`Session::bind_view`],
+    /// [`Session::register_binding`], [`Session::execute_ast`] and
+    /// [`Session::set_history_provider`]. Prefer the session methods and
+    /// views for new integrations.
     pub fn executor(&self) -> &Executor {
         &self.executor
     }

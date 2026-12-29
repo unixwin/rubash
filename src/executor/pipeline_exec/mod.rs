@@ -4,6 +4,7 @@ use super::command_registry::{
     pipeline_standin_claims, timed_consumer_slot, timed_producer_slot, TimedConsumerSlot,
     TimedProducerSlot,
 };
+use super::trap_exec::ShellWriterKind;
 use crate::executor::external_setup::shared_combined_output_process_substitution;
 #[cfg(any(windows, unix))]
 use crate::executor::fd_table::FdEntry;
@@ -4499,9 +4500,14 @@ impl Executor {
                 &writer.words,
                 &writer.word_metadata,
             );
-            if let Some((child, reader)) =
-                self.spawn_shell_writer(&source, None, &[], 0, None, false, None)
-            {
+            if let Some((child, reader)) = self.spawn_shell_writer(
+                &source,
+                None,
+                &[],
+                0,
+                None,
+                ShellWriterKind::Pipeline(None),
+            ) {
                 return self.finish_streaming_tail(
                     tail,
                     reader,
@@ -4533,9 +4539,14 @@ impl Executor {
             && self.stdin_string_for_command(writer).is_none()
         {
             let source = super::command_text::bash_command_source_text(writer);
-            if let Some((child, reader)) =
-                self.spawn_shell_writer(&source, None, &[], 0, None, false, Some(writer))
-            {
+            if let Some((child, reader)) = self.spawn_shell_writer(
+                &source,
+                None,
+                &[],
+                0,
+                None,
+                ShellWriterKind::Pipeline(Some(writer)),
+            ) {
                 return self.finish_streaming_tail(
                     tail,
                     reader,

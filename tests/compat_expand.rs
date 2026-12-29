@@ -1,5 +1,11 @@
+#[path = "compat_expand/fuzz_arith_shift_assign_nonvar.rs"]
+mod fuzz_arith_shift_assign_nonvar;
+
 #[path = "compat_expand/arith_cache_fallback_regressions.rs"]
 mod arith_cache_fallback_regressions;
+
+#[path = "compat_expand/fuzz_arith_integer_attr_effects.rs"]
+mod fuzz_arith_integer_attr_effects;
 
 #[path = "compat_expand/array_compound_quote_regressions.rs"]
 mod array_compound_quote_regressions;
@@ -34,8 +40,14 @@ mod fuzz_positional_digit_split_regressions;
 #[path = "compat_expand/carrier_byte_class_regressions.rs"]
 mod carrier_byte_class_regressions;
 
+#[path = "compat_expand/cond_rhs_operator_regressions.rs"]
+mod cond_rhs_operator_regressions;
+
 #[path = "compat_expand/comsub_nonascii_span_regressions.rs"]
 mod comsub_nonascii_span_regressions;
+
+#[path = "compat_expand/cond_xtrace_pattern_regressions.rs"]
+mod cond_xtrace_pattern_regressions;
 
 #[path = "compat_expand/decode_to_visible_text.rs"]
 mod decode_to_visible_text;
@@ -84,6 +96,9 @@ mod slice_view_regressions;
 #[path = "compat_expand/fuzz_quoted_operator_operand_regressions.rs"]
 mod fuzz_quoted_operator_operand_regressions;
 
+#[path = "compat_expand/split_element_assignment_rhs_regressions.rs"]
+mod split_element_assignment_rhs_regressions;
+
 #[path = "compat_expand/typed_braced_word_regressions.rs"]
 mod typed_braced_word_regressions;
 
@@ -107,6 +122,9 @@ mod array_write_path_regressions;
 
 #[path = "compat_expand/fuzz_suffix_replace_underflow_regressions.rs"]
 mod fuzz_suffix_replace_underflow_regressions;
+
+#[path = "compat_expand/fuzz_glob_double_slash_regressions.rs"]
+mod fuzz_glob_double_slash_regressions;
 
 #[path = "compat_expand/glob_patsub_single_pass_regressions.rs"]
 mod glob_patsub_single_pass_regressions;
@@ -147,6 +165,9 @@ mod profiler_regressions;
 #[path = "compat_runtime_api/session_api.rs"]
 mod session_api;
 
+#[path = "compat_runtime_api/session_ast.rs"]
+mod session_ast;
+
 #[path = "compat_runtime_api/session_api_interrupt.rs"]
 mod session_api_interrupt;
 
@@ -179,3 +200,6 @@ mod redirected_builtin_descriptors;
 
 #[path = "compat_runtime_api/startup_fd_table.rs"]
 mod startup_fd_table;
+
+#[path = "compat_expand/fuzz_glob_array_transport_regressions.rs"]
+mod fuzz_glob_array_transport_regressions;

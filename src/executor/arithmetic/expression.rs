@@ -226,6 +226,11 @@ fn parse_comparison_with<B: ArithBackend + ?Sized>(b: &mut B) -> Option<B::Val> 
     loop {
         b.skip_ws();
         let op_start = b.pos();
+        // GNU expr.c readtok lexes `<<=`/`>>=` as one OP_ASSIGN token, so
+        // it is never a `<`/`>` comparison; expassign reports it.
+        if assignment_operator_at(b.input(), op_start).is_some() {
+            return Some(left);
+        }
         let (op, len) = if b.starts_with("==") {
             (ArithBinOp::Eq, 2)
         } else if b.starts_with("!=") {

@@ -573,6 +573,16 @@ impl Executor {
         offset: isize,
         length: Option<isize>,
     ) -> String {
+        self.expand_parameter_slice(var_name, offset, length, None)
+    }
+
+    pub(in crate::executor) fn expand_parameter_slice(
+        &self,
+        var_name: &str,
+        offset: isize,
+        length: Option<isize>,
+        at_separator: Option<&str>,
+    ) -> String {
         if let Some(value) = self.indirect_substring_parameter(var_name, offset, length) {
             return value;
         }
@@ -580,7 +590,7 @@ impl Executor {
             let separator = if var_name == "*" {
                 self.ifs_first_char_separator()
             } else {
-                " ".to_string()
+                at_separator.unwrap_or(" ").to_string()
             };
             return positional_parameter_substring_with_zero(
                 self.shell_state.positional_window(),
@@ -601,6 +611,9 @@ impl Executor {
                         .into_iter()
                         .map(normalize_array_expanded_value)
                         .collect::<Vec<_>>();
+                    if let Some(separator) = at_separator.filter(|_| var_name.ends_with("[@]")) {
+                        return values.join(separator);
+                    }
                     self.join_expanded_array_values(values, var_name)
                 })
                 .unwrap_or_default();

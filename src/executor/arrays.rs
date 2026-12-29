@@ -1413,21 +1413,19 @@ pub(super) fn append_array_value(
         // GNU ordering: quote_array_assignment_chars already marked
         // [subscript]=value words W_NOGLOB, so pathname expansion applies
         // only to ordinary element words (niubash #121).
-        if !scalar_append && !token_is_subscript_assignment(&token) {
+        // Field-split and storage-marked tokens are not words yet: their
+        // tag and quoting are serialization, so globbing them here matches
+        // nothing and nullglob/failglob would drop the element. Their arms
+        // below decode first and then glob.
+        let transport =
+            token.starts_with(ARRAY_FIELD_SPLIT_MARKER) || token.starts_with(STORAGE_WORD_PREFIX);
+        if !scalar_append && !transport && !token_is_subscript_assignment(&token) {
             // GNU expand_compound_array_assignment (arrayfunc.c:574+610)
             // re-parses the element text, so its quote characters are
             // operators: quoted spans protect their own characters while
             // an unquoted glob segment still expands
-            // (`arr=("dir"/*.txt)` stores the matches). Field-split and
-            // storage-marked products carry quotes as DATA — they keep the
-            // plain globber input.
-            let glob_word = if token.starts_with(ARRAY_FIELD_SPLIT_MARKER)
-                || token.starts_with(STORAGE_WORD_PREFIX)
-            {
-                token.clone()
-            } else {
-                crate::executor::glob::compound_element_glob_pattern(&token)
-            };
+            // (`arr=("dir"/*.txt)` stores the matches).
+            let glob_word = crate::executor::glob::compound_element_glob_pattern(&token);
             match crate::executor::glob::pathname_expand_word(&glob_word, env_vars, cwd, &[]) {
                 crate::executor::glob::PathnameExpansion::Matches(matches) => {
                     for value in matches {

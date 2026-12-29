@@ -40,13 +40,14 @@ unrecorded until the GAP-13 recount wave.
 
 Exit status: 0 when every ledger symbol is present (and, with
 --niu, every consumed path is recorded), 1 otherwise.
-Standard library only.
+Python 3.11+ (standard library only).
 """
 
 import argparse
 import re
 import sys
 import tempfile
+import tomllib
 from pathlib import Path
 
 BLOCK_HEADER = "```api-ledger"
@@ -454,11 +455,35 @@ def _module_exports(src_root, module, chain, name, seen=None):
     return False
 
 
+def _workspace_dependency(src_root, crate_name):
+    """Source root of a direct path dependency listed as a workspace member."""
+    manifest = src_root.parent / "Cargo.toml"
+    if not manifest.is_file():
+        return None
+    cargo = tomllib.loads(manifest.read_text(encoding="utf-8"))
+    members = cargo.get("workspace", {}).get("members", [])
+    for name, dep in cargo.get("dependencies", {}).items():
+        if name.replace("-", "_") == crate_name and isinstance(dep, dict):
+            path = dep.get("path")
+            if path and path in members:
+                return src_root.parent / path / "src"
+    return None
+
+
 def export_path_resolves(src_root, segments):
     """segments: full path after `rubash::`; True when it is a real export."""
     root = _crate_root(src_root)
     if root is None:
         return False
+    # A root `pub use dependency as name;` can expose an entire workspace
+    # crate (e.g. history_expand). Follow only the published spelling and
+    # check the remaining path against that crate's own public surface.
+    if len(segments) > 1:
+        for target, alias in _module_decls(root)[1]:
+            if alias == segments[0] and len(target) == 1:
+                dependency = _workspace_dependency(src_root, target[0])
+                if dependency is not None:
+                    return export_path_resolves(dependency, segments[1:])
     module, chain = _resolve_module(src_root, root, segments[:-1], [])
     if module is None:
         return False
@@ -836,7 +861,17 @@ def self_test():
         root = Path(tmp)
         (root / "src" / "api").mkdir(parents=True)
         (root / "src" / "lib.rs").write_text(
-            "pub mod api;\nmod hidden;\npub use hidden::Shown;\n", encoding="utf-8"
+            "pub mod api;\nmod hidden;\npub use hidden::Shown;\n"
+            "pub use test_dep as history_expand;\n", encoding="utf-8"
+        )
+        (root / "Cargo.toml").write_text(
+            '[workspace]\nmembers = ["crates/test"]\n[dependencies]\n'
+            'test-dep = { path = "crates/test" }\n', encoding="utf-8"
+        )
+        dep = root / "crates" / "test" / "src"
+        dep.mkdir(parents=True)
+        (dep / "lib.rs").write_text(
+            "pub struct HistCtx;\nstruct Internal;\n", encoding="utf-8"
         )
         (root / "src" / "hidden.rs").write_text(
             "pub struct Shown;\npub struct Hidden;\n", encoding="utf-8"
@@ -877,6 +912,7 @@ def self_test():
             "item rubash::api::Renamed",
             "item rubash::api::shim::shimmed",
             "item rubash::Shown",
+            "item rubash::history_expand::HistCtx",
         ]
         if run(good) != 0:
             print("self-test FAILED: real export paths were rejected", file=sys.stderr)
@@ -887,6 +923,8 @@ def self_test():
             "method rubash::api::CandidateKind::label",
             "item rubash::api::nodes::Node",
             "item rubash::hidden::Shown",
+            "item rubash::history_expand::Internal",
+            "item rubash::test_dep::HistCtx",
             "item rubash::Hidden",
             "item rubash::api::capabilities::Renamed",
         ):

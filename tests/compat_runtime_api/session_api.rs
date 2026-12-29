@@ -285,7 +285,7 @@ fn completion_merges_engine_and_provider_candidates() {
         "the engine completes its own builtin: {engine:?}"
     );
 
-    let merged = session.complete("hos", 3);
+    let merged = session.complete_detailed("hos", 3).candidates;
     let host = merged
         .iter()
         .find(|candidate| candidate.text == "hostonly")
@@ -1056,8 +1056,7 @@ fn concurrent_sessions_and_host_env_var_readers_do_not_cross_talk() {
 }
 
 // ---------------------------------------------------------------------------
-// rubash#4249 Phase 1: the AST-execution faces (the
-// parse-transform-execute gap and the pending-trap poll), the
+// rubash#4249 Phase 1: the API-only host reader, pending-trap poll,
 // Send+Sync console-signal handle, the script-route admission
 // predicates, the builtin-table export, the HISTSIZE value rule,
 // and the scattered executor faces as contract values. This section
@@ -1070,84 +1069,221 @@ mod phase1_faces {
     use rubash::api::{
         builtin_command_names, history_size_limit, AstRunOutcome, ConsoleSignalHandle, Session,
     };
-    use rubash::lexer::tokenize;
-    use rubash::parser::parse;
-
-    fn parse_line(source: &str) -> rubash::parser::Ast {
-        parse(&tokenize(source))
-    }
 
     #[test]
-    fn execute_ast_carries_completed_and_exit_classes() {
-        let mut session = Session::builder().build().expect("session builds");
+    fn host_supplied_cancellation_is_distinct_from_sigint() {
+        use rubash::api::{CancelToken, Flow};
 
-        // Completed: the walk settles the engine's own $?.
-        assert_eq!(
-            session.execute_ast(&parse_line("printf ''")),
-            AstRunOutcome::Completed
-        );
-        assert_eq!(session.last_status(), 0);
+        let token = CancelToken::new();
+        let mut session = Session::builder()
+            .cancel_token(token.clone())
+            .build()
+            .unwrap();
+        token.cancel();
+        assert!(session.cancellation_token().is_cancelled());
+        let outcome = session.run_line(":").unwrap();
+        assert_eq!(outcome.flow, Flow::Cancelled);
+        assert!(outcome.classification.cancelled);
+        assert!(!outcome.classification.signal_discard);
+        assert_ne!(outcome.status, 130);
 
-        // A plain failing command is a Completed walk with a
-        // nonzero status (the same shape a driver route reports):
-        // ExitCode is the UNWIND class, not the status channel.
+        token.reset();
+        let resumed = session.run_line("RESULT=resumed").unwrap();
+        assert!(!resumed.classification.cancelled);
         assert_eq!(
-            session.execute_ast(&parse_line("false")),
-            AstRunOutcome::Completed
-        );
-        assert_eq!(session.last_status(), 1);
-
-        // `exit N` unwinds the walk as ExitCode(N).
-        assert_eq!(
-            session.execute_ast(&parse_line("exit 5")),
-            AstRunOutcome::ExitCode(5)
-        );
-
-        // A bare top-level `return` is GNU's usage error (return.def:
-        // can only `return' from a function or sourced script) — the
-        // walk completes at the builtin's status 2. The
-        // [`AstRunOutcome::Return`] variant stays in the contract for
-        // the nested contexts (a sourced unit's own return-catch)
-        // that re-raise the unwind to their driver.
-        assert_eq!(
-            session.execute_ast(&parse_line("return 4")),
-            AstRunOutcome::Completed
-        );
-        assert_eq!(session.last_status(), 2);
-
-        // A fatal word-expansion error (the `${var:?}` class,
-        // subst.c:10416-10418) ends the run: GNU's non-interactive
-        // shell exits on it, so the top-level walk classifies the
-        // unwind as ExitCode(1) and "after" never runs. The
-        // [`AstRunOutcome::ExpansionFailure`] variant stays in the
-        // contract for the nested contexts (the eval/source bodies'
-        // DISCARD re-jump, evalstring.c:427-450) that re-raise the
-        // expansion class to their caller.
-        assert_eq!(
-            session.execute_ast(&parse_line("echo ${unset_var_xyz:?boom}")),
-            AstRunOutcome::ExitCode(1)
-        );
-        assert_eq!(
-            session.last_status(),
-            1,
-            "the fatal expansion settles the engine's $?"
+            session.variables().resolved_value("RESULT").as_deref(),
+            Some("resumed")
         );
     }
 
     #[test]
-    fn execute_ast_reports_command_not_found_as_127_at_top_level() {
-        let mut session = Session::builder().build().expect("session builds");
-        // The walker's top-level arm renders the diagnostic itself
-        // (GNU: the shell prints `name: cmd: command not found`) and
-        // keeps going at 127; the walk classifies Completed. The
-        // [`AstRunOutcome::CommandNotFound`] variant stays in the
-        // contract for the nested contexts that re-raise the error
-        // to their caller.
+    fn prepared_history_runs_one_alias_pass_at_the_document_offset() {
+        use super::{ListProvider, PreparedLine, RunOptions};
+        use rubash::api::InvocationShape;
+        use std::{cell::RefCell, rc::Rc};
+
+        let history = Rc::new(RefCell::new(ListProvider {
+            entries: vec!["stamp".into()],
+        }));
+        let mut session = Session::builder()
+            .invocation_shape(InvocationShape::interactive())
+            .history_provider(history.clone())
+            .build()
+            .unwrap();
+        session
+            .run(
+                "set -H; shopt -s expand_aliases; stamp() { RESULT=$1:$2; }",
+                &RunOptions::new(),
+            )
+            .unwrap();
+        // Self-reference is suppressed for one reader pass. A second
+        // expansion would pass "once once" instead of "once <line>".
+        session.views().define_alias("stamp", "stamp once");
+        assert_eq!(session.options().get("expand_aliases"), Some(true));
+        // The host editor saves the raw line before submitting it.
+        let raw = "!! $LINENO";
+        history.borrow_mut().entries.push(raw.into());
+        let PreparedLine::Execute(text) = session.prepare_line(raw) else {
+            panic!("valid history reference discarded");
+        };
+        assert_eq!(text, "stamp $LINENO");
+        assert_eq!(session.token_view(&text).tokens[0].text, "stamp");
+        assert!(!session.parse(&text, None).unwrap().needs_more_input());
+        let mut opts = RunOptions::new();
+        opts.interactive = true;
+        opts.line_offset = 40;
+        opts.source_name = Some("host.sh".into());
+        let result = session.run(&text, &opts).unwrap();
+        assert_eq!(result.status, 0);
         assert_eq!(
-            session.execute_ast(&parse_line("definitely_not_a_command_xyz")),
-            AstRunOutcome::Completed
+            session.variables().resolved_value("RESULT").as_deref(),
+            Some("once:41")
         );
-        assert_eq!(session.last_status(), 127);
+        assert_eq!(history.borrow().entries, ["stamp", "stamp $LINENO"]);
+
+        let missing = "!999999";
+        history.borrow_mut().entries.push(missing.into());
+        assert_eq!(session.prepare_line(missing), PreparedLine::Discard);
+        assert_eq!(history.borrow().entries, ["stamp", "stamp $LINENO"]);
+    }
+
+    #[test]
+    fn parse_abort_reports_the_document_line_once_and_allows_another_submission() {
+        use super::{RunOptions, Sink};
+        use std::{cell::RefCell, rc::Rc};
+
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let mut session = Session::builder()
+            .diagnostic_sink(Box::new(Sink { seen: seen.clone() }))
+            .build()
+            .unwrap();
+        let mut opts = RunOptions::new();
+        opts.source_name = Some("host.sh".into());
+        opts.line_offset = 40;
+        let result = session.run("echo ;;", &opts).unwrap();
+        assert_eq!(result.status, 2);
+        assert!(result.classification.parse_error);
+        assert!(!result.classification.signal_discard);
+        assert_eq!(result.diagnostics.len(), 1);
+        assert_eq!(result.diagnostics[0].line, Some(41));
+        assert_eq!(
+            result.diagnostics[0].source_name.as_deref(),
+            Some("host.sh")
+        );
+        assert_eq!(*seen.borrow(), result.diagnostics);
+        assert!(!session.take_classification().parse_error);
+        assert_eq!(session.run_line(":").unwrap().status, 0);
+    }
+
+    #[test]
+    fn offline_command_binding_round_trips_through_the_editor() {
+        use rubash::api::{bind, BindKindView, BindXRunOutcome};
+
+        let (key, command) = bind::parse_unix_command_spec(
+            r#""\C-r": READLINE_LINE=edited; READLINE_POINT=3; READLINE_MARK=1"#,
+        )
+        .unwrap();
+        let mut session = Session::builder().build().unwrap();
+        assert!(session.is_known_keymap("emacs-standard"));
+        assert!(!session.is_known_keymap("missing"));
+        assert_eq!(
+            bind::format_invalid_keymap("missing"),
+            "`missing': invalid keymap name"
+        );
+        session.register_binding(
+            &key,
+            BindKindView::Execute { command },
+            Some("emacs-standard"),
+        );
+        let view = session.bind_view();
+        let entry = view
+            .entries
+            .iter()
+            .find(|e| e.keyseq == key && e.keymap == "emacs-standard")
+            .unwrap();
+        let BindKindView::Execute { command } = &entry.kind else {
+            panic!("expected a command binding")
+        };
+        let edit: BindXRunOutcome = session.run_bind_x_command(command, "old", 2, 0);
+        assert_eq!(edit.status, 0);
+        assert!(!edit.interrupted);
+        assert_eq!(edit.line.as_deref(), Some("edited"));
+        assert_eq!((edit.point, edit.mark), (Some(3), Some(1)));
+        assert!(session
+            .variables()
+            .resolved_value("READLINE_LINE")
+            .is_none());
+    }
+
+    #[test]
+    fn redirected_script_reader_and_finish_use_session_state() {
+        let mut session = Session::builder()
+            .environment([("HOST_INPUT", "next")])
+            .build()
+            .unwrap();
+        assert_eq!(
+            session
+                .run_line(r#"trap 'exit 7' EXIT; exec <<<"$HOST_INPUT""#)
+                .unwrap()
+                .status,
+            0
+        );
+        let mut line = String::new();
+        assert_eq!(session.script_fd0_line(&mut line), Some(5));
+        assert_eq!(line, "next\n");
+        assert_eq!(session.script_fd0_line(&mut line), Some(0));
+        let finish = session.begin_finish(0).finish_all();
+        assert!(finish.trap_ran);
+        assert_eq!(finish.status, 7);
+    }
+
+    #[test]
+    fn console_forwarding_and_idle_trap_flow() {
+        // The mailbox is process-wide. Isolate it even under parallel libtest.
+        const CHILD: &str = "RUBASH_HOST_POLL_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .arg("--exact")
+                .arg(std::thread::current().name().expect("libtest test name"))
+                .env(CHILD, "1")
+                .status()
+                .unwrap();
+            assert!(status.success());
+            return;
+        }
+        let mut session = Session::builder().interactive(true).build().unwrap();
+        // ExitCode alone cannot distinguish a discarded input from an exit.
+        session.interrupt();
+        assert_eq!(session.poll_pending_traps(), AstRunOutcome::ExitCode(130));
+        assert!(session.take_classification().signal_discard);
+        assert!(!session.take_classification().signal_discard);
+
+        assert_eq!(
+            session
+                .run_line("hits=0; trap 'hits=$((hits+1))' INT")
+                .unwrap()
+                .status,
+            0
+        );
+        let handle = session.console_signal_handle();
+        std::thread::spawn(move || {
+            assert!(!handle.offer_console_stop());
+            assert!(!handle.offer_console_quit());
+            handle.console_interrupt();
+        })
+        .join()
+        .unwrap();
+        assert_eq!(session.poll_pending_traps(), AstRunOutcome::Completed);
+        let expected = if cfg!(unix) { "0" } else { "1" };
+        assert_eq!(
+            session.variables().resolved_value("hits").as_deref(),
+            Some(expected)
+        );
+        assert_eq!(session.run_line("trap 'exit 130' INT").unwrap().status, 0);
+        session.interrupt();
+        assert_eq!(session.poll_pending_traps(), AstRunOutcome::ExitCode(130));
+        assert!(!session.take_classification().signal_discard);
+        assert_eq!(session.poll_pending_traps(), AstRunOutcome::Completed);
     }
 
     #[test]
@@ -1380,7 +1516,9 @@ fn handler_shares_state_and_receives_the_executing_directory() {
 
 #[test]
 fn buffered_host_pipeline_supplies_input_without_consuming_on_delegation() {
-    struct CopyInput;
+    use std::cell::Cell;
+
+    struct CopyInput(Rc<Cell<bool>>);
     impl ExternalCommandHandler for CopyInput {
         fn handle_command(
             &mut self,
@@ -1397,6 +1535,8 @@ fn buffered_host_pipeline_supplies_input_without_consuming_on_delegation() {
             input: Option<&[u8]>,
         ) -> Option<HostExternalCommandOutput> {
             if argv[0] != "hostcopy" {
+                assert_eq!(input, Some(b"xyz".as_slice()));
+                self.0.set(true);
                 return None;
             }
             Some(HostExternalCommandOutput {
@@ -1407,18 +1547,25 @@ fn buffered_host_pipeline_supplies_input_without_consuming_on_delegation() {
         }
     }
     let root = temp_dir("handler-input");
+    let delegated = Rc::new(Cell::new(false));
+    // Use Cargo's shell as the reader so delegation needs no external cat.
+    // Resolve its drive before switching to the session's temporary directory.
+    let reader = std::path::absolute(env!("CARGO_BIN_EXE_rubash")).unwrap();
     let mut session = Session::builder()
+        .env("HOST_READER", reader.to_str().unwrap())
         .working_directory(&root)
-        .external_command_handler(Box::new(CopyInput))
+        .external_command_handler(Box::new(CopyInput(delegated.clone())))
         .build()
         .unwrap();
     let result = session
         .run(
-            "printf 'abc def' | hostcopy > copied; printf xyz | cat > delegated",
+            r#"printf 'abc def' | hostcopy > copied
+printf xyz | "$HOST_READER" -c 'IFS= read -r line; printf %s "$line"' > delegated"#,
             &opts(),
         )
         .unwrap();
     assert_eq!(result.status, 0);
     assert_eq!(read(&root, "copied"), "abc def");
+    assert!(delegated.get(), "the handler must get a chance to decline");
     assert_eq!(read(&root, "delegated"), "xyz");
 }
