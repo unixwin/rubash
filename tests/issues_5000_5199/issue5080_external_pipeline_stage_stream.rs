@@ -170,3 +170,18 @@ echo "ps:${PIPESTATUS[*]}"
     assert_eq!(stderr, "", "unexpected stderr: {stderr:?}");
     assert_eq!(stdout, "pre\next1\ngot:nested\next2\nps:0 0\n");
 }
+
+#[test]
+fn issue5446_compound_reader_gets_output_before_writer_exits() {
+    // A buffered writer cannot finish until the reader consumes a line.
+    let script = r#"
+{ while :; do echo y; done; } | { read -r x; echo "got $x"; }
+echo "${PIPESTATUS[*]}"
+{ while :; do echo y; done; } | while read -r x; do echo "got $x"; break; done
+echo "${PIPESTATUS[*]}"
+"#;
+    let (stdout, stderr, code) = run_rubash_with_timeout(script, Duration::from_secs(5));
+    assert_eq!(code, Some(0), "{stderr}");
+    assert_eq!(stderr, "");
+    assert_eq!(stdout, "got y\n141 0\ngot y\n141 0\n");
+}
