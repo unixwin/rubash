@@ -250,7 +250,7 @@ impl Executor {
                         .collect::<Vec<_>>()
                         .join("\n");
                     if !prefix.trim().is_empty() {
-                        self.execute_eval_source(&prefix, caller_line, cmd)?;
+                        self.execute_eval_source(&prefix, caller_line, cmd, true)?;
                     }
                 }
                 let saved_eval_context = self
@@ -447,7 +447,12 @@ impl Executor {
                         if let Some(off) = tail_start {
                             let tail = &source[off..];
                             if !tail.trim().is_empty() {
-                                return self.execute_eval_source(tail, caller_line + line, cmd);
+                                return self.execute_eval_source(
+                                    tail,
+                                    caller_line + line,
+                                    cmd,
+                                    true,
+                                );
                             }
                         }
                         return Ok(());
@@ -504,7 +509,7 @@ impl Executor {
                         .collect::<Vec<_>>()
                         .join("\n");
                     if !prefix.trim().is_empty() {
-                        self.execute_eval_source(&prefix, caller_line, cmd)?;
+                        self.execute_eval_source(&prefix, caller_line, cmd, true)?;
                     }
                 }
                 let internal = if report_open {
@@ -597,7 +602,7 @@ impl Executor {
             .get("__RUBASH_CURRENT_LINE")
             .and_then(|value| value.parse().ok())
             .unwrap_or(1);
-        self.execute_eval_source(&source, caller_line, cmd)
+        self.execute_eval_source(&source, caller_line, cmd, true)
     }
 
     /// Set the extglob gate from the live `extglob` shopt state (GNU
@@ -626,11 +631,17 @@ impl Executor {
     // pub(in crate::executor): the mapfile -C callback path
     // (mapfile_helpers.rs) runs its command string through this same
     // parse_and_execute unit (rubash#1586).
+    //
+    // `redirects_bound`: the caller already holds `cmd`'s redirections in
+    // the fd table (eval's with_command_input_redirects bracket), so the
+    // body runs against that one binding, as GNU's does. Without it the
+    // unit binds the output redirections itself.
     pub(in crate::executor) fn execute_eval_source(
         &mut self,
         source: &str,
         caller_line: usize,
         cmd: &CommandNode,
+        redirects_bound: bool,
     ) -> Result<(), ExecuteError> {
         let saved_read_generation = self.enter_read_unit();
         // rubash#1563: the string runs through GNU's parse_and_execute
@@ -674,10 +685,10 @@ impl Executor {
         // are read all at once at entry; multi-line evals gather and
         // execute group-by-group via `read_next_source_group`.
         let result = if source.contains('\n') {
-            self.execute_eval_source_grouped(source, caller_line, cmd)
+            self.execute_eval_source_grouped(source, caller_line, cmd, redirects_bound)
         } else {
             crate::script_driver::echo_verbose_input_lines(self, source);
-            self.execute_eval_source_inner(source, caller_line, cmd, true, true)
+            self.execute_eval_source_inner(source, caller_line, cmd, !redirects_bound, true)
                 .0
         };
         self.nohist_parse_depth
@@ -698,8 +709,9 @@ impl Executor {
         source: &str,
         caller_line: usize,
         cmd: &CommandNode,
+        redirects_bound: bool,
     ) -> Result<(), ExecuteError> {
-        self.with_compound_output_redirects(cmd, |executor| {
+        let run = |executor: &mut Executor| {
             let raw_lines: Vec<&str> = source.split_inclusive('\n').collect();
             let mut index = 0usize;
             let mut any_commands = false;
@@ -726,7 +738,12 @@ impl Executor {
                 executor.exit_code = 0;
             }
             Ok(())
-        })
+        };
+        if redirects_bound {
+            run(self)
+        } else {
+            self.with_compound_output_redirects(cmd, run)
+        }
     }
 
     fn execute_eval_source_inner(
@@ -777,7 +794,7 @@ impl Executor {
             aliases_enabled,
             alias_generation,
         );
-        let mut ast = match self.runtime_parse_lookup(&cache_key) {
+        let mut ast = match self.runtime_parse_lookup_shared(&cache_key) {
             Some(ast) => ast,
             None => {
                 let mut tokens = crate::lexer::tokenize_with_initial_posix(source, posix_mode);
@@ -804,7 +821,8 @@ impl Executor {
                         source_line_offset: caller_line.saturating_sub(1),
                     },
                 );
-                self.runtime_parse_store(cache_key, &ast);
+                let ast = std::rc::Rc::new(ast);
+                self.runtime_parse_store_shared(cache_key, std::rc::Rc::clone(&ast));
                 ast
             }
         };
@@ -813,7 +831,9 @@ impl Executor {
         // function now returns (Result, bool, bool), so the PR's bare
         // `?` would not compile here.
         if wrap_redirects {
-            if let Err(err) = self.apply_command_output_redirects(cmd, &mut ast) {
+            if let Err(err) =
+                self.apply_command_output_redirects(cmd, std::rc::Rc::make_mut(&mut ast))
+            {
                 return (Err(err), false, false);
             }
         }
@@ -873,7 +893,9 @@ impl Executor {
                 true,
             );
         }
-        crate::script_driver::apply_parse_error_unit_voiding(&mut ast);
+        if crate::script_driver::has_parse_error_unit(&ast) {
+            crate::script_driver::apply_parse_error_unit_voiding(std::rc::Rc::make_mut(&mut ast));
+        }
         // GNU builtins/evalstring.c:351 parse_and_execute: last_result starts
         // at EXECUTION_SUCCESS, so a string that parses to zero commands
         // (empty, blank, or comment-only) returns 0 instead of preserving $?

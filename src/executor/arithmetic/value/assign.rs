@@ -1,6 +1,10 @@
 //! Lvalue/variable/array assignment helpers and octal-literal parsing for `ConditionalArithParser`.
 
 use super::*;
+use crate::executor::arrays::{
+    arith_begin_write, arith_cells_usable, arith_max_index, arith_note_foreign_write,
+    arith_note_rebuilt, arith_write_element, ElementKey,
+};
 use crate::executor::{indexed_array_entries, resolve_indexed_array_subscript};
 
 impl ConditionalArithParser<'_> {
@@ -252,6 +256,15 @@ impl ConditionalArithParser<'_> {
             return;
         }
         let attrs = self.env_vars.attr_of(name);
+        arith_begin_write(self.env_vars);
+        // Only an ordinary variable is fully described by the log: special
+        // names (all upper case) run hooks, a nameref writes elsewhere.
+        if !name.bytes().any(|byte| byte.is_ascii_lowercase())
+            || matches!(name, "histchars" | "auto_resume")
+            || attrs.nameref
+        {
+            arith_note_foreign_write();
+        }
         // A scalar bind over an array-shaped binding replaces the
         // variable wholesale: the typed cell still holds the old array,
         // so — exactly like the element binds in set_array_element /
@@ -265,6 +278,13 @@ impl ConditionalArithParser<'_> {
                 .get(name)
                 .is_some_and(|old| is_array_storage(old))
         {
+            // Re-rendered by the element write below; a shape with no
+            // array mark is replaced outright and nothing rebuilds it.
+            if !is_marked_var(self.env_vars, ARRAY_VARS, name)
+                && !is_marked_var(self.env_vars, ASSOC_VARS, name)
+            {
+                arith_note_foreign_write();
+            }
             self.env_vars.mark_array_cells_dirty();
         }
         let value = bash_arith(value).to_string();
@@ -461,13 +481,8 @@ impl ConditionalArithParser<'_> {
         if is_live_noassign_bash_array(self.env_vars, name) {
             return;
         }
-        if super::super::super::element_write::write_indexed(
-            self.env_vars,
-            self.cells,
-            name,
-            index,
-            value,
-        ) {
+        arith_begin_write(self.env_vars);
+        if self.append_array_element(name, index, value) {
             return;
         }
         let mut entries = self
@@ -503,7 +518,38 @@ impl ConditionalArithParser<'_> {
         mark_env_name(self.env_vars, ARRAY_VARS, name);
         // No structured store here (parser context): mark typed cells
         // dirty so reads re-parse instead of trusting a stale cell.
+        arith_note_rebuilt(name);
         self.env_vars.mark_array_cells_dirty();
+    }
+
+    /// The one-element form of the indexed store. A negative subscript counts
+    /// from the end; one that stays negative is left to the general path,
+    /// which words the diagnostic.
+    fn append_array_element(&mut self, name: &str, index: i128, value: i128) -> bool {
+        let Some(cells) = self.cells else {
+            return false;
+        };
+        let index = if index >= 0 {
+            index
+        } else if arith_cells_usable(self.env_vars) {
+            match arith_max_index(self.env_vars, cells, name) {
+                Some(max) => i128::from(max) + 1 + index,
+                None => return false,
+            }
+        } else {
+            return false;
+        };
+        let Ok(index) = i64::try_from(index) else {
+            return false;
+        };
+        index >= 0
+            && arith_write_element(
+                self.env_vars,
+                cells,
+                name,
+                ElementKey::Index(index),
+                &value.to_string(),
+            )
     }
 
     pub(in super::super) fn set_assoc_element(&mut self, name: &str, key: &str, value: i128) {
@@ -515,14 +561,12 @@ impl ConditionalArithParser<'_> {
             // AssocEmptyKey; this guard covers any other caller spelling.)
             return;
         }
-        if super::super::super::element_write::write_assoc(
-            self.env_vars,
-            self.cells,
-            name,
-            key,
-            value,
-        ) {
-            return;
+        arith_begin_write(self.env_vars);
+        if let Some(cells) = self.cells {
+            let key = ElementKey::Assoc(key.to_string());
+            if arith_write_element(self.env_vars, cells, name, key, &value.to_string()) {
+                return;
+            }
         }
         let mut entries = self
             .env_vars
@@ -535,11 +579,12 @@ impl ConditionalArithParser<'_> {
         } else {
             entries.push((key.to_string(), value));
         }
-        let old_value = self.env_vars.get(name).cloned();
-        let had_value = old_value.is_some();
+        let had_value = self.env_vars.contains_key(name);
         self.env_vars
             .insert(name.to_string(), format_assoc_storage(entries));
-        super::super::super::record_arith_write(name, old_value);
+        // The name stays out of the write log: the boundary would turn an
+        // assoc cell into a scalar. The element log owns it.
+        arith_note_rebuilt(name);
         if !is_marked_var(self.env_vars, ASSOC_VARS, name) {
             // GNU arrayfunc.c:481/497 find_or_make_array_variable: an
             // existing scalar converts through convert_var_to_assoc (a

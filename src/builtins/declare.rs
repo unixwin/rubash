@@ -210,6 +210,14 @@ pub(crate) fn sync_typed_assignments(
             let _ = store.replace_associative_array(base, parse_assoc_words(value));
         }
     }
+    // `declare -n` / `local -n` binds the nameref cell itself and never
+    // writes through to the target (GNU declare.def: making_nameref stops
+    // the nameref lookup), so there is no target mirror to re-read: parsing
+    // it here cost time proportional to the referenced array.
+    let binds_nameref = args
+        .iter()
+        .take_while(|arg| arg.len() > 1 && arg.starts_with(['-', '+']) && *arg != "--")
+        .any(|arg| arg.starts_with('-') && arg.contains('n'));
     let mut parse_options = true;
     for arg in args {
         if parse_options && arg == "--" {
@@ -231,6 +239,9 @@ pub(crate) fn sync_typed_assignments(
         // (nameref18/21/22/23.sub: `declare b+=1` with `b -> a[0]` moved
         // the mirror to 6 while the cell still held 5). A subscripted
         // cell resolves to its array base (`a[0]` -> `a`).
+        if binds_nameref {
+            continue;
+        }
         if let Some((_, target)) = declare_nameref_chain(variables, base) {
             if let Some(target_base) = declare_base_name(&target) {
                 if target_base != base {

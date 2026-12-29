@@ -78,7 +78,7 @@ impl Executor {
         // gets the same boundary from a ShellState clone — assignments,
         // aliases, functions, set --, IFS, env-carried traps, positional
         // params, and job bookkeeping all restore wholesale at the end.
-        let saved_state = self.shell_state.clone_for_child_save();
+        let saved_state = self.shell_state.save_for_in_place_child();
         // rubash#1551: the fork bracket also covers the process-global
         // hash-table mirror (see executor::path::hashed_cache_fork_guard).
         let _hashed_fork =

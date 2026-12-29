@@ -1,4 +1,5 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
+use std::rc::Rc;
 
 use crate::parser::Ast;
 
@@ -109,7 +110,7 @@ pub(crate) struct DebugTrapCacheKey {
 
 #[derive(Debug, Clone)]
 struct CacheEntry {
-    ast: Ast,
+    ast: Rc<Ast>,
     /// The ambient `PARSE_EXTENDED_GLOB` gate left behind by the miss
     /// path's tokenize+parse. The lexer's line loop flips the global when
     /// the runtime text itself contains a top-level `shopt -s/-u extglob`
@@ -122,7 +123,10 @@ struct CacheEntry {
 /// Bounded LRU cache of parsed runtime ASTs keyed by text and parser/alias state.
 #[derive(Debug, Default)]
 pub(crate) struct RuntimeParseCache {
-    entries: HashMap<RuntimeParseCacheKey, CacheEntry>,
+    entries: HashMap<Rc<RuntimeParseCacheKey>, CacheEntry>,
+    /// The same keys ordered by `last_used` (ticks are unique), so eviction
+    /// does not scan the table on every miss.
+    recency: BTreeMap<u64, Rc<RuntimeParseCacheKey>>,
     tick: u64,
     hits: u64,
     misses: u64,
@@ -133,40 +137,47 @@ impl RuntimeParseCache {
         Self::default()
     }
 
-    /// A hit returns a fresh clone of the stored AST plus the extglob gate
-    /// the miss path left behind (callers re-apply it via
-    /// `set_parse_extended_glob` so hit and miss leave the same ambient).
-    pub(crate) fn get(&mut self, key: &RuntimeParseCacheKey) -> Option<(Ast, bool)> {
+    /// A hit returns the stored AST plus the extglob gate the miss path left
+    /// behind (callers re-apply it via `set_parse_extended_glob` so hit and
+    /// miss leave the same ambient).
+    pub(crate) fn get(&mut self, key: &RuntimeParseCacheKey) -> Option<(Rc<Ast>, bool)> {
         if let Some(entry) = self.entries.get_mut(key) {
             self.tick = self.tick.wrapping_add(1);
+            if let Some(stored) = self.recency.remove(&entry.last_used) {
+                self.recency.insert(self.tick, stored);
+            }
             entry.last_used = self.tick;
             self.hits = self.hits.wrapping_add(1);
-            return Some((entry.ast.clone(), entry.post_extglob_gate));
+            return Some((Rc::clone(&entry.ast), entry.post_extglob_gate));
         }
         self.misses = self.misses.wrapping_add(1);
         None
     }
 
-    pub(crate) fn insert(&mut self, key: RuntimeParseCacheKey, ast: Ast, post_extglob_gate: bool) {
+    pub(crate) fn insert(
+        &mut self,
+        key: RuntimeParseCacheKey,
+        ast: impl Into<Rc<Ast>>,
+        post_extglob_gate: bool,
+    ) {
         if key.source.len() > RUNTIME_PARSE_CACHE_MAX_SOURCE_BYTES {
             return;
         }
         self.tick = self.tick.wrapping_add(1);
-        if !self.entries.contains_key(&key) && self.entries.len() >= RUNTIME_PARSE_CACHE_MAX_ENTRIES
-        {
-            if let Some(evict_key) = self
-                .entries
-                .iter()
-                .min_by_key(|(_, entry)| entry.last_used)
-                .map(|(k, _)| k.clone())
-            {
-                self.entries.remove(&evict_key);
+        if let Some((stored, previous)) = self.entries.remove_entry(&key) {
+            self.recency.remove(&previous.last_used);
+            drop(stored);
+        } else if self.entries.len() >= RUNTIME_PARSE_CACHE_MAX_ENTRIES {
+            if let Some((_, oldest)) = self.recency.pop_first() {
+                self.entries.remove(&*oldest);
             }
         }
+        let key = Rc::new(key);
+        self.recency.insert(self.tick, Rc::clone(&key));
         self.entries.insert(
             key,
             CacheEntry {
-                ast,
+                ast: ast.into(),
                 post_extglob_gate,
                 last_used: self.tick,
             },
@@ -200,10 +211,10 @@ impl crate::executor::Executor {
     /// Consult the bounded runtime parse cache; on a hit the stored
     /// post-parse extglob gate is replayed so a skipped re-lex leaves the
     /// same ambient state the miss path did.
-    pub(crate) fn runtime_parse_lookup(
+    pub(crate) fn runtime_parse_lookup_shared(
         &self,
         key: &RuntimeParseCacheKey,
-    ) -> Option<crate::parser::Ast> {
+    ) -> Option<Rc<crate::parser::Ast>> {
         self.runtime_parse_cache
             .borrow_mut()
             .get(key)
@@ -213,14 +224,30 @@ impl crate::executor::Executor {
             })
     }
 
+    /// [`Self::runtime_parse_lookup_shared`] as an owned copy.
+    pub(crate) fn runtime_parse_lookup(
+        &self,
+        key: &RuntimeParseCacheKey,
+    ) -> Option<crate::parser::Ast> {
+        self.runtime_parse_lookup_shared(key)
+            .map(|ast| (*ast).clone())
+    }
+
     /// Store the AST just parsed under `key`, recording the ambient
     /// extglob gate the tokenize+parse left behind.
     pub(crate) fn runtime_parse_store(&self, key: RuntimeParseCacheKey, ast: &crate::parser::Ast) {
-        self.runtime_parse_cache.borrow_mut().insert(
-            key,
-            ast.clone(),
-            crate::lexer::parse_extended_glob(),
-        );
+        self.runtime_parse_store_shared(key, Rc::new(ast.clone()));
+    }
+
+    /// [`Self::runtime_parse_store`] for a caller that keeps sharing the AST.
+    pub(crate) fn runtime_parse_store_shared(
+        &self,
+        key: RuntimeParseCacheKey,
+        ast: Rc<crate::parser::Ast>,
+    ) {
+        self.runtime_parse_cache
+            .borrow_mut()
+            .insert(key, ast, crate::lexer::parse_extended_glob());
     }
 
     /// rubash#2828 graft: env-gated observability for the runtime parse

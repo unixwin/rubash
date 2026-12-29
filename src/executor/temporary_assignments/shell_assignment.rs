@@ -494,8 +494,8 @@ impl Executor {
                         .unwrap_or_default();
                     let integer =
                         is_marked_var(&self.shell_state.env_vars, INTEGER_VARS, base_name);
-                    let stored = if is_marked_var(&self.shell_state.env_vars, ASSOC_VARS, base_name)
-                    {
+                    let assoc = is_marked_var(&self.shell_state.env_vars, ASSOC_VARS, base_name);
+                    let stored = if assoc {
                         append_assoc_value(
                             &current,
                             &partial,
@@ -521,10 +521,21 @@ impl Executor {
                     self.shell_state
                         .env_vars
                         .insert(base_name.to_string(), stored.clone());
-                    // rubash#616 (1a): mirror written — refresh/drop the
-                    // structured cell (indexed render syncs, other shapes
-                    // invalidate).
-                    sync_typed_indexed_storage(&mut self.shell_state.variables, base_name, &stored);
+                    // GNU arrayfunc.c:822 keeps the preceding entries. Refresh
+                    // the same kind of cell that produced the partial render.
+                    if assoc {
+                        sync_typed_assoc_storage(
+                            &mut self.shell_state.variables,
+                            base_name,
+                            &stored,
+                        );
+                    } else {
+                        sync_typed_indexed_storage(
+                            &mut self.shell_state.variables,
+                            base_name,
+                            &stored,
+                        );
+                    }
 
                     self.exit_code = 1;
                     return false;

@@ -1,8 +1,8 @@
 //! Fast-path evaluation of compiled arithmetic expressions and its unit tests.
 
 use super::{
-    bash_arith, checked_arithmetic_pow, lookup_or_compile, ArithBinOp, ArithNode, ArithUnaryOp,
-    CompiledArithExpr,
+    bash_arith, checked_arithmetic_pow, lookup_or_compile, lookup_or_compile_noting_miss,
+    ArithBinOp, ArithNode, ArithUnaryOp, CompiledArithExpr,
 };
 
 pub(in crate::executor::arithmetic) fn fmt_i64_stack(value: i64, buf: &mut [u8; 24]) -> &str {
@@ -224,7 +224,7 @@ pub(in crate::executor::arithmetic) fn eval_compiled_fast_with_executor(
     {
         return None;
     }
-    let compiled = lookup_or_compile(expression)?;
+    let (compiled, first) = lookup_or_compile_noting_miss(expression)?;
     if !compiled.fast_names_safe {
         return None;
     }
@@ -282,6 +282,11 @@ pub(in crate::executor::arithmetic) fn eval_compiled_fast_with_executor(
                 }
             }
         }
+    }
+    // This route answers before the evaluator that fills the parse cache, so
+    // a shape the cache specializes is handed to it from here.
+    if first {
+        crate::executor::arithmetic::arith_parse_cache_admit(expression, true);
     }
     Some(result)
 }

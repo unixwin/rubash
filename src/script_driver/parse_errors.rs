@@ -285,3 +285,8 @@ pub(super) fn interactive_pending_is_hard_syntax_error(
     ast.commands.iter().any(command_tree_has_hard_token_error)
         && !ast.commands.iter().any(command_tree_has_eof_marker)
 }
+
+/// Whether [`apply_parse_error_unit_voiding`] would change `ast`.
+pub(crate) fn has_parse_error_unit(ast: &crate::parser::Ast) -> bool {
+    ast.commands.iter().any(command_tree_has_parse_error)
+}

@@ -452,6 +452,15 @@ fn assignment_shaped_word(word: &str) -> bool {
             .all(|byte| byte == b'_' || byte.is_ascii_alphanumeric())
 }
 
+/// The unit tests' view of mapfile_drain_form, over a plain table.
+#[cfg(test)]
+fn mapfile_drain_redirect_form(
+    words: &[String],
+    functions: &std::collections::HashMap<String, std::rc::Rc<Ast>>,
+) -> bool {
+    mapfile_drain_form(words, |name| functions.contains_key(name))
+}
+
 /// Whether `words` invoke the mapfile/readarray builtin in a form
 /// that drains fd 0 to EOF: no `-n` bound (other than the unlimited
 /// `-n 0`), no `-C` callback (whose early return can stop the read
@@ -466,10 +475,7 @@ fn assignment_shaped_word(word: &str) -> bool {
 /// word (the array operand), and an option argument is the rest of
 /// its cluster or the next word. Anything unrecognized declines, so
 /// the preference can only ever fire on a plainly draining form.
-fn mapfile_drain_redirect_form(
-    words: &[String],
-    functions: &std::collections::HashMap<String, FunctionBody>,
-) -> bool {
+fn mapfile_drain_form(words: &[String], shadowed: impl Fn(&str) -> bool) -> bool {
     let mut index = 0;
     while index < words.len() && assignment_shaped_word(&words[index]) {
         index += 1;
@@ -479,7 +485,7 @@ fn mapfile_drain_redirect_form(
     };
     let args_start = match command_word.as_str() {
         "mapfile" | "readarray" => {
-            if functions.contains_key(command_word) {
+            if shadowed(command_word) {
                 return false;
             }
             index + 1

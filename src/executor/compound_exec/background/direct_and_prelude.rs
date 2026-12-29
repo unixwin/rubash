@@ -1,6 +1,7 @@
 //! Direct-exec checks, source serialization, and function preludes for async `&` spawns.
 
 use super::*;
+use crate::executor::function_body::function_export_value;
 
 impl Executor {
     /// rubash#1035: whether GNU would EXECUTE the background body as a fresh
@@ -286,8 +287,8 @@ impl Executor {
         Some((program, expanded.words))
     }
 
-    pub(super) fn background_command_source(&self, command: &CommandNode) -> String {
-        let mut source = self.background_function_prelude();
+    pub(super) fn background_command_source(&self, prelude: &str, command: &CommandNode) -> String {
+        let mut source = prelude.to_string();
         source.push_str(&self.background_trap_rearm_source());
         source.push_str(&bash_command_source_text(command));
         source
@@ -337,8 +338,12 @@ impl Executor {
     /// rubash#1095: `background_command_source` for an absorbed `( list )`
     /// body — the inner sequence rides the child's `-c` source because the
     /// spawn itself realized the subshell level (GNU execute_cmd.c:701).
-    pub(super) fn background_command_source_for_body(&self, body: &[CommandNode]) -> String {
-        let mut source = self.background_function_prelude();
+    pub(super) fn background_command_source_for_body(
+        &self,
+        prelude: &str,
+        body: &[CommandNode],
+    ) -> String {
+        let mut source = prelude.to_string();
         source.push_str(&self.background_trap_rearm_source());
         source.push_str(&bash_command_sequence_text(body));
         source
@@ -360,9 +365,23 @@ impl Executor {
     pub(in crate::executor) fn background_function_prelude(&self) -> String {
         let mut source = String::new();
         for (name, body) in self.background_prelude_function_entries() {
+            source.push_str(&self.function_prelude_chunk(name, body).0);
+        }
+        source
+    }
+
+    /// One definition of the prelude, `name() { ...; }; `, and whether its
+    /// print ended on a here-document.
+    pub(in crate::executor) fn function_prelude_chunk(
+        &self,
+        name: &str,
+        body: &FunctionBody,
+    ) -> (String, bool) {
+        body.prelude_text(|ast| {
+            let mut source = String::new();
             source.push_str(name);
             source.push_str("() { ");
-            let body_text = bash_command_sequence_text(&body.commands);
+            let body_text = bash_command_sequence_text(&ast.commands);
             source.push_str(&body_text);
             // print_cmd.c:1520-1529 semicolon(): no `;' after a body
             // whose last command printed as `... &` — parse.y:1275/1290
@@ -376,15 +395,14 @@ impl Executor {
             // unterminated and the respawned child dies at parse
             // (rubash#2212 cell 118: bats' `usage()` heredoc broke
             // every async respawn out of bats-main's table).
-            if body_text.ends_with('&')
-                || crate::executor::command_text::render_ended_with_heredoc()
-            {
+            let heredoc = crate::executor::command_text::render_ended_with_heredoc();
+            if body_text.ends_with('&') || heredoc {
                 source.push_str("\n}; ");
             } else {
                 source.push_str("; }; ");
             }
-        }
-        source
+            (source, heredoc)
+        })
     }
 
     /// rubash#2543: `BASH_FUNC_<name>%%` carriers present in this
@@ -407,19 +425,24 @@ impl Executor {
             let Some(body) = self.shell_state.functions.get(name) else {
                 continue;
             };
-            let Some((carrier_commands, carrier_redirects)) = parse_exported_function_body(&value)
-            else {
-                continue;
-            };
             let def_redirects = self
                 .shell_state
                 .function_def_infos
                 .get(name)
                 .map(|info| info.def_redirects.as_slice())
                 .unwrap_or(&[]);
-            if exported_function_env_value(&carrier_commands, &carrier_redirects)
-                == exported_function_env_value(&body.commands, def_redirects)
-            {
+            let same_definition = || {
+                parse_exported_function_body(&value).is_some_and(|(commands, redirects)| {
+                    exported_function_env_value(&commands, &redirects)
+                        == function_export_value(body, def_redirects)
+                })
+            };
+            let same = if def_redirects.is_empty() {
+                body.carrier_matches(&value, |_| same_definition())
+            } else {
+                same_definition()
+            };
+            if same {
                 carried.insert(name.to_string());
             }
         }
@@ -435,7 +458,7 @@ impl Executor {
     /// spawn sites iterate exactly this set, so the child's line-span
     /// reseeding and its line-offset math stay coherent with the rendered
     /// source.
-    pub(in crate::executor::compound_exec) fn background_prelude_function_entries(
+    pub(in crate::executor) fn background_prelude_function_entries(
         &self,
     ) -> Vec<(&String, &FunctionBody)> {
         let env_carried = self.env_carried_function_exports();
