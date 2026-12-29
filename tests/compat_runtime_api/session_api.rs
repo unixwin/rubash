@@ -1377,3 +1377,48 @@ fn handler_shares_state_and_receives_the_executing_directory() {
     assert_eq!(read(&dir, "b"), "2:inner\n");
     assert_eq!(read(&dir, "c"), "3:outer\n");
 }
+
+#[test]
+fn buffered_host_pipeline_supplies_input_without_consuming_on_delegation() {
+    struct CopyInput;
+    impl ExternalCommandHandler for CopyInput {
+        fn handle_command(
+            &mut self,
+            _: &[String],
+            _: &HashMap<String, String>,
+        ) -> Option<HostExternalCommandOutput> {
+            unreachable!()
+        }
+        fn handle_command_with_input(
+            &mut self,
+            argv: &[String],
+            _: &HashMap<String, String>,
+            _: &Path,
+            input: Option<&[u8]>,
+        ) -> Option<HostExternalCommandOutput> {
+            if argv[0] != "hostcopy" {
+                return None;
+            }
+            Some(HostExternalCommandOutput {
+                stdout: input.unwrap_or(b"unavailable").to_vec(),
+                stderr: Vec::new(),
+                status: 0,
+            })
+        }
+    }
+    let root = temp_dir("handler-input");
+    let mut session = Session::builder()
+        .working_directory(&root)
+        .external_command_handler(Box::new(CopyInput))
+        .build()
+        .unwrap();
+    let result = session
+        .run(
+            "printf 'abc def' | hostcopy > copied; printf xyz | cat > delegated",
+            &opts(),
+        )
+        .unwrap();
+    assert_eq!(result.status, 0);
+    assert_eq!(read(&root, "copied"), "abc def");
+    assert_eq!(read(&root, "delegated"), "xyz");
+}

@@ -1700,7 +1700,15 @@ impl Executor {
         // Pipeline-stage path: the stage's assignments were never applied
         // to the table (they live only on the cloned command node), so the
         // host channel must compose appends itself (rubash#1766).
-        if let Some(output) = self.invoke_host_external_command(&host_cmd, false) {
+        // GNU execute_cmd.c:6373 do_piping connects fd 0 before the
+        // stage's redirects. Offer only an already buffered pipe payload
+        // when no explicit redirect takes precedence. A live pipe must
+        // remain unread in case the handler delegates.
+        let buffered = (!stdin_inherit
+            && crate::executor::shell_options::fd0_stdin_redirect_winner(command).is_none()
+            && (!input.is_empty() || self.fd_table.read_endpoint(0).is_none()))
+        .then_some(input);
+        if let Some(output) = self.invoke_host_external_command(&host_cmd, false, buffered) {
             return Ok(Some((
                 crate::executor::substitution_metadata::bytes_to_shell_text(&output.stdout),
                 crate::executor::substitution_metadata::bytes_to_shell_text(&output.stderr),

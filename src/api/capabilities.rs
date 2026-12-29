@@ -55,6 +55,20 @@ pub trait ExternalCommandHandler {
     ) -> Option<HostExternalCommandOutput> {
         self.handle_command(argv, env)
     }
+
+    /// Input for an already buffered pipeline stage. A missing slice means
+    /// the input is unavailable here (for example, a live pipe). This hook
+    /// never drains a live descriptor. Returning None delegates as usual.
+    /// Some paths spawn directly, so this hook cannot enforce isolation.
+    fn handle_command_with_input(
+        &mut self,
+        argv: &[String],
+        env: &HashMap<String, String>,
+        cwd: &std::path::Path,
+        _input: Option<&[u8]>,
+    ) -> Option<HostExternalCommandOutput> {
+        self.handle_command_with_cwd(argv, env, cwd)
+    }
 }
 
 /// Sudo/elevation requests as data (Windows; §5.5).

@@ -986,7 +986,7 @@ impl Executor {
             + 'static,
     {
         let handler = std::cell::RefCell::new(handler);
-        self.set_host_external_command_handler_with_cwd(move |argv, env, _| {
+        self.set_host_external_command_handler_with_cwd(move |argv, env, _, _| {
             handler.borrow_mut()(argv, env)
         });
     }
@@ -997,6 +997,7 @@ impl Executor {
                 &[String],
                 &HashMap<String, String>,
                 &std::path::Path,
+                Option<&[u8]>,
             ) -> Option<HostExternalCommandOutput>
             + 'static,
     {

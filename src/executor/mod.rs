@@ -344,6 +344,7 @@ struct HostExternalCommandHandler(
             &[String],
             &HashMap<String, String>,
             &std::path::Path,
+            Option<&[u8]>,
         ) -> Option<HostExternalCommandOutput>,
     >,
 );

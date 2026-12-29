@@ -1101,7 +1101,7 @@ impl Executor {
     fn handle_host_external_command(&mut self, cmd: &CommandNode) -> Result<bool, ExecuteError> {
         // Top-level dispatch: the dispatch seam applied this command's
         // prefix assignments to the table before reaching here.
-        let Some(output) = self.invoke_host_external_command(cmd, true) else {
+        let Some(output) = self.invoke_host_external_command(cmd, true, None) else {
             return Ok(false);
         };
         self.write_buffered_builtin_output(cmd, &output.stdout, &output.stderr)?;
@@ -1122,6 +1122,7 @@ impl Executor {
         &mut self,
         cmd: &CommandNode,
         assignments_applied: bool,
+        input: Option<&str>,
     ) -> Option<HostExternalCommandOutput> {
         let mut env_vars = self.shell_state.env_vars.clone();
         // rubash#1766, adjudication (c): a nameref cell's plain text is
@@ -1235,7 +1236,11 @@ impl Executor {
             .collect();
         self.host_external_command_handler
             .as_ref()
-            .and_then(|handler| (handler.0)(&cmd.words, &host_env, self.session_cwd()))
+            .and_then(|handler| {
+                let bytes =
+                    input.map(crate::executor::substitution_metadata::shell_text_to_raw_bytes);
+                (handler.0)(&cmd.words, &host_env, self.session_cwd(), bytes.as_deref())
+            })
     }
 
     fn handle_external_shortcuts(&mut self, cmd: &CommandNode) -> Result<bool, ExecuteError> {
