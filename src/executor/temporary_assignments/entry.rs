@@ -282,11 +282,7 @@ impl Executor {
         &mut self,
         value: &str,
     ) -> Option<i128> {
-        let (result, _writes, category) =
-            crate::executor::arithmetic::eval_conditional_arith_value_categorized_with_writes(
-                value,
-                &self.shell_state.env_vars,
-            );
+        let (result, category) = self.eval_integer_bind(value);
         if let Some(result) = result {
             return Some(result);
         }

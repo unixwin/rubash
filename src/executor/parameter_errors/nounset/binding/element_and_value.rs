@@ -49,7 +49,7 @@ impl Executor {
     ) -> (String, String) {
         if let Some((base, sub)) = parse_array_subscript(&reported) {
             if !self.is_assoc_parameter_array(base) {
-                let index = self.eval_integer_assignment_value(sub);
+                let index = self.probe_subscript_value(sub);
                 // A scalar/unset base has only element 0, so every
                 // negative subscript is an invalid reference; an array
                 // base is invalid only when the element is absent (the
@@ -93,7 +93,7 @@ impl Executor {
         // (bats#385 under rubash#2212).
         if !is_marked_var(&self.shell_state.env_vars, UNSET_DYNAMIC_VARS, base) {
             if let Some(view) = self.dynamic_stack_array_values(base) {
-                let index = self.eval_integer_assignment_value(sub);
+                let index = self.probe_subscript_value(sub);
                 let len = view.len() as i128;
                 let effective = if index < 0 { len + index } else { index };
                 return (effective < 0 || effective >= len).then(|| reported.to_string());
@@ -116,9 +116,9 @@ impl Executor {
             Some(_) if self.parameter_is_array_variable(base) => self
                 .nounset_indexed_element_absent(base, sub)
                 .then(|| reported.to_string()),
-            Some(_) => (self.eval_integer_assignment_value(sub) != 0).then(|| reported.to_string()),
+            Some(_) => (self.probe_subscript_value(sub) != 0).then(|| reported.to_string()),
             None => (!self.dynamic_parameter_is_set(base) && self.session_env_var(base).is_none()
-                || self.eval_integer_assignment_value(sub) != 0)
+                || self.probe_subscript_value(sub) != 0)
                 .then(|| reported.to_string()),
         }
     }
@@ -136,7 +136,7 @@ impl Executor {
         if self.scan_sim_says_bound(&format!("{base}[{sub}]")) {
             return false;
         }
-        let index = self.eval_integer_assignment_value(sub);
+        let index = self.probe_subscript_value(sub);
         self.shell_state
             .env_vars
             .get(base)
@@ -145,6 +145,13 @@ impl Executor {
                     .and_then(|i| array_value_at(storage, i))
             })
             .is_none()
+    }
+
+    /// Subscript value for the nounset probes. These can run speculatively,
+    /// so this evaluates without binding anything.
+    fn probe_subscript_value(&self, sub: &str) -> i128 {
+        crate::executor::arithmetic::eval_conditional_arith_value(sub, &self.shell_state.env_vars)
+            .unwrap_or(0)
     }
 
     /// GNU arith.c: while evaluating an indexed-array subscript under

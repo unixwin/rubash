@@ -1886,6 +1886,39 @@ impl Executor {
         sync_arith_writes_to_shell_state(self);
     }
 
+    /// GNU variables.c make_variable_value -> expr.c evalexp: an
+    /// integer-attribute assignment evaluates its value on the live
+    /// variables, so assignments made inside it persist
+    /// (`declare -i t="h=7"` binds `h`). Errors stay in the arithmetic
+    /// error slot for the caller to report.
+    pub(in crate::executor) fn eval_integer_bind(
+        &mut self,
+        value: &str,
+    ) -> (Option<i128>, Option<ArithmeticErrorCategory>) {
+        if let Some(literal) = plain_decimal_literal(value) {
+            let _ = take_arith_eval_error();
+            let _ = take_arith_unbound_name();
+            return (Some(literal), None);
+        }
+        self.reconcile_pipestatus_mirror();
+        self.shell_state
+            .env_vars
+            .remove("__RUBASH_ARITH_SUBSCRIPT_EXPR");
+        let dynamic = self.arith_dynamic_context();
+        let result = eval_mutable_arith_value_with_random_flags(
+            value,
+            &mut self.shell_state.env_vars,
+            Some(&self.shell_state.random_state),
+            Some(&dynamic),
+            false,
+            false,
+            Some(&self.shell_state.variables),
+        );
+        self.drain_arith_eval_events();
+        sync_arith_writes(self);
+        result
+    }
+
     /// GNU arrayfunc.c:1353-1391 `array_expand_index` -> subst.c:3981
     /// `expand_arith_string` -> `evalexp`: evaluate subscript text under
     /// `evalexp`'s no-expansion rules. The `expand_arith_string` pass runs
