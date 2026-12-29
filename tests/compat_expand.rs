@@ -13,6 +13,9 @@ mod arith_cache_fallback_regressions;
 #[path = "compat_expand/fuzz_arith_equality_precedence.rs"]
 mod fuzz_arith_equality_precedence;
 
+#[path = "compat_expand/fuzz_arith_junk_after_operand.rs"]
+mod fuzz_arith_junk_after_operand;
+
 #[path = "compat_expand/fuzz_arith_integer_attr_effects.rs"]
 mod fuzz_arith_integer_attr_effects;
 
