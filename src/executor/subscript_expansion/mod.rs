@@ -1550,7 +1550,7 @@ impl Executor {
                 }
                 continue;
             }
-            for field in self.expand_alternate_word_fragment(token, false) {
+            for field in self.expand_indexed_element_fields(token) {
                 let fields = match super::glob::pathname_expand_word(
                     &field,
                     &self.shell_state.env_vars,

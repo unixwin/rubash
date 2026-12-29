@@ -1020,7 +1020,6 @@ impl Executor {
                 } else {
                     None
                 };
-                let expanded_compound;
                 // GNU variables.c bind_variable: a `(...)` value is reparsed
                 // by assign_array_from_string only when the target is (being
                 // made) an array — a scalar `declare d='($a)'` stores the
@@ -1040,8 +1039,8 @@ impl Executor {
                     //  field tags out of the scalar cell.
                     return Ok(arg.clone());
                 }
-                let (compound, preexpanded) = if marked && sq_raw_inner.is_none() {
-                    (compound, false)
+                let result = if marked && sq_raw_inner.is_none() {
+                    self.rewrite_compound_element_subscripts(lhs, compound, assoc, false)
                 } else if target_is_array {
                     let body = sq_raw_inner.unwrap_or(compound);
                     if body.contains('$') || body.contains('`') {
@@ -1061,7 +1060,7 @@ impl Executor {
                                 if *append { current + value } else { value.clone() },
                             );
                         }
-                        expanded_compound = if assoc {
+                        let result = if assoc {
                             // GNU expand_compound_array_assignment
                             // (arrayfunc.c:594-599): the assoc path returns
                             // the tokenized list BEFORE expand_words_no_vars
@@ -1088,9 +1087,13 @@ impl Executor {
                                     )
                                 })
                                 .collect();
-                            format!("({})", expanded_words.join(" "))
+                            let expanded = format!("({})", expanded_words.join(" "));
+                            self.rewrite_compound_element_subscripts(lhs, &expanded, true, true)
                         } else {
-                            self.expand_assignment_value(lhs, body)
+                            // GNU arrayfunc.c:610 expand_compound_array_assignment
+                            // expands indexed elements as words while the operand
+                            // overlay is active. Scalar expansion joins quoted lists.
+                            self.rewrite_compound_element_subscripts(lhs, body, false, false)
                         };
                         for (name, previous) in saved {
                             match previous {
@@ -1098,16 +1101,14 @@ impl Executor {
                                 None => self.shell_state.env_vars.remove(&name),
                             };
                         }
-                        (expanded_compound.as_str(), true)
+                        result
                     } else {
-                        (body, false)
+                        self.rewrite_compound_element_subscripts(lhs, body, assoc, false)
                     }
                 } else {
-                    (compound, false)
+                    self.rewrite_compound_element_subscripts(lhs, compound, assoc, false)
                 };
-                let rewritten = match self.rewrite_compound_element_subscripts(
-                    lhs, compound, assoc, preexpanded,
-                ) {
+                let rewritten = match result {
                     Ok(rewritten) => rewritten,
                     // GNU assign_compound_array_list (arrayfunc.c:765-830)
                     // breaks on the failing element but keeps every element
@@ -1147,7 +1148,14 @@ impl Executor {
                         // x='$y', y='`echo 1`' reports `declare -a b`),
                         // unlike the err_badarraysub break which still
                         // materializes the array.
-                        if self.evalerror_pending.get() {
+                        // declare.def:961 and arrayfunc.c:717-725: when
+                        // declare reparses a quoted indexed operand, its
+                        // array already exists and has been flushed before
+                        // the first index is evaluated. A syntactic =(...)
+                        // can instead fail during command word expansion.
+                        if self.evalerror_pending.get()
+                            && (assoc || (marked && sq_raw_inner.is_none()))
+                        {
                             let attr = if assoc { ASSOC_VARS } else { ARRAY_VARS };
                             mark_env_name(&mut self.shell_state.env_vars, attr, lhs);
                             mark_env_name(
