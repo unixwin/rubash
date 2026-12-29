@@ -66,7 +66,7 @@ fn is_plain_ascii_text(text: &str) -> bool {
 /// and `pattern` are plain ASCII (no C0/PUA markers or non-ASCII locale-byte
 /// units), extglob is inactive, and `pattern` has no `\`, `[`, or `?` and at
 /// most one `*`.
-fn fast_remove_simple_pattern<'a>(
+pub(super) fn fast_remove_simple_pattern<'a>(
     value: &'a str,
     pattern: &str,
     operation: PatternRemoval,
@@ -140,22 +140,6 @@ fn fast_remove_simple_pattern<'a>(
             }
         }
     }
-}
-
-#[inline]
-fn remove_parameter_pattern_fast(
-    value: &str,
-    pattern: &str,
-    operation: PatternRemoval,
-    extglob: bool,
-) -> String {
-    if extglob {
-        return remove_parameter_pattern(value, pattern, operation, true);
-    }
-    if let Some(trimmed) = fast_remove_simple_pattern(value, pattern, operation) {
-        return trimmed.to_string();
-    }
-    remove_parameter_pattern(value, pattern, operation, false)
 }
 
 impl Executor {
@@ -714,7 +698,7 @@ impl Executor {
                 std::borrow::Cow::Owned(self.expand_parameter_pattern_word(pattern))
             };
             let extglob = pattern.as_bytes().contains(&b'(') && self.extglob_enabled();
-            return Some(remove_parameter_pattern_fast(
+            return Some(remove_parameter_pattern(
                 &value, &pattern, operation, extglob,
             ));
         }
@@ -739,14 +723,14 @@ impl Executor {
                 .shell_state
                 .positional_window()
                 .iter()
-                .map(|value| remove_parameter_pattern_fast(value, &pattern, operation, extglob))
+                .map(|value| remove_parameter_pattern(value, &pattern, operation, extglob))
                 .collect::<Vec<_>>()
                 .join(&self.positional_transform_separator(var_name));
             return Some(result);
         }
 
         if is_special_parameter_name(var_name) {
-            return Some(remove_parameter_pattern_fast(
+            return Some(remove_parameter_pattern(
                 &self.expand_parameter_named_value(var_name),
                 &pattern,
                 operation,
@@ -759,13 +743,13 @@ impl Executor {
                 self.shell_state
                     .positional_window()
                     .get(index.saturating_sub(1))
-                    .map(|value| remove_parameter_pattern_fast(value, &pattern, operation, extglob))
+                    .map(|value| remove_parameter_pattern(value, &pattern, operation, extglob))
                     .unwrap_or_default(),
             );
         }
 
         if let Some(value) = self.array_element_parameter_value(var_name) {
-            return Some(remove_parameter_pattern_fast(
+            return Some(remove_parameter_pattern(
                 &value, &pattern, operation, extglob,
             ));
         }
@@ -780,7 +764,7 @@ impl Executor {
                         let values = array_values(&value)
                             .into_iter()
                             .map(|value| {
-                                remove_parameter_pattern_fast(&value, &pattern, operation, extglob)
+                                remove_parameter_pattern(&value, &pattern, operation, extglob)
                             })
                             .collect::<Vec<_>>();
                         self.join_expanded_array_values(values, var_name)
@@ -886,6 +870,24 @@ mod fast_pattern_removal_tests {
             crate::executor::markers::ANSI_C_DQUOTE_MARKER
         );
         assert_eq!(dequote_storage_marks_cow(&marked).as_ref(), "a'b\"c");
+    }
+
+    #[test]
+    fn shared_removal_matches_the_general_boundary_walk() {
+        use PatternRemoval::*;
+        for value in ["", "a", "aaa", "ababa", "prefix_x_mid_end", "/a/b/c"] {
+            for pattern in ["", "*", "a", "a*a", "ab*ba", "prefix_*_mid_", "*/", "/*"] {
+                for op in [ShortestPrefix, LongestPrefix, ShortestSuffix, LongestSuffix] {
+                    // Extglob forces the full walk and none of these patterns
+                    // contain extended operators.
+                    assert_eq!(
+                        remove_parameter_pattern(value, pattern, op, false),
+                        remove_parameter_pattern(value, pattern, op, true),
+                        "value={value:?} pattern={pattern:?}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]
