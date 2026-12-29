@@ -2816,6 +2816,16 @@ impl Executor {
                 // concurrent pipeline members (drain the last member
                 // before waiting on the producers). A non-capture outcome
                 // is put back untouched for the handling below.
+                // GNU execute_cmd.c:2620 execute_pipeline closes unused
+                // readers. On Windows the default SIGPIPE disposition uses
+                // a capture pipe instead. Stop its drain at the first byte
+                // beyond capacity so the existing capture write reports
+                // EPIPE and the child loses its reader even for endless output.
+                let drain_limit = if super::shell_options::stdout_capture_budget_armed() {
+                    super::shell_options::DEAD_PIPE_CAPACITY as u64 + 1
+                } else {
+                    u64::MAX
+                };
                 let capture_drain = match self.external_stdio_outcome.take() {
                     Some(super::external_redirects::ExternalStdioOutcome::CapturePipe(
                         reader,
@@ -2823,7 +2833,7 @@ impl Executor {
                     )) => Some((
                         std::thread::spawn(move || {
                             use std::io::Read;
-                            let mut reader = reader;
+                            let mut reader = reader.take(drain_limit);
                             let mut merged = Vec::new();
                             reader.read_to_end(&mut merged).map(|_| merged)
                         }),
@@ -2910,7 +2920,7 @@ impl Executor {
                     // capture-replay.
                     let foreground_pid = child.id();
                     if let super::external_redirects::ExternalStdioOutcome::CapturePipe(
-                        mut reader,
+                        reader,
                         capture_generation,
                     ) = outcome
                     {
@@ -2921,7 +2931,7 @@ impl Executor {
                         // total over the outcome enum.
                         use std::io::Read;
                         let mut merged = Vec::new();
-                        reader.read_to_end(&mut merged)?;
+                        reader.take(drain_limit).read_to_end(&mut merged)?;
                         let status = self.wait_external_child(
                             &mut child,
                             &self.signal_notice_command_text(cmd),

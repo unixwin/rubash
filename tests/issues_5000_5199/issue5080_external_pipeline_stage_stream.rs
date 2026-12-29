@@ -103,6 +103,22 @@ echo "ps:${PIPESTATUS[*]}"
 }
 
 #[test]
+fn issue5444_null_and_exit_stages_close_the_read_end() {
+    // Bound the producer so a regression cannot exhaust the test host.
+    let script = r#"
+{ seq 1 200000; echo "inner=$?" >&2; } | x=1
+echo "${PIPESTATUS[*]}"
+f() { seq 1 200000; echo "inner=$?" >&2; }
+f | exit 0
+echo "${PIPESTATUS[*]}"
+"#;
+    let (stdout, stderr, code) = run_rubash_with_timeout(script, Duration::from_secs(5));
+    assert_eq!(code, Some(0), "{stderr}");
+    assert_eq!(stderr, "inner=141\ninner=141\n");
+    assert_eq!(stdout, "0 0\n0 0\n");
+}
+
+#[test]
 fn issue5080_unbounded_external_producer_terminates_without_buffering() {
     let script = r#"
 fy() { yes; }
