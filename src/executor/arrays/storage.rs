@@ -404,14 +404,6 @@ pub(in crate::executor) fn format_indexed_array_values(values: Vec<String>) -> S
 }
 
 fn feed_indexed_parse_cache(storage: &str, entries: &std::sync::Arc<BTreeMap<usize, String>>) {
-    // GNU subst.c:3119 list_string compares the original delimiter bytes.
-    // A literal private-use character can reach the writer without its
-    // internal escape. Let the storage decoder restore it on first read
-    // so a warm cache agrees with a cold read (#4913). The marker range
-    // starts with UTF-8 byte 0xee, serialized as octal 356.
-    if storage.contains(r"\356") {
-        return;
-    }
     INDEXED_PARSE_CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
         if cache.len() >= 128 {
@@ -1383,8 +1375,7 @@ pub(in crate::executor) fn is_marked_array_var(
     env_vars.is_marked(ARRAY_VARS, name) || env_vars.is_marked(ASSOC_VARS, name)
 }
 
-#[cfg(test)]
-fn rendered_array_values(value: &str) -> Vec<String> {
+pub(super) fn rendered_array_values(value: &str) -> Vec<String> {
     // Storage can contain an ordered prefix followed by overwrites.
     // Order the borrowed slices first so each live value is decoded just
     // once, even when the last entry replaces an earlier index. See
