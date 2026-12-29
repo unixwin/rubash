@@ -165,9 +165,13 @@ impl Executor {
         let mut displaced_fd0_entry: Option<Option<crate::executor::fd_table::FdEntry>> = None;
         // A call that leaves fd 0 alone reads the caller's stream where it
         // is: nothing to stage, restore or fold back.
+        // GNU execute_cmd.c:5395 execute_function inherits the caller's fd 0.
+        // An exec here-string can live in the fd table without FUNCTION_STDIN.
+        // Leave such bindings to the existing cursor and staging logic.
+        let has_stdin = has_function_stdin || self.fd_table.entries.contains_key(&0);
         let mut shares_stdin = false;
         let (call_stdin, stdin_carved_from_parent) =
-            if call_has_no_redirects && definition_redirects.is_none() && !has_function_stdin {
+            if call_has_no_redirects && definition_redirects.is_none() && !has_stdin {
                 (None, false)
             } else if let Some(definition_redirects) = &definition_redirects {
                 if self.function_call_shares_stdin(definition_redirects) {
