@@ -126,7 +126,7 @@ pub(super) fn declare_option_scan(
 /// marker is present) and the caller must use the machine.
 // nested aggregate named by its use sites; an alias would only restate it
 #[allow(clippy::type_complexity)]
-fn scan_flag_only_spec(
+pub(super) fn scan_flag_only_spec(
     spec: &'static str,
     args: &[String],
 ) -> Option<(Vec<(char, bool)>, Option<String>)> {
