@@ -40,11 +40,12 @@ mode=run
 declare -a LIST_ARGS=()
 case "${1:-}" in
   '') ;;
-  --validate) mode=validate ;;
+  --validate) mode=validate; [[ $# == 1 ]] || exit 2 ;;
   --list) mode=list; shift; LIST_ARGS=("$@") ;;
   *) echo "usage: $0 [--validate | --list [ARGS...]]" >&2; exit 2 ;;
 esac
 
+issue_ref='(^|[[:space:](/,;])([[:alnum:]_.-]+/)?([[:alnum:]_.-]+)?#[1-9][0-9]*([^[:alnum:]_]|$)'
 declare -a EXCLUDE=()
 declare -a EXCLUDE_MODULE=()
 while IFS= read -r line || [[ -n "$line" ]]; do
@@ -58,7 +59,7 @@ while IFS= read -r line || [[ -n "$line" ]]; do
   # rubash#4203: every waiver needs a tracking issue or a named CI lane.
   reason="${line#* }"
   if [[ "$entry" == "$line" ]] ||
-     [[ ! "$reason" =~ [#][1-9][0-9]* &&
+     [[ ! "$reason" =~ $issue_ref &&
         ! "$reason" =~ ^ELSEWHERE:[[:space:]]+[^[:space:]] ]]; then
     echo "ci-pin-exclusions.txt: '$entry' needs a tracking issue or ELSEWHERE: lane" >&2
     exit 2
