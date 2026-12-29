@@ -93,7 +93,7 @@ src/executor/declare_local/mod.rs::is_shell_name_(start|char)\(c as char\)
 # by construction, never a UTF-8 continuation byte. (The `optopt`
 # half of the same scan is NOT allowlisted: it comes from user argv
 # and is rendered lossy, see declare_option_scan.)
-src/executor/declare_local/mod.rs::Opt\(c\) => letters\.push\(\(c as char
+src/executor/declare_local/option_scan/tests.rs::Opt\(c\) => letters\.push\(\(c as char
 src/executor/declare_local/option_scan.rs::Opt\(c\) => letters\.push\(\(c as char
 # declare_local.rs: `scan_flag_only_spec` (the byte-scan twin of the
 # machine path above) pushes `c` only after `letter_bytes.contains(&c)`
