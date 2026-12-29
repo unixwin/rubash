@@ -45,6 +45,9 @@ mod fuzz_positional_digit_split_regressions;
 #[path = "compat_expand/carrier_byte_class_regressions.rs"]
 mod carrier_byte_class_regressions;
 
+#[path = "compat_expand/cond_regex_empty_branch_regressions.rs"]
+mod cond_regex_empty_branch_regressions;
+
 #[path = "compat_expand/cond_rhs_operator_regressions.rs"]
 mod cond_rhs_operator_regressions;
 
