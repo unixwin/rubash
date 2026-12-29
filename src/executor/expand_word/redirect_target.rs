@@ -1,5 +1,27 @@
 use super::*;
 
+/// GNU make_cmd.c:645 make_redirection and redir.c:790
+/// do_redirection_internal only expand the word forms of dup/move.
+/// Rubash also uses DuplicateOutput for >&word, so require the exact
+/// parser spelling before skipping both expansion and its memo.
+fn literal_descriptor_operand(redirect: &crate::parser::Redirect) -> bool {
+    use crate::parser::RedirectKind;
+    let Some(operand) = redirect.target.strip_prefix('&') else {
+        return false;
+    };
+    if redirect.target_metadata.raw != redirect.target || redirect.memo_source.is_some() {
+        return false;
+    }
+    match redirect.kind {
+        RedirectKind::CloseInput | RedirectKind::CloseOutput => operand == "-",
+        RedirectKind::DuplicateInput | RedirectKind::DuplicateOutput => {
+            let digits = operand.strip_suffix('-').unwrap_or(operand);
+            !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
+        }
+        _ => false,
+    }
+}
+
 /// The literal a redirect operand becomes when pathname expansion does not
 /// apply to it (no match, or globbing suppressed for the word). GNU runs
 /// dequote_string on the word at that point (subst.c:12645-12649 for the
@@ -212,6 +234,9 @@ impl Executor {
     }
 
     pub(crate) fn expand_redirect_target(&self, redirect: &crate::parser::Redirect) -> String {
+        if literal_descriptor_operand(redirect) {
+            return redirect.target.clone();
+        }
         let Some(frame) = self.comsub_site_frame_for_redirect(redirect) else {
             return self.expand_redirect_target_inner(redirect);
         };
