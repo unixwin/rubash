@@ -15,6 +15,9 @@ fn command_quotes_are_removed_before_index_evaluation() {
                 declare -p a
                 (( a[\" \"]=21 ))
                 declare -p a
+                (( a[\" \"]+=2 ))
+                (( a[\" \"]++ ))
+                declare -p a
             done
         "#,
         ])
@@ -24,7 +27,7 @@ fn command_quotes_are_removed_before_index_evaluation() {
     assert_eq!(String::from_utf8_lossy(&result.stderr), "");
     assert_eq!(
         String::from_utf8_lossy(&result.stdout),
-        "declare -a a=([0]=\"20\" [3]=\"30\")\ndeclare -a a=([0]=\"21\" [3]=\"30\")\n".repeat(2)
+        "declare -a a=([0]=\"20\" [3]=\"30\")\ndeclare -a a=([0]=\"21\" [3]=\"30\")\ndeclare -a a=([0]=\"24\" [3]=\"30\")\n".repeat(2)
     );
 }
 

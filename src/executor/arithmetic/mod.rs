@@ -2968,38 +2968,31 @@ pub(in crate::executor) fn requote_arith_span_token_text(text: &str) -> String {
 }
 
 fn empty_quoted_operand_has_operator(expression: &str) -> bool {
-    let chars = expression.chars().collect::<Vec<_>>();
-    let mut outside = String::new();
-    let mut index = 0;
+    // expr.c:1359 readtok uses expr_skipsubscript to consume the index
+    // with its identifier. Its quotes belong to arrayfunc.c:1356
+    // array_expand_index, independently of operators in the outer expression.
+    const OPERATORS: [char; 12] = ['+', '-', '*', '/', '%', '<', '>', '&', '|', '^', '?', ':'];
+    let mut rest = expression;
     let mut found_empty = false;
-    while index < chars.len() {
-        if chars[index] == '"' {
-            let start = index + 1;
-            index = start;
-            while index < chars.len() && chars[index] != '"' {
-                index += 1;
+    let mut has_operator = false;
+    while let Some(start) = rest.find(['[', '"']) {
+        has_operator |= rest[..start].contains(OPERATORS);
+        if rest.as_bytes()[start] == b'[' {
+            let end = assoc_subscript_end(rest.as_bytes(), start);
+            if end == start {
+                break;
             }
-            if index == chars.len() {
-                return false;
-            }
-            if chars[start..index].iter().all(|ch| ch.is_whitespace()) {
-                found_empty = true;
-            } else {
-                outside.extend(chars[start..index].iter().copied());
-            }
-            index += 1;
-        } else {
-            outside.push(chars[index]);
-            index += 1;
+            rest = &rest[end..];
+            continue;
         }
+        let Some((quoted, tail)) = rest[start + 1..].split_once('"') else {
+            return false;
+        };
+        found_empty |= quoted.trim().is_empty();
+        has_operator |= quoted.contains(OPERATORS);
+        rest = tail;
     }
-    found_empty
-        && outside.chars().any(|ch| {
-            matches!(
-                ch,
-                '+' | '-' | '*' | '/' | '%' | '<' | '>' | '&' | '|' | '^' | '?' | ':'
-            )
-        })
+    found_empty && (has_operator || rest.contains(OPERATORS))
 }
 
 // Word-expansion arithmetic failures abort the enclosing command list:
