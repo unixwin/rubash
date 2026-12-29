@@ -389,21 +389,20 @@ impl Executor {
                 if cmd.arithmetic_command.is_none() {
                     return self.execute_external(cmd);
                 }
-                // rubash#846 (GNU execute_cmd.c:854-883): the `(( ))`
-                // command's OWN redirect failure — mark it for the `!` flip
-                // sites.
-                if let Err(error) = self.apply_no_output_builtin_redirects(cmd) {
+                // GNU execute_cmd.c:854-883: `(( ))` takes the compound
+                // commands' one do_redirections pass, each entry opened
+                // once (under `set -C` a second open of the file just
+                // created fails). The bindings stay for the whole
+                // evaluation, so its diagnostics follow fd 2
+                // (rubash#1127).
+                if let Err(error) = self.prepare_compound_output_redirects(cmd, true) {
+                    // rubash#846: the command's OWN redirect failure —
+                    // mark it for the `!` flip sites.
                     if matches!(error, ExecuteError::IoError(_)) {
                         self.note_compound_redirect_failure();
                     }
                     return Err(error);
                 }
-                // GNU redir.c do_redirections binds the `(( ))` command's
-                // own redirections for its whole execution, and error.c
-                // writes the evalerror diagnostic to fd 2 as bound — so
-                // `((a+=1)) 2>&1` reports on stdout (rubash#1127). Bind the
-                // output redirects in the fd table around the evaluation;
-                // the diagnostic printers route through fd 2 (arith_diag).
                 // rubash#3287: execute_arithmetic_command returns
                 // Err(ExpansionFailure) when this `(( ))`'s own expansion
                 // failed fatally — propagate it so the DISCARD abandons

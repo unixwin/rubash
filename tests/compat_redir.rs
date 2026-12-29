@@ -10,3 +10,6 @@ mod redir_exec_parked_fd;
 
 #[path = "compat_redir/redir_append_error.rs"]
 mod redir_append_error;
+
+#[path = "compat_redir/redir_arith_noclobber.rs"]
+mod redir_arith_noclobber;
