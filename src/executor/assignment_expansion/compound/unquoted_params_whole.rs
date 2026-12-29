@@ -9,6 +9,11 @@ impl Executor {
         if !token.as_bytes().contains(&b'$') {
             return None;
         }
+        if !force_quoted {
+            if let Some(fields) = self.quoted_null_beside_parameter_fields(token) {
+                return Some(fields);
+            }
+        }
         let dq_wrapped = token.starts_with(ASSIGN_DATA_DQUOTE)
             && crate::executor::markers::ends_with_bare_sentinel(
                 token,
@@ -89,6 +94,67 @@ impl Executor {
             .into_iter()
             .map(|field| decode_compound_expansion_carriers(&field))
             .collect::<Vec<_>>(),
+            &self.ifs_first_char_separator(),
+        ))
+    }
+
+    /// `$name""` / `""$name`: an unquoted parameter beside empty quotes.
+    /// GNU splits the expansion together with the quoted null (subst.c:11876
+    /// expand_word_internal adds CTLNUL; list_string keeps it as a field), so
+    /// an empty field appears when the value is empty or when a delimiter
+    /// separates the null from the value.
+    fn quoted_null_beside_parameter_fields(&self, token: &str) -> Option<Vec<String>> {
+        let quotes = std::iter::repeat_n(ASSIGN_DATA_DQUOTE, 2).collect::<String>();
+        let mut word = token;
+        let (mut leading, mut trailing) = (false, false);
+        while let Some(rest) = word.strip_prefix(&quotes) {
+            word = rest;
+            leading = true;
+        }
+        while let Some(rest) = word.strip_suffix(&quotes) {
+            word = rest;
+            trailing = true;
+        }
+        if !leading && !trailing {
+            return None;
+        }
+        let value = match single_unquoted_parameter_name(word) {
+            Some(name) => self.shell_variable_value(name).unwrap_or_default(),
+            None => {
+                let digits = word.strip_prefix('$')?;
+                let digits = digits
+                    .strip_prefix('{')
+                    .and_then(|digits| digits.strip_suffix('}'))
+                    .unwrap_or(digits);
+                if !digits.bytes().all(|b| b.is_ascii_digit()) {
+                    return None;
+                }
+                self.numeric_parameter_value(digits.parse().ok()?)
+                    .unwrap_or_default()
+            }
+        };
+        if value.is_empty() {
+            return Some(vec![quote_compound_field_value("")]);
+        }
+        let ifs = self.shell_state.env_vars.get("IFS").map(String::as_str);
+        let ifs_chars = ifs.unwrap_or(" \t\n");
+        let mut fields: Vec<String> = field_split_values_with_ifs(
+            &crate::executor::markers::ansi_c_ifs_guard_to_ifs_glue(&value),
+            ifs,
+        )
+        .into_iter()
+        .map(|field| decode_compound_expansion_carriers(&field))
+        .collect();
+        if leading && value.starts_with(|c| matches!(c, ' ' | '\t' | '\n') && ifs_chars.contains(c))
+        {
+            fields.insert(0, String::new());
+        }
+        if trailing && value.ends_with(|c| ifs_chars.contains(c)) {
+            fields.push(String::new());
+        }
+        Some(compound_field_split_transport(
+            &value,
+            fields,
             &self.ifs_first_char_separator(),
         ))
     }
