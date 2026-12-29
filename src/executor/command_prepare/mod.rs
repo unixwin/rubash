@@ -4907,6 +4907,22 @@ impl Executor {
         fragment: &str,
         outer_double_quoted: bool,
     ) -> Vec<String> {
+        self.expand_fragment_fields(fragment, outer_double_quoted, false)
+    }
+
+    /// Indexed compound elements go through glob_expand_word_list after
+    /// field splitting (arrayfunc.c:610, subst.c:12602). Preserve quoted
+    /// pattern bytes until then, even when a list has unquoted affixes.
+    pub(in crate::executor) fn expand_indexed_element_fields(&mut self, raw: &str) -> Vec<String> {
+        self.expand_fragment_fields(raw, false, true)
+    }
+
+    fn expand_fragment_fields(
+        &mut self,
+        fragment: &str,
+        outer_double_quoted: bool,
+        preserve_quoted_globs: bool,
+    ) -> Vec<String> {
         // In POSIX mode, quotes inside a double-quoted parameter expansion
         // word are literal for quote-state purposes. Preserve that context
         // when expanding an alternate fragment instead of reparsing it as an
@@ -4922,7 +4938,8 @@ impl Executor {
         // belongs to that sub-expansion, not to the fragment itself, so
         // `"${u-"$(printf '%s' "$@")"}"` stays on the shortcut and yields
         // the single field `AB` (GNU 5.3.20, both modes).
-        if self.posix_mode_enabled()
+        if !preserve_quoted_globs
+            && self.posix_mode_enabled()
             && fragment.starts_with('\"')
             && fragment.ends_with('\"')
             && fragment.len() >= 2
@@ -5072,6 +5089,7 @@ impl Executor {
                 ifs,
                 outer_double_quoted,
                 emit_delims,
+                preserve_quoted_globs,
                 &mut emits,
             );
             Self::emit_alternate_separator(
@@ -5196,6 +5214,7 @@ impl Executor {
         ifs: Option<&str>,
         outer_double_quoted: bool,
         emit_delims: bool,
+        preserve_quoted_globs: bool,
         emits: &mut Vec<AlternateEmit>,
     ) {
         let ifs_chars = ifs.unwrap_or(" \t\n");
@@ -5250,6 +5269,11 @@ impl Executor {
                             if index > 0 {
                                 emits.push(AlternateEmit::WordBoundary);
                             }
+                            let field = if preserve_quoted_globs {
+                                crate::executor::markers::protect_glob_chars(&field)
+                            } else {
+                                field
+                            };
                             emits.push(AlternateEmit::Text(field));
                         }
                     }

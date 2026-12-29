@@ -82,3 +82,14 @@ a[$k]=error"#,
     assert_eq!(output.stdout, b"declare -a a=([3]=\"yes\")\n");
     assert!(String::from_utf8_lossy(&output.stderr).contains("1+: arithmetic syntax error"));
 }
+
+#[test]
+fn quoted_list_globs_stay_literal_with_unquoted_affixes() {
+    check_declaration(
+        r#"shopt -s nullglob
+           d=("*" "" "?")
+           declare -a f='(pre"${d[@]}"post Cargo.tom?)'
+           declare -p f"#,
+        "declare -a f=([0]=\"pre*\" [1]=\"\" [2]=\"?post\" [3]=\"Cargo.toml\")\n",
+    );
+}

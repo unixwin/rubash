@@ -1550,15 +1550,7 @@ impl Executor {
                 }
                 continue;
             }
-            // subst.c:12602 glob_expand_word_list skips quoted patterns.
-            // List expansion may yield dequoted fields, including bare stars.
-            let quoted = Self::raw_is_fully_double_quoted(token);
-            for field in self.expand_alternate_word_fragment(token, false) {
-                let field = if quoted {
-                    crate::executor::markers::protect_glob_chars(&field)
-                } else {
-                    field
-                };
+            for field in self.expand_indexed_element_fields(token) {
                 let fields = match super::glob::pathname_expand_word(
                     &field,
                     &self.shell_state.env_vars,
