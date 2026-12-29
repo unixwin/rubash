@@ -228,38 +228,17 @@ impl Executor {
         out
     }
 
-    /// `${*:offset:length}` selects a range of positional parameters and
-    /// joins them with IFS[0] (string_list_dollar_star, subst.c:2902),
-    /// while `${@:offset:length}` joins with a space (string_list). The
-    /// offset==0 case prepends $0 (dollar_vars[0]) per pos_params:3759.
-    /// expand_braced_substring_parameter always joins with a space, so
-    /// intercept `*`/`@` here to apply the correct separator.
-    fn expand_star_at_substring(
-        &self,
-        var_name: &str,
-        offset: isize,
-        length: Option<isize>,
-    ) -> String {
-        let selected = positional_parameter_substring_with_zero(
-            self.shell_state.positional_window(),
-            &self.script_name_value(),
-            offset,
-            length,
-        );
-        if var_name == "*" {
-            let ifs = self
-                .shell_state
-                .env_vars
-                .get("IFS")
-                .cloned()
-                .unwrap_or_else(|| " \t\n".to_string());
-            match ifs.chars().next() {
-                Some(separator) => selected.join(&separator.to_string()),
-                None => selected.concat(),
-            }
-        } else {
-            selected.join(" ")
-        }
+    // subst.c:3030 string_list_pos_params passes zero flags to
+    // string_list_dollar_at for quoted slices, even on an assignment RHS.
+    // A nonempty IFS therefore supplies the join character. Unsliced @
+    // keeps PF_ASSIGNRHS and unquoted @ slices still join with spaces.
+    fn quoted_parameter_slice(&self, name: &str, offset: isize, length: Option<isize>) -> String {
+        let at_separator = self
+            .inside_assignment_rhs
+            .get()
+            .then(|| self.ifs_first_char_separator())
+            .filter(|sep| !sep.is_empty());
+        self.expand_parameter_slice(name, offset, length, at_separator.as_deref())
     }
 
     /// GNU subst.c:9990-9993 + param_expand: for a list operand
@@ -496,11 +475,7 @@ impl Executor {
                 let value = self.expand_parameter_named_value(var_name);
                 return parameter_substring(&value, offset, length);
             }
-            let value = if matches!(var_name, "*" | "@") {
-                self.expand_star_at_substring(var_name, offset, length)
-            } else {
-                self.expand_braced_substring_parameter(var_name, offset, length)
-            };
+            let value = self.quoted_parameter_slice(var_name, offset, length);
             return self.dequote_star_slice(var_name, value);
         }
 
@@ -1496,11 +1471,7 @@ impl Executor {
                 let value = self.expand_parameter_named_value(var_name);
                 return parameter_substring(&value, offset, length);
             }
-            let value = if matches!(var_name, "*" | "@") {
-                self.expand_star_at_substring(var_name, offset, length)
-            } else {
-                self.expand_braced_substring_parameter(var_name, offset, length)
-            };
+            let value = self.quoted_parameter_slice(var_name, offset, length);
             return self.dequote_star_slice(var_name, value);
         }
 

@@ -71,3 +71,30 @@ declare -p t"#;
     let expected = "declare -a t=([0]=\"{a,b}\" [1]=\"{a,b}X\" [2]=\"{a,b}\" [3]=\"p{1..3}q\")\n";
     assert_eq!(rubash(script), (expected.to_string(), String::new()));
 }
+
+#[test]
+fn quoted_at_slices_use_ifs_while_unsliced_at_joins_with_spaces() {
+    let script = r#"set -- a b c; z=(a b c); IFS=:
+t[0]="${@:2}"; t[1]=${@:2}; t[2]="${z[@]:1}"; t[3]=${z[@]:1}
+t[4]="$@"; t[5]="${z[@]}"; t[6]="pre${@:2}post"
+IFS=; t[7]="${@:2}"
+printf '<%s>' "${t[@]}""#;
+    assert_eq!(
+        rubash(script),
+        (
+            "<b:c><b c><b:c><b c><a b c><a b c><preb:cpost><b c>".to_string(),
+            String::new()
+        )
+    );
+}
+
+#[test]
+fn declaration_element_operand_stays_one_word() {
+    let script = r#"set -- a 'b c'; IFS=:
+declare t[1]="$@"; declare t[2]=$@
+printf '<%s>' "${t[@]}""#;
+    assert_eq!(
+        rubash(script),
+        ("<a b c><a b c>".to_string(), String::new())
+    );
+}

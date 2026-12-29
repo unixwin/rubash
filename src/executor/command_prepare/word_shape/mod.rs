@@ -138,10 +138,15 @@ pub(super) fn assignment_builtin_receives_assignment_word(
     index: usize,
     word: &str,
 ) -> bool {
-    if index == 0 || split_assignment_word(word).is_none() {
-        return false;
-    }
-    is_unquoted_declaration_builtin(cmd)
+    // execute_cmd.c:4284 fix_assignment_words sets W_NOSPLIT and
+    // W_NOGLOB on assignment operands, including subscripted names.
+    index != 0
+        && is_unquoted_declaration_builtin(cmd)
+        && (split_assignment_word(word).is_some()
+            || cmd
+                .word_metadata
+                .get(index)
+                .is_some_and(|metadata| Executor::raw_word_is_assignment(&metadata.raw)))
 }
 
 /// Operand names this command is about to declare as associative arrays
