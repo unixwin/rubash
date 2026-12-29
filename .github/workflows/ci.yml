@@ -132,6 +132,14 @@ jobs:
       - name: Check the Phase 1 embedding contract
         run: cargo test --locked --test compat_expand session_api::phase1_faces -- --test-threads=1
 
+      - name: Check legacy host handler delegation
+        run: >-
+          cargo test --locked --test compat_expand --
+          session_api::external_command_handler
+          session_api::handler_shares
+          session_api::buffered_host_pipeline
+          --test-threads=1
+
       # #824 mechanism: the marker-leak golden suite is the only gate that
       # feeds user-literal marker text (typed `__RUBASH_*` ASCII, $'\uE3xx'
       # PUA data, raw C0 bytes) to the decode boundaries — the in-binary
@@ -374,6 +382,14 @@ jobs:
 
       - name: Check the Phase 1 embedding contract
         run: cargo test --locked --test compat_expand session_api::phase1_faces -- --test-threads=1
+
+      - name: Check legacy host handler delegation
+        run: >-
+          cargo test --locked --test compat_expand --
+          session_api::external_command_handler
+          session_api::handler_shares
+          session_api::buffered_host_pipeline
+          --test-threads=1
 
       # wt4/ci lane (2026-09-27): byte-pinned regression suite.
       # - tests/regression/golden/*.gnu.{out,err} are GNU Bash 5.3.0

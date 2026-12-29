@@ -1516,7 +1516,9 @@ fn handler_shares_state_and_receives_the_executing_directory() {
 
 #[test]
 fn buffered_host_pipeline_supplies_input_without_consuming_on_delegation() {
-    struct CopyInput;
+    use std::cell::Cell;
+
+    struct CopyInput(Rc<Cell<bool>>);
     impl ExternalCommandHandler for CopyInput {
         fn handle_command(
             &mut self,
@@ -1533,6 +1535,8 @@ fn buffered_host_pipeline_supplies_input_without_consuming_on_delegation() {
             input: Option<&[u8]>,
         ) -> Option<HostExternalCommandOutput> {
             if argv[0] != "hostcopy" {
+                assert_eq!(input, Some(b"xyz".as_slice()));
+                self.0.set(true);
                 return None;
             }
             Some(HostExternalCommandOutput {
@@ -1543,18 +1547,25 @@ fn buffered_host_pipeline_supplies_input_without_consuming_on_delegation() {
         }
     }
     let root = temp_dir("handler-input");
+    let delegated = Rc::new(Cell::new(false));
+    // Use Cargo's shell as the reader so delegation needs no external cat.
+    // Resolve its drive before switching to the session's temporary directory.
+    let reader = std::path::absolute(env!("CARGO_BIN_EXE_rubash")).unwrap();
     let mut session = Session::builder()
+        .env("HOST_READER", reader.to_str().unwrap())
         .working_directory(&root)
-        .external_command_handler(Box::new(CopyInput))
+        .external_command_handler(Box::new(CopyInput(delegated.clone())))
         .build()
         .unwrap();
     let result = session
         .run(
-            "printf 'abc def' | hostcopy > copied; printf xyz | cat > delegated",
+            r#"printf 'abc def' | hostcopy > copied
+printf xyz | "$HOST_READER" -c 'IFS= read -r line; printf %s "$line"' > delegated"#,
             &opts(),
         )
         .unwrap();
     assert_eq!(result.status, 0);
     assert_eq!(read(&root, "copied"), "abc def");
+    assert!(delegated.get(), "the handler must get a chance to decline");
     assert_eq!(read(&root, "delegated"), "xyz");
 }
