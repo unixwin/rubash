@@ -1585,9 +1585,10 @@ pub fn seek_absolute(h: HANDLE, pos: u64) -> std::io::Result<()> {
 pub fn seek_back(h: HANDLE, back: u64) -> std::io::Result<()> {
     const FILE_CURRENT: DWORD = 1;
     let distance = -(i64::try_from(back).map_err(|_| std::io::Error::from_raw_os_error(87))?);
-    let mut high = (distance >> 32) as i32;
-    let r = unsafe { sys_set_file_pointer(h, distance as u32 as i32, &mut high, FILE_CURRENT) };
-    if r == 0xFFFF_FFFF {
+    // SetFilePointer's 0xffff_ffff sentinel is also a valid low word.
+    use windows_sys::Win32::Storage::FileSystem::SetFilePointerEx;
+    if unsafe { SetFilePointerEx(sys_handle(h), distance, std::ptr::null_mut(), FILE_CURRENT) } == 0
+    {
         return Err(std::io::Error::last_os_error());
     }
     Ok(())
