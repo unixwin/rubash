@@ -17,6 +17,14 @@ pub(in crate::executor) fn raw_word_suppresses_pathname_expansion(
     raw: Option<&str>,
     metadata: Option<&WordMetadata>,
 ) -> bool {
+    // The existing whole-word array guard yields only quoted elements.
+    // In ${a[@]+"${a[@]}"} the outer expansion is unquoted, but none of
+    // its result is a live pattern (GNU subst.c:7966 parameter_brace_expand_rhs,
+    // :12602 glob_expand_word_list). Keep a literal '*' as one argv entry
+    // when _comp_get_words forwards it to _comp_upvars (rubash#4689).
+    if raw.and_then(Executor::guarded_quoted_array_rhs).is_some() {
+        return true;
+    }
     // GNU quoting suppresses pathname expansion per CHARACTER, not per
     // word: a word that mixes unquoted pattern syntax with quoted literal
     // text still expands its unquoted parts. An UNQUOTED extglob opener

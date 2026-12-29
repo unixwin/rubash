@@ -306,11 +306,7 @@ impl Executor {
     /// quoted array expansion, one word per element. Only the exact
     /// self-referential idiom is claimed; everything else falls through to
     /// the general expander.
-    pub(in crate::executor) fn guarded_quoted_array_guard_values(
-        &self,
-        raw: Option<&str>,
-    ) -> Option<Vec<String>> {
-        let raw = raw?;
+    pub(in crate::executor) fn guarded_quoted_array_rhs(raw: &str) -> Option<&str> {
         let inner = raw.strip_prefix("${")?.strip_suffix("}")?;
         let plus = inner.find('+')?;
         let (guard_name, alt) = inner.split_at(plus);
@@ -337,6 +333,14 @@ impl Executor {
         if guard_base != array_name {
             return None;
         }
+        Some(alt)
+    }
+
+    pub(in crate::executor) fn guarded_quoted_array_guard_values(
+        &self,
+        raw: Option<&str>,
+    ) -> Option<Vec<String>> {
+        let alt = Self::guarded_quoted_array_rhs(raw?)?;
         Some(self.array_at_word_values(alt).unwrap_or_default())
     }
 

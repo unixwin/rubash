@@ -53,6 +53,8 @@ mod issue4685_completion_list_wire;
 mod issue4688_indirect_patsub_single_expand;
 #[path = "issues_4600_4799/issue4689_arith_nonfatal_array_len_nounset.rs"]
 mod issue4689_arith_nonfatal_array_len_nounset;
+#[path = "issues_4600_4799/issue4689_guarded_array_pathnames.rs"]
+mod issue4689_guarded_array_pathnames;
 #[path = "issues_4600_4799/issue4689_scalar_parens_nounset_and_keys.rs"]
 mod issue4689_scalar_parens_nounset_and_keys;
 #[path = "issues_4600_4799/issue4691_completion_printable_part.rs"]
