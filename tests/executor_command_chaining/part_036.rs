@@ -169,7 +169,7 @@ fn test_wait_n_preserves_status_for_later_explicit_pid_wait() {
     let output_path = "target/rubash-wait-n-explicit-pid-output.txt";
     let _ = fs::remove_file(output_path);
     let input = format!(
-        "false & first=$!; true & second=$!; wait -n; printf 'first:%s\\n' \"$?\" > {output_path}; wait $first; printf 'first_wait:%s\\n' \"$?\" >> {output_path}; wait $second; printf 'second_wait:%s\\n' \"$?\" >> {output_path}"
+        "false & first=$!; true & second=$!; wait -n -p done_pid; printf 'first:%s\\n' \"$?\" > {output_path}; wait $first; printf 'first_wait:%s\\n' \"$?\" >> {output_path}; wait $second; printf 'second_wait:%s\\n' \"$?\" >> {output_path}"
     );
     let tokens = tokenize(&input);
     let ast = parse(&tokens);
@@ -179,9 +179,18 @@ fn test_wait_n_preserves_status_for_later_explicit_pid_wait() {
 
     assert!(result.is_ok());
     assert_eq!(executor.last_exit_code(), 0);
+    // Either child can finish first (GNU jobs.c:wait_for_any_job).
+    // Check its status against the returned PID, then both saved statuses.
+    let done = executor.get_env("done_pid").unwrap();
+    let status = if done == executor.get_env("first").unwrap() {
+        1
+    } else {
+        assert_eq!(done, executor.get_env("second").unwrap());
+        0
+    };
     assert_eq!(
         fs::read_to_string(output_path).unwrap(),
-        "first:1\nfirst_wait:1\nsecond_wait:0\n"
+        format!("first:{status}\nfirst_wait:1\nsecond_wait:0\n")
     );
     let _ = fs::remove_file(output_path);
 }
