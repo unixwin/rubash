@@ -842,6 +842,20 @@ impl Executor {
                     ));
                 }
             } else {
+                // Preserve empty quote spans before the positional path
+                // trims the quote markers from both ends of the token.
+                if let Some(mut fields) =
+                    self.whole_word_parameter_compound_fields(&token_raw, false)
+                {
+                    // Whole-word $param/${param...} element: one storage
+                    // expansion, then IFS field split (or a single joined
+                    // element when quoted) — never a re-parseable string
+                    // (GNU arrayfunc.c:557 expand_compound_array_assignment,
+                    // see whole_word_parameter_compound_fields).
+                    changed = true;
+                    values.append(&mut fields);
+                    continue;
+                }
                 // GNU expand_words_no_vars -> shell_expand_word_list expands
                 // simple $0, $1, ... $N positional parameters in compound
                 // assignment words (array.tests: ARGV=( [0]=$0 "$@" )).
@@ -995,18 +1009,6 @@ impl Executor {
                         }
                         continue;
                     }
-                }
-                if let Some(mut fields) =
-                    self.whole_word_parameter_compound_fields(&token_raw, false)
-                {
-                    // Whole-word $param/${param...} element: one storage
-                    // expansion, then IFS field split (or a single joined
-                    // element when quoted) — never a re-parseable string
-                    // (GNU arrayfunc.c:557 expand_compound_array_assignment,
-                    // see whole_word_parameter_compound_fields).
-                    changed = true;
-                    values.append(&mut fields);
-                    continue;
                 }
                 if let Some(mut fields) = self.braced_alternate_compound_element_fields(&token_raw)
                 {

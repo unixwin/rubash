@@ -118,14 +118,23 @@ impl Executor {
         if !leading && !trailing {
             return None;
         }
+        let mut suffix = "";
         let value = match single_unquoted_parameter_name(word) {
             Some(name) => self.shell_variable_value(name).unwrap_or_default(),
             None => {
-                let digits = word.strip_prefix('$')?;
-                let digits = digits
-                    .strip_prefix('{')
-                    .and_then(|digits| digits.strip_suffix('}'))
-                    .unwrap_or(digits);
+                let arg = word.strip_prefix('$')?;
+                let digits =
+                    if let Some(index) = arg.strip_prefix('{').and_then(|s| s.strip_suffix('}')) {
+                        index
+                    } else {
+                        // subst.c:10464 param_expand consumes one digit after '$'.
+                        let (digit, rest) = arg.split_at_checked(1)?;
+                        if !rest.bytes().all(|b| b.is_ascii_digit()) {
+                            return None;
+                        }
+                        suffix = rest;
+                        digit
+                    };
                 if !digits.bytes().all(|b| b.is_ascii_digit()) {
                     return None;
                 }
@@ -133,24 +142,29 @@ impl Executor {
                     .unwrap_or_default()
             }
         };
-        if value.is_empty() {
-            return Some(vec![quote_compound_field_value("")]);
+        // Split with the quoted null in place (subst.c:3119 list_string).
+        // A local NUL cannot occur in shell data or IFS. This lets the
+        // splitter consume mixed whitespace/non-whitespace delimiters once.
+        let mut input = String::new();
+        if leading {
+            input.push('\0');
+        }
+        input.push_str(&crate::executor::markers::ansi_c_ifs_guard_to_ifs_glue(
+            &value,
+        ));
+        if trailing || !suffix.is_empty() {
+            input.push('\0');
         }
         let ifs = self.shell_state.env_vars.get("IFS").map(String::as_str);
-        let ifs_chars = ifs.unwrap_or(" \t\n");
-        let mut fields: Vec<String> = field_split_values_with_ifs(
-            &crate::executor::markers::ansi_c_ifs_guard_to_ifs_glue(&value),
-            ifs,
-        )
-        .into_iter()
-        .map(|field| decode_compound_expansion_carriers(&field))
-        .collect();
-        if leading && value.starts_with(|c| matches!(c, ' ' | '\t' | '\n') && ifs_chars.contains(c))
-        {
-            fields.insert(0, String::new());
+        let mut fields: Vec<String> = field_split_values_with_ifs(&input, ifs)
+            .into_iter()
+            .map(|field| decode_compound_expansion_carriers(field.trim_matches('\0')))
+            .collect();
+        if let Some(last) = fields.last_mut() {
+            last.push_str(suffix);
         }
-        if trailing && value.ends_with(|c| ifs_chars.contains(c)) {
-            fields.push(String::new());
+        if fields.len() == 1 && fields[0].is_empty() {
+            return Some(vec![quote_compound_field_value("")]);
         }
         Some(compound_field_split_transport(
             &value,

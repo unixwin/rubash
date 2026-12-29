@@ -55,3 +55,13 @@ declare -a t=([0]=" ")
 "#;
     assert_eq!(rubash(script), (expected.to_string(), String::new()));
 }
+
+#[test]
+fn mixed_delimiters_and_positional_suffixes_beside_nulls() {
+    let script = r#"set -- one 2 3 4 5 6 7 8 9 ten
+IFS=': '; v=' :a: '
+t=(""$v ""${v}"" $10"" ${10}"" ""$11); declare -p t"#;
+    let expected = r#"declare -a t=([0]="" [1]="a" [2]="" [3]="a" [4]="" [5]="one0" [6]="ten" [7]="one1")
+"#;
+    assert_eq!(rubash(script), (expected.to_string(), String::new()));
+}
