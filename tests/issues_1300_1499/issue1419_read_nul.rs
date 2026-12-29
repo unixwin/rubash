@@ -27,3 +27,35 @@ fn read_strips_nul_bytes() {
     assert_eq!(code, Some(0));
     assert!(stdout.contains("len=2"));
 }
+
+#[test]
+fn raw_nul_records_on_a_shared_file_cross_chunk_boundaries() {
+    // read.def:834,940,949: consume the delimiter, leave the next
+    // record for the other descriptor, and assign an unterminated tail.
+    let dir = std::env::temp_dir().join(format!("rubash-nul-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    for len in [0, 8191, 8192, 8193, 16384] {
+        let mut input = vec![b'x'; len];
+        input.extend_from_slice(b"\0\0next\0tail");
+        std::fs::write(dir.join("records"), input).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_rubash"))
+            .current_dir(&dir)
+            .arg("-c")
+            .arg(
+                r#"exec 7< records
+exec 8<&7
+for fd in 7 8 7 8 7; do
+    IFS= read -r -d '' -u "$fd" rec
+    printf '%s<%s>\n' "$?" "$rec"
+done"#,
+            )
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        assert!(output.stderr.is_empty(), "{:?}", output.stderr);
+        let expected = format!("0<{}>\n0<>\n0<next>\n1<tail>\n1<>\n", "x".repeat(len));
+        assert_eq!(output.stdout, expected.as_bytes(), "record length {len}");
+    }
+    std::fs::remove_file(dir.join("records")).unwrap();
+    std::fs::remove_dir(dir).unwrap();
+}
