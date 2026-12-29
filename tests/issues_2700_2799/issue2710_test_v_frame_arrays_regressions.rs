@@ -113,3 +113,20 @@ fn issue2710_frame_arrays_visible_to_test_v_in_dash_c() {
         "n1\no0\n"
     );
 }
+
+#[test]
+fn test_v_frame_array_rewrites_cross_inline_storage_boundary() {
+    // Eight and nine args including the closing bracket (#3232).
+    assert_eq!(
+        run_dash_c(
+            r#"unset missing
+f() {
+    [ -v FUNCNAME -a -v BASH_SOURCE -a x ]; echo "$?"
+    [ -v FUNCNAME -a -v BASH_SOURCE -a -v FUNCNAME ]; echo "$?"
+    [ -v FUNCNAME -a -v BASH_SOURCE -a -v missing ]; echo "$?"
+}
+f"#
+        ),
+        "0\n0\n1\n"
+    );
+}
