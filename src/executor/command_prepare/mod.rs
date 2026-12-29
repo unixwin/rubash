@@ -480,8 +480,11 @@ impl Executor {
         // `[[ ... ]] > $nope` aborts in GNU's compound do_redirections
         // (execute_cmd.c:854) before the fd-var allocation or any
         // expansion side effect below.
-        if self.compound_redirect_nounset_fatal(cmd)? {
-            return Err(ExecuteError::ExitCode(1));
+        if self.compound_redirect_rejected(cmd)? {
+            // Not a statement compound: the list executor adjudicates
+            // the status, and the mark keeps an enclosing `!` off it.
+            self.note_compound_redirect_failure();
+            return Ok(());
         }
         // GNU redir.c do_redirections → redir_varassign: `[[ ]] {fd}<f`
         // allocates and assigns the dynamic fd like any other command.

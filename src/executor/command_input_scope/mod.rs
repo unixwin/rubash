@@ -594,7 +594,7 @@ impl Executor {
     /// #846 inversion suppression reads it) and the branch decides
     /// ERR and errexit against the final status, as the pre-#2659
     /// base did.
-    fn adjudicate_absorbed_compound_redirect_failure(
+    pub(in crate::executor) fn adjudicate_absorbed_compound_redirect_failure(
         &mut self,
         cmd: &CommandNode,
     ) -> Result<bool, ExecuteError> {

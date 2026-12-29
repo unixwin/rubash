@@ -1078,6 +1078,78 @@ impl Executor {
         self.redirect_list_nounset_fatal(cmd)
     }
 
+    /// The entry check of a compound command's redirect list (GNU
+    /// execute_cmd.c:854-883: do_redirections runs first and a failing
+    /// entry means the command never runs). The ordered gate the simple
+    /// commands use reports the first bad entry (ambiguous word, bad
+    /// descriptor, unopenable input) before any later entry has a side
+    /// effect. True means the diagnostic is out, the status is 1 and the
+    /// caller must return without running the command.
+    pub(in crate::executor) fn compound_redirect_rejected(
+        &mut self,
+        cmd: &CommandNode,
+    ) -> Result<bool, ExecuteError> {
+        if self.compound_redirect_nounset_fatal(cmd)? {
+            return Err(ExecuteError::ExitCode(1));
+        }
+        if cmd.background
+            || cmd.background_command.is_some()
+            || cmd.pipe.is_some()
+            || cmd.pipeline_command.is_some()
+        {
+            return Ok(false);
+        }
+        let undoable_walk = self.move_walk_is_undoable(cmd);
+        match self.walk_compound_redirect_gate(cmd, undoable_walk)? {
+            None => Ok(false),
+            Some(RedirectRejection::ArithDiscard) => Err(ExecuteError::ExpansionFailure(1)),
+            Some(RedirectRejection::ArithFatal) => {
+                Err(ExecuteError::ExitCode(self.expansion_fatal_status()))
+            }
+            Some(RedirectRejection::FatalNounset) => Err(ExecuteError::ExitCode(self.exit_code)),
+            Some(RedirectRejection::Command) => {
+                if self.adjudicate_absorbed_compound_redirect_failure(cmd)? {
+                    return Err(self.errexit_exit(1));
+                }
+                Ok(true)
+            }
+        }
+    }
+
+    /// The gate walk itself. A `{var}` entry is bound only by the
+    /// compound's own apply, so a list holding one is left to it (a later
+    /// `>&$var` cannot be judged here); a process substitution word is
+    /// materialized by the apply too.
+    pub(in crate::executor) fn walk_compound_redirect_gate(
+        &mut self,
+        cmd: &CommandNode,
+        undoable_walk: bool,
+    ) -> Result<Option<RedirectRejection>, ExecuteError> {
+        if cmd.redirects.is_empty()
+            || cmd.redirects.iter().any(|redirect| {
+                redirect.fd_var.is_some()
+                    || crate::parser::raw_word_has_unquoted_process_substitution(
+                        &redirect.target_metadata.raw,
+                    )
+            })
+        {
+            return Ok(None);
+        }
+        let parked: std::collections::HashSet<usize> = self
+            .pending_preopened_redirects
+            .borrow()
+            .keys()
+            .copied()
+            .collect();
+        let rejection = self.reject_invalid_redirects(cmd, false, undoable_walk);
+        // The compound binder opens its own descriptors: a `<>` handle
+        // this walk parked would hold a number the binder dup2's onto.
+        self.pending_preopened_redirects
+            .borrow_mut()
+            .retain(|position, _| parked.contains(position));
+        rejection
+    }
+
     /// The list-scan half of `compound_redirect_nounset_fatal` without
     /// the compound-kind gate — called directly by the word-sequence
     /// loop/if executors (`execute_simple_loop` /
@@ -1324,6 +1396,11 @@ impl Executor {
         let mut prefix_cmd = cmd.clone();
         prefix_cmd.redirects.truncate(index);
         let _ = self.apply_ordered_output_redirects(&prefix_cmd, &mut state)?;
+        // An earlier entry that fails to open ends GNU's walk there
+        // (redir.c:246-259): that failure is the only one reported.
+        if state.redirect_failed {
+            return Ok(());
+        }
         state.write_to_fd(self, 2, message)
     }
 

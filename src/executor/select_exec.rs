@@ -29,8 +29,8 @@ impl Executor {
         // (execute_cmd.c:854, before the 3001 check_identifier), so an
         // unbound `select ... done > $nope` target aborts ahead of the
         // identifier check and any expansion side effect.
-        if self.compound_redirect_nounset_fatal(cmd)? {
-            return Err(ExecuteError::ExitCode(1));
+        if self.compound_redirect_rejected(cmd)? {
+            return Ok(());
         }
         if !is_shell_name(&select_command.variable) {
             // GNU execute_select_command (execute_cmd.c:3001-3010) runs

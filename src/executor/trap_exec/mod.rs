@@ -4273,16 +4273,19 @@ impl Executor {
         target: &str,
         retain: bool,
     ) -> Result<(), ExecuteError> {
+        // `>&word` opens `word`, not `&word` (GNU redir.c:832-838): the
+        // binder owns that open.
+        if redirect.kind == crate::parser::RedirectKind::DuplicateOutput && target.starts_with('&')
+        {
+            return Ok(());
+        }
         let opened = self.create_redirect_output_prepared_open_for(
             Some(redirect),
             target,
             redirect.clobber,
         )?;
-        // Devices keep their own open in the binder, and so does a
-        // `>&word` target: the binder opens the word, not "&word", and a
-        // File it never takes would hold a descriptor across the body.
+        // Devices keep their own open in the binder.
         let retain = retain
-            && !target.starts_with('&')
             && matches!(
                 crate::special_paths::classify_special_path(target),
                 crate::special_paths::SpecialPathClass::Filesystem

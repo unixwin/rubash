@@ -193,8 +193,8 @@ impl Executor {
             // the script at top level — the same unwind the arithmetic
             // command's reject-gate fatal takes (command_execute.rs,
             // finish_heredoc_expansion_error).
-            if self.compound_redirect_nounset_fatal(command)? {
-                return Err(ExecuteError::ExitCode(1));
+            if self.compound_redirect_rejected(command)? {
+                return Ok(true);
             }
             // GNU execute_cmd.c:826-828: cm_group is a shell control
             // structure, so `{ } <f` sets the sticky stdin_redir flag the
