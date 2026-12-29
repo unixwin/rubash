@@ -23,9 +23,9 @@ mod regex;
 
 use args::{
     conditional_effective_len, conditional_logical_index, conditional_outer_parentheses,
-    conditional_pattern_or_string_matches, conditional_regex_operands, is_conditional_file_binary,
-    is_conditional_file_unary, is_conditional_numeric_op, needs_extglob_reassembly,
-    reassemble_extglob_args, restore_numeric_decimal_regex_escapes,
+    conditional_pattern_or_string_matches, conditional_regex_operands, conditional_structure_words,
+    is_conditional_file_binary, is_conditional_file_unary, is_conditional_numeric_op,
+    needs_extglob_reassembly, reassemble_extglob_args, restore_numeric_decimal_regex_escapes,
 };
 
 pub(super) use args::simple_grep_pattern_matches;
@@ -156,7 +156,8 @@ impl Executor {
         {
             status
         } else {
-            self.execute_conditional(&command.args)
+            let words = conditional_structure_words(&command.args, &command.arg_metadata);
+            self.execute_conditional(&command.args, &words)
         };
         self.conditional_procsub_span_targets = saved_span_targets;
         status
@@ -348,7 +349,8 @@ impl Executor {
         Self::mask_recorded_span_targets(word, targets.iter().map(String::as_str))
     }
 
-    pub(super) fn execute_conditional(&mut self, args: &[String]) -> i32 {
+    /// `words` is [`conditional_structure_words`] of `args`, index for index.
+    pub(super) fn execute_conditional(&mut self, args: &[String], words: &[&str]) -> i32 {
         // TODO(parse.y/execute_cmd.c/test.c): Bash `[[` is a compound command
         // with its own parser, operators, pattern matching, and short-circuit
         // logic. Keep extending this bridge with test.c-compatible primitives.
@@ -356,28 +358,31 @@ impl Executor {
         // followed by a bare `(` token; when no such pair exists the whole-Vec
         // clone is a pure copy, so borrow the original slice instead.
         let reassembled;
-        let args = if needs_extglob_reassembly(args) {
+        let reassembled_words: Vec<&str>;
+        let (args, words) = if needs_extglob_reassembly(words) {
             reassembled = reassemble_extglob_args(args);
-            reassembled.as_slice()
+            reassembled_words = reassembled.iter().map(String::as_str).collect();
+            (reassembled.as_slice(), reassembled_words.as_slice())
         } else {
-            args
+            (args, words)
         };
-        if let Some(inner) = conditional_outer_parentheses(args) {
-            return self.execute_conditional(inner);
+        if let Some(inner) = conditional_outer_parentheses(words) {
+            let inner_args = &args[1..1 + inner.len()];
+            return self.execute_conditional(inner_args, inner);
         }
 
-        if let Some(index) = conditional_logical_index(args, "||") {
-            let left = self.execute_conditional(&args[..index]);
+        if let Some(index) = conditional_logical_index(words, "||") {
+            let left = self.execute_conditional(&args[..index], &words[..index]);
             return if left == 0 {
                 0
             } else {
-                self.execute_conditional(&args[index + 1..])
+                self.execute_conditional(&args[index + 1..], &words[index + 1..])
             };
         }
-        if let Some(index) = conditional_logical_index(args, "&&") {
-            let left = self.execute_conditional(&args[..index]);
+        if let Some(index) = conditional_logical_index(words, "&&") {
+            let left = self.execute_conditional(&args[..index], &words[..index]);
             return if left == 0 {
-                self.execute_conditional(&args[index + 1..])
+                self.execute_conditional(&args[index + 1..], &words[index + 1..])
             } else {
                 // GNU execute_cmd.c:3997-4001 (COND_AND): a non-zero
                 // left result — including an error code such as the
@@ -388,7 +393,7 @@ impl Executor {
             };
         }
 
-        if let Some((left, right)) = conditional_regex_operands(args) {
+        if let Some((left, right)) = conditional_regex_operands(args, words) {
             return self.conditional_regex_match_status(left, &right);
         }
 
@@ -397,16 +402,17 @@ impl Executor {
             // onto the following term — `[[ ! -n "" ]]` traces `! -n ''`.
             // A `!` in front of `( ... )` inverts the group node instead,
             // so the inner leaf terms trace without `!`.
-            [not, rest @ ..] if not == "!" => {
-                if conditional_outer_parentheses(rest).is_none() {
+            [_, rest @ ..] if words[0] == "!" => {
+                let rest_words = &words[1..];
+                if conditional_outer_parentheses(rest_words).is_none() {
                     let saved = self
                         .conditional_invert_pending
                         .replace(!self.conditional_invert_pending.get());
-                    let status = self.execute_conditional(rest);
+                    let status = self.execute_conditional(rest, rest_words);
                     self.conditional_invert_pending.set(saved);
                     i32::from(status == 0)
                 } else {
-                    i32::from(self.execute_conditional(rest) == 0)
+                    i32::from(self.execute_conditional(rest, rest_words) == 0)
                 }
             }
             // GNU cond.c `[[ -v name[sub] ]]` -> test.c's -v machinery: the
@@ -918,34 +924,39 @@ impl Executor {
         // starts with `)` (`[[ ) ]]`) as syntax errors. Rubash has no parser
         // error channel yet, so evaluate them as false instead of letting
         // the fallback treat them as a truthy word.
-        if args.is_empty() || args[0] == ")" || (args.len() == 1 && args[0] == "]]") {
+        let words = conditional_structure_words(args, metadata);
+        if args.is_empty() || words[0] == ")" || (args.len() == 1 && words[0] == "]]") {
             return Some(1);
         }
 
-        if conditional_outer_parentheses(args).is_some() {
-            let end = conditional_effective_len(args);
+        if conditional_outer_parentheses(&words).is_some() {
+            let end = conditional_effective_len(&words);
             return self.conditional_status_with_metadata(&args[1..end - 1], &metadata[1..end - 1]);
         }
 
-        if let Some(index) = conditional_logical_index(args, "||") {
+        if let Some(index) = conditional_logical_index(&words, "||") {
             let left = self
                 .conditional_status_with_metadata(&args[..index], &metadata[..index])
-                .unwrap_or_else(|| self.execute_conditional(&args[..index]));
+                .unwrap_or_else(|| self.execute_conditional(&args[..index], &words[..index]));
             return Some(if left == 0 {
                 0
             } else {
                 self.conditional_status_with_metadata(&args[index + 1..], &metadata[index + 1..])
-                    .unwrap_or_else(|| self.execute_conditional(&args[index + 1..]))
+                    .unwrap_or_else(|| {
+                        self.execute_conditional(&args[index + 1..], &words[index + 1..])
+                    })
             });
         }
 
-        if let Some(index) = conditional_logical_index(args, "&&") {
+        if let Some(index) = conditional_logical_index(&words, "&&") {
             let left = self
                 .conditional_status_with_metadata(&args[..index], &metadata[..index])
-                .unwrap_or_else(|| self.execute_conditional(&args[..index]));
+                .unwrap_or_else(|| self.execute_conditional(&args[..index], &words[..index]));
             return Some(if left == 0 {
                 self.conditional_status_with_metadata(&args[index + 1..], &metadata[index + 1..])
-                    .unwrap_or_else(|| self.execute_conditional(&args[index + 1..]))
+                    .unwrap_or_else(|| {
+                        self.execute_conditional(&args[index + 1..], &words[index + 1..])
+                    })
             } else {
                 // Same GNU COND_AND rule as execute_conditional
                 // (execute_cmd.c:3997-4001): propagate the left
@@ -954,16 +965,14 @@ impl Executor {
             });
         }
 
-        if let [not, rest @ ..] = args {
-            // GNU parse.y:3168-3181 CHECK_FOR_RESERVED_WORD recognizes
-            // the negation word from the RAW token text: a quoted `'!'`
-            // (raw != "!") is an ordinary WORD operand, never BANG
+        if let [_, rest @ ..] = args {
+            // A quoted `'!'` is blank in `words`: an operand, never BANG
             // (rubash#1706). Only the bare spelling negates.
-            if not == "!" && metadata.first().is_some_and(|entry| entry.raw == "!") {
+            if words[0] == "!" {
                 // Same invert-pending bookkeeping as execute_conditional:
                 // `!` marks the next leaf term unless it negates a
                 // parenthesized group (GNU parse.y CMD_INVERT_RETURN).
-                let saved = if conditional_outer_parentheses(rest).is_none() {
+                let saved = if conditional_outer_parentheses(&words[1..]).is_none() {
                     Some(
                         self.conditional_invert_pending
                             .replace(!self.conditional_invert_pending.get()),
@@ -973,7 +982,7 @@ impl Executor {
                 };
                 let status = self
                     .conditional_status_with_metadata(rest, &metadata[1..])
-                    .unwrap_or_else(|| self.execute_conditional(rest));
+                    .unwrap_or_else(|| self.execute_conditional(rest, &words[1..]));
                 if let Some(saved) = saved {
                     self.conditional_invert_pending.set(saved);
                 }
@@ -1014,56 +1023,6 @@ impl Executor {
         if let [left, op, right] = args {
             if is_conditional_numeric_op(op) {
                 return Some(self.conditional_numeric_binary_status(left, op, right));
-            }
-        }
-
-        // rubash#1706: a quoted `'!'` in the left-operand slot is data
-        // (see the negation gate above), but the cooked-args evaluator
-        // this function falls back to cannot tell it apart from the
-        // negation operator and would invert a mangled primary, so the
-        // binary primaries it heads are evaluated here, where the raw
-        // spelling is still available. ==/!=/=~ with a quoted RHS stay
-        // with quoted_conditional_pattern_status below (its literal /
-        // quoted-regex handling owns those spellings).
-        if args.first().map(String::as_str) == Some("!")
-            && metadata.first().is_some_and(|entry| entry.raw != "!")
-        {
-            let operands = match args {
-                [left, op, right, end] if end == "]]" => Some((left, op, right)),
-                [left, op, right] => Some((left, op, right)),
-                _ => None,
-            };
-            if let Some((left, op, right)) = operands {
-                let rhs_quoted = metadata.get(2).is_some_and(|entry| {
-                    Self::conditional_rhs_word_is_quoted(&entry.raw) || entry.raw.contains('\\')
-                });
-                let status = match op.as_str() {
-                    "=" | "==" | "!=" if !rhs_quoted => {
-                        Some(i32::from(!self.conditional_string_binary(left, op, right)))
-                    }
-                    "<" | ">" => Some(i32::from(!self.conditional_string_binary(left, op, right))),
-                    "=~" if !rhs_quoted => Some(self.conditional_regex_match_status(left, right)),
-                    _ if is_conditional_file_binary(op) => {
-                        Some(i32::from(!self.conditional_file_binary(left, op, right)))
-                    }
-                    _ => None,
-                };
-                if status.is_some() {
-                    return status;
-                }
-            }
-            // The single-word shape (`[[ '!' ]]`) is a plain -n test of
-            // the word (parse.y:5174-5178); left to the cooked fallback
-            // it would be read as a negation with an empty term.
-            let single = match args {
-                [word] => Some(word),
-                [word, end] if end == "]]" => Some(word),
-                _ => None,
-            };
-            if let Some(word) = single {
-                let value = self.expand_conditional_word(word);
-                self.xtrace_conditional_term("-n", &value, None);
-                return Some(i32::from(value.is_empty()));
             }
         }
 

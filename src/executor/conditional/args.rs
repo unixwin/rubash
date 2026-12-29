@@ -41,11 +41,36 @@ pub(in crate::executor) fn is_conditional_numeric_op(op: &str) -> bool {
     matches!(op, "-eq" | "-ne" | "-lt" | "-le" | "-gt" | "-ge")
 }
 
-pub(in crate::executor) fn conditional_logical_index(args: &[String], op: &str) -> Option<usize> {
+/// The words of a conditional as the grammar sees them: GNU makes `(`, `)`,
+/// `&&`, `||`, `!` and `]]` out of the token it reads (parse.y:5080 cond_term,
+/// parse.y:5094/5111; read_token for the operator tokens), so a quoted or
+/// escaped spelling is an ordinary operand and never structure. Such a word
+/// is blanked here; every structural scan reads this list, not the cooked
+/// values, which have lost the quoting.
+pub(in crate::executor) fn conditional_structure_words<'a>(
+    args: &'a [String],
+    metadata: &[crate::parser::WordMetadata],
+) -> Vec<&'a str> {
+    args.iter()
+        .enumerate()
+        .map(|(index, arg)| {
+            let quoted = metadata
+                .get(index)
+                .is_some_and(|entry| !entry.raw.is_empty() && entry.raw != *arg);
+            if quoted && matches!(arg.as_str(), "(" | ")" | "&&" | "||" | "!" | "]]") {
+                ""
+            } else {
+                arg.as_str()
+            }
+        })
+        .collect()
+}
+
+pub(in crate::executor) fn conditional_logical_index(args: &[&str], op: &str) -> Option<usize> {
     let end = conditional_effective_len(args);
     let mut depth = 0usize;
     for index in (0..end).rev() {
-        match args[index].as_str() {
+        match args[index] {
             ")" => depth += 1,
             "(" => depth = depth.saturating_sub(1),
             value if value == op && depth == 0 && index > 0 && index + 1 < end => {
@@ -57,15 +82,17 @@ pub(in crate::executor) fn conditional_logical_index(args: &[String], op: &str) 
     None
 }
 
-pub(in crate::executor) fn conditional_outer_parentheses(args: &[String]) -> Option<&[String]> {
+pub(in crate::executor) fn conditional_outer_parentheses<'a, 'b>(
+    args: &'b [&'a str],
+) -> Option<&'b [&'a str]> {
     let end = conditional_effective_len(args);
-    if end < 2 || args.first().map(String::as_str) != Some("(") {
+    if end < 2 || args.first() != Some(&"(") {
         return None;
     }
 
     let mut depth = 0usize;
     for (index, arg) in args[..end].iter().enumerate() {
-        match arg.as_str() {
+        match *arg {
             "(" => depth += 1,
             ")" => {
                 depth = depth.checked_sub(1)?;
@@ -80,8 +107,11 @@ pub(in crate::executor) fn conditional_outer_parentheses(args: &[String]) -> Opt
     (depth == 0 && args[end - 1] == ")").then_some(&args[1..end - 1])
 }
 
-pub(in crate::executor) fn conditional_regex_operands(args: &[String]) -> Option<(&str, String)> {
-    let end = conditional_effective_len(args);
+pub(in crate::executor) fn conditional_regex_operands<'a>(
+    args: &'a [String],
+    words: &[&str],
+) -> Option<(&'a str, String)> {
+    let end = conditional_effective_len(words);
     let op = args[..end].iter().position(|word| word == "=~")?;
     if op != 1 || op + 1 >= end {
         return None;
@@ -96,7 +126,7 @@ pub(in crate::executor) fn conditional_regex_operands(args: &[String]) -> Option
 /// the reassembly is a pure copy, so callers can borrow the original slice
 /// and skip the whole-Vec clone (`execute_conditional` runs per `[[ ]]`
 /// evaluation).
-pub(in crate::executor) fn needs_extglob_reassembly(args: &[String]) -> bool {
+pub(in crate::executor) fn needs_extglob_reassembly(args: &[&str]) -> bool {
     args.windows(2).any(|pair| {
         pair[1] == "(" && pair[0] != "!" && pair[0].ends_with(['*', '?', '+', '@', '!'])
     })
@@ -216,8 +246,8 @@ pub(in crate::executor) fn is_conditional_operator(s: &str) -> bool {
             | "-!"
     )
 }
-pub(in crate::executor) fn conditional_effective_len(args: &[String]) -> usize {
-    args.len() - usize::from(args.last().map(String::as_str) == Some("]]"))
+pub(in crate::executor) fn conditional_effective_len(args: &[&str]) -> usize {
+    args.len() - usize::from(args.last() == Some(&"]]"))
 }
 
 pub(in crate::executor) fn conditional_pattern_or_string_matches(

@@ -6,7 +6,7 @@ pub(in crate::parser::conditional_command) fn conditional_expression(
     if args.is_empty() {
         return conditional_leaf(ConditionalExpressionKind::Empty, None, args);
     }
-    if args[0].0 == ")" {
+    if args[0].1 == ")" {
         // `[[ ) ]]` is a syntax error in Bash (a `)` cannot start a
         // conditional expression unless it closes a `(` group). Rubash has
         // no parser error channel yet, so treat it as an empty (false)
@@ -35,7 +35,7 @@ pub(in crate::parser::conditional_command) fn conditional_expression(
         return conditional_logical_expression(args, index);
     }
 
-    if args[0].0 == "!" {
+    if args[0].1 == "!" {
         return ConditionalExpression {
             kind: ConditionalExpressionKind::Negation,
             open_delimiter: None,
@@ -166,10 +166,10 @@ fn conditional_pattern_operand(
 fn top_level_operator(args: &[(String, String)], operator: &str) -> Option<usize> {
     let mut depth = 0usize;
     for (index, arg) in args.iter().enumerate() {
-        match arg.0.as_str() {
+        match arg.1.as_str() {
             "(" => depth += 1,
             ")" => depth = depth.saturating_sub(1),
-            _ if depth == 0 && arg.0 == operator => return Some(index),
+            _ if depth == 0 && arg.1 == operator => return Some(index),
             _ => {}
         }
     }
@@ -177,15 +177,15 @@ fn top_level_operator(args: &[(String, String)], operator: &str) -> Option<usize
 }
 
 fn conditional_outer_group(args: &[(String, String)]) -> Option<&[(String, String)]> {
-    if args.first().map(|(arg, _)| arg.as_str()) != Some("(")
-        || args.last().map(|(arg, _)| arg.as_str()) != Some(")")
+    if args.first().map(|(_, raw)| raw.as_str()) != Some("(")
+        || args.last().map(|(_, raw)| raw.as_str()) != Some(")")
     {
         return None;
     }
 
     let mut depth = 0usize;
     for (index, arg) in args.iter().enumerate() {
-        match arg.0.as_str() {
+        match arg.1.as_str() {
             "(" => depth += 1,
             ")" => {
                 depth = depth.saturating_sub(1);
