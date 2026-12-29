@@ -12,7 +12,6 @@ use comsub_scan::{
     command_substitution_contains_heredoc, command_substitution_function_call_is_trivial,
     command_substitution_needs_ast_execution, command_substitution_status,
     command_substitution_uses_specialized_path, command_substitution_words_contain_here_string,
-    expand_here_string_segments_with, finalize_here_string_expansion,
     is_specialized_command_substitution_word,
 };
 #[allow(unused_imports)]
@@ -302,7 +301,7 @@ impl Executor {
 
     // wide flat parameter list mirrors the upstream bash call shape
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn expand_embedded_parameters_mut_inner(
+    fn expand_embedded_parameters_mut_inner(
         &mut self,
         word: &str,
         context: SubstitutionQuoteContext,
