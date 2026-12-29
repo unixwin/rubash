@@ -1,4 +1,5 @@
 use super::super::*;
+use super::parent_process_id;
 
 /// Process-global flag: this process is a respawned internal `rubash -c`
 /// child (the __RUBASH_SHELL_PID/__RUBASH_COPROC_CHILD marker was seen at
@@ -168,59 +169,6 @@ fn validate_respawn_proof_fd(fd: std::os::unix::io::RawFd, nonce_hex: &str) -> b
     let mut extra = [0u8; 1];
     let n = unsafe { libc::read(fd, extra.as_mut_ptr() as *mut libc::c_void, 1) };
     n == 0
-}
-
-/// The parent process id of this process, where the platform exposes it
-/// cheaply. Windows enumerates a Toolhelp snapshot, so callers invoke
-/// this only when a provenance claim is actually present.
-pub(crate) fn parent_process_id() -> Option<u32> {
-    #[cfg(unix)]
-    {
-        // SAFETY: getppid has no failure mode; it returns 1 (or the
-        // subreaper) for an orphaned process.
-        let pid = unsafe { libc::getppid() };
-        if pid > 0 {
-            return Some(pid as u32);
-        }
-        None
-    }
-    #[cfg(windows)]
-    {
-        use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
-        use windows_sys::Win32::System::Diagnostics::ToolHelp::{
-            CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
-            TH32CS_SNAPPROCESS,
-        };
-        let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
-        if snapshot == INVALID_HANDLE_VALUE {
-            return None;
-        }
-        let own = std::process::id();
-        let mut entry = PROCESSENTRY32W {
-            dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
-            ..unsafe { std::mem::zeroed() }
-        };
-        let mut result = None;
-        unsafe {
-            if Process32FirstW(snapshot, &mut entry) != 0 {
-                loop {
-                    if entry.th32ProcessID == own {
-                        result = Some(entry.th32ParentProcessID);
-                        break;
-                    }
-                    if Process32NextW(snapshot, &mut entry) == 0 {
-                        break;
-                    }
-                }
-            }
-            CloseHandle(snapshot);
-        }
-        result
-    }
-    #[cfg(not(any(unix, windows)))]
-    {
-        None
-    }
 }
 
 /// The value a fork-shaped spawn site stamps under
