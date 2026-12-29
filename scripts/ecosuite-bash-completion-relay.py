@@ -57,11 +57,61 @@ def set_winsize(fd, rows=24, cols=240):
         pass
 
 
+class NiuFrames:
+    """Translate niu 1.5's fixed 24-row repaint protocol to relay frames."""
+
+    prompt = PROMPT_TAIL.encode()
+    redraw = b"\x1b[0m\x1b[?25l\x1b[24;1H\x1b[24;1H\x1b[J" + prompt
+    show = b"\x1b[?25h"
+    controls = {
+        b"\x1b[?2004h\x1b[?25l": b"",
+        b"\x1b[?2004l": b"",
+        b"\x1b[J\r\n": b"\r\n",
+    }
+
+    def __init__(self):
+        self.pending = b""
+
+    def feed(self, chunk):
+        data = self.pending + chunk
+        output = bytearray()
+        while data:
+            if data.startswith(self.redraw):
+                end = data.find(self.show, len(self.redraw))
+                if end < 0 and len(data) < 65536:
+                    break
+                if end >= 0:
+                    buf = data[len(self.redraw):end]
+                    if not buf:
+                        output.extend(self.prompt)
+                    width = str(len(self.prompt) + len(buf)).encode()
+                    output.extend(b"\r" + self.prompt + buf + b"\x1b[K\r\x1b[" + width + b"C")
+                    data = data[end + len(self.show):]
+                    continue
+            if any(key.startswith(data) and key != data
+                   for key in (*self.controls, self.redraw)):
+                break
+            for key, replacement in self.controls.items():
+                if data.startswith(key):
+                    output.extend(replacement)
+                    data = data[len(key):]
+                    break
+            else:
+                pos = data.find(b"\x1b", 1)
+                if pos < 0:
+                    pos = len(data)
+                output.extend(data[:pos])
+                data = data[pos:]
+        self.pending = data
+        return bytes(output)
+
+
 def main(argv):
     if len(argv) < 2:
         sys.stderr.write("usage: relay.py <shell> [args...]\n")
         return 2
     shell_argv = argv[1:]
+    niu = NiuFrames() if os.path.basename(shell_argv[0]) == "niu" else None
 
     # The suite's pty is our stdio. Take it raw so the kernel neither
     # echoes the harness's bytes back nor turns ^C into SIGINT: both must
@@ -141,7 +191,7 @@ def main(argv):
                     break
                 if not chunk:
                     break
-                pending += chunk
+                pending += niu.feed(chunk) if niu else chunk
                 # Extract leading frames / passthrough bytes.
                 while pending:
                     m = FRAME_RE.match(pending)
@@ -218,6 +268,8 @@ def main(argv):
                             out.write(pending[:1])
                             pending = pending[1:]
         finally:
+            if niu:
+                pending += niu.pending
             flush_tail()
             stop.set()
             try:

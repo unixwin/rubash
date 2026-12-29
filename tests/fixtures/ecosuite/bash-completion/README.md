@@ -215,3 +215,25 @@ divergence findings does not gate merges; the pin still turns red loudly
 on NEW divergences or healed-but-listed rows whenever the lane runs. The
 battery needs a POSIX pty, so the stem is `#![cfg(unix)]` and skips
 cleanly on hosts without the python stack.
+
+## niu behaviour run (#2905)
+
+Run the driver from the repository root with niu's GNU completion style.
+The relay selects the 24-row niu repaint decoder for an executable named
+"niu". Other executables continue through the existing relay.
+
+    NIU_COMPLETION_STYLE=gnu BASH_COMPLETION_CHAIN_JOBS=12 \
+      bash tests/fixtures/ecosuite/bash-completion/own-suite/run-behaviour-suite.sh \
+      /absolute/path/to/niu /tmp/niu-results
+
+The Linux run used niu 1.5.5 (rubash 5bf71141cd8a) and the vendored
+2.18.0 suite. The reduced own-suite/niu-verdicts.tsv has 2,248 distinct
+cases, with 758 passing, 871 failing or erroring, 600 skipped and 19
+expected failures. The local home and user are masked. The raw JUnit
+file had 2,250 entries including teardown reports.
+
+The largest signature was 478 empty completion assertions. Another 27
+setup commands and 25 assert_complete calls timed out with the same
+signature within each group. Terminal timing and installed utilities
+affect these results. This run supplies evidence for triage and does
+not change the GNU parity gate or classify every failure as a shell bug.
