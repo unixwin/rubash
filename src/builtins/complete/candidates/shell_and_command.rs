@@ -6,8 +6,8 @@ use std::sync::{Mutex, OnceLock};
 use crate::api::capabilities::{Candidate, CandidateKind};
 use crate::builtins::alias::Alias;
 use crate::executor::path::{
-    command_lookup_fingerprint, completion_executable_qualifies, shell_directory_entries,
-    shell_path_entries,
+    anchor_at_session_cwd, command_lookup_fingerprint, completion_executable_qualifies,
+    shell_directory_entries, shell_path_entries, shell_path_to_windows,
 };
 use crate::executor::types::{ARRAY_VARS, ASSOC_VARS, DECLARED_UNSET_VARS, EXPORTED_VARS};
 
@@ -194,6 +194,7 @@ pub(in crate::builtins::complete) fn job_completion_candidates(
 }
 
 pub(in crate::builtins::complete) fn command_completion_candidates<S: BuildHasher>(
+    hint: Option<&str>,
     env_vars: &HashMap<String, String, S>,
     aliases: &HashMap<String, Alias>,
     function_names: &[String],
@@ -221,6 +222,18 @@ pub(in crate::builtins::complete) fn command_completion_candidates<S: BuildHashe
             .iter()
             .map(|name| Candidate::new(*name)),
     );
+    // bashline.c:1886 CMD_IS_DIR, :2281 command_word_completion_function:
+    // an exact bare directory is a separate source before PATH. It must
+    // follow the session cwd even when PATH candidates are cached.
+    if let Some(name) = hint {
+        if !matches!(name, "" | "." | "..")
+            && !name.starts_with('~')
+            && !name.contains('/')
+            && anchor_at_session_cwd(shell_path_to_windows(name, env_vars), env_vars).is_dir()
+        {
+            candidates.push(Candidate::kinded(name, CandidateKind::Directory));
+        }
+    }
     candidates.extend(path_command_completion_candidates(env_vars));
     candidates
 }

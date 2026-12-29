@@ -3,7 +3,8 @@ use std::hash::BuildHasher;
 
 use crate::api::capabilities::{Candidate, CandidateKind};
 use crate::executor::path::{
-    anchor_at_session_cwd, shell_directory_entries_in, shell_path_to_windows,
+    anchor_at_session_cwd, completion_executable_qualifies, shell_directory_entries_in,
+    shell_path_to_windows,
 };
 
 use super::{
@@ -19,6 +20,36 @@ pub(super) use shell_and_command::{
     function_completion_candidates, job_completion_candidates, variable_completion_candidates,
     write_compgen_matches,
 };
+
+/// bashline.c:2236-2275 command_word_completion_function uses the sorted
+/// shell glob results for command patterns. Only TAB restricts this to a
+/// single match; compgen keeps each executable or directory.
+pub(super) fn command_glob_candidates<S: BuildHasher>(
+    word: &str,
+    env_vars: &HashMap<String, String, S>,
+    open_fds: &[u32],
+) -> Vec<Candidate> {
+    use crate::executor::glob::{compgen_globpat_expand_word, env_cwd_path, PathnameExpansion};
+    let PathnameExpansion::Matches(paths) =
+        compgen_globpat_expand_word(word, env_vars, &env_cwd_path(env_vars), open_fds)
+    else {
+        return Vec::new();
+    };
+    paths
+        .into_iter()
+        .filter_map(|name| {
+            let path = anchor_at_session_cwd(shell_path_to_windows(&name, env_vars), env_vars);
+            let kind = if path.is_dir() {
+                CandidateKind::Directory
+            } else if completion_executable_qualifies(&path, env_vars) {
+                CandidateKind::Executable
+            } else {
+                return None;
+            };
+            Some(Candidate::kinded(name, kind))
+        })
+        .collect()
+}
 
 /// pcomplete.c:1431-1450: gen_action_completions(CA_DIRECTORY, word) —
 /// directory entries under the word's directory prefix, filtered by the
@@ -100,8 +131,81 @@ pub(crate) fn compgen_varname(args: &[String]) -> Option<String> {
 
 #[derive(Clone, Copy)]
 pub(super) enum PathCompletionKind {
+    Command,
     Directory,
     File,
+}
+
+/// lib/readline/complete.c:2619-2647 rl_filename_completion_function filters
+/// readdir in its original order. read_dir removes "." and "..", whose
+/// positions among the other matches cannot be reconstructed afterwards.
+#[cfg(target_os = "linux")]
+fn explicit_dot_entries(
+    dir: &std::path::Path,
+) -> std::io::Result<Vec<crate::executor::path::ShellDirectoryEntry>> {
+    use crate::executor::path::ShellDirectoryEntry;
+    use std::ffi::{CStr, CString, OsStr};
+    use std::os::unix::ffi::OsStrExt;
+
+    struct Stream(*mut libc::DIR);
+    impl Drop for Stream {
+        fn drop(&mut self) {
+            // SAFETY: this guard owns the single successful opendir below.
+            unsafe { libc::closedir(self.0) };
+        }
+    }
+
+    let path = CString::new(dir.as_os_str().as_bytes())?;
+    // SAFETY: path is a live NUL-terminated string.
+    let raw = unsafe { libc::opendir(path.as_ptr()) };
+    if raw.is_null() {
+        return Err(std::io::Error::last_os_error());
+    }
+    let stream = Stream(raw);
+    let mut entries = Vec::new();
+    loop {
+        // SAFETY: errno is thread-local. The stream is private and alive.
+        // A null result with unchanged errno denotes end of directory.
+        let entry = unsafe {
+            *libc::__errno_location() = 0;
+            libc::readdir64(stream.0)
+        };
+        if entry.is_null() {
+            let error = std::io::Error::last_os_error();
+            return if error.raw_os_error() == Some(0) {
+                Ok(entries)
+            } else {
+                Err(error)
+            };
+        }
+
+        // SAFETY: the record contains d_type and a NUL-terminated name,
+        // both consumed before the next readdir64. Do not borrow a full
+        // dirent64 as the returned record may be shorter.
+        let (kind, bytes) = unsafe {
+            let name = std::ptr::addr_of!((*entry).d_name).cast();
+            ((*entry).d_type, CStr::from_ptr(name).to_bytes())
+        };
+        let name = OsStr::from_bytes(bytes);
+        let path = dir.join(name);
+        let (is_dir, is_file, is_symlink) = if kind == libc::DT_UNKNOWN {
+            let ty = path.symlink_metadata()?.file_type();
+            (ty.is_dir(), ty.is_file(), ty.is_symlink())
+        } else {
+            (
+                kind == libc::DT_DIR,
+                kind == libc::DT_REG,
+                kind == libc::DT_LNK,
+            )
+        };
+        entries.push(ShellDirectoryEntry {
+            name: name.to_string_lossy().into_owned(),
+            path,
+            is_dir,
+            is_file,
+            is_symlink,
+        });
+    }
 }
 
 pub(super) fn path_completion_candidates<S: BuildHasher>(
@@ -119,23 +223,38 @@ pub(super) fn path_completion_candidates<S: BuildHasher>(
     // $HOME and rewrite the physical prefix back to `~`.
     if word.starts_with("~/") {
         if let Some(home) = env_vars.get("HOME").filter(|home| !home.is_empty()) {
+            // bashline.c:2073 expands the command hint before Readline
+            // expands the directory once (lib/readline/complete.c:2547).
+            let command_home;
+            let home = if matches!(kind, PathCompletionKind::Command) && home.starts_with("~/") {
+                command_home = format!("{home}{}", &home[1..]);
+                command_home.as_str()
+            } else {
+                home.as_str()
+            };
             let expanded = format!("{home}{}", &word[1..]);
-            let rewritten = path_completion_candidates(&expanded, kind, env_vars, settings)
+            return list_path_candidates(&expanded, kind, env_vars, settings)
                 .into_iter()
                 .map(|mut candidate| {
                     candidate.text = candidate
                         .text
-                        .strip_prefix(home.as_str())
+                        .strip_prefix(home)
                         .map(|rest| format!("~{rest}"))
                         .unwrap_or(candidate.text);
                     candidate
                 })
-                .collect::<Vec<_>>();
-            if !rewritten.is_empty() {
-                return rewritten;
-            }
+                .collect();
         }
     }
+    list_path_candidates(word, kind, env_vars, settings)
+}
+
+fn list_path_candidates<S: BuildHasher>(
+    word: &str,
+    kind: PathCompletionKind,
+    env_vars: &HashMap<String, String, S>,
+    settings: &ReadlineCompletionSettings,
+) -> Vec<Candidate> {
     let (search_dir, display_prefix) = path_completion_base(word);
     // The directory part is a shell-namespace relative path whenever it
     // does not lead with `/`: GNU's generator hands it verbatim to
@@ -153,13 +272,23 @@ pub(super) fn path_completion_candidates<S: BuildHasher>(
     // session `cd` the listing missed and produced no candidates
     // (rubash#2846, second face).
     let physical_dir = anchor_at_session_cwd(shell_path_to_windows(search_dir, env_vars), env_vars);
-    let entries = match shell_directory_entries_in(&physical_dir) {
+    let typed_part = word.rsplit(['/', '\\']).next().unwrap_or(word);
+    let read_entries = |dir: &std::path::Path| {
+        // Only these explicit path prefixes can select the special names.
+        // Other completions, the PATH walker and glob keep their usual reader.
+        #[cfg(target_os = "linux")]
+        if !display_prefix.is_empty() && matches!(typed_part, "." | "..") {
+            return explicit_dot_entries(dir);
+        }
+        shell_directory_entries_in(dir)
+    };
+    let entries = match read_entries(&physical_dir) {
         Ok(entries) => entries,
         Err(_) if !cfg!(windows) && search_dir.contains('\\') => {
             let slash_dir = search_dir.replace('\\', "/");
             let fallback_dir =
                 anchor_at_session_cwd(shell_path_to_windows(&slash_dir, env_vars), env_vars);
-            let Ok(entries) = shell_directory_entries_in(&fallback_dir) else {
+            let Ok(entries) = read_entries(&fallback_dir) else {
                 return Vec::new();
             };
             entries
@@ -172,7 +301,6 @@ pub(super) fn path_completion_candidates<S: BuildHasher>(
     // typed filename part (after the last `/`) is empty; a typed prefix
     // (including a typed `.`) still reaches dotfiles through the
     // prefix filter, exactly like complete_fncmp.
-    let typed_part = word.rsplit(['/', '\\']).next().unwrap_or(word);
     let skip_hidden = !settings.match_hidden_files && typed_part.is_empty();
     let mut candidates = Vec::new();
     for entry in entries {
@@ -191,13 +319,28 @@ pub(super) fn path_completion_candidates<S: BuildHasher>(
         // one); a file listing marks the entry's own class — a
         // real directory stays Directory, a symlink (to a file,
         // a directory, or nothing) stays Symlink, a regular file
-        // is File. Executable is NOT marked here: exec-ness needs
+        // is File. A file listing does not mark Executable: that needs
         // mode bits the dirent does not carry, so a regular file
         // that happens to be executable reads File and the host
         // refines it from its memoized verdict. Anything else
         // (fifo, socket, device) has no class in the taxonomy
         // and stays unmarked.
         let kind = match kind {
+            PathCompletionKind::Command => {
+                // bashline.c:1995 executable_completion accepts directories
+                // as well as runnable files outside PATH. Check the prefix
+                // first so we only inspect relevant entries.
+                if !super::completion_candidate_matches_word(&entry.name, typed_part, settings) {
+                    continue;
+                }
+                if entry.is_dir || (entry.is_symlink && entry.path.is_dir()) {
+                    Some(CandidateKind::Directory)
+                } else if completion_executable_qualifies(&entry.path, env_vars) {
+                    Some(CandidateKind::Executable)
+                } else {
+                    continue;
+                }
+            }
             PathCompletionKind::Directory => Some(CandidateKind::Directory),
             PathCompletionKind::File => {
                 if entry.is_dir {
