@@ -68,7 +68,7 @@ $1 == "Rust" && $5 == 0 {
     else if (path == "src/executor/command.rs") replacement = "src/executor/command_execute.rs;src/executor/compound_exec.rs;src/executor/pipeline_exec.rs"
     else if (path == "src/executor/eval.rs") replacement = "src/builtins/eval.rs;src/executor/command_execute.rs"
     else if (path == "src/executor/hash.rs" || path == "src/executor/hashlib.rs") replacement = "src/builtins/hash/mod.rs;src/executor/path.rs"
-    else if (path == "src/jobs/jobs.rs" || path == "src/jobs/nojobs.rs") replacement = "src/jobs/table/mod.rs;src/executor/job_builtins.rs"
+    else if (path == "src/jobs/jobs.rs" || path == "src/jobs/nojobs.rs") replacement = "crates/jobs/src/table/mod.rs;src/executor/job_builtins.rs"
     else if (path == "src/jobs/trap.rs") replacement = "src/builtins/trap.rs;src/executor/trap_exec.rs"
     else if (path == "src/jobs/signals.rs" || path == "src/jobs/siglist.rs") replacement = "host-owned: Windows process/event delivery"
     else if (path == "src/lexer/syntax.rs" || path == "src/lexer/syntax_table.rs") replacement = "src/lexer/classification.rs;src/lexer/scanner/mod.rs"
