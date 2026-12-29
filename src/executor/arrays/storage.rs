@@ -550,6 +550,30 @@ pub(in crate::executor) fn append_indexed_element_segment(
     element: &str,
     replaced: bool,
 ) -> bool {
+    if !replaced
+        && append_indexed_tail_segments(env_vars, name, std::iter::once((index, element))).is_some()
+    {
+        return true;
+    }
+    if !env_vars.has_parsed_view(name) && !env_vars.is_shadowed(name) {
+        return env_vars.get_mut(name).is_some_and(|mirror| {
+            let prefix_len = STORAGE_WORD_PREFIX_STR.len();
+            if !mirror.starts_with(STORAGE_WORD_PREFIX_STR)
+                || !mirror.ends_with(')')
+                || mirror.as_bytes().get(prefix_len) != Some(&b'(')
+            {
+                return false;
+            }
+            let need_separator = mirror.len() != prefix_len + 2;
+            mirror.pop();
+            if need_separator {
+                mirror.push(' ');
+            }
+            push_indexed_segment(mirror, index, element);
+            mirror.push(')');
+            true
+        });
+    }
     let mut segment = [STORAGE_WORD_PREFIX_STR, "("].concat();
     let start = segment.len();
     push_indexed_segment(&mut segment, index, element);
@@ -577,6 +601,47 @@ pub(in crate::executor) fn append_indexed_element_segment(
     })
 }
 
+/// Rewrite a single-element canonical indexed mirror in place, reusing its
+/// allocation and keeping it duplicate-free without a full parse/render cycle.
+pub(in crate::executor) fn replace_single_indexed_element_segment(
+    env_vars: &mut crate::shell::var_table::VarTable,
+    name: &str,
+    index: usize,
+    element: &str,
+) -> bool {
+    env_vars.get_mut(name).is_some_and(|mirror| {
+        let prefix_len = STORAGE_WORD_PREFIX_STR.len();
+        if !mirror.starts_with(STORAGE_WORD_PREFIX_STR)
+            || !mirror.ends_with(')')
+            || mirror.as_bytes().get(prefix_len) != Some(&b'(')
+        {
+            return false;
+        }
+        mirror.truncate(prefix_len + 1);
+        push_indexed_segment(mirror, index, element);
+        mirror.push(')');
+        true
+    })
+}
+
+/// Rewrite a single-entry associative mirror in place, reusing its allocation
+/// and keeping it duplicate-free without a full parse/render cycle.
+pub(in crate::executor) fn replace_single_assoc_element_segment(
+    env_vars: &mut crate::shell::var_table::VarTable,
+    name: &str,
+    key: &str,
+    value: &str,
+) -> bool {
+    env_vars.get_mut(name).is_some_and(|mirror| {
+        if mirror.len() < 2 || !mirror.starts_with('(') || !mirror.ends_with(')') {
+            return false;
+        }
+        mirror.truncate(1);
+        mirror.push(')');
+        crate::executor::assignment_helpers::assoc_storage_append_element(mirror, key, value)
+    })
+}
+
 /// The assoc counterpart: `assoc_storage_append_element` with the parsed view
 /// kept in step.
 pub(in crate::executor) fn append_assoc_element_segment(
@@ -586,6 +651,11 @@ pub(in crate::executor) fn append_assoc_element_segment(
     value: &str,
     replaced: bool,
 ) -> bool {
+    if !env_vars.has_parsed_view(name) && !env_vars.is_shadowed(name) {
+        return env_vars.get_mut(name).is_some_and(|mirror| {
+            crate::executor::assignment_helpers::assoc_storage_append_element(mirror, key, value)
+        });
+    }
     let mut segment = String::from("()");
     if !crate::executor::assignment_helpers::assoc_storage_append_element(&mut segment, key, value)
     {

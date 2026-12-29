@@ -26,10 +26,12 @@ pub(super) use storage::{
     format_indexed_array_values, indexed_array_entries, is_array_storage, is_marked_array_var,
     normalize_array_expanded_value, parse_array_integer_subscript, parse_array_numeric_subscript,
     parse_array_subscript, parse_expanded_array_subscript, quote_array_value,
-    remove_assoc_mirror_segment, remove_indexed_mirror_segment, resolve_indexed_array_subscript,
-    resolve_indexed_subscript_in, skipsubscript_close, store_indexed_array,
-    store_indexed_array_state, sync_typed_assoc_array, sync_typed_indexed_array,
-    sync_typed_indexed_element, upsert_typed_assoc_element, AssocElementUpsert,
+    remove_assoc_mirror_segment, remove_indexed_mirror_segment,
+    replace_single_assoc_element_segment, replace_single_indexed_element_segment,
+    resolve_indexed_array_subscript, resolve_indexed_subscript_in, skipsubscript_close,
+    store_indexed_array, store_indexed_array_state, sync_typed_assoc_array,
+    sync_typed_indexed_array, sync_typed_indexed_element, upsert_typed_assoc_element,
+    AssocElementUpsert,
 };
 pub(crate) use storage::{
     array_value_at, drop_typed_assoc_array, drop_typed_indexed_array, indexed_array_entries_cached,

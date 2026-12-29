@@ -294,7 +294,7 @@ impl Executor {
         }
         state
             .array_compact_budget
-            .insert(name.to_string(), len.max(1) as u32);
+            .insert(name.to_string(), len.max(32) as u32);
         self.note_typed_cell_synced(name);
         unmark_env_name(&mut self.shell_state.env_vars, DECLARED_UNSET_VARS, name);
         self.note_locale_assignment(name);
@@ -752,6 +752,62 @@ impl Executor {
                 self.exit_code = 1;
                 return true;
             }
+            // Single-entry assoc in-place `=` / `+=` fast lane: when the live
+            // cell has only this key and no value-transform attributes apply,
+            // update the cell and single-segment mirror in place without
+            // growing shadowed duplicates or re-parsing on budget expiry.
+            if !attrs.integer
+                && !attrs.uppercase
+                && !attrs.lowercase
+                && !is_marked_var(&self.shell_state.env_vars, CAPCASE_VARS, name)
+                && !(self.shell_state.env_vars.array_cells_dirty()
+                    && !self.shell_state.env_vars.cell_is_fresh(name))
+                && self.shell_state.env_vars.get(name).is_some_and(|mirror| {
+                    mirror.len() >= 2 && mirror.starts_with('(') && mirror.ends_with(')')
+                })
+                && self
+                    .shell_state
+                    .variables
+                    .is_writable_single_assoc_key(name, &key)
+            {
+                let updated = if append {
+                    let state = &mut self.shell_state;
+                    if let Some(new_val) = state
+                        .variables
+                        .append_single_assoc_element_in_place(name, &key, value)
+                    {
+                        replace_single_assoc_element_segment(
+                            &mut state.env_vars,
+                            name,
+                            &key,
+                            new_val,
+                        )
+                    } else {
+                        false
+                    }
+                } else {
+                    replace_single_assoc_element_segment(
+                        &mut self.shell_state.env_vars,
+                        name,
+                        &key,
+                        value,
+                    ) && upsert_typed_assoc_element(
+                        &mut self.shell_state.variables,
+                        name,
+                        &key,
+                        value,
+                    ) != AssocElementUpsert::NoCell
+                };
+                if updated {
+                    if attrs.declared_unset {
+                        unmark_env_name(&mut self.shell_state.env_vars, DECLARED_UNSET_VARS, name);
+                    }
+                    self.note_typed_cell_synced(name);
+                    self.note_locale_assignment(name);
+                    self.exit_code = 0;
+                    return true;
+                }
+            }
             // rubash#618: a plain element assignment never needs the array's
             // current contents — GNU assoc_insert just overwrites the binding
             // (assoc.c assoc_insert) — so it can append one `[k]=v` segment in
@@ -850,16 +906,16 @@ impl Executor {
                         // rubash#914 (F1): mirror segment and cell upsert
                         // landed together, so the cell agrees with the
                         // mirror by construction.
+                        if attrs.declared_unset {
+                            unmark_env_name(
+                                &mut self.shell_state.env_vars,
+                                DECLARED_UNSET_VARS,
+                                name,
+                            );
+                        }
                         if cell_synced {
                             self.note_typed_cell_synced(name);
                         }
-                        unmark_env_name(&mut self.shell_state.env_vars, DECLARED_UNSET_VARS, name);
-                        // Cell and mirror moved together above (in-place
-                        // upsert over the appended segment): register the
-                        // pair as synced for the boundary verifier
-                        // (rubash#1510). NoCell leaves no structured cell,
-                        // so the helper no-ops there.
-                        self.note_typed_cell_synced(name);
                         // rubash#3097: the element bind completed here.
                         // A bare element statement dispatches to THIS
                         // executor, never through apply_shell_assignment,
@@ -961,7 +1017,7 @@ impl Executor {
             // Re-seed the budget from the canonical entry count: that buys the
             // next O(entries) appends for free and keeps the storage string
             // within twice its canonical length, so reads stay O(entries).
-            let compact_budget = entries.len().max(1) as u32;
+            let compact_budget = entries.len().max(32) as u32;
             // Typed-cell sync (assoc read fast path): the entries above are
             // the post-write unique-key list the mirror render folds from,
             // so sync the structured cell from the same list — GNU keeps one
@@ -975,19 +1031,11 @@ impl Executor {
             self.shell_state
                 .array_compact_budget
                 .insert(name.to_string(), compact_budget);
-            // rubash#914 (F1): the cell was just synced from the same
+            if attrs.declared_unset {
+                unmark_env_name(&mut self.shell_state.env_vars, DECLARED_UNSET_VARS, name);
+            }
+            // rubash#914 / rubash#1510: the cell was just synced from the same
             // entry list the mirror render folds from.
-            self.note_typed_cell_synced(name);
-            // GNU assign_array_element (arrayfunc.c:815) ->
-            // bind_assoc_variable gives the variable a real assoc cell, so
-            // var_isset is true and array_var_assignment (subst.c:8690-8697)
-            // renders the `=(...)` body for `${assoc[*]@A}`. The rubash
-            // declared-never-assigned state is the DECLARED_UNSET_VARS
-            // marker; an element assignment must clear it or the @A
-            // transform keeps printing the bare name (rubash#371).
-            unmark_env_name(&mut self.shell_state.env_vars, DECLARED_UNSET_VARS, name);
-            // The canonical render above synced the cell from the same
-            // entry list it folded into the mirror (rubash#1510).
             self.note_typed_cell_synced(name);
             // rubash#3097: same funnel note as the fast-append arm
             // above — the element bind completed at this store
@@ -1211,12 +1259,8 @@ impl Executor {
         // instead word-split it (rubash#2433: `x="(a b)"; x[1]=z`
         // stored element 0 `a`, and `x[-2]=z` resolved against the
         // phantom second element instead of failing).
-        let target_is_indexed_array = is_marked_var(&self.shell_state.env_vars, ARRAY_VARS, name)
-            || self
-                .shell_state
-                .variables
-                .indexed_array_shape(name)
-                .is_some();
+        let structured = self.shell_state.variables.indexed_array_shape(name);
+        let target_is_indexed_array = attrs.array || structured.is_some();
         let scalar_text: Option<String> = if target_is_indexed_array {
             None
         } else {
@@ -1282,18 +1326,46 @@ impl Executor {
             return true;
         }
         let typed_index = i64::try_from(index).unwrap_or(i64::MAX);
-        // rubash#616 (plan Phase 1b): GNU assigns an array element on the
-        // ARRAY object itself — arrayfunc.c:815 assign_array_element reaches
-        // array.c:516 array_insert, which appends ONE node — and never
-        // re-serialises the array. When the structured cell is a complete
-        // `IndexedArray`, read the old element from that cell rather than
-        // re-parsing the mirror render (O(n) per write, O(n^2) to build an
-        // n-element array).
-        let structured = self.shell_state.variables.indexed_array_shape(name);
+        // Single-element in-place `+=` fast lane (e.g. `a[0]+=x` in a loop):
+        // append directly onto the live cell's String allocation and rewrite
+        // the single-element canonical mirror in place without cloning the
+        // element three times or triggering budget-driven full reparses.
+        let mut appended = false;
+        if append
+            && structured == Some((1, Some(typed_index)))
+            && !(self.shell_state.env_vars.array_cells_dirty()
+                && !self.shell_state.env_vars.cell_is_fresh(name))
+            && !attrs.integer
+            && !attrs.uppercase
+            && !attrs.lowercase
+            && !is_marked_var(&self.shell_state.env_vars, CAPCASE_VARS, name)
+            && self.shell_state.env_vars.get(name).is_some_and(|mirror| {
+                let prefix_len = crate::executor::markers::STORAGE_WORD_PREFIX_STR.len();
+                mirror.starts_with(STORAGE_WORD_PREFIX)
+                    && mirror.ends_with(')')
+                    && mirror.as_bytes().get(prefix_len) == Some(&b'(')
+            })
+        {
+            let state = &mut self.shell_state;
+            if let Some(updated) =
+                state
+                    .variables
+                    .append_indexed_element_in_place(name, typed_index, value)
+            {
+                appended = replace_single_indexed_element_segment(
+                    &mut state.env_vars,
+                    name,
+                    index,
+                    updated,
+                );
+            }
+        }
         // The old element is only read for `+=`; a plain `=` overwrites and
         // must not pay the cell lookup (structured) or a full mirror parse
         // (non-structured) at all.
-        let element: std::borrow::Cow<'_, str> = if append {
+        let element: std::borrow::Cow<'_, str> = if appended {
+            std::borrow::Cow::Borrowed("")
+        } else if append {
             let current_element = if structured.is_some() {
                 self.shell_state
                     .variables
@@ -1371,40 +1443,65 @@ impl Executor {
         // readonly, no structured cell, non-canonical mirror) falls through to
         // the unchanged full path below, so this is a whitelist whose fallback
         // is the real path.
-        let mut appended = match structured {
-            Some((len, max))
-                if self
-                    .shell_state
-                    .variables
-                    .get(name)
-                    .is_none_or(|variable| !variable.readonly)
-                    && match max {
-                        Some(max) => typed_index == max + 1,
-                        None => typed_index == 0,
-                    }
-                    && self.shell_state.env_vars.get(name).is_some_and(|mirror| {
-                        mirror.starts_with(STORAGE_WORD_PREFIX) && mirror.ends_with(')')
-                    }) =>
-            {
-                // Mirror first, cell second: the caller's fallback re-parses
-                // the (already extended) mirror and re-inserts the same
-                // element, so a failed cell write still lands on the correct
-                // value instead of a stale mirror.
-                append_indexed_element_segment(
-                    &mut self.shell_state.env_vars,
-                    name,
-                    index,
-                    element.as_ref(),
-                    false,
-                ) && self.shell_state.variables.extend_indexed_element(
-                    name,
-                    typed_index,
-                    &element,
-                    len + 1,
-                )
-            }
-            _ => false,
-        };
+        if !appended {
+            appended = match structured {
+                Some((1, Some(max)))
+                    if typed_index == max
+                        && self
+                            .shell_state
+                            .variables
+                            .get(name)
+                            .is_none_or(|variable| !variable.readonly)
+                        && self.shell_state.env_vars.get(name).is_some_and(|mirror| {
+                            mirror.starts_with(STORAGE_WORD_PREFIX) && mirror.ends_with(')')
+                        }) =>
+                {
+                    replace_single_indexed_element_segment(
+                        &mut self.shell_state.env_vars,
+                        name,
+                        index,
+                        element.as_ref(),
+                    ) && self.shell_state.variables.extend_indexed_element(
+                        name,
+                        typed_index,
+                        &element,
+                        1,
+                    )
+                }
+                Some((len, max))
+                    if self
+                        .shell_state
+                        .variables
+                        .get(name)
+                        .is_none_or(|variable| !variable.readonly)
+                        && match max {
+                            Some(max) => typed_index == max + 1,
+                            None => typed_index == 0,
+                        }
+                        && self.shell_state.env_vars.get(name).is_some_and(|mirror| {
+                            mirror.starts_with(STORAGE_WORD_PREFIX) && mirror.ends_with(')')
+                        }) =>
+                {
+                    // Mirror first, cell second: the caller's fallback re-parses
+                    // the (already extended) mirror and re-inserts the same
+                    // element, so a failed cell write still lands on the correct
+                    // value instead of a stale mirror.
+                    append_indexed_element_segment(
+                        &mut self.shell_state.env_vars,
+                        name,
+                        index,
+                        element.as_ref(),
+                        false,
+                    ) && self.shell_state.variables.extend_indexed_element(
+                        name,
+                        typed_index,
+                        &element,
+                        len + 1,
+                    )
+                }
+                _ => false,
+            };
+        }
         // rubash#616 (overwrite/sparse-jump arm): 1b above handles only
         // index == max_index + 1. Any other shaped write with a complete
         // cell and a canonical mirror appends one duplicate segment in
@@ -1509,7 +1606,7 @@ impl Executor {
             // already folded): that buys the next O(entries) appends for free
             // and keeps the storage string within twice its canonical length,
             // so reads stay O(entries). rubash#616 overwrite arm.
-            let compact_budget = entries.len().max(1) as u32;
+            let compact_budget = entries.len().max(32) as u32;
             self.shell_state
                 .env_vars
                 .insert(name.to_string(), format_indexed_array_storage(entries));
@@ -1517,13 +1614,17 @@ impl Executor {
                 .array_compact_budget
                 .insert(name.to_string(), compact_budget);
         }
-        mark_env_name(&mut self.shell_state.env_vars, ARRAY_VARS, name);
+        if !attrs.array {
+            mark_env_name(&mut self.shell_state.env_vars, ARRAY_VARS, name);
+        }
         // Same GNU owner as the assoc branch above: bind_array_variable
         // (arrayfunc.c:815 assign_array_element) allocates a real array
         // cell, so a declared-but-unset array becomes set the moment an
         // element is assigned. Clear the rubash declared-unset marker so
         // `${idx[*]@A}` renders the `=(...)` body (rubash#371).
-        unmark_env_name(&mut self.shell_state.env_vars, DECLARED_UNSET_VARS, name);
+        if attrs.declared_unset {
+            unmark_env_name(&mut self.shell_state.env_vars, DECLARED_UNSET_VARS, name);
+        }
         // Every arm above leaves the structured cell and the mirror in
         // lockstep (in-place segment append + cell extension, or the
         // canonical re-parse + sync): register the pair as synced for

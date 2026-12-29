@@ -426,6 +426,74 @@ impl VariableStore {
         entries.len() == expected_len
     }
 
+    /// Append `suffix` in place to an existing indexed array element, reusing
+    /// its string allocation when the cell is live and writable.
+    pub fn append_indexed_element_in_place(
+        &mut self,
+        name: &str,
+        index: i64,
+        suffix: &str,
+    ) -> Option<&str> {
+        self.note_cell_candidate(name);
+        if !self.unshare_if_bound(name) {
+            return None;
+        }
+        let variable = self.map_mut(name).get_mut(name)?;
+        let variable = Rc::make_mut(variable);
+        if variable.readonly {
+            return None;
+        }
+        let ShellValue::IndexedArray(entries) = &mut variable.value else {
+            return None;
+        };
+        let slot = entries.get_mut(&index)?;
+        slot.push_str(suffix);
+        Some(slot.as_str())
+    }
+
+    /// Returns true if `name` has a live, writable single-entry associative
+    /// array cell whose sole key is `key`.
+    pub fn is_writable_single_assoc_key(&self, name: &str, key: &str) -> bool {
+        let Some(variable) = self.get(name) else {
+            return false;
+        };
+        if variable.readonly {
+            return false;
+        }
+        matches!(
+            &variable.value,
+            ShellValue::AssociativeArray(entries) if entries.len() == 1 && entries.contains_key(key)
+        )
+    }
+
+    /// Append `suffix` in place to the sole existing key of a single-entry
+    /// associative array cell, reusing its String allocation.
+    pub fn append_single_assoc_element_in_place(
+        &mut self,
+        name: &str,
+        key: &str,
+        suffix: &str,
+    ) -> Option<&str> {
+        self.note_cell_candidate(name);
+        if !self.unshare_if_bound(name) {
+            return None;
+        }
+        let variable = self.map_mut(name).get_mut(name)?;
+        let variable = Rc::make_mut(variable);
+        if variable.readonly {
+            return None;
+        }
+        let ShellValue::AssociativeArray(entries) = &mut variable.value else {
+            return None;
+        };
+        if entries.len() != 1 {
+            return None;
+        }
+        let slot = entries.get_mut(key)?;
+        slot.push_str(suffix);
+        Some(slot.as_str())
+    }
+
     /// Assoc analogue of `extend_indexed_element` for the single-element
     /// assoc read fast path: extend an ALREADY-structured assoc cell by one
     /// binding without rebuilding the map. Returns `false` when the cell is

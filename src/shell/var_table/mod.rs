@@ -1162,6 +1162,17 @@ impl VarTable {
         self.shadowed.contains(name) && segment.contains("\\'")
     }
 
+    #[inline]
+    pub(crate) fn is_shadowed(&self, name: &str) -> bool {
+        !self.shadowed.is_empty() && self.shadowed.contains(name)
+    }
+
+    #[inline]
+    pub(crate) fn has_parsed_view(&mut self, name: &str) -> bool {
+        let parsed = self.parsed.get_mut();
+        !parsed.is_empty() && parsed.contains_key(name)
+    }
+
     /// `get_mut` for text appended for elements the array does not have yet,
     /// when there is no parsed map to patch and nothing is shadowed: keeps the
     /// canonical mark by the rules of `edit_element`. `edit` returns where the

@@ -52,7 +52,7 @@ impl Executor {
         value: &str,
     ) -> Option<String> {
         let cell = self.splice_assoc_cell(name)?;
-        let entries = cell.len().max(1) as u32;
+        let entries = cell.len().max(32) as u32;
         let current = cell.get(key).map(String::as_str);
         let replaced = current.is_some();
         let result = append_scalar_value(current.unwrap_or_default(), value);
@@ -117,7 +117,7 @@ impl Executor {
         if shadowed > budget.unwrap_or(0) {
             // The full path renders canonically now, which buys as many
             // shadowed segments as the array has entries.
-            let entries = cell.len().max(1) as u32;
+            let entries = cell.len().max(32) as u32;
             self.shell_state
                 .array_splice_budget
                 .insert(name.to_string(), entries);
