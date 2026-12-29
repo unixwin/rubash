@@ -9,7 +9,7 @@
 # gate (`scripts/check-workspace-deps.py`) pins both the members and their
 # allowed edges, so a new member cannot appear without editing that table.
 [workspace]
-members = ["crates/build-info", "crates/token-str"]
+members = ["crates/build-info", "crates/posix-errors", "crates/token-str"]
 resolver = "2"
 
 [package]
@@ -60,6 +60,7 @@ alloc-counter = []
 # rubash#4207: the lexer's TokStr lives in its own workspace crate
 # (`crates/token-str`); the `token_str` re-export in src/lib.rs keeps the
 # public path and every internal `crate::token_str` call site unchanged.
+rubash-posix-errors = { path = "crates/posix-errors", version = "1.5.9" }
 rubash-token-str = { path = "crates/token-str", version = "1.5.7" }
 regex = "1"
 os_pipe = "1.2"

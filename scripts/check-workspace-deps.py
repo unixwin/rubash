@@ -16,6 +16,7 @@ entry here and therefore without a reviewable diff to this file.
 
 Today's graph (issue #4207):
     rubash -> rubash-build-info   (build-dependency only)
+    rubash -> rubash-posix-errors (normal)
     rubash -> rubash-token-str    (normal)
 
 The build script needs the stamp crate at build time; the library and
@@ -51,6 +52,7 @@ from pathlib import Path
 # "normal" (the JSON `null` kind), "build", or "dev".
 WHITELIST = {
     ("rubash", "rubash-build-info", "build"),
+    ("rubash", "rubash-posix-errors", "normal"),
     ("rubash", "rubash-token-str", "normal"),
 }
 
@@ -59,6 +61,7 @@ WHITELIST = {
 KNOWN_MEMBERS = {
     "rubash",
     "rubash-build-info",
+    "rubash-posix-errors",
     "rubash-token-str",
 }
 
@@ -208,14 +211,16 @@ SELF_TEST_CASES = [
                     "rubash",
                     [
                         dep("rubash-build-info", "build"),
+                        dep("rubash-posix-errors"),
                         dep("rubash-token-str"),
                         dep("regex", path=False),
                     ],
                 ),
                 ("rubash-build-info", [dep("sha2", path=False)]),
+                ("rubash-posix-errors", []),
                 ("rubash-token-str", []),
             ],
-            {"rubash", "rubash-build-info", "rubash-token-str"},
+            {"rubash", "rubash-build-info", "rubash-posix-errors", "rubash-token-str"},
         ),
         EXIT_OK,
     ),
@@ -227,14 +232,16 @@ SELF_TEST_CASES = [
                     "rubash",
                     [
                         dep("rubash-build-info", "build"),
+                        dep("rubash-posix-errors"),
                         dep("rubash-token-str"),
                         dep("rubash-build-info"),
                     ],
                 ),
                 ("rubash-build-info", []),
+                ("rubash-posix-errors", []),
                 ("rubash-token-str", []),
             ],
-            {"rubash", "rubash-build-info", "rubash-token-str"},
+            {"rubash", "rubash-build-info", "rubash-posix-errors", "rubash-token-str"},
         ),
         EXIT_VIOLATION,
     ),
@@ -242,11 +249,12 @@ SELF_TEST_CASES = [
         "missing expected build-dependency fails",
         fixture(
             [
-                ("rubash", [dep("rubash-token-str")]),
+                ("rubash", [dep("rubash-posix-errors"), dep("rubash-token-str")]),
                 ("rubash-build-info", []),
+                ("rubash-posix-errors", []),
                 ("rubash-token-str", []),
             ],
-            {"rubash", "rubash-build-info", "rubash-token-str"},
+            {"rubash", "rubash-build-info", "rubash-posix-errors", "rubash-token-str"},
         ),
         EXIT_VIOLATION,
     ),
@@ -258,15 +266,17 @@ SELF_TEST_CASES = [
                     "rubash",
                     [
                         dep("rubash-build-info", "build"),
+                        dep("rubash-posix-errors"),
                         dep("rubash-token-str"),
                         dep("rubash-core"),
                     ],
                 ),
                 ("rubash-build-info", []),
                 ("rubash-core", []),
+                ("rubash-posix-errors", []),
                 ("rubash-token-str", []),
             ],
-            {"rubash", "rubash-build-info", "rubash-core", "rubash-token-str"},
+            {"rubash", "rubash-build-info", "rubash-core", "rubash-posix-errors", "rubash-token-str"},
         ),
         EXIT_VIOLATION,
     ),
@@ -276,13 +286,18 @@ SELF_TEST_CASES = [
             [
                 (
                     "rubash",
-                    [dep("rubash-build-info", "build"), dep("rubash-token-str")],
+                    [
+                        dep("rubash-build-info", "build"),
+                        dep("rubash-posix-errors"),
+                        dep("rubash-token-str"),
+                    ],
                 ),
                 ("rubash-build-info", []),
                 ("rubash-driver", []),
+                ("rubash-posix-errors", []),
                 ("rubash-token-str", []),
             ],
-            {"rubash", "rubash-build-info", "rubash-driver", "rubash-token-str"},
+            {"rubash", "rubash-build-info", "rubash-driver", "rubash-posix-errors", "rubash-token-str"},
         ),
         EXIT_VIOLATION,
     ),
@@ -290,11 +305,19 @@ SELF_TEST_CASES = [
         "backward edge from a leaf crate to the shell fails",
         fixture(
             [
-                ("rubash", [dep("rubash-build-info", "build"), dep("rubash-token-str")]),
+                (
+                    "rubash",
+                    [
+                        dep("rubash-build-info", "build"),
+                        dep("rubash-posix-errors"),
+                        dep("rubash-token-str"),
+                    ],
+                ),
                 ("rubash-build-info", []),
+                ("rubash-posix-errors", []),
                 ("rubash-token-str", [dep("rubash")]),
             ],
-            {"rubash", "rubash-build-info", "rubash-token-str"},
+            {"rubash", "rubash-build-info", "rubash-posix-errors", "rubash-token-str"},
         ),
         EXIT_VIOLATION,
     ),

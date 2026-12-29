@@ -1,0 +1,17 @@
+[package]
+name = "rubash-posix-errors"
+version = "1.5.9"
+edition = "2021"
+rust-version = "1.91"
+authors = ["unixwin team <arookieofc@gmail.com>"]
+description = "GNU strerror-style host io::Error formatting for the rubash shell"
+repository = "https://github.com/unixwin/rubash"
+license = "MIT"
+
+# rubash#4207: POSIX/Win32 strerror mapping lives in its own std-only
+# workspace crate so the dependency-direction gate
+# (`scripts/check-workspace-deps.py`) pins it as a leaf below the shell
+# crate with zero backward edges. `src/lib.rs` re-exports it as
+# `posix_errors`, keeping `rubash::posix_errors` and every internal
+# `crate::posix_errors` call site unchanged.
+[dependencies]
