@@ -58,6 +58,9 @@ pub(super) fn push_external_args(command: &mut Command, args: &[String]) {
                 continue;
             }
         }
+        #[cfg(unix)]
+        command.arg(crate::executor::substitution_metadata::env_value_to_os_string(arg));
+        #[cfg(not(unix))]
         command.arg(arg);
     }
 }
@@ -246,6 +249,10 @@ pub fn external_command_for_named_program_with_exec_name<S: BuildHasher>(
     // invalid-UTF-8 byte travels as its own code point (WTF-8 style, byte
     // value == code point) instead of the internal PUA marker pair, which
     // ANSI children re-encoded as GBK mojibake.
+    // Unix keeps markers until push_external_args can emit native bytes.
+    #[cfg(unix)]
+    let decode_bytes = std::convert::identity::<String>;
+    #[cfg(not(unix))]
     let decode_bytes = |arg: String| {
         crate::executor::substitution_metadata::decode_raw_byte_markers_to_byte_chars(&arg)
     };
