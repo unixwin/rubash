@@ -217,8 +217,18 @@ where
         return Ok(EX_USAGE);
     }
 
-    let signals = normalized_signals(&args[index..], env_vars, stderr)?;
-    if action == "-" || action == "0" {
+    // GNU builtins/trap.def trap_builtin `first_signal`: an all-digit first
+    // operand that names a signal selects REVERT without advancing the list,
+    // so it is reset together with every operand after it.
+    let first_signal = action.bytes().all(|b| b.is_ascii_digit())
+        && normalize_signal_for_platform(action, platform).is_some();
+    let (action, operands) = if first_signal {
+        ("-", &args[index - 1..])
+    } else {
+        (action, &args[index..])
+    };
+    let signals = normalized_signals(operands, env_vars, stderr)?;
+    if action == "-" {
         for signal in signals.signals {
             remove_trap(env_vars, &signal);
             // rubash#2347: GNU trap_builtin's REVERT branch reinstalls
@@ -237,10 +247,6 @@ where
                     env_vars.get("__RUBASH_INTERACTIVE").map(String::as_str) == Some("1"),
                 );
             }
-        }
-        // Bash treats the numeric zero action as clearing the EXIT trap too.
-        if action == "0" {
-            remove_trap(env_vars, "EXIT");
         }
         #[cfg(unix)]
         crate::signals::reconcile_kernel_trap_dispositions(env_vars);
