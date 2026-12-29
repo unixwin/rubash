@@ -1473,6 +1473,12 @@ pub fn read_into(h: HANDLE, buf: &mut [u8]) -> std::io::Result<usize> {
     if buf.is_empty() {
         return Ok(0);
     }
+    read_into_counted(h, buf, buf.len())
+}
+
+// read_some historically gives sockets at least one byte of space, but
+// passes the original count (even zero) to ReadFile.
+fn read_into_counted(h: HANDLE, buf: &mut [u8], file_count: usize) -> std::io::Result<usize> {
     while let Err(err) = crate::fault_injection::maybe_inject_read_eintr() {
         if err.kind() == std::io::ErrorKind::Interrupted {
             continue;
@@ -1494,7 +1500,7 @@ pub fn read_into(h: HANDLE, buf: &mut [u8]) -> std::io::Result<usize> {
         sys_read_file(
             h,
             buf.as_mut_ptr(),
-            buf.len() as DWORD,
+            file_count.min(buf.len()) as DWORD,
             &mut got,
             std::ptr::null_mut(),
         )
@@ -1523,7 +1529,7 @@ pub fn read_into(h: HANDLE, buf: &mut [u8]) -> std::io::Result<usize> {
 /// Read up to `n` bytes; ERROR_BROKEN_PIPE (drained anonymous pipe) is EOF.
 pub fn read_some(h: HANDLE, n: usize) -> std::io::Result<Vec<u8>> {
     let mut buf = vec![0u8; n.max(1)];
-    let got = read_into(h, &mut buf)?;
+    let got = read_into_counted(h, &mut buf, n)?;
     buf.truncate(got);
     Ok(buf)
 }
@@ -2582,6 +2588,16 @@ mod tests {
     }
 
     const PAYLOAD: &[u8] = b"abcdefghij";
+
+    #[test]
+    fn zero_count_file_read_preserves_offset() {
+        use std::os::windows::io::AsRawHandle;
+        let path = make_file("zero-count.txt", PAYLOAD);
+        let file = std::fs::File::open(path).unwrap();
+        let handle = file.as_raw_handle() as HANDLE;
+        assert!(read_some(handle, 0).unwrap().is_empty());
+        assert_eq!(read_some(handle, 1).unwrap(), b"a");
+    }
 
     #[test]
     fn dup_shares_file_offset() {
