@@ -542,6 +542,33 @@ impl Executor {
     }
 
     /// GNU subst.c pos_params (3745) + string_list_pos_params (3030):
+    // GNU subst.c:9050 parameter_brace_substring returns the raw
+    // string_list_pos_params (:3030) join for unquoted assignment '*'
+    // slices. remove_quoted_nulls (:4994) and dequote_string (:4807)
+    // then consume CTLNUL and CTLESC. Quoted slices and '@' are already
+    // protected, as are the unsliced parameters.
+    fn dequote_star_slice(&self, name: &str, value: String) -> String {
+        if !value.contains(['\x01', '\x7f'])
+            || !(name == "*" || matches!(parse_array_subscript(name), Some((_, "*"))))
+            || crate::executor::expand_word::extquote_name_quoted_context()
+            || !(self.inside_assignment_rhs.get()
+                || super::expand_braced_replacement::ASSIGNMENT_RHS.with(|f| f.get())
+                || super::expand_braced_replacement::NO_SPLIT_DOLLAR_STAR.with(|f| f.get()))
+        {
+            return value;
+        }
+        let mut out = String::with_capacity(value.len());
+        let mut chars = value.chars();
+        while let Some(c) = chars.next() {
+            match c {
+                '\x01' => out.push(chars.next().unwrap_or(c)),
+                '\x7f' => {}
+                _ => out.push(c),
+            }
+        }
+        out
+    }
+
     /// `${*:offset:length}` selects a range of positional parameters and
     /// joins them with IFS[0] (string_list_dollar_star, subst.c:2902),
     /// while `${@:offset:length}` joins with a space (string_list). The
@@ -810,10 +837,12 @@ impl Executor {
                 let value = self.expand_parameter_named_value(var_name);
                 return parameter_substring(&value, offset, length);
             }
-            if matches!(var_name, "*" | "@") {
-                return self.expand_star_at_substring(var_name, offset, length);
-            }
-            return self.expand_braced_substring_parameter(var_name, offset, length);
+            let value = if matches!(var_name, "*" | "@") {
+                self.expand_star_at_substring(var_name, offset, length)
+            } else {
+                self.expand_braced_substring_parameter(var_name, offset, length)
+            };
+            return self.dequote_star_slice(var_name, value);
         }
 
         if name.starts_with('#') && !hash_is_special_param_with_operator(name) {
@@ -1808,10 +1837,12 @@ impl Executor {
                 let value = self.expand_parameter_named_value(var_name);
                 return parameter_substring(&value, offset, length);
             }
-            if matches!(var_name, "*" | "@") {
-                return self.expand_star_at_substring(var_name, offset, length);
-            }
-            return self.expand_braced_substring_parameter(var_name, offset, length);
+            let value = if matches!(var_name, "*" | "@") {
+                self.expand_star_at_substring(var_name, offset, length)
+            } else {
+                self.expand_braced_substring_parameter(var_name, offset, length)
+            };
+            return self.dequote_star_slice(var_name, value);
         }
 
         if name.starts_with('#') && !hash_is_special_param_with_operator(name) {

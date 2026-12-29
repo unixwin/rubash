@@ -108,3 +108,32 @@ printf '<%s>\n' $var\*z*
 "
     );
 }
+
+// GNU subst.c:9050 parameter_brace_substring and :3030
+// string_list_pos_params. Only the unquoted assignment star join leaves
+// raw CTLNUL / CTLESC bytes exposed to the final dequote.
+#[test]
+fn issue2666_star_slice_assignment_dequotes_control_bytes_once() {
+    let dir = tempdir("star-control");
+    let output = run_script(
+        &dir,
+        "slice.sh",
+        r#"
+IFS=
+set -- $'a\177b' $'c\001\177d'
+a=("$@")
+declare -A map=([key]=$'a\177b')
+p=${*:1} x=${a[*]:0} m=${map[*]:0}
+printf '<%s>\n' "$p" "$x" "$m"
+set -- $'\177'
+unset var
+count() { echo "$#"; }
+count ${var=${*:1}}
+echo "${#var}"
+quoted="${*:1}" at=${@:1} plain=$*
+echo "${#quoted} ${#at} ${#plain}"
+"#,
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+    assert_eq!(output, "<abc\x7fd>\n<abc\x7fd>\n<ab>\n0\n0\n1 1 1\n");
+}
