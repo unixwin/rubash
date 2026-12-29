@@ -86,18 +86,19 @@ impl Executor {
         cmd: &CommandNode,
     ) -> Result<i32, ExecuteError> {
         let args: Vec<String> = cmd.words[1..].to_vec();
-        let mut stdout = Vec::new();
-        let mut stderr = Vec::new();
+        // bind.def:122-123 warns before the listings and query_bindings.
+        // Keep both descriptors in write order when the caller merges them.
+        let log = super::trap_stack_builtins::OrderedOutputLog::new();
         let prefix = self.diagnostic_prefix();
         let line_editing_enabled = self.invocation_interactive();
         let status = self.bind_dispatch(
             &args,
             line_editing_enabled,
             &prefix,
-            &mut stdout,
-            &mut stderr,
+            &mut log.stdout_writer(),
+            &mut log.stderr_writer(),
         );
-        self.write_buffered_builtin_output(cmd, &stdout, &stderr)?;
+        self.write_buffered_builtin_output_chunks(cmd, &log)?;
         Ok(status)
     }
 
@@ -116,7 +117,7 @@ impl Executor {
         &mut self,
         line_editing_enabled: bool,
         prefix: &str,
-        stderr: &mut Vec<u8>,
+        stderr: &mut impl Write,
     ) {
         if !line_editing_enabled {
             let _ = writeln!(stderr, "{prefix}bind: warning: line editing not enabled");
@@ -135,8 +136,8 @@ impl Executor {
         args: &[String],
         line_editing_enabled: bool,
         prefix: &str,
-        stdout: &mut Vec<u8>,
-        stderr: &mut Vec<u8>,
+        stdout: &mut impl Write,
+        stderr: &mut impl Write,
     ) -> i32 {
         self.bind_pre_help_prologue(line_editing_enabled, prefix, stderr);
 
@@ -579,7 +580,7 @@ impl Executor {
         &self,
         args: &[String],
         flags: &mut BindFlags,
-        stderr: &mut Vec<u8>,
+        stderr: &mut impl Write,
     ) -> Result<(), i32> {
         let prefix = self.diagnostic_prefix();
         let mut index = 0;
