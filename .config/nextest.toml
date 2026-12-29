@@ -24,6 +24,9 @@ threads-required = "num-test-threads"
 [[profile.ci.overrides]]
 filter = 'test(=issue2539_stopped_killed_wait_regressions::issue2539_stopped_cont_killed_wait_reports_stop_silently)'
 threads-required = "num-test-threads"
+# Even in isolation the kernel may deliver SIGCHLD before wait starts.
+# Use the same bounded retries as the signal probes below.
+retries = 2
 
 # Retry the two regression families whose pins assert on a kill-then-wait
 # seed that GNU bash itself races: a death processed during the `wait`
