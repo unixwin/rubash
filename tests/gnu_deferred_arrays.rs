@@ -31,3 +31,54 @@ fn deferred_list_preserves_affixes_and_explicit_index_rhs() {
         "declare -a f=([0]=\"preone\" [1]=\"twopost\" [5]=\"a b\")\n",
     );
 }
+
+#[test]
+fn quoted_declaration_has_an_array_when_index_evaluation_fails() {
+    // Like array19.sub, use a script stream. GNU -c abandons the
+    // entire command string on an arithmetic error.
+    use std::io::Write;
+    use std::process::Stdio;
+    let mut child = Command::new(env!("CARGO_BIN_EXE_rubash"))
+        .env_remove("BASH_ENV")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(
+            br#"value='[$(echo total 0)]=1'
+declare -a var="($value)"
+declare -p var
+declare -a other=([1+]=x)
+declare -p other
+"#,
+        )
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert_eq!(output.stdout, b"declare -a var=()\ndeclare -a other\n");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("total 0: arithmetic syntax error"));
+}
+
+#[test]
+fn once_still_expands_raw_assignment_indices() {
+    let output = Command::new(env!("CARGO_BIN_EXE_rubash"))
+        .env_remove("BASH_ENV")
+        .args([
+            "-c",
+            r#"shopt -s array_expand_once
+declare -a a
+k='2+1'
+a[$k]=yes
+declare -p a
+k='1+'
+a[$k]=error"#,
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(output.stdout, b"declare -a a=([3]=\"yes\")\n");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("1+: arithmetic syntax error"));
+}

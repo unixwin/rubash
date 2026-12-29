@@ -1148,7 +1148,14 @@ impl Executor {
                         // x='$y', y='`echo 1`' reports `declare -a b`),
                         // unlike the err_badarraysub break which still
                         // materializes the array.
-                        if self.evalerror_pending.get() {
+                        // declare.def:961 and arrayfunc.c:717-725: when
+                        // declare reparses a quoted indexed operand, its
+                        // array already exists and has been flushed before
+                        // the first index is evaluated. A syntactic =(...)
+                        // can instead fail during command word expansion.
+                        if self.evalerror_pending.get()
+                            && (assoc || (marked && sq_raw_inner.is_none()))
+                        {
                             let attr = if assoc { ASSOC_VARS } else { ARRAY_VARS };
                             mark_env_name(&mut self.shell_state.env_vars, attr, lhs);
                             mark_env_name(

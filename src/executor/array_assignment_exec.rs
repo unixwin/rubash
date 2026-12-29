@@ -1042,6 +1042,20 @@ impl Executor {
                 self.exit_code = 1;
                 return true;
             }
+            // arrayfunc.c:425-426 assign_array_element_internal passes
+            // raw assignment indices to array_expand_index. Unlike builtin
+            // operands, these still need their first expansion even when
+            // array_expand_once suppresses the evaluator's second pass.
+            let expanded_once;
+            if raw_subscript.is_some_and(|raw| !raw.contains('\''))
+                && crate::builtins::shopt::option_enabled(
+                    &self.shell_state.env_vars,
+                    "array_expand_once",
+                )
+            {
+                expanded_once = self.expand_arithmetic_subscript_mut(eval_input);
+                eval_input = &expanded_once;
+            }
             match self.eval_indexed_subscript(SubscriptSource::Protected(eval_input)) {
                 IndexedSubscript::Index(index) => index,
                 IndexedSubscript::Empty => {
