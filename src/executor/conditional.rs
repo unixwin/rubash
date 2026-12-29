@@ -676,7 +676,7 @@ impl Executor {
     /// belong to the unit's own grammar and are skipped as units
     /// (parse.y parse_matched_pair). Anything else — an unquoted byte,
     /// a single-quoted span, an unterminated span — declines.
-    fn raw_is_fully_double_quoted(raw: &str) -> bool {
+    pub(in crate::executor) fn raw_is_fully_double_quoted(raw: &str) -> bool {
         let chars: Vec<char> = raw.chars().collect();
         let mut index = 0usize;
         let mut spans = 0usize;
