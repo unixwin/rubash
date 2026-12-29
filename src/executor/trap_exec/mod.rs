@@ -1599,6 +1599,14 @@ impl Executor {
         self.exit_code = saved_exit_code;
         let extdebug =
             crate::builtins::shopt::option_enabled(&self.shell_state.env_vars, "extdebug");
+        // GNU trap.c:1263 run_debug_trap: in the debugger a DEBUG trap that
+        // returns 2 inside a function or sourced script forces a `return`.
+        if extdebug
+            && trap_status == 2
+            && (self.shell_state.function_depth > 0 || self.source_nest_depth > 0)
+        {
+            return Err(ExecuteError::Return(trap_status));
+        }
         let skip_command = extdebug && trap_status != 0;
         if skip_command {
             // Design 4.2's order: the extdebug veto (step 4) is
