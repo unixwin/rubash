@@ -791,7 +791,16 @@ fn for_list_plain_scalar_skips_walker_and_refusals_use_it() {
     assert_eq!(run(&mut executor, "$FL_UTF").1, 1);
     assert_eq!(run(&mut executor, "$FL_UNSET").1, 1);
     assert_eq!(run(&mut executor, "${FL_L:-x}").1, 1);
-    assert_eq!(run(&mut executor, "$RANDOM").1, 1);
+    // GNU variables.c:1432 get_random draws on every lookup. Refusing
+    // the fast path must leave the first draw for the walker.
+    executor.shell_state.random_state.rseed.set(42);
+    executor.shell_state.random_state.last_value.set(0);
+    let saved = executor.shell_state.random_state.clone_state();
+    let first = executor.next_random_value();
+    let second = executor.next_random_value();
+    executor.shell_state.random_state.restore_state(&saved);
+    assert_eq!(run(&mut executor, "$RANDOM"), (vec![first.to_string()], 1));
+    assert_eq!(executor.next_random_value(), second);
     assert_eq!(run(&mut executor, "\"$FL_L\"").1, 1);
     // A glob metacharacter value is refused (pattern may match).
     assert_eq!(run(&mut executor, "$FL_GLOB").1, 1);

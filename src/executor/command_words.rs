@@ -391,9 +391,8 @@ impl Executor {
             None | Some(" \t\n") => {}
             Some(_) => return None,
         }
-        if self.dynamic_parameter_value(name).is_some() {
-            return None;
-        }
+        // plain_scalar_value_ref rejects dynamic names without firing
+        // their getters (GNU variables.c:1432 get_random consumes a draw).
         let value = self.plain_scalar_value_ref(name)??;
         let plain = value.bytes().all(|byte| {
             matches!(byte, b'\t' | b'\n')
