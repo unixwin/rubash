@@ -2550,6 +2550,49 @@ fn glob_unescape_word(word: &str) -> String {
     out
 }
 
+/// Readline splits off the basename before bash_directory_completion_hook
+/// dequotes the lookup directory. The matches still carry users_dirname
+/// verbatim (lib/readline/complete.c:2516,2697; bashline.c:3638).
+/// Return None when the ordinary generators already have the right spelling.
+fn standalone_quoted_path_candidates(
+    raw: &str,
+    actions: u64,
+    env_vars: &crate::shell::var_table::VarTable,
+) -> Option<Vec<Candidate>> {
+    let slash = raw.rfind('/')?;
+    let (prefix, basename) = raw.split_at(slash + 1);
+    let display = glob_unescape_word(prefix);
+    let lookup = dequote_completion_word(prefix);
+    if lookup == display {
+        return None;
+    }
+    let word = format!("{lookup}{}", glob_unescape_word(basename));
+    let settings = ReadlineCompletionSettings::default();
+    let mut files = filename_candidates_matching(&word, env_vars, &settings);
+    for file in &mut files {
+        file.text.replace_range(..lookup.len(), &display);
+    }
+    let mut matches = Vec::new();
+    if actions & CA_DIRECTORY != 0 {
+        // bashline.c:4930 bash_directory_completion_matches checks the
+        // returned spelling for directory status, not the lookup path.
+        let typed = glob_unescape_word(raw);
+        let dirs = directory_candidates_matching(&typed, env_vars, &settings);
+        let names: std::collections::HashSet<_> =
+            dirs.iter().map(|dir| dir.text.as_str()).collect();
+        matches.extend(
+            files
+                .iter()
+                .filter(|file| names.contains(file.text.as_str()))
+                .cloned(),
+        );
+    }
+    if actions & CA_FILE != 0 {
+        matches.extend(files);
+    }
+    Some(matches)
+}
+
 /// The filename the `-f` action of a compgen running INSIDE a completion
 /// attempt completes: pcomplete.c:693 `pcomp_filename_completion_function`
 /// over `rl_filename_completion_function` (complete.c:2476), state 0.
@@ -2633,24 +2676,35 @@ where
     // dequoted word literally, as GNU does — unescaping there
     // rewrites `a\b` to `ab` and wordlist candidates
     // false-match (rubash#2905 rework).
-    let dequoted = dequote_completion_word(parsed.word());
-    let dequoted_word = if parsed.actions & CA_FILE != 0 {
-        // Inside a live completion attempt the filename generator works
-        // on GNU's own dequoting of the word (which knows the quote the
-        // completed word sits in); a command-line compgen keeps the
-        // backslash-unescape pass below.
+    let mut quoted_paths = None;
+    let dequoted_word = if parsed.actions & (CA_FILE | CA_DIRECTORY) != 0 {
+        // Inside a live completion attempt both the filename and directory
+        // generators work on GNU's own dequoting of the word (pcomplete.c:693
+        // `pcomp_filename_completion_function`, which knows the quote the
+        // completed word sits in); a command-line compgen preserves literal
+        // quote characters in filenames while keeping the #2905
+        // backslash-unescape pass below (rubash#4686).
         match dynamic
             .as_ref()
             .and_then(|dynamic| dynamic.completion_quote.as_ref())
         {
             Some(context) => pcomp_filename_word(parsed.word(), context),
-            None => glob_unescape_word(&dequoted),
+            None => {
+                quoted_paths =
+                    standalone_quoted_path_candidates(parsed.word(), parsed.actions, env_vars);
+                glob_unescape_word(parsed.word())
+            }
         }
     } else {
-        dequoted
+        dequote_completion_word(parsed.word())
+    };
+    let actions = if quoted_paths.is_some() {
+        parsed.actions & !(CA_FILE | CA_DIRECTORY)
+    } else {
+        parsed.actions
     };
     let mut candidates = apply_completion_actions(
-        parsed.actions,
+        actions,
         &dequoted_word,
         env_vars,
         aliases,
@@ -2662,6 +2716,10 @@ where
             .map(|dynamic| dynamic.pipestatus)
             .unwrap_or_default(),
     );
+
+    if let Some(paths) = quoted_paths {
+        candidates.extend(paths);
+    }
 
     if let Some(glob_pattern) = parsed.globpat.as_deref() {
         if let crate::executor::glob::PathnameExpansion::Matches(matches) =
