@@ -606,11 +606,6 @@ impl Executor {
             self.exit_code = 1;
             return true;
         }
-        if attrs.readonly {
-            eprintln!("{}{}: readonly variable", self.error_prefix(), name);
-            self.exit_code = 1;
-            return true;
-        }
         if attrs.assoc || self.is_assoc_parameter_array(name) {
             // GNU arrayfunc.c:392-408 assign_array_element_internal: the
             // subscript gets exactly one expand_subscript_string pass and
@@ -642,6 +637,11 @@ impl Executor {
                     lhs_as_written()
                 };
                 eprintln!("{}{lhs}: bad array subscript", self.error_prefix());
+                self.exit_code = 1;
+                return true;
+            }
+            if attrs.readonly {
+                eprintln!("{}{}: readonly variable", self.error_prefix(), name);
                 self.exit_code = 1;
                 return true;
             }
@@ -1142,6 +1142,13 @@ impl Executor {
             };
             index
         };
+        // arrayfunc.c:425-434 resolves the index before bind_array_variable
+        // checks readonly. An invalid negative index never reaches the bind.
+        if attrs.readonly {
+            eprintln!("{}{}: readonly variable", self.error_prefix(), name);
+            self.exit_code = 1;
+            return true;
+        }
         let typed_index = i64::try_from(index).unwrap_or(i64::MAX);
         // rubash#616 (plan Phase 1b): GNU assigns an array element on the
         // ARRAY object itself — arrayfunc.c:815 assign_array_element reaches

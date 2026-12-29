@@ -367,19 +367,19 @@ impl Executor {
         &mut self,
         expression: &str,
         value: String,
-    ) -> bool {
+    ) -> Option<String> {
         let Some((array_name, key)) = parse_array_subscript(expression) else {
-            return false;
+            return None;
         };
         let Some(array_name) = self.resolved_variable_name(array_name) else {
-            return false;
+            return None;
         };
         let array_name = array_name.as_str();
         if !is_shell_name(array_name)
             || is_marked_var(&self.shell_state.env_vars, READONLY_VARS, array_name)
             || is_live_noassign_bash_array(&self.shell_state.env_vars, array_name)
         {
-            return false;
+            return None;
         }
 
         // Integer/uppercase/lowercase attributes transform the stored value
@@ -415,9 +415,9 @@ impl Executor {
                 .rev()
                 .find(|(entry_key, _)| entry_key == &key)
             {
-                *entry_value = value;
+                *entry_value = value.clone();
             } else {
-                entries.push((key, value));
+                entries.push((key, value.clone()));
             }
             // Typed-cell sync (rubash#616 follow-up): `entries` is the exact
             // key list the render folds, so the structured assoc cell is
@@ -432,7 +432,7 @@ impl Executor {
             self.shell_state
                 .env_vars
                 .insert(array_name.to_string(), format_assoc_storage(entries));
-            return true;
+            return Some(value);
         }
 
         // GNU evaluates indexed-array subscripts arithmetically at assignment
@@ -446,7 +446,7 @@ impl Executor {
         // expected" (expr.c evalerror), not a silent drop.
         let resolved = self.resolve_array_subscript(SubscriptSource::Raw(key));
         if matches!(resolved.as_str(), "@" | "*") || resolved.trim().is_empty() {
-            return false;
+            return None;
         }
         let index = match self.eval_indexed_subscript_expression(&resolved, false) {
             Some(index) => index,
@@ -455,18 +455,18 @@ impl Executor {
                 // A nounset trap already set the fatal status and raised the
                 // abort — skip the generic fatal flags below (rubash#639).
                 if self.raise_nounset_subscript_abort() {
-                    return false;
+                    return None;
                 }
                 // Runs during word expansion of a pending command: the
                 // evalerror DISCARDs the command itself
                 // (eval_indexed_subscript_deferred documents the model).
                 self.shell_state.arithmetic_expansion_error.set(true);
                 self.shell_state.arithmetic_fatal_error.set(true);
-                return false;
+                return None;
             }
         };
         let Ok(index) = usize::try_from(index) else {
-            return false;
+            return None;
         };
 
         let current = self
@@ -476,7 +476,7 @@ impl Executor {
             .cloned()
             .unwrap_or_default();
         let mut entries = indexed_array_entries(&current);
-        entries.insert(index, value);
+        entries.insert(index, value.clone());
         // Typed-cell sync (rubash#616 follow-up), symmetric with the assoc
         // leg above: GNU subst.c:7966 parameter_brace_expand_rhs runs the
         // `${a[i]=v}` assignment through subst.c:8145 assign_array_element ->
@@ -492,7 +492,7 @@ impl Executor {
             format_indexed_array_storage(entries),
         );
         mark_env_name(&mut self.shell_state.env_vars, ARRAY_VARS, array_name);
-        true
+        Some(value)
     }
 }
 

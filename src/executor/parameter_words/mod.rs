@@ -2326,8 +2326,11 @@ impl Executor {
                 }
             }
             let value = self.expand_assignment_alternate_mut(value, double_quoted);
-            if let Some(key) = assign_site {
-                crate::executor::expand_braced_indices::assign_applied_store(key, value.clone());
+            if let Some(key) = &assign_site {
+                crate::executor::expand_braced_indices::assign_applied_store(
+                    key.clone(),
+                    value.clone(),
+                );
             }
             // GNU subst.c:8096 parameter_brace_expand_rhs: for op '=' (and
             // ':=', which only adds check_nullness) the value BOUND to the
@@ -2364,7 +2367,17 @@ impl Executor {
             // (the diagnostic prints inside the bind, before subst.c
             // writes EX_BADUSAGE over it).
             let prev_status = self.exit_code;
-            if self.apply_array_element_parameter_assignment(name, bound.clone()) {
+            if let Some(stored) = self.apply_array_element_parameter_assignment(name, bound.clone())
+            {
+                // subst.c:8172 parameter_brace_expand_rhs substitutes the
+                // transformed element without evaluating its subscript again.
+                if stored != bound
+                    && crate::builtins::shopt::compatibility_level(&self.shell_state.env_vars) > 51
+                {
+                    if let Some(key) = assign_site {
+                        crate::executor::expand_braced_indices::assign_applied_store(key, stored);
+                    }
+                }
                 return;
             }
             if self.reject_bad_array_subscript_assignment(name, prev_status) {
@@ -2416,8 +2429,11 @@ impl Executor {
                 }
             }
             let value = self.expand_assignment_alternate_mut(value, double_quoted);
-            if let Some(key) = assign_site {
-                crate::executor::expand_braced_indices::assign_applied_store(key, value.clone());
+            if let Some(key) = &assign_site {
+                crate::executor::expand_braced_indices::assign_applied_store(
+                    key.clone(),
+                    value.clone(),
+                );
             }
             // Same bind-side dequote as the `:=` arm above (GNU subst.c:8096
             // dequote_string -> subst.c:8151 bind_variable): the double-quoted
@@ -2433,7 +2449,17 @@ impl Executor {
                 crate::executor::expand_braced_indices::SubSiteGuard::new(usize::MAX);
             // rubash#1542: same pre-bind `$?` snapshot as the `:=` arm.
             let prev_status = self.exit_code;
-            if self.apply_array_element_parameter_assignment(name, bound.clone()) {
+            if let Some(stored) = self.apply_array_element_parameter_assignment(name, bound.clone())
+            {
+                // subst.c:8172 parameter_brace_expand_rhs substitutes the
+                // transformed element without evaluating its subscript again.
+                if stored != bound
+                    && crate::builtins::shopt::compatibility_level(&self.shell_state.env_vars) > 51
+                {
+                    if let Some(key) = assign_site {
+                        crate::executor::expand_braced_indices::assign_applied_store(key, stored);
+                    }
+                }
                 return;
             }
             if self.reject_bad_array_subscript_assignment(name, prev_status) {
@@ -2482,7 +2508,10 @@ impl Executor {
         }) else {
             return false;
         };
-        if self.apply_array_element_parameter_assignment(&target_name, value.clone()) {
+        if self
+            .apply_array_element_parameter_assignment(&target_name, value.clone())
+            .is_some()
+        {
             return true;
         }
         if !is_shell_name(&target_name) {

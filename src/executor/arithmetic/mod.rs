@@ -1485,7 +1485,12 @@ impl Executor {
                     crate::executor::subscript_expansion::ArithAnsiSpanMode::LetOperand
                 },
             );
-            let expanded = if expand {
+            // execute_cmd.c:3936 and subst.c:3981 expand_arith_string:
+            // without expansion characters, remove quotes on the outer
+            // expression before array_expand_index processes the index.
+            let expanded = if expand && !arith_expansion_char_present(&with_assoc_keys) {
+                arith_string_quote_removal(&with_assoc_keys).into_owned()
+            } else if expand {
                 // GNU subst.c:11107 expand_array_subscript (reached from
                 // expand_word_internal's `[` arm, subst.c:11395-11405):
                 // during expand_arith_string every `name[...]` span —
