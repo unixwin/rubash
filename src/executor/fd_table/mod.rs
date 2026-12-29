@@ -2487,9 +2487,10 @@ impl FdTable {
                 let mut chunk = chunk;
                 if let Ok(record) = std::ffi::CStr::from_bytes_until_nul(&chunk) {
                     let end = record.to_bytes().len();
+                    // GNU lib/sh/zread.c:294 zsyncfd rewinds the unread suffix.
+                    rewind = Some((chunk.len() - end - 1) as u64);
                     chunk.truncate(end);
                     delimiter_found = true;
-                    rewind = Some(origin + (scanned_from + end) as u64 + 1);
                 }
                 // Reuse the read allocation for the first chunk. Never
                 // keep the prefetched suffix for a later command.
