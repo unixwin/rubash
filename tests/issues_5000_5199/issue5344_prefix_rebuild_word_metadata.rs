@@ -80,3 +80,20 @@ builtin ec\ho literal
         "{stderr}"
     );
 }
+
+#[test]
+fn issue5445_splitting_other_words_preserves_lexical_escapes() {
+    let (stdout, stderr, code) = run_script(
+        r#"p='command --'
+args='a b'
+$p ec\ho text
+command ec\ho $args
+builtin ec\ho $args
+command $empty ec\ho $args
+d='command ec\ho'
+$d hi; echo $?
+"#,
+    );
+    assert_eq!(code, Some(0));
+    assert_eq!(stdout, "text\na b\na b\na b\n127\n", "{stderr}");
+}
