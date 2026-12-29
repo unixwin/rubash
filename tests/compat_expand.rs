@@ -1,6 +1,9 @@
 #[path = "compat_expand/arith_cache_fallback_regressions.rs"]
 mod arith_cache_fallback_regressions;
 
+#[path = "compat_expand/fuzz_arith_substring_parens.rs"]
+mod fuzz_arith_substring_parens;
+
 #[path = "compat_expand/array_compound_quote_regressions.rs"]
 mod array_compound_quote_regressions;
 

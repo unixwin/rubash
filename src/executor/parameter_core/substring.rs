@@ -404,16 +404,8 @@ impl Executor {
         // error token (`${v: 1 + }` must report token "+ ", not "+";
         // rubash#2713), so only the head is trimmed — display layers skip
         // leading blanks exactly like evalerror does.
-        let expression = value
-            .strip_prefix("$((")
-            .and_then(|inner| inner.strip_suffix("))"))
-            .or_else(|| {
-                value
-                    .strip_prefix('(')
-                    .and_then(|inner| inner.strip_suffix(')'))
-            })
-            .unwrap_or(value)
-            .trim_start();
+        let arithsub_body = whole_arithsub_body(value);
+        let expression = arithsub_body.unwrap_or(value).trim_start();
         // GNU subst.c:11395-11404 expand_array_subscript (under Q_ARITH):
         // a `name[sub]` inside the offset/length expands its subscript once
         // and backslash-quotes the products (abstab), so `A[$k]` with
@@ -445,9 +437,7 @@ impl Executor {
         // preamble still runs under the varname window, as in GNU's
         // expand_arith_string. A `(...)` operand keeps the varname
         // label (subst.c:8395 verify path does not NULL).
-        let dollar_arith_operand = value
-            .strip_prefix("$((")
-            .is_some_and(|inner| inner.ends_with("))"));
+        let dollar_arith_operand = arithsub_body.is_some();
         let (evaluated, writes, category) = {
             let _arith_label = dollar_arith_operand
                 .then(|| crate::executor::arithmetic::arith_eval_label_scope(None));
@@ -702,16 +692,8 @@ impl Executor {
         // Raw operand text, head-trimmed only — same GNU evalerror
         // contract as eval_parameter_substring_offset (subst.c:8395,
         // expr.c:1526-1537; rubash#2713).
-        let expression = value
-            .strip_prefix("$((")
-            .and_then(|inner| inner.strip_suffix("))"))
-            .or_else(|| {
-                value
-                    .strip_prefix('(')
-                    .and_then(|inner| inner.strip_suffix(')'))
-            })
-            .unwrap_or(value)
-            .trim_start();
+        let arithsub_body = whole_arithsub_body(value);
+        let expression = arithsub_body.unwrap_or(value).trim_start();
         // Same expand_array_subscript protection as the &self variant:
         // encode `name[sub]` assoc subscripts before the $-passes, so
         // expansion products inside the subscript stay verbatim keys.
@@ -729,9 +711,7 @@ impl Executor {
         // (rubash#3295). Except when the operand IS the `$(( ... ))`
         // expansion: its evalexp runs under arithsub's NULL window
         // (subst.c:10873-10878; rubash#3296) -- see the &self variant.
-        let dollar_arith_operand = value
-            .strip_prefix("$((")
-            .is_some_and(|inner| inner.ends_with("))"));
+        let dollar_arith_operand = arithsub_body.is_some();
         let evaluated = {
             let _arith_label = dollar_arith_operand
                 .then(|| crate::executor::arithmetic::arith_eval_label_scope(None));
@@ -832,6 +812,27 @@ impl Executor {
             let _ = std::io::stderr().flush();
         }
     }
+}
+
+/// The body of an offset/length operand that is exactly one `$(( ... ))`.
+/// GNU subst.c:8395 verify_substring_values hands the operand text to
+/// expand_arith_string/evalexp whole, so parentheses are arithmetic: `()`
+/// is an error and `(1)+(2)` or `$((1))+$((2))` are sums. Only a single
+/// arithsub may be peeled here (its evalexp is the one GNU reports).
+fn whole_arithsub_body(value: &str) -> Option<&str> {
+    let body = value.strip_prefix("$((")?.strip_suffix("))")?;
+    let mut depth = 0i32;
+    for byte in body.bytes() {
+        depth += match byte {
+            b'(' => 1,
+            b')' => -1,
+            _ => 0,
+        };
+        if depth < 0 {
+            return None;
+        }
+    }
+    Some(body)
 }
 
 /// GNU verify_substring_values hands evalexp the raw operand text, so
