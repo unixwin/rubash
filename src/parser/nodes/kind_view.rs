@@ -30,7 +30,7 @@ use super::{
 /// compound commands, and finally `Simple`.
 #[derive(Debug, Clone)]
 pub(crate) enum CommandKind<'a> {
-    ParseError(ParseErrorView),
+    ParseError(Box<ParseErrorView>),
     Inverted(&'a InvertedCommand),
     Time(&'a TimeCommand),
     Background(&'a BackgroundCommand),
@@ -61,7 +61,7 @@ impl CommandNode {
     /// Borrowed tagged-union view over this node's active payload.
     pub(crate) fn kind_view(&self) -> CommandKind<'_> {
         if let Some(err) = self.parse_error_view() {
-            return CommandKind::ParseError(err);
+            return CommandKind::ParseError(Box::new(err));
         }
         if let Some(inverted) = &self.inverted_command {
             return CommandKind::Inverted(inverted);

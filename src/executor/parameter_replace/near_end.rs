@@ -341,8 +341,13 @@ mod tests {
 
     #[test]
     fn transport_and_pattern_syntax_stay_with_the_matcher() {
-        for value in ["a\u{11}:b", "a\u{e000}\u{e03b}b", "a\u{e400}:b"] {
-            assert_eq!(remove_ascii(value, "*:", Anchor::Prefix, false), None);
+        let raw_colon = crate::executor::markers::encode_raw_byte_marker(b':');
+        for value in [
+            format!("a{CTLESC}:b"),
+            format!("a{raw_colon}b"),
+            format!("a{LITERAL_CHAR_ESCAPE}:b"),
+        ] {
+            assert_eq!(remove_ascii(&value, "*:", Anchor::Prefix, false), None);
         }
         for pattern in [
             "*[!a]",
