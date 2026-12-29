@@ -190,20 +190,31 @@ pub(in crate::executor::arithmetic) fn eval_compiled_fast_readonly(
     expression: &str,
     env_vars: &crate::shell::var_table::VarTable,
 ) -> Option<i128> {
+    eval_compiled_readonly_with(expression, |name| {
+        let attrs = env_vars.attr_of(name);
+        if attrs.nameref || attrs.array || attrs.assoc {
+            return None;
+        }
+        match env_vars.get(name) {
+            Some(raw) => crate::executor::arithmetic::arith_parse_cache_plain_load(raw),
+            None => Some(0),
+        }
+    })
+}
+
+/// Share the cached AST and write check, but let each caller enforce its
+/// own binding rules (including session lookup for conditional operands).
+pub(in crate::executor::arithmetic) fn eval_compiled_readonly_with(
+    expression: &str,
+    load: impl Fn(&str) -> Option<i128>,
+) -> Option<i128> {
     let compiled = lookup_or_compile(expression)?;
     if !compiled.fast_names_safe || compiled.written_mask != 0 {
         return None;
     }
     let mut vals = [0i128; 16];
     for (i, name) in compiled.names.iter().enumerate() {
-        let attrs = env_vars.attr_of(name);
-        if attrs.nameref || attrs.array || attrs.assoc {
-            return None;
-        }
-        vals[i] = match env_vars.get(name) {
-            Some(raw) => crate::executor::arithmetic::arith_parse_cache_plain_load(raw)?,
-            None => 0,
-        };
+        vals[i] = load(name)?;
     }
     let mut dirty = 0u16;
     eval_compiled_fast_node(&compiled, compiled.root, &mut vals, &mut dirty)

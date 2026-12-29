@@ -93,11 +93,8 @@ impl Executor {
             _ => None,
         };
         if let Some((left, op, right)) = numeric {
-            if !self.xtrace_enabled()
-                && cond_fast_arith_operand(left, &self.shell_state.env_vars).is_some()
-                && cond_fast_arith_operand(right, &self.shell_state.env_vars).is_some()
-            {
-                return self.conditional_numeric_binary_status(left, op, right);
+            if let Some(status) = self.try_fast_numeric_status(left, op, right) {
+                return status;
             }
         }
         let has_procsubs = command
@@ -2175,39 +2172,32 @@ impl Executor {
         output
     }
 
+    /// Resolve both operands once. A miss must leave the full conditional
+    /// expansion and left-to-right evalexp sequence untouched.
+    fn try_fast_numeric_status(&mut self, left: &str, op: &str, right: &str) -> Option<i32> {
+        if self.xtrace_enabled() {
+            return None;
+        }
+        let left_val = cond_fast_arith_operand(left, &self.shell_state.env_vars)?;
+        let right_val = cond_fast_arith_operand(right, &self.shell_state.env_vars)?;
+        let _ = crate::executor::arithmetic::take_arith_eval_error();
+        crate::executor::arithmetic::clear_arith_eval_events();
+        // Also consumes a pending inversion when tracing is off.
+        self.xtrace_conditional_term(op, left, Some(right));
+        super::arithmetic::sync_arith_writes(self);
+        Some(i32::from(!conditional_numeric_matches(
+            left_val, op, right_val,
+        )))
+    }
+
     pub(super) fn conditional_numeric_binary_status(
         &mut self,
         left: &str,
         op: &str,
         right: &str,
     ) -> i32 {
-        // Whitelist fast path (rubash#117 admission, not a blacklist): both
-        // operands are already plain decimal literals, so GNU's
-        // cond_expand_word (execute_cmd.c:4024) and test.c:357 arithcomp ->
-        // evalexp are the identity. Skip the whole expand + subscript +
-        // dynamic-context + eval + flush + sync chain for both operands.
-        // A literal cannot write, diagnose, or read RANDOM/arrays, so the
-        // only observable side effects are the xtrace line and the status.
-        // Doubt (octal leading zero, sign, overflow, `$`/`[`/quote carriers)
-        // -> None -> the full path below.
-        let fast_values = if self.xtrace_enabled() {
-            (None, None)
-        } else {
-            (
-                cond_fast_arith_operand(left, &self.shell_state.env_vars),
-                cond_fast_arith_operand(right, &self.shell_state.env_vars),
-            )
-        };
-        if let (Some(left_val), Some(right_val)) = fast_values {
-            // Mirror the per-eval boundary: a successful eval clears the
-            // stale evalerror record and leaves no diagnostics.
-            let _ = crate::executor::arithmetic::take_arith_eval_error();
-            crate::executor::arithmetic::clear_arith_eval_events();
-            self.xtrace_conditional_term(op, left, Some(right));
-            // A literal can never queue an arithmetic write, but keep the
-            // boundary identical to the full path (the take-walk is empty).
-            super::arithmetic::sync_arith_writes(self);
-            return i32::from(!conditional_numeric_matches(left_val, op, right_val));
+        if let Some(status) = self.try_fast_numeric_status(left, op, right) {
+            return status;
         }
         let left_expanded = self.expand_cond_arith_operand(left);
         let right_expanded = self.expand_cond_arith_operand(right);
@@ -2393,6 +2383,42 @@ mod conditional_pattern_tests {
 #[cfg(test)]
 mod conditional_numeric_fast_tests {
     use crate::executor::Executor;
+
+    #[test]
+    fn compiled_operands_reload_bindings_and_decline_side_effects() {
+        let mut executor = Executor::new();
+        executor.set_env("n", "5");
+        assert_eq!(
+            executor.try_fast_numeric_status("n*2+1", "-eq", "n+6"),
+            Some(0)
+        );
+        executor.set_env("n", "6");
+        assert_eq!(
+            executor.try_fast_numeric_status("n*2+1", "-eq", "n+6"),
+            Some(1)
+        );
+
+        for operand in [
+            "n++", "++n", "n+=1", "n/0", "RANDOM+1", "$n+1", "n[0]+1", "n+",
+        ] {
+            assert_eq!(
+                executor.try_fast_numeric_status("n+1", "-eq", operand),
+                None,
+                "{operand}"
+            );
+        }
+        // The left write must happen exactly once, before the right read.
+        assert_eq!(
+            executor.conditional_numeric_binary_status("n++", "-eq", "n-1"),
+            0
+        );
+        assert_eq!(executor.try_fast_numeric_status("n+1", "-eq", "8"), Some(0));
+
+        for value in ["010", "1+1", "9223372036854775808"] {
+            executor.set_env("n", value);
+            assert_eq!(executor.try_fast_numeric_status("n+1", "-eq", "9"), None);
+        }
+    }
 
     #[test]
     fn plain_variable_operands_match_slow_arithmetic() {

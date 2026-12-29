@@ -667,6 +667,34 @@ pub(in crate::executor) fn plain_variable_subscript_index(
     literal_decimal_subscript(&value)
 }
 
+/// GNU execute_cmd.c:3975 execute_cond_node expands both words before
+/// test.c:357 arithcomp evaluates either. Only speculate on arithmetic
+/// words with no shell expansion syntax and no writes. Bound speculative
+/// compilation of a single word, including the depth of left-associative
+/// operator chains. A failed load or evaluation leaves both operands intact.
+pub(super) fn try_cond_arith_expression(
+    raw: &str,
+    env_vars: &crate::shell::var_table::VarTable,
+) -> Option<i128> {
+    if raw.len() > 256 {
+        return None;
+    }
+    let mut has_operator = false;
+    for byte in raw.bytes() {
+        match byte {
+            b'+' | b'-' | b'*' | b'/' | b'%' => has_operator = true,
+            b'_' | b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' => {}
+            _ => return None,
+        }
+    }
+    if !has_operator {
+        return None;
+    }
+    parser::compiled::eval_compiled_readonly_with(raw, |name| {
+        plain_variable_subscript_index(name, env_vars).filter(|value| *value <= i64::MAX as i128)
+    })
+}
+
 #[cfg(test)]
 mod variable_subscript_tests {
     use super::plain_variable_subscript_index;

@@ -8,7 +8,7 @@ use super::expression::{
 use super::{ArithBackend, ArithBinOp, ArithLValue, ArithUnaryOp, ConditionalArithParser};
 use crate::executor::arithmetic::{assignment_operator_at, bash_arith, checked_arithmetic_pow};
 pub(in crate::executor::arithmetic) use fast_eval::{
-    eval_compiled_fast_readonly, eval_compiled_fast_with_executor,
+    eval_compiled_fast_readonly, eval_compiled_fast_with_executor, eval_compiled_readonly_with,
 };
 use std::cell::RefCell;
 use std::collections::HashMap;
