@@ -834,6 +834,21 @@ fn run_args(
             options_open = false;
             continue;
         }
+        // GNU shell.c:913-974 parse_shell_options: a trailing O in a
+        // flag cluster consumes the next word, even when it looks like
+        // another option. Validate the entire prefix before emitting it.
+        if let Some(prefix) = arg[1..].strip_suffix('O') {
+            if !prefix.is_empty() && prefix.chars().all(|ch| cli_shell_flag_name(ch).is_some()) {
+                let sign = &arg[..1];
+                expanded_args.push(format!("{sign}{prefix}"));
+                expanded_args.push(format!("{sign}O"));
+                if index < args.len() {
+                    expanded_args.push(args[index].clone());
+                    index += 1;
+                }
+                continue;
+            }
+        }
         if let Some(plus_flags) = arg.strip_prefix('+') {
             // `+flag` words are option words for GNU's parser too; the
             // expansion arms below only cover `-` bundles, so pass the
