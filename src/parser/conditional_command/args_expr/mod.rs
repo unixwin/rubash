@@ -252,7 +252,9 @@ fn merge_pattern_rhs_fragments(arg_parts: Vec<CondArg>) -> Vec<CondArg> {
         // not the binary-argument form — reports it. Model that empty
         // word and leave the `)' fragment for the next pass. A quoted
         // `")"' (raw != value) is word text and still joins below.
-        if arg_parts[index].0 == ")" && arg_parts[index].1 == ")" {
+        let first = &arg_parts[index].1;
+        let leading_operator = ends_rhs_word(first, regexp);
+        if (arg_parts[index].0 == ")" && first == ")") || leading_operator {
             if regexp {
                 let (_, _, ws, line) = arg_parts[index].clone();
                 args.push((String::new(), String::new(), ws, line));
@@ -279,13 +281,7 @@ fn merge_pattern_rhs_fragments(arg_parts: Vec<CondArg>) -> Vec<CondArg> {
                 if r == "(" && !regexp && !last_rhs_char_is_pattern_char(&value) {
                     break;
                 }
-                // Unquoted `<` `>` `;` `&` end the RHS word in GNU
-                // read_token_word — under PST_REGEXP only `(`, `)` (via
-                // parse_matched_pair) and `|` (parse.y:5446 got_character)
-                // are word-safe, so `[[ a =~ ^<a ]]` reports `syntax error
-                // in conditional expression: unexpected token `<'` (rubash
-                // #129 runtime probe). `|` stays joinable for regexps.
-                if matches!(r.as_str(), "<" | ">" | ";" | "&") {
+                if ends_rhs_word(r, regexp) {
                     break;
                 }
             }
@@ -299,6 +295,18 @@ fn merge_pattern_rhs_fragments(arg_parts: Vec<CondArg>) -> Vec<CondArg> {
         args.push((value, raw_text, first_ws, line));
     }
     args
+}
+
+/// Whether an operator fragment ends (or cannot start) the right-hand word
+/// at paren depth 0: GNU read_token_word (parse.y:5305) stops at a
+/// shellbreak character, spaced or not, so `a&&b` is three tokens. Under
+/// PST_REGEXP `|` is word text (parse.y:5443 got_character), which keeps
+/// `a||b` one regex. `<(`/`>(` are process substitutions, part of a word.
+fn ends_rhs_word(raw: &str, regexp: bool) -> bool {
+    if raw.starts_with("<(") || raw.starts_with(">(") {
+        return false;
+    }
+    raw.starts_with(['&', ';', '<', '>']) || (!regexp && raw.starts_with('|'))
 }
 
 fn last_rhs_char_is_pattern_char(value: &str) -> bool {
