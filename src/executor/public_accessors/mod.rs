@@ -1,16 +1,11 @@
 use super::*;
-use crate::shell::var_table::VarTable;
+use crate::shell::var_table::LineStamp;
 use std::hash::BuildHasher;
 
 mod diag_prefixes;
 mod parse_diagnostics;
 mod pipestatus;
 
-/// Stamp a line-number env key without allocating when the value is
-/// unchanged. Byte-identical inserts are idempotent, so the equality gate
-/// is behavior-neutral; it exists because a loop body re-stamps the same
-/// line once per command (GNU's line_number is a C int — execute_cmd.c
-/// SET_LINE_NUMBER — and costs nothing to re-assign).
 pub(in crate::executor) fn render_current_command_uncached(cmd: &CommandNode) -> String {
     if let Some(case_command) = &cmd.case_command {
         crate::executor::command_text::case_command_head_source_text(case_command)
@@ -20,36 +15,6 @@ pub(in crate::executor) fn render_current_command_uncached(cmd: &CommandNode) ->
         joined
     } else {
         bash_command_source_text(cmd)
-    }
-}
-
-fn stamp_env_usize(env_vars: &mut VarTable, key: &str, line: usize) -> bool {
-    let mut buffer = [0u8; 20];
-    let mut value = line;
-    let mut position = buffer.len();
-    loop {
-        position -= 1;
-        buffer[position] = b'0' + (value % 10) as u8;
-        value /= 10;
-        if value == 0 {
-            break;
-        }
-    }
-    let rendered = std::str::from_utf8(&buffer[position..]).unwrap_or("0");
-    // Reuse the stored key's allocation: `insert(key.to_string(), ...)`
-    // rebuilt the key String on every stamp (two stamps per command in the
-    // reader loop), and the map already owns that key. `get_mut` hashes the
-    // same way, so the only observable difference is the skipped alloc.
-    if let Some(slot) = env_vars.get_mut(key) {
-        if slot.as_str() == rendered {
-            return false;
-        }
-        slot.clear();
-        slot.push_str(rendered);
-        true
-    } else {
-        env_vars.insert(key.to_string(), rendered.to_string());
-        true
     }
 }
 
@@ -2166,11 +2131,9 @@ impl Executor {
     /// (idempotence-preserving; the perf11 stamp gate extended to the
     /// restore brackets).
     pub(crate) fn set_current_line_value(&mut self, line: usize) {
-        stamp_env_usize(
-            &mut self.shell_state.env_vars,
-            "__RUBASH_CURRENT_LINE",
-            line,
-        );
+        self.shell_state
+            .env_vars
+            .stamp_line(LineStamp::Current, line);
     }
 
     /// rubash#817: push a fresh read-unit generation for a nested read —
@@ -2234,11 +2197,9 @@ impl Executor {
             self.ambient_line.get().or(cmd.end_line).or(cmd.line)
         };
         if let Some(start_line) = start_line {
-            stamp_env_usize(
-                &mut self.shell_state.env_vars,
-                "__RUBASH_CMD_START_LINE",
-                start_line,
-            );
+            self.shell_state
+                .env_vars
+                .stamp_line(LineStamp::Start, start_line);
         }
         if let Some(line) = line {
             // GNU's line_number is a C int (execute_cmd.c SET_LINE_NUMBER
@@ -2307,17 +2268,9 @@ impl Executor {
             // value: ambient-line restores write the map directly, so a
             // map-equality gate left the view stale (alias/declare
             // diagnostics reported an earlier line).
-            {
-                let stamped = self
-                    .line_session_env_value
-                    .borrow()
-                    .as_deref()
-                    .and_then(|value| value.parse::<usize>().ok());
-                if stamped != Some(line) {
-                    let rendered = line.to_string();
-                    self.record_session_env("__RUBASH_CURRENT_LINE", Some(&rendered));
-                    *self.line_session_env_value.borrow_mut() = Some(rendered);
-                }
+            if self.line_session_env_value.get() != Some(line) {
+                self.record_session_env("__RUBASH_CURRENT_LINE", Some(&line.to_string()));
+                self.line_session_env_value.set(Some(line));
             }
             // The FILE half of the same frame stamp (rubash#3035):
             // wherever the line is current, the frame's file must be
