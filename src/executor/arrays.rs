@@ -293,7 +293,7 @@ fn split_ifs_whitespace(value: &str, ifs: &str) -> Vec<String> {
     fields
 }
 
-fn split_mixed_ifs(value: &str, ifs: &str) -> Vec<String> {
+fn split_mixed_ifs(value: &str, ifs: &str, list: bool) -> Vec<String> {
     let chars = value.chars().collect::<Vec<_>>();
     let ifs_units = parse_ifs_units(ifs);
     let mut fields = Vec::new();
@@ -318,6 +318,7 @@ fn split_mixed_ifs(value: &str, ifs: &str) -> Vec<String> {
         }
 
         if is_unit_ifs_whitespace(unit) {
+            let leading_list = list && index == 0;
             while index < chars.len() {
                 let (ws_unit, ws_step) = next_ifs_unit(&chars, index);
                 if ifs_units.contains(&ws_unit) && is_unit_ifs_whitespace(ws_unit) {
@@ -327,18 +328,18 @@ fn split_mixed_ifs(value: &str, ifs: &str) -> Vec<String> {
                 }
             }
             if index < chars.len() {
-                let (next_unit, _) = next_ifs_unit(&chars, index);
+                let (next_unit, next_step) = next_ifs_unit(&chars, index);
                 if !is_unit_ifs_whitespace(next_unit) && ifs_units.contains(&next_unit) {
-                    // GNU subst.c:list_string consumes only the first byte of
-                    // a nonwhite delimiter after a field and IFS whitespace.
-                    // Its remaining bytes each delimit an empty field. Count
-                    // payload bytes only, never the transport escape. Leading
-                    // whitespace is skipped before GNU enters this loop.
-                    if !current.is_empty() {
-                        let (IfsUnit::Plain(ch) | IfsUnit::Escaped(ch)) = next_unit;
-                        for _ in 1..ch.len_utf8() {
+                    // subst.c:3241 list_string advances only one byte here.
+                    // Count payload bytes, excluding any transport escape.
+                    // Only scalar splitting trims leading whitespace.
+                    if !current.is_empty() || leading_list {
+                        if !current.is_empty() {
                             fields.push(std::mem::take(&mut current));
                         }
+                        let (IfsUnit::Plain(ch) | IfsUnit::Escaped(ch)) = next_unit;
+                        fields.resize_with(fields.len() + ch.len_utf8() - 1, String::new);
+                        index += next_step;
                     }
                     continue;
                 }
@@ -378,7 +379,7 @@ fn split_mixed_ifs(value: &str, ifs: &str) -> Vec<String> {
 /// Rubash stores bytes >= 0x80 as U+E000 + U+E0xx marker pairs inside Rust
 /// Strings. This function decodes both sides to raw bytes, walks the value
 /// respecting UTF-8 character boundaries, and re-encodes the result.
-fn field_split_with_raw_byte_markers(value: &str, ifs: &str) -> Vec<String> {
+fn field_split_with_raw_byte_markers(value: &str, ifs: &str, list: bool) -> Vec<String> {
     use crate::executor::substitution_metadata::{
         decode_raw_byte_markers, decode_split_value_with_protocol,
         encode_split_field_with_protocol, SplitByteOrigin, RAW_BYTE_MARKER_ESCAPE,
@@ -448,35 +449,38 @@ fn field_split_with_raw_byte_markers(value: &str, ifs: &str) -> Vec<String> {
         });
 
         if let Some(matched) = matched_ifs {
-            if ifs_is_whitespace(matched) {
-                // Whitespace IFS: skip consecutive whitespace IFS chars.
+            let whitespace = ifs_is_whitespace(matched);
+            let had_word = !current_bytes.is_empty();
+            let leading_list = list && index == 0;
+            if had_word || !whitespace {
                 fields.push((
                     std::mem::take(&mut current_bytes),
                     std::mem::take(&mut current_origins),
                 ));
-                index += char_len;
-                while index < value_bytes.len() {
-                    let cl = utf8_char_len(&value_bytes[index..]);
-                    let cb = &value_bytes[index..index + cl];
-                    let is_ws_sep = ifs_chars.iter().any(|ic| {
-                        ic.len() == cb.len() && ic.as_slice() == cb && ifs_is_whitespace(ic)
-                    });
-                    if is_ws_sep {
-                        index += cl;
-                    } else {
-                        break;
-                    }
-                }
-                continue;
-            } else {
-                // Non-whitespace IFS: every separator produces a field.
-                fields.push((
-                    std::mem::take(&mut current_bytes),
-                    std::mem::take(&mut current_origins),
-                ));
-                index += char_len;
-                continue;
             }
+            index += char_len;
+            // subst.c:3224-3248 list_string skips adjacent IFS whitespace
+            // after either kind of separator. Only a whitespace delimiter
+            // after a word also absorbs one byte of a following separator.
+            while index < value_bytes.len()
+                && value_origins[index] == SplitByteOrigin::Data
+                && ifs_is_whitespace(&value_bytes[index..=index])
+                && ifs_bytes.contains(&value_bytes[index])
+            {
+                index += 1;
+            }
+            if whitespace
+                && (had_word || leading_list)
+                && value_origins.get(index) == Some(&SplitByteOrigin::Data)
+            {
+                let len = utf8_char_len(&value_bytes[index..]);
+                let next = &value_bytes[index..index + len];
+                if ifs_chars.iter().any(|sep| sep.as_slice() == next) {
+                    fields.resize_with(fields.len() + len - 1, Default::default);
+                    index += len;
+                }
+            }
+            continue;
         }
 
         // Not a separator: add this character to the current field.
@@ -707,6 +711,12 @@ fn utf8_char_len(bytes: &[u8]) -> usize {
 }
 
 pub(super) fn field_split_values_with_ifs(value: &str, ifs: Option<&str>) -> Vec<String> {
+    split_expansion(value, ifs, false)
+}
+
+// subst.c:12154 expand_word_internal passes quoted=1 to list_string
+// for joined lists, suppressing its initial whitespace trim.
+fn split_expansion(value: &str, ifs: Option<&str>, list: bool) -> Vec<String> {
     // GNU word splitting (subst.c:12377 word_split) of an empty expansion
     // result yields NO field, whatever IFS holds: the trailing-field
     // emission below is driven by consumed delimiters, and an empty
@@ -778,7 +788,7 @@ pub(super) fn field_split_values_with_ifs(value: &str, ifs: Option<&str>) -> Vec
     if char::from_u32(crate::executor::substitution_metadata::RAW_BYTE_MARKER_ESCAPE)
         .is_some_and(|sentinel| value.contains(sentinel) || ifs.contains(sentinel))
     {
-        return field_split_with_raw_byte_markers(value, ifs);
+        return field_split_with_raw_byte_markers(value, ifs, list);
     }
 
     if ifs.chars().all(is_ifs_whitespace) {
@@ -786,7 +796,7 @@ pub(super) fn field_split_values_with_ifs(value: &str, ifs: Option<&str>) -> Vec
     }
 
     if ifs.chars().any(is_ifs_whitespace) {
-        return split_mixed_ifs(value, ifs);
+        return split_mixed_ifs(value, ifs, list);
     }
 
     // Non-whitespace IFS: every separator produces a field. Bash keeps leading
@@ -853,7 +863,7 @@ pub(super) fn field_split_array_values_with_ifs(
     }
     let separator = first_ifs_separator(ifs);
     let joined = values.join(&separator);
-    field_split_values_with_ifs(&joined, ifs)
+    split_expansion(&joined, ifs, true)
 }
 
 pub(super) fn field_split_positional_values_with_ifs(
@@ -883,7 +893,7 @@ pub(super) fn field_split_positional_values_with_ifs(
     }
     let separator = first_ifs_separator(ifs);
     let joined = values.join(&separator);
-    field_split_values_with_ifs(&joined, ifs)
+    split_expansion(&joined, ifs, true)
 }
 
 pub(super) fn word_is_unquoted_array_list_expansion(word: &str) -> bool {
