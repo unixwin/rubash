@@ -405,6 +405,15 @@ fn issue3286_deleted_cwd_fifo_output_background_job_does_not_block_parent() {
         Duration::from_secs(8),
         Some(Duration::from_secs(1)),
     );
+    // Only after observing the parent's exit, let the blocked writer
+    // finish before the scratch directory unlinks its FIFO. A shell
+    // that already reaped the writer must not block cleanup.
+    use std::os::unix::fs::OpenOptionsExt;
+    let _reader = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(dir.0.join("fifo"))
+        .expect("release background FIFO writer");
     assert!(
         status.is_some_and(|s| s.success()),
         "the parent must not block on the background FIFO open: {stdout} {stderr}"

@@ -1733,6 +1733,20 @@ impl Executor {
             // (rubash#755). The caller field-splits an unquoted form.
             return Some(vec![crate::executor::shell_safe_value(&storage)]);
         }
+        // GNU subst.c:12154 expand_word_internal passes literal bytes to
+        // list_string (3119). For a marker-zone IFS, decode the serialized
+        // elements into the same escaped units as IFS before splitting.
+        // The writer's cached values may contain bare literal glyphs.
+        if !quoted_array_word
+            && self.shell_state.env_vars.get("IFS").is_some_and(|ifs| {
+                ifs.chars()
+                    .any(crate::executor::markers::is_marker_zone_char)
+            })
+        {
+            if let Some(rendered) = storage.strip_prefix(STORAGE_WORD_PREFIX) {
+                return Some(storage::rendered_array_values(rendered));
+            }
+        }
         Some(array_values(&storage))
     }
 

@@ -36,9 +36,18 @@ fn concatenated_assignments() {
 
 #[test]
 fn computed_names_are_not_taken_as_stored() {
+    // SECONDS counts whole wall-clock seconds. Even a short probe can
+    // cross a tick between assignment and either expansion.
     check(
-        "p() { [ \"$1\" = \"$2\" ] && echo same || echo differs; }\nRANDOM=3; a=${RANDOM}; RANDOM=3; b=$RANDOM; p $a $b\nRANDOM=3; c=x${RANDOM}y; p $c x${b}y\nSECONDS=100; x=a${SECONDS}; p $x a100; echo v${SECONDS:0:2} \"${SECONDS:-z}\"\np ${BASHPID:-z} $BASHPID; (y=$BASHPID; p ${BASHPID} $y)\ne=$EPOCHSECONDS; f=t${EPOCHSECONDS:0:5}; p $f t${e:0:5}\necho ${LINENO} a${LINENO}b \"${LINENO}\"\n",
-        "same\nsame\nsame\nv10 100\nsame\nsame\nsame\n7 a7b 7\n",
+        r#"p() { [ "$1" = "$2" ] && echo same || echo differs; }
+RANDOM=3; a=${RANDOM}; RANDOM=3; b=$RANDOM; p $a $b
+RANDOM=3; c=x${RANDOM}y; p $c x${b}y
+SECONDS=100; x=a${SECONDS}; case $x in a100|a101) echo same;; esac; case "${SECONDS:-z}" in 100|101) echo v${SECONDS:0:2};; esac
+p ${BASHPID:-z} $BASHPID; (y=$BASHPID; p ${BASHPID} $y)
+e=$EPOCHSECONDS; f=t${EPOCHSECONDS:0:5}; p $f t${e:0:5}
+echo ${LINENO} a${LINENO}b "${LINENO}"
+"#,
+        "same\nsame\nsame\nv10\nsame\nsame\nsame\n7 a7b 7\n",
     );
 }
 

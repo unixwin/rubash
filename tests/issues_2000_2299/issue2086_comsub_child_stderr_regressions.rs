@@ -44,6 +44,8 @@ fn run_script(dir: &Path, body: &str, extra_path: Option<&Path>) -> (String, Str
     let mut command = Command::new(env!("CARGO_BIN_EXE_rubash"));
     command
         .arg(&script)
+        // Pin coreutils diagnostic quoting independently of the host locale.
+        .env("LC_ALL", "C")
         .current_dir(dir)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());

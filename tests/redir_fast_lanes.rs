@@ -741,3 +741,6 @@ fn external_child_keeps_descriptor_numbers_under_a_low_limit() {
     assert_eq!(text(&out.stderr), "");
     assert_eq!(text(&out.stdout), "to-10\nto-12\nagain-12\n");
 }
+
+#[path = "redir_fast_lanes/procsub_child_wait.rs"]
+mod procsub_child_wait;

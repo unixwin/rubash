@@ -1602,8 +1602,7 @@ pub(in crate::executor) fn is_marked_array_var(
     env_vars.is_marked(ARRAY_VARS, name) || env_vars.is_marked(ASSOC_VARS, name)
 }
 
-#[cfg(test)]
-fn rendered_array_values(value: &str) -> Vec<String> {
+pub(super) fn rendered_array_values(value: &str) -> Vec<String> {
     // Storage can contain an ordered prefix followed by overwrites.
     // Order the borrowed slices first so each live value is decoded just
     // once, even when the last entry replaces an earlier index. See

@@ -33,32 +33,38 @@ fn run(script: &str) -> (String, String, i32) {
 
 const ENTRY: &str = "/proc/self/status";
 
-/// True when the host OS refuses `O_WRONLY` on `/proc/self/status` with
-/// `Permission denied` before `write()` can be reached (0444 procfs on
-/// hardened Linux kernels).
-fn host_proc_open_denies_write() -> bool {
+/// Match the redirect's open flags. On a read-only procfs, O_TRUNC
+/// can fail with EROFS before the kernel checks write permission.
+fn proc_open_error(truncate: bool) -> Option<&'static str> {
     #[cfg(unix)]
     {
-        matches!(
-            std::fs::OpenOptions::new().write(true).open(ENTRY),
-            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied
-        )
+        let err = std::fs::OpenOptions::new()
+            .write(true)
+            .truncate(truncate)
+            .open(ENTRY)
+            .err()?;
+        match err.kind() {
+            std::io::ErrorKind::PermissionDenied => Some("Permission denied"),
+            std::io::ErrorKind::ReadOnlyFilesystem => Some("Read-only file system"),
+            _ => None,
+        }
     }
     #[cfg(not(unix))]
     {
-        false
+        let _ = truncate;
+        None
     }
 }
 
 #[test]
 fn issue2042_direct_write_fails_einval_in_the_builtins_name() {
-    let denies = host_proc_open_denies_write();
-    for script in [format!("echo hi > {ENTRY}"), format!("echo hi >> {ENTRY}")] {
+    for op in [">", ">>"] {
+        let script = format!("echo hi {op} {ENTRY}");
         let (stdout, stderr, code) = run(&script);
         assert_eq!(code, 1, "script: {script} stderr: {stderr}");
-        if denies {
+        if let Some(expected) = proc_open_error(op == ">") {
             assert!(
-                stderr.contains("Permission denied"),
+                stderr.contains(expected),
                 "script: {script} stderr: {stderr}"
             );
         } else {
@@ -79,9 +85,9 @@ fn issue2042_bound_fd_write_fails_einval_read_serves_snapshot() {
     let (stdout, stderr, code) = run(&format!(
         "exec 3<>{ENTRY}; head -1 <&3 > /dev/null; echo hi >&3; echo wrc=$?; head -1 <&3 | cut -c1-4"
     ));
-    if host_proc_open_denies_write() {
+    if let Some(expected) = proc_open_error(false) {
         assert_eq!(code, 0, "stderr: {stderr}");
-        assert!(stderr.contains("Permission denied"), "stderr: {stderr}");
+        assert!(stderr.contains(expected), "stderr: {stderr}");
         assert!(
             stdout.contains("wrc=1"),
             "stdout: {stdout} stderr: {stderr}"
@@ -101,9 +107,9 @@ fn issue2042_exec_output_bind_fails_einval_no_phantom_file() {
     let (stdout, stderr, code) = run(&format!(
         "cd \"$TMPDIR\"; cd - > /dev/null 2>&1; exec 3>{ENTRY}; echo x >&3; echo wrc=$?; test ! -e proc/self/status && echo nophantom"
     ));
-    if host_proc_open_denies_write() {
+    if let Some(expected) = proc_open_error(true) {
         assert_eq!(code, 0, "stderr: {stderr}");
-        assert!(stderr.contains("Permission denied"), "stderr: {stderr}");
+        assert!(stderr.contains(expected), "stderr: {stderr}");
         assert!(
             stdout.contains("wrc=1"),
             "stdout: {stdout} stderr: {stderr}"
@@ -123,9 +129,9 @@ fn issue2042_dup_of_the_binding_keeps_the_class() {
     let (stdout, stderr, code) = run(&format!(
         "exec 3>{ENTRY}; exec 4>&3; echo hi >&4; echo wrc=$?"
     ));
-    if host_proc_open_denies_write() {
+    if let Some(expected) = proc_open_error(true) {
         assert_eq!(code, 0, "stderr: {stderr}");
-        assert!(stderr.contains("Permission denied"), "stderr: {stderr}");
+        assert!(stderr.contains(expected), "stderr: {stderr}");
         assert!(
             stdout.contains("wrc=1"),
             "stdout: {stdout} stderr: {stderr}"

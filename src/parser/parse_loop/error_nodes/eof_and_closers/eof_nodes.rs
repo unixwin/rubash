@@ -81,18 +81,11 @@ pub(in crate::parser::parse_loop) fn compound_eof_error_node(
     last_line: usize,
     continuation_hint: bool,
 ) -> CommandNode {
-    // GNU's reader counts one more line when input ends with a
-    // continuation pending: shell_getc's string-input exhaustion bumps
-    // line_number before the EOF report (parse.y:2504 region), so EVERY
-    // compound-EOF arm reports last_line + 2 when the final token is a
-    // dangling backslash, not just the collapsed-brace arm that used to
-    // compute this from its swallowed text (rubash#3183: `if true;
-    // then \', `g() { \' and `( \' all gain the line). The brace arm's
-    // text-derived signal survives as the hint; the region's last token
-    // is the general evidence (an odd trailing backslash run — an
-    // escaped `\\' is data, not a continuation).
-    let continuation = continuation_hint || region_ends_with_continuation(region);
-    let eof_line = eof_line_extra(last_line, continuation);
+    // GNU parse.y:2504 shell_getc advances line_number on the final
+    // read, and parse.y:6833 report_syntax_error uses it once. The
+    // lexer's end_position already counts the read past an unpaired
+    // backslash. Only a folded body counted from text needs the hint.
+    let eof_line = eof_line_extra(last_line, continuation_hint);
     let (name, name_line) =
         innermost_unclosed_compound(region).unwrap_or_else(|| (opener.to_string(), open_line));
 

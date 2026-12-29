@@ -52,6 +52,9 @@ fn run_script(script: &str, tag: &str) -> Output {
     std::fs::create_dir_all(&dir).expect("scratch dir");
     let child = Command::new(shell_bin())
         .args(["-c", script])
+        // Inherited TERM would keep its export attribute on reassignment.
+        // Each probe must control whether tput sees a terminal type.
+        .env_remove("TERM")
         .current_dir(&dir)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
