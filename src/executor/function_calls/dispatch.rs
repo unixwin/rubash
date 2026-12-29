@@ -71,6 +71,15 @@ impl Executor {
             .function_definition_redirects
             .get(name)
             .cloned();
+        if let Some(definition) = &definition_redirects {
+            // line_number is the body-open line there (execute_cmd.c:5351).
+            let line = self
+                .shell_state
+                .function_definition_locations
+                .get(name)
+                .and_then(|location| location.body_open_line.or(Some(location.line)));
+            self.main_shell_stdin_body_error(definition, line)?;
+        }
         let body_needs_redirects = definition_redirects
             .as_ref()
             .is_some_and(function_redirects_affect_body)

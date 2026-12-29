@@ -205,7 +205,8 @@ impl Executor {
         let _t_heredoc = PhaseTimer::new(&super::exec_profile::P_HEREDOC);
         self.report_command_heredoc_errors(cmd)?;
         if let Some((name, message, status)) = self.parameter_heredoc_expansion_error(cmd) {
-            let line = format!("{}{}: {}\n", self.diagnostic_prefix(), name, message);
+            let prefix = self.stdin_body_error_prefix(cmd, None);
+            let line = format!("{prefix}{name}: {message}\n");
             self.write_default_stderr(line.as_bytes())?;
             self.finish_heredoc_expansion_error(cmd, status)?;
             return Ok(());

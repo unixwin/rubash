@@ -1075,7 +1075,60 @@ impl Executor {
         {
             return Ok(false);
         }
+        self.main_shell_stdin_body_error(cmd, None)?;
         self.redirect_list_nounset_fatal(cmd)
+    }
+
+    /// GNU reports a here-document expansion error at line_number as the
+    /// reader left it: for a compound command the delimiter line of its
+    /// last gathered body, else its redirect line.
+    pub(in crate::executor) fn stdin_body_error_prefix(
+        &self,
+        cmd: &CommandNode,
+        line: Option<usize>,
+    ) -> String {
+        if let Some(line) = line {
+            return self.error_prefix_at_line(line);
+        }
+        if !command_is_shell_control_structure(cmd) {
+            return self.diagnostic_prefix();
+        }
+        let delimiter_line = cmd.heredoc_redirects.last().and_then(|redirect| {
+            let body = redirect.body.as_ref()?;
+            Some(redirect.gather_line? + body.matches('\n').count() + 1)
+        });
+        match cmd.heredoc_end_line.or(delimiter_line) {
+            Some(line) => self.error_prefix_at_line(line),
+            None => self.compound_redirect_error_prefix(cmd),
+        }
+    }
+
+    /// Raise the expansion error of a here-document or here-string that
+    /// this shell itself expands: a compound command's or a called
+    /// function's own redirection (GNU redir.c heredoc_expand under
+    /// do_redirections, execute_cmd.c execute_command_internal).
+    pub(in crate::executor) fn main_shell_stdin_body_error(
+        &mut self,
+        cmd: &CommandNode,
+        line: Option<usize>,
+    ) -> Result<(), ExecuteError> {
+        let Some((name, message, status)) = self.parameter_heredoc_expansion_error(cmd) else {
+            return Ok(());
+        };
+        let prefix = self.stdin_body_error_prefix(cmd, line);
+        let line = format!("{prefix}{name}: {message}\n");
+        self.write_default_stderr(line.as_bytes())?;
+        if status != Self::FATAL_PARAMETER_EXPANSION_STATUS
+            || self.expansion_error_is_interactive_discard()
+        {
+            // The DISCARD class: the rest of the command list is dropped.
+            self.command_expansion_failed.set(true);
+            self.exit_code = 1;
+            return Err(ExecuteError::ExpansionFailure(1));
+        }
+        let code = self.expansion_fatal_status();
+        self.exit_code = code;
+        Err(ExecuteError::ExitCode(code))
     }
 
     /// The list-scan half of `compound_redirect_nounset_fatal` without

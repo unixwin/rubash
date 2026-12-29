@@ -5,6 +5,11 @@ impl Executor {
         &self,
         cmd: &CommandNode,
     ) -> Option<(String, String, i32)> {
+        // A definition's redirections are expanded at each call, not here
+        // (GNU execute_cmd.c execute_intern_function).
+        if cmd.function_command.is_some() {
+            return None;
+        }
         if let Some(body) = &cmd.heredoc {
             if let Some(error) = self.parameter_expansion_error_in_heredoc_body(body) {
                 return Some(error);
