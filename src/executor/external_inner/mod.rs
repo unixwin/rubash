@@ -291,21 +291,18 @@ impl Executor {
         let mut config = EnvCommandConfig::default();
         let mut args = args;
         let mut index = 0usize;
-        let mut command_started = false;
-
+        // GNU coreutils 9.7 src/env.c:779-853 main: '+' stops getopt
+        // at the first operand. "--" ends options, not assignments.
         while index < args.len() {
+            if !args[index].starts_with('-') || args[index] == "-" {
+                break;
+            }
             let arg = args[index].clone();
             index += 1;
-            if command_started {
-                config.command.push(arg);
-                continue;
-            }
-
             if arg == "--" {
-                command_started = true;
-                continue;
+                break;
             }
-            if arg == "-" || arg == "-i" || arg == "--ignore-environment" {
+            if arg == "-i" || arg == "--ignore-environment" {
                 config.ignore_environment = true;
                 continue;
             }
@@ -433,14 +430,22 @@ impl Executor {
                 continue;
             }
 
-            if let Some((name, value)) = parse_env_assignment_arg(&arg) {
-                config.assignments.push((name, value));
-                continue;
-            }
-
-            command_started = true;
-            config.command.push(arg);
+            index -= 1;
+            break;
         }
+
+        if args.get(index).is_some_and(|arg| arg == "-") {
+            config.ignore_environment = true;
+            index += 1;
+        }
+        while let Some(assignment) = args
+            .get(index)
+            .and_then(|arg| parse_env_assignment_arg(arg))
+        {
+            config.assignments.push(assignment);
+            index += 1;
+        }
+        config.command = args.split_off(index);
 
         if config.command.is_empty() && config.chdir.is_some() {
             self.write_env_command_stderr(cmd, b"env: must specify command with --chdir\n")?;

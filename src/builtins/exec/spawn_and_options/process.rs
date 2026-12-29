@@ -132,10 +132,7 @@ pub(in crate::builtins::exec) fn external_exec_process(
     process.env_clear();
     #[cfg(windows)]
     if clean_env && crate::executor::path::external_child_uses_native_env(program, env_vars) {
-        crate::executor::path::clean_windows_env::add_system_directories(
-            &mut process,
-            crate::executor::session_env::active_session_env_var,
-        );
+        crate::executor::path::clean_windows_env::apply_system_directories(&mut process);
     }
     if !clean_env {
         apply_exported_environment(&mut process, program, env_vars);
