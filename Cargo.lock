@@ -196,6 +196,7 @@ dependencies = [
  "pretty_assertions",
  "regex",
  "rubash-build-info",
+ "rubash-jobs",
  "rubash-posix-errors",
  "rubash-token-str",
  "rustc-hash",
@@ -211,6 +212,10 @@ version = "1.5.9"
 dependencies = [
  "sha2",
 ]
+
+[[package]]
+name = "rubash-jobs"
+version = "1.5.9"
 
 [[package]]
 name = "rubash-posix-errors"

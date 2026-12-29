@@ -20,7 +20,11 @@ pub(crate) mod fd;
 pub mod history;
 pub mod history_expand;
 pub mod invocation;
-pub mod jobs;
+// rubash#4207: job-table semantics live in the `rubash-jobs` workspace
+// crate (`crates/jobs`, std-only, no backward edge into the shell).
+// This re-export keeps `rubash::jobs` and every internal `crate::jobs`
+// call site unchanged.
+pub use rubash_jobs as jobs;
 pub mod lexer;
 pub mod locale;
 pub mod parser;
