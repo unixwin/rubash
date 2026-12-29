@@ -1385,6 +1385,10 @@ impl Executor {
             &self.shell_state.env_vars,
         );
         let cooked = self.expand_conditional_word(operand);
+        // subst.c:4093-4098 cond_expand_word dequotes a unary operand
+        // before test.c performs the lookup. Keep the raw token above
+        // for TEST_ARRAYEXP, but do not include glob guards in the key.
+        let cooked = crate::executor::markers::dequote_ctlesc_pairs_cow(&cooked);
         let rewritten = self.rewrite_conditional_v_operand(&cooked, arrayref, raw)?;
 
         // rubash#2710: same frame-array plumbing as execute_test_words —
