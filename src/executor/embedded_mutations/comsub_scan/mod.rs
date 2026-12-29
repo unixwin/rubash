@@ -718,7 +718,8 @@ pub(in crate::executor) fn collect_command_substitution_source_ex(
             }
         }
 
-        let rest = chars.clone().collect::<String>();
+        // Only its first character is examined below.
+        let rest = chars.peek().map(|c| c.to_string()).unwrap_or_default();
         // GNU parse.y alias_expand_token: inside a command substitution
         // body, alias expansion happens while parsing, so an alias for
         // `case` (e.g. `alias switch=case`) is recognized as the `case`
