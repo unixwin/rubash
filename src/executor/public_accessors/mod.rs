@@ -985,7 +985,9 @@ impl Executor {
         F: FnMut(&[String], &HashMap<String, String>) -> Option<HostExternalCommandOutput>
             + 'static,
     {
-        self.host_external_command_handler = Some(HostExternalCommandHandler(Box::new(handler)));
+        self.host_external_command_handler = Some(HostExternalCommandHandler(std::rc::Rc::new(
+            RefCell::new(handler),
+        )));
     }
 
     #[cfg(windows)]

@@ -1235,7 +1235,7 @@ impl Executor {
             .collect();
         self.host_external_command_handler
             .as_mut()
-            .and_then(|handler| (handler.0)(&cmd.words, &host_env))
+            .and_then(|handler| (handler.0.borrow_mut())(&cmd.words, &host_env))
     }
 
     fn handle_external_shortcuts(&mut self, cmd: &CommandNode) -> Result<bool, ExecuteError> {

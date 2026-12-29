@@ -1140,14 +1140,20 @@ impl Executor {
         // attempt that succeeds returns early above the restore, so the
         // restore only ever runs on the all-declined path, just before
         // the sequential stage loop re-expands every word itself.
+        // Host handlers are stateful. Direct spawn and timed simulation
+        // bypass them, and speculative admission cannot call them safely.
+        // Route these sessions through per-stage dispatch on both platforms
+        // (execute_cmd.c:2620 execute_pipeline).
+        let host_dispatch = self.host_external_command_handler.is_some();
         let saved_discard_latches = self.snapshot_discard_latches();
-        if self.execute_timed_read_pipeline(&commands)?.is_some() {
+        if !host_dispatch && self.execute_timed_read_pipeline(&commands)?.is_some() {
             return Ok(Some(end + 1));
         }
 
-        if self
-            .execute_external_pipeline_concurrently(&commands)?
-            .is_some()
+        if !host_dispatch
+            && self
+                .execute_external_pipeline_concurrently(&commands)?
+                .is_some()
         {
             return Ok(Some(end + 1));
         }
@@ -1156,7 +1162,7 @@ impl Executor {
         // external consumer chain runs the consumers concurrently on OS pipes
         // so an unbounded writer dies on the broken pipe instead of being
         // slurped into memory by the sequential loop.
-        if self.execute_shell_writer_pipeline(&commands)?.is_some() {
+        if !host_dispatch && self.execute_shell_writer_pipeline(&commands)?.is_some() {
             return Ok(Some(end + 1));
         }
 
@@ -1166,9 +1172,10 @@ impl Executor {
         // the streams interleave in production order (GNU forks every
         // element, execute_cmd.c:2620) instead of the sequential loop's
         // capture-then-emit. See `execute_streaming_sandwich_pipeline`.
-        if self
-            .execute_streaming_sandwich_pipeline(&commands)?
-            .is_some()
+        if !host_dispatch
+            && self
+                .execute_streaming_sandwich_pipeline(&commands)?
+                .is_some()
         {
             return Ok(Some(end + 1));
         }
@@ -1182,9 +1189,10 @@ impl Executor {
         // read fd 0 directly; when the tail stops reading its read end closes
         // and the producers are terminated with the SIGPIPE shape (141). See
         // `execute_external_prefix_streaming_tail`.
-        if self
-            .execute_external_prefix_streaming_tail(&commands)?
-            .is_some()
+        if !host_dispatch
+            && self
+                .execute_external_prefix_streaming_tail(&commands)?
+                .is_some()
         {
             return Ok(Some(end + 1));
         }
@@ -1222,7 +1230,7 @@ impl Executor {
         // shell-side tail, run the leading external members concurrently
         // here and continue the sequential loop from the tail with the
         // bounded captured output as its input.
-        if time_prefix.is_none() {
+        if !host_dispatch && time_prefix.is_none() {
             // rubash#1540: same speculation bracket as the fast paths
             // above — a declined prefix attempt expanded member words on
             // this executor, and its DISCARD latches must not become the

@@ -505,6 +505,64 @@ impl ExternalCommandHandler for Intercept {
 }
 
 #[test]
+#[cfg(unix)]
+fn external_command_handler_follows_substitutions_and_pipelines() {
+    struct CountCalls(usize);
+    impl ExternalCommandHandler for CountCalls {
+        fn handle_command(
+            &mut self,
+            argv: &[String],
+            _env: &HashMap<String, String>,
+        ) -> Option<HostExternalCommandOutput> {
+            if argv[0] != "/bin/echo" {
+                return None;
+            }
+            self.0 += 1;
+            Some(HostExternalCommandOutput {
+                stdout: format!("host-{}\n", self.0).into_bytes(),
+                stderr: Vec::new(),
+                status: 42,
+            })
+        }
+    }
+
+    let dir = temp_dir("handler-inheritance");
+    let mut session = Session::builder()
+        .env("OUT", dir.to_string_lossy().into_owned())
+        .external_command_handler(Box::new(CountCalls(0)))
+        .build()
+        .unwrap();
+    session
+        .run(
+            r#"a=$(/bin/echo direct)
+               rc=$?
+               b=$( :; /bin/echo list )
+               c=$(/bin/echo producer | /bin/cat)
+               /bin/echo parent > "$OUT/parent"
+               printf '%s %s %s %s' "$a" "$rc" "$b" "$c" > "$OUT/results""#,
+            &opts(),
+        )
+        .unwrap();
+    assert_eq!(read(&dir, "results"), "host-1 42 host-2 host-3");
+    assert_eq!(read(&dir, "parent"), "host-4\n");
+}
+
+#[test]
+fn external_command_handler_precedes_pipeline_cat_emulation() {
+    let dir = temp_dir("handler-cat");
+    let mut session = Session::builder()
+        .env("OUT", dir.to_string_lossy().into_owned())
+        .external_command_handler(Box::new(Intercept))
+        .build()
+        .unwrap();
+    let outcome = session
+        .run(r#"printf data | cat > "$OUT/cat""#, &opts())
+        .unwrap();
+    assert_eq!(outcome.status, 42);
+    assert_eq!(read(&dir, "cat"), "from the host\n");
+}
+
+#[test]
 fn external_command_handler_decides_for_its_commands() {
     let dir = temp_dir("extcmd");
     let dir_text = dir.to_string_lossy().into_owned();

@@ -554,6 +554,13 @@ impl Executor {
                 return self.comsub_cat_file_substitute(&target, &raw_word);
             }
         }
+        // Host callbacks are observable. Word shortcuts can spawn directly,
+        // so use the same dispatch as a list (subst.c:7143 command_substitute).
+        if self.host_external_command_handler.is_some() {
+            return self
+                .command_list_substitution_output(source, context, raw_source)
+                .unwrap_or_default();
+        }
         // GNU trap.c reset_or_restore_signal_handlers (~1588): a command
         // substitution child keeps the DEBUG trap only when
         // function_trace_mode is set. When it is inherited, every inner
@@ -2133,7 +2140,8 @@ impl Executor {
             pipeline_stage_spawn_dead: Cell::new(false),
             external_stdio_outcome: None,
             external_stdio_piped_fallback: false,
-            host_external_command_handler: None,
+            // The callback belongs to the host session, outside cloned shell state.
+            host_external_command_handler: self.host_external_command_handler.clone(),
             own_input_bindings: std::collections::HashMap::new(),
             // A forked comsub child starts with no pending stdin fold:
             // the fold belongs to the parent's in-flight external

@@ -85,6 +85,9 @@ impl SessionBuilder {
     }
 
     /// The external-command capability (§5.5).
+    /// The same mutable handler serves command substitutions and foreground
+    /// pipeline stages. These pipelines buffer intermediate output, so use
+    /// finite producers. Returning `None` still permits OS execution.
     pub fn external_command_handler(
         mut self,
         handler: Box<dyn ExternalCommandHandler>,
@@ -291,10 +294,9 @@ impl SessionBuilder {
         if let Some(provider) = self.history_provider {
             executor.set_history_provider(provider);
         }
-        if let Some(handler) = self.external_command_handler {
-            let handler = RefCell::new(handler);
+        if let Some(mut handler) = self.external_command_handler {
             executor.set_host_external_command_handler(move |argv, env| {
-                handler.borrow_mut().handle_command(argv, env)
+                handler.handle_command(argv, env)
             });
         }
         #[cfg(windows)]

@@ -665,7 +665,10 @@ impl Executor {
         // failure. Builtin arms are unaffected.
         // The pre-check set is the registry's PIPELINE_PRECHECK
         // projection (rubash#2036 S4): the non-builtin stage claims.
-        if pipeline_precheck_claims(name) && self.emulated_external_stands_down(name) {
+        if pipeline_precheck_claims(name)
+            && (self.host_external_command_handler.is_some()
+                || self.emulated_external_stands_down(name))
+        {
             return self.execute_external_pipeline_stage(
                 command,
                 input,
