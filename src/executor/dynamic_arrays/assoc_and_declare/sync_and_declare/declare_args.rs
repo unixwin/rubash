@@ -90,8 +90,11 @@ impl Executor {
     /// The callers used to evaluate twice (a failure probe, then
     /// eval_integer_assignment_value for the value), doubling the cost
     /// of every `declare -i n=expr`.
-    pub(in crate::executor) fn integer_assignment_eval(&self, value: &str) -> Result<i128, String> {
-        if let Some(number) = eval_conditional_arith_value(value, &self.shell_state.env_vars) {
+    pub(in crate::executor) fn integer_assignment_eval(
+        &mut self,
+        value: &str,
+    ) -> Result<i128, String> {
+        if let Some(number) = self.eval_integer_bind(value).0 {
             return Ok(number);
         }
         let message = crate::executor::arithmetic::take_arith_eval_error()
@@ -104,12 +107,12 @@ impl Executor {
                 )
             });
         // The abort is armed by the caller through raise_evalerror_abort
-        // (this helper is &self and shared with non-aborting re-use).
+        // (this helper is shared with non-aborting re-use).
         Err(message.unwrap_or_default())
     }
 
     pub(in crate::executor) fn evaluate_declare_integer_assignment_args(
-        &self,
+        &mut self,
         args: &[String],
     ) -> (Vec<String>, Option<String>) {
         let mut failure: Option<String> = None;
@@ -176,7 +179,7 @@ impl Executor {
     /// the failing word and its successors are removed and the rendered
     /// diagnostic returned for the caller to emit.
     pub(in crate::executor) fn evaluate_integer_attribute_assignment_args(
-        &self,
+        &mut self,
         args: &[String],
     ) -> (Vec<String>, Option<String>) {
         let mut failure: Option<String> = None;

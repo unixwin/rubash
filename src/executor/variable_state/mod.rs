@@ -786,8 +786,8 @@ impl Executor {
         Some(value.to_string())
     }
 
-    pub(in crate::executor) fn eval_integer_assignment_value(&self, value: &str) -> i128 {
-        eval_conditional_arith_value(value, &self.shell_state.env_vars).unwrap_or(0)
+    pub(in crate::executor) fn eval_integer_assignment_value(&mut self, value: &str) -> i128 {
+        self.eval_integer_bind(value).0.unwrap_or(0)
     }
 
     /// GNU `make_variable_value` (variables.c:2905) for one array-element
@@ -800,7 +800,7 @@ impl Executor {
     /// if/else-if chain observably. A mapfile -C callback still receives
     /// the raw record; conversion happens only at the bind.
     pub(in crate::executor) fn convert_array_element_value(
-        &self,
+        &mut self,
         name: &str,
         value: &str,
     ) -> String {

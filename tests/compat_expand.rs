@@ -4,6 +4,9 @@ mod fuzz_arith_shift_assign_nonvar;
 #[path = "compat_expand/arith_cache_fallback_regressions.rs"]
 mod arith_cache_fallback_regressions;
 
+#[path = "compat_expand/fuzz_arith_integer_attr_effects.rs"]
+mod fuzz_arith_integer_attr_effects;
+
 #[path = "compat_expand/array_compound_quote_regressions.rs"]
 mod array_compound_quote_regressions;
 
