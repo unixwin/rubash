@@ -1,8 +1,8 @@
 # rubash#3430: stems excluded from the dynamic pin-stem CI run
 # (scripts/ci-run-pin-stems.sh). One entry per line; the first token is
-# the entry, the rest of the line is its reason. Full-line comments
-# Cite a tracking issue (#NNNN) in each reason, or use ELSEWHERE: with the dedicated lane.
-# start with '#'. An entry is either
+# the entry, the rest of the line is its reason. Cite a tracking
+# issue (#NNNN) or use ELSEWHERE: with the dedicated lane. Full-line
+# comments start with '#'. An entry is either
 #   <stem>             a whole top-level target, tests/<stem>.rs; or
 #   <crate>::<module>  one module of a grouped crate (rubash#4202: issue
 #                      pins live as modules of the issue-range crates

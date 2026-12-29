@@ -45,7 +45,7 @@ case "${1:-}" in
   *) echo "usage: $0 [--validate | --list [ARGS...]]" >&2; exit 2 ;;
 esac
 
-issue_ref='(^|[[:space:](/,;])([[:alnum:]_.-]+/)?([[:alnum:]_.-]+)?#[1-9][0-9]*([^[:alnum:]_]|$)'
+issue_ref='(^|[[:space:](,;])(([[:alnum:]_.-]+/)?[[:alnum:]_.-]+)?#[1-9][0-9]*([^[:alnum:]_]|$)'
 declare -a EXCLUDE=()
 declare -a EXCLUDE_MODULE=()
 while IFS= read -r line || [[ -n "$line" ]]; do
