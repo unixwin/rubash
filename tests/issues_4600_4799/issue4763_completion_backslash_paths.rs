@@ -144,3 +144,67 @@ fn issue4763_complete_detailed_completes_backslash_paths() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn issue4763_tab_then_enter_preserves_the_completed_argument() {
+    use std::io::Write;
+    use std::process::Stdio;
+
+    // On Linux, C: is just a fixture directory under the temporary cwd.
+    let dir = temp_dir("tab-enter");
+    for path in ["C:/Users", "C:/Windows/System32", "foo/sub", "scripts"] {
+        std::fs::create_dir_all(dir.join(path)).unwrap();
+    }
+    std::fs::write(dir.join("foo/bar.txt"), "x").unwrap();
+    std::fs::write(dir.join("foo/sub/deep.txt"), "x").unwrap();
+
+    // Exercise the interactive cooked loop and subsequent parse. The
+    // candidate alone cannot tell us what the command actually receives.
+    let mut child = Command::new(env!("CARGO_BIN_EXE_rubash"))
+        .args(["--noprofile", "--norc", "-i"])
+        .current_dir(&dir)
+        .env_clear()
+        .env("HOME", &dir)
+        .env("LC_ALL", "C")
+        .env("TERM", "dumb")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let input = concat!(
+        "showargs() { printf '%s:<%s>\\n' \"$#\" \"$1\"; }\n",
+        "showargs C:\\Use\t\n",
+        "showargs C:\\Windows\\Sys\t\n",
+        "showargs foo\\bar\t\n",
+        "showargs .\\scr\t\n",
+        "showargs foo\\sub\\de\t\n",
+        "showargs foo/bar\t\n",
+        "showargs 'foo/bar\t\n",
+        "showargs \"foo/bar\t\n",
+        "exit 0\n",
+    );
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(input.as_bytes())
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        String::from_utf8(out.stdout).unwrap(),
+        concat!(
+            "1:<C:\\Users/>\n",
+            "1:<C:\\Windows\\System32/>\n",
+            "1:<foo\\bar.txt>\n",
+            "1:<.\\scripts/>\n",
+            "1:<foo\\sub\\deep.txt>\n",
+            "1:<foo/bar.txt>\n",
+            "1:<foo/bar.txt>\n",
+            "1:<foo/bar.txt>\n",
+        )
+    );
+}
