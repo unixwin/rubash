@@ -402,7 +402,7 @@ impl RawConsole {
                 }
             } else {
                 self.pending_high_surrogate = None;
-                char::from_u32(key.ch as u32).filter(|c| *c != ' ')
+                char::from_u32(key.ch as u32).filter(|c| *c != '\0')
             };
             let translated = translate_console_key(key.vk, ch);
             if translated.is_empty() {
@@ -484,6 +484,26 @@ struct INPUT_RECORD {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn idle_console_wait_returns_an_empty_batch() {
+        use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+        use windows_sys::Win32::System::Threading::CreateEventW;
+
+        // An unsignalled event exercises the idle wait without requiring
+        // an attached console or consuming the test runner's input.
+        let event = unsafe { CreateEventW(std::ptr::null(), 1, 0, std::ptr::null()) };
+        assert!(!event.is_null());
+        let event = unsafe { OwnedHandle::from_raw_handle(event) };
+        let mut console = RawConsole {
+            handle: event.as_raw_handle(),
+            cooked_mode: 0,
+            raw: false,
+            pending_high_surrogate: None,
+        };
+        assert_eq!(console.next_key_timeout(10).unwrap(), Some(Vec::new()));
+    }
 
     #[test]
     fn arrow_keys_translate_to_csi_sequences() {
