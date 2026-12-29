@@ -154,7 +154,7 @@ impl Executor {
             // rubash#1496: sh_chkwrite (builtins/common.c:320) — a failed
             // write is `echo: write error: <strerror>` from the builtin,
             // not a bare io error at the command boundary.
-            if let Err(error) = (&file).write_all(output) {
+            if let Err(error) = file.write_all(output) {
                 let message = format!(
                     "{}echo: write error: {}\n",
                     self.diagnostic_prefix(),
