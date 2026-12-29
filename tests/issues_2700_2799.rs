@@ -1,5 +1,9 @@
 #[path = "issues_2700_2799/issue2700_declare_dynamic_listing_regressions.rs"]
 mod issue2700_declare_dynamic_listing_regressions;
+
+#[path = "issues_2500_2699/issue2666_remaining.rs"]
+mod issue2666_remaining;
+
 #[path = "issues_2700_2799/issue2701_question_assign_outside_word_pipeline.rs"]
 mod issue2701_question_assign_outside_word_pipeline;
 #[path = "issues_2700_2799/issue2702_this_sh_declare_listing_regressions.rs"]
