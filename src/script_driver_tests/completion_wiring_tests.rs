@@ -594,3 +594,12 @@ fn issue4691_filename_completion_keeps_duplicate_basenames_from_distinct_dirs() 
     let want = format!("a{}a", gnu_match_list_eol());
     assert_eq!(st.completion_display.as_deref(), Some(want.as_str()));
 }
+
+#[cfg(unix)]
+#[test]
+fn issue4690_cursor_motion_counts_only_printable_ascii_bytes() {
+    assert_eq!(tty_backspaces("foo").as_deref(), Some("\x08\x08\x08"));
+    assert_eq!(tty_backspaces("a b").as_deref(), Some("\x08\x08\x08"));
+    assert_eq!(tty_backspaces("中"), None);
+    assert_eq!(tty_backspaces("\t"), None);
+}

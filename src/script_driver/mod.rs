@@ -4557,12 +4557,18 @@ pub fn run_interactive_stdin(executor: &mut Executor) -> i32 {
                                     let mut frame = String::from(eol);
                                     frame.push_str(&display);
                                     frame.push_str(eol);
-                                    let redraw = crate::console_readline::redraw_line(
-                                        &prompt_tail,
-                                        &st.buffer,
-                                        st.cursor,
-                                    );
-                                    frame.push_str(&redraw[1..]);
+                                    if let Some(back) = tty_backspaces(&st.buffer[st.cursor..]) {
+                                        frame.push_str(&prompt_tail);
+                                        frame.push_str(&st.buffer);
+                                        frame.push_str(&back);
+                                    } else {
+                                        let redraw = crate::console_readline::redraw_line(
+                                            &prompt_tail,
+                                            &st.buffer,
+                                            st.cursor,
+                                        );
+                                        frame.push_str(&redraw[1..]);
+                                    }
                                     guard.write_bytes(&frame);
                                     prev_frame = Some((st.buffer.clone(), st.cursor));
                                 } else {
@@ -6765,6 +6771,15 @@ impl Drop for UnixTtyEditGuard {
     }
 }
 
+/// GNU display.c:3015 _rl_move_cursor_relative uses backspaces for a
+/// leftward move. Only use byte counts for single-column printable ASCII.
+#[cfg(unix)]
+fn tty_backspaces(text: &str) -> Option<String> {
+    text.bytes()
+        .all(|b| (b' '..=b'~').contains(&b))
+        .then(|| "\x08".repeat(text.len()))
+}
+
 /// rubash#1722: one repaint of the Unix tty edit line, readline's
 /// rl_redisplay shape (lib/readline/display.c): the common case — text
 /// inserted at the point, nothing else changed — emits ONLY the
@@ -6794,7 +6809,11 @@ fn tty_redraw(
                 && st.buffer.is_char_boundary(st.cursor)
                 && st.buffer[..pc] == prev_buffer[..pc]
                 && st.buffer[st.cursor..] == prev_buffer[pc..];
-            if append_at_point {
+            if *prev_buffer == st.buffer && st.cursor < pc {
+                tty_backspaces(&st.buffer[st.cursor..pc]).unwrap_or_else(|| {
+                    crate::console_readline::redraw_line(prompt_tail, &st.buffer, st.cursor)
+                })
+            } else if append_at_point {
                 st.buffer[pc..st.cursor].to_string()
             } else {
                 crate::console_readline::redraw_line(prompt_tail, &st.buffer, st.cursor)
