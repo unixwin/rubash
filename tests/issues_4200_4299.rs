@@ -238,6 +238,10 @@ mod issue4661_sleep_fastpath_redirects;
 mod issue4677_builtin_merged_stream_order;
 #[path = "issues_4600_4799/issue4678_array_default_assign_memo.rs"]
 mod issue4678_array_default_assign_memo;
+#[path = "issues_4600_4799/issue4689_guarded_array_pathnames.rs"]
+mod issue4689_guarded_array_pathnames;
+#[path = "issues_4600_4799/issue4726_printf_file_order.rs"]
+mod issue4726_printf_file_order;
 #[path = "issues_4600_4799/issue4729_handout_does_not_drain_parent.rs"]
 mod issue4729_handout_does_not_drain_parent;
 #[path = "issues_4600_4799/issue4768_subscript_nested_arith_expansion.rs"]
@@ -312,6 +316,8 @@ mod issue4893_read_t_pipeline_subshell_isolation;
 mod issue4894_read_t0_pipe_eof_ready;
 #[path = "issues_4800_4999/issue4895_eval_syntax_error_stderr_redirect.rs"]
 mod issue4895_eval_syntax_error_stderr_redirect;
+#[path = "issues_4800_4999/issue4913_multibyte_ifs_splitting.rs"]
+mod issue4913_multibyte_ifs_splitting;
 #[path = "issues_4800_4999/issue4921_scalar_parens_append.rs"]
 mod issue4921_scalar_parens_append;
 #[path = "issues_4800_4999/issue4924_child_stdin_consumption.rs"]
@@ -340,6 +346,8 @@ mod issue5124_read_e_multiline_retention;
 mod issue5175_assignment_expanded_name_backslashes;
 #[path = "issues_5000_5199/issue5176_pipeline_backslash_command_word.rs"]
 mod issue5176_pipeline_backslash_command_word;
+#[path = "issues_5000_5199/issue5188_exec_trap_orig_ign.rs"]
+mod issue5188_exec_trap_orig_ign;
 #[path = "issues_5000_5199/issue5199_read_rsn1_esc_sequence.rs"]
 mod issue5199_read_rsn1_esc_sequence;
 #[path = "issues_5000_5199/issue5344_prefix_rebuild_word_metadata.rs"]
