@@ -107,3 +107,45 @@ IFS=v; p "$@"$v; p "$@"${v}; p "$@"vx
         (0, expected.to_string(), String::new())
     );
 }
+
+#[test]
+fn for_list_globs_unquoted_positional_segments() {
+    let script = r#"p(){ printf '<%s>' "$#" "$@"; echo; }
+set -- p1 '/et[c]' 'x y'
+for i in $@; do p "$i"; done; for i in x$@; do p "$i"; done
+for i in "a"$@\"; do p "$i"; done; for i in $@`echo k`; do p "$i"; done
+for i in "$@"; do p "$i"; done; for i in "$@"\"; do p "$i"; done
+set -f; for i in $@; do p "$i"; done
+"#;
+    let expected = r#"<1><p1>
+<1></etc>
+<1><x>
+<1><y>
+<1><xp1>
+<1></etc>
+<1><x>
+<1><y>
+<1><ap1>
+<1></etc>
+<1><x>
+<1><y">
+<1><p1>
+<1></etc>
+<1><x>
+<1><yk>
+<1><p1>
+<1></et[c]>
+<1><x y>
+<1><p1>
+<1></et[c]>
+<1><x y">
+<1><p1>
+<1></et[c]>
+<1><x>
+<1><y>
+"#;
+    assert_eq!(
+        run_script("for_list_globs_unquoted_positional_segments", script),
+        (0, expected.to_string(), String::new())
+    );
+}
