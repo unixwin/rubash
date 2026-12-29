@@ -169,7 +169,7 @@ fn empty_payload_stage_does_not_block_on_open_pipe_stdin() {
     // then holds it open, silent, far past the test's bound.
     let mut writer = Command::new("sh")
         .arg("-c")
-        .arg("exec 9>\"$1\"; sleep 30")
+        .arg("exec 9>\"$1\"; exec sleep 30")
         .arg("sh")
         .arg(&fifo)
         .spawn()
