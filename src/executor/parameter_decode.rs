@@ -158,48 +158,6 @@ pub(in crate::executor) fn remove_matching_prefix(
         )
         .unwrap_or_else(|| remove_matching_prefix_bytes(value, pattern, length, extglob));
     }
-    // Plain-literal pattern (rubash#608): string equality is the only
-    // verdict removal_pattern_matches can return for this class (see
-    // literal_pattern_equality in conditional/pattern.rs), so the
-    // single candidate of exactly the pattern's byte length decides
-    // both match lengths — the literal case of the matches-nowhere
-    // short-circuit GNU documents for match_upattern (subst.c). The
-    // byte-spelling gate is applied first, exactly as
-    // removal_pattern_matches applies it ahead of the matcher; a
-    // candidate end that would split a marker pair is rejected just
-    // as the walk below rejects it, and a non-boundary byte length
-    // cannot match (the walk only ever tests char boundaries).
-    if super::conditional::pattern::pattern_is_plain_literal(pattern)
-        && !super::conditional::pattern::sides_need_byte_char_matching(pattern, value)
-    {
-        let end = pattern.len();
-        let matched = end <= value.len()
-            && value.is_char_boundary(end)
-            && !marker_pair_split_points(value).contains(&end)
-            && &value[..end] == pattern;
-        return if matched {
-            value[end..].to_string()
-        } else {
-            value.to_string()
-        };
-    }
-    // GNU subst.c:5124 remove_upattern tests prefix ends in order.
-    // With exactly one leading star and a plain tail, the only possible
-    // ends are right after an occurrence of that tail. rfind includes
-    // overlapping occurrences, and an empty tail handles a bare star.
-    let prechecked = removal_pair_gates_clean(pattern, value);
-    if let Some(tail) = pattern.strip_prefix('*') {
-        if prechecked
-            && value.is_ascii()
-            && super::conditional::pattern::pattern_is_plain_literal(tail)
-        {
-            let at = match length {
-                MatchLength::Shortest => value.find(tail),
-                MatchLength::Longest => value.rfind(tail),
-            };
-            return at.map_or(value, |i| &value[i + tail.len()..]).to_owned();
-        }
-    }
     if let Some(output) = remove_plain_glob(
         value,
         pattern,
@@ -217,6 +175,7 @@ pub(in crate::executor) fn remove_matching_prefix(
     // order the collected Vec produced. Boundaries that would split a
     // marker pair are not candidates (marker_pair_split_points).
     let split_points = marker_pair_split_points(value);
+    let prechecked = removal_pair_gates_clean(pattern, value);
     let candidate_matches = |word: &str| {
         if prechecked {
             removal_pattern_matches_prechecked(pattern, word, extglob)
@@ -270,39 +229,6 @@ pub(in crate::executor) fn remove_matching_suffix(
         )
         .unwrap_or_else(|| remove_matching_suffix_bytes(value, pattern, length, extglob));
     }
-    // Plain-literal suffix (rubash#608): mirror of the prefix fast
-    // path above — the only candidate is the suffix of exactly the
-    // pattern's byte length, for both match lengths.
-    if super::conditional::pattern::pattern_is_plain_literal(pattern)
-        && !super::conditional::pattern::sides_need_byte_char_matching(pattern, value)
-    {
-        let matched = value.len() >= pattern.len() && {
-            let start = value.len() - pattern.len();
-            value.is_char_boundary(start)
-                && !marker_pair_split_points(value).contains(&start)
-                && &value[start..] == pattern
-        };
-        return if matched {
-            value[..value.len() - pattern.len()].to_string()
-        } else {
-            value.to_string()
-        };
-    }
-    // The suffix version searches starts in the opposite order. Keep the
-    // general matcher for quoted operators, extglobs and byte spellings.
-    let prechecked = removal_pair_gates_clean(pattern, value);
-    if let Some(head) = pattern.strip_suffix('*') {
-        if prechecked
-            && value.is_ascii()
-            && super::conditional::pattern::pattern_is_plain_literal(head)
-        {
-            let at = match length {
-                MatchLength::Shortest => value.rfind(head),
-                MatchLength::Longest => value.find(head),
-            };
-            return at.map_or(value, |i| &value[..i]).to_owned();
-        }
-    }
     if let Some(output) = remove_plain_glob(
         value,
         pattern,
@@ -316,6 +242,7 @@ pub(in crate::executor) fn remove_matching_suffix(
     // with the same marker-pair split exclusion (rubash#1261: the `%`
     // form stranded the U+E000 sentinel half).
     let split_points = marker_pair_split_points(value);
+    let prechecked = removal_pair_gates_clean(pattern, value);
     let candidate_matches = |word: &str| {
         if prechecked {
             removal_pattern_matches_prechecked(pattern, word, extglob)
