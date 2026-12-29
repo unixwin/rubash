@@ -1,5 +1,43 @@
 # #2245 — comsub ShellState COW: design evaluation (2026-10-31)
 
+## Implementation note on main a6f68c1c7
+
+The original evaluation below predates #4675 and #5184. Its measured
+slope and projected end-to-end time are historical. There are now two
+different fork mechanisms (GNU `subst.c:7143 command_substitute`).
+
+* The mutable AST and function routes in
+  `executor/embedded_mutations/comsub_exec/ast_and_func.rs` use
+  `save_for_in_place_child`. In normal release execution the two variable
+  stores journal the prior state of each written name and roll it back.
+  A shared FUNCTION_STDIN needs the old buffer and cursor and falls back
+  to `clone_for_child_save`. Debug builds retain independent shadows to
+  check the journals.
+* The general command-list executor in
+  `executor/command_substitution/mod.rs` still constructs a separate
+  executor via `ShellState::clone`. Some specialized builtins such as
+  printf also clone just VarTable. VariableStore already shares its map
+  and typed cells. The remaining flat mirror copied both names/values
+  and attribute flags eagerly on every actual clone.
+* Share those two maps independently. Clearing an absent alias marker
+  can keep both shared. Trap reset, errexit changes and last-argument
+  binding (GNU `execute_cmd.c:4188 bind_lastarg`) can write even if the
+  script only reads variables. A value write can now leave attributes
+  shared. The first real write to each shared map still copies that map.
+  A child that writes both can still pay both costs. The journal-only
+  path has no additional snapshot and no expected variable-slope win.
+* Insert, removal, mutable lookup, entry, retain, array edits via get_mut,
+  attribute flag changes, list import/restore and rollback all detach via
+  mutable map access. Existing invalidation and journaling precede
+  mutation, including probes. Rollback restores directly without logging
+  into an enclosing layer. Wholesale replacement moves the table after
+  journaling both name sets. Cache cells, identity, generations, parsed
+  views, stdin bookkeeping, freshness state and undo logs stay per-table.
+  The shared maps contain plain values. No changes to shortcut admission,
+  current-shell substitutions, fd ownership, history or random state.
+
+## Historical evaluation
+
 **Verdict: DESIGN-ONLY.** The design is evaluated to implementation-ready
 precision (Tier-2 blueprint in §5), but the change does not close as a
 small patch: the issue's own charter assigns it to the post-1.5.0 Session

@@ -53,6 +53,7 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Deref;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -298,8 +299,12 @@ fn unstable_text(text: &str) -> bool {
 /// typed cell stale. Attribute operations MUST use the methods below.
 #[derive(Debug)]
 pub struct VarTable {
-    values: FxHashMap<String, String>,
-    attrs: FxHashMap<String, VarAttrs>,
+    // #2245: a fork copy shares these independently. Child bookkeeping
+    // (e.g. binding "_") often writes values without changing attributes.
+    // In-place children still journal before mutation. Keep identity,
+    // caches, undo logs and freshness state local to each table.
+    values: Rc<FxHashMap<String, String>>,
+    attrs: Rc<FxHashMap<String, VarAttrs>>,
     /// Identity of this logical table (rubash#3232). Assigned at
     /// construction — and re-assigned by `Clone` (see the manual impl
     /// below): every table object owns a unique id for its whole life.
@@ -421,8 +426,8 @@ impl Deref for VarTable {
 impl Default for VarTable {
     fn default() -> Self {
         VarTable {
-            values: FxHashMap::default(),
-            attrs: FxHashMap::default(),
+            values: Rc::default(),
+            attrs: Rc::default(),
             instance_id: NEXT_TABLE_INSTANCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             trap_generation: 0,
             setopt_generation: 0,
@@ -501,7 +506,7 @@ impl Clone for VarTable {
 impl From<HashMap<String, String>> for VarTable {
     fn from(values: HashMap<String, String>) -> Self {
         let mut table = VarTable {
-            values: values.into_iter().collect(),
+            values: Rc::new(values.into_iter().collect()),
             histtimeformat_known: std::cell::Cell::new(None),
             ..VarTable::default()
         };
@@ -545,7 +550,7 @@ impl VarTable {
             list_log_len: self.list_log.len(),
             list_log_epoch: self.list_log_epoch,
             #[cfg(debug_assertions)]
-            shadow: (self.values.clone(), self.attrs.clone()),
+            shadow: ((*self.values).clone(), (*self.attrs).clone()),
         });
         VarTable {
             boundary: Some(self.journal.len() - 1),
@@ -593,27 +598,27 @@ impl VarTable {
                 }
                 match prior {
                     Some(value) => {
-                        self.values.insert(name, value);
+                        Rc::make_mut(&mut self.values).insert(name, value);
                     }
                     None => {
-                        self.values.remove(&name);
+                        Rc::make_mut(&mut self.values).remove(&name);
                     }
                 }
             }
             for (name, prior) in layer.attrs {
                 match prior {
                     Some(attrs) => {
-                        self.attrs.insert(name, attrs);
+                        Rc::make_mut(&mut self.attrs).insert(name, attrs);
                     }
                     None => {
-                        self.attrs.remove(&name);
+                        Rc::make_mut(&mut self.attrs).remove(&name);
                     }
                 }
             }
             #[cfg(debug_assertions)]
             {
-                assert_eq!(self.values, layer.shadow.0, "journal missed a value");
-                assert_eq!(self.attrs, layer.shadow.1, "journal missed an attribute");
+                assert_eq!(*self.values, layer.shadow.0, "journal missed a value");
+                assert_eq!(*self.attrs, layer.shadow.1, "journal missed an attribute");
             }
             // Snapshots opened inside the region die with it; older ones
             // keep their marks, and the writes logged since are dropped
@@ -818,10 +823,10 @@ impl VarTable {
             self.journal_value(key);
             match value {
                 Some(value) => {
-                    self.values.insert(key.to_string(), value.to_string());
+                    Rc::make_mut(&mut self.values).insert(key.to_string(), value.to_string());
                 }
                 None => {
-                    self.values.remove(key);
+                    Rc::make_mut(&mut self.values).remove(key);
                 }
             }
         }
@@ -902,11 +907,20 @@ impl VarTable {
         self.stdin_rebound = rebound;
     }
 
+    // Record invalidation and journal probes even on misses, but avoid
+    // copying a shared map to remove an absent __RUBASH_ALIAS_STREAMED.
+    fn values_if_present(&mut self, key: &str) -> Option<&mut FxHashMap<String, String>> {
+        if Rc::strong_count(&self.values) > 1 && !self.values.contains_key(key) {
+            return None;
+        }
+        Some(Rc::make_mut(&mut self.values))
+    }
+
     /// Mirror `HashMap::insert` through the choke-point.
     pub(crate) fn insert(&mut self, key: String, value: String) -> Option<String> {
         self.note_mirror_write(&key);
         self.journal_value(&key);
-        self.values.insert(key, value)
+        Rc::make_mut(&mut self.values).insert(key, value)
     }
 
     /// Mirror `HashMap::remove` through the choke-point. A mirror removal
@@ -915,7 +929,7 @@ impl VarTable {
     pub(crate) fn remove(&mut self, key: &str) -> Option<String> {
         self.note_mirror_write(key);
         self.journal_value(key);
-        self.values.remove(key)
+        self.values_if_present(key)?.remove(key)
     }
 
     /// Mirror `HashMap::get_mut` through the choke-point. Conservative:
@@ -927,7 +941,7 @@ impl VarTable {
         if key == crate::executor::types::FUNCTION_STDIN {
             self.stdin_rewrites += 1;
         }
-        self.values.get_mut(key)
+        self.values_if_present(key)?.get_mut(key)
     }
 
     /// Mirror `HashMap::entry` through the choke-point. Conservative like
@@ -940,7 +954,7 @@ impl VarTable {
     ) -> std::collections::hash_map::Entry<'_, String, String> {
         self.note_mirror_write(&key);
         self.journal_value(&key);
-        self.values.entry(key)
+        Rc::make_mut(&mut self.values).entry(key)
     }
 
     /// Mirror `HashMap::retain` through the choke-point. The predicate
@@ -981,7 +995,7 @@ impl VarTable {
         // The predicate may rewrite any value in place.
         self.parsed.get_mut().clear();
         if self.tracked.is_empty() {
-            self.values.retain(f);
+            Rc::make_mut(&mut self.values).retain(f);
             return;
         }
         let maybe_touched: Vec<String> = self
@@ -990,7 +1004,7 @@ impl VarTable {
             .filter(|name| self.values.contains_key(*name))
             .cloned()
             .collect();
-        self.values.retain(f);
+        Rc::make_mut(&mut self.values).retain(f);
         for name in maybe_touched {
             self.note_mirror_write(&name);
         }
@@ -1277,13 +1291,13 @@ impl VarTable {
     fn import_attr_strings(&mut self) {
         for key in ATTR_KEYS {
             for name in self.string_marked_names(key) {
-                let attrs = self.attrs.entry(name).or_default();
+                let attrs = Rc::make_mut(&mut self.attrs).entry(name).or_default();
                 if let Some(flag) = attrs.flag_mut(key) {
                     *flag = true;
                 }
             }
         }
-        self.attrs.retain(|_, attrs| !attrs.is_empty());
+        Rc::make_mut(&mut self.attrs).retain(|_, attrs| !attrs.is_empty());
     }
 
     /// The value map itself (the `Deref` target, named for call sites
@@ -1484,7 +1498,8 @@ impl VarTable {
     /// variable is gone, GNU keeps no trace without a variable).
     pub(crate) fn remove_unset_marks(&mut self, name: &str) {
         self.journal_attr(name);
-        if let Some(old) = self.attrs.remove(name) {
+        if let Some(old) = self.attrs.get(name).copied() {
+            Rc::make_mut(&mut self.attrs).remove(name);
             self.lists_changed(old, VarAttrs::default());
             crate::executor::loop_plan::bump_armed_epoch();
         }
@@ -1517,9 +1532,9 @@ impl VarTable {
         crate::executor::loop_plan::bump_armed_epoch();
         self.lists_changed(old, new);
         if new.is_empty() {
-            self.attrs.remove(name);
+            Rc::make_mut(&mut self.attrs).remove(name);
         } else {
-            self.attrs.insert(name.to_string(), new);
+            Rc::make_mut(&mut self.attrs).insert(name.to_string(), new);
         }
     }
 
@@ -1539,10 +1554,9 @@ impl VarTable {
         self.note_mirror_write(key);
         self.journal_value(key);
         if names.is_empty() {
-            self.values.remove(key);
+            Rc::make_mut(&mut self.values).remove(key);
         } else {
-            self.values
-                .insert(key.to_string(), names.join(DATA_DOLLAR_STR));
+            Rc::make_mut(&mut self.values).insert(key.to_string(), names.join(DATA_DOLLAR_STR));
         }
         self.list_text = [None, None];
         if VarAttrs::default().flag(key).is_some() {
@@ -1560,19 +1574,24 @@ impl VarTable {
             for name in flagged {
                 if !members.contains(name.as_str()) {
                     self.journal_attr(&name);
-                    if let Some(flag) = self.attrs.get_mut(&name).and_then(|a| a.flag_mut(key)) {
+                    if let Some(flag) = Rc::make_mut(&mut self.attrs)
+                        .get_mut(&name)
+                        .and_then(|a| a.flag_mut(key))
+                    {
                         *flag = false;
                     }
                 }
             }
             for name in &members {
                 self.journal_attr(name);
-                let attrs = self.attrs.entry(name.to_string()).or_default();
+                let attrs = Rc::make_mut(&mut self.attrs)
+                    .entry(name.to_string())
+                    .or_default();
                 if let Some(flag) = attrs.flag_mut(key) {
                     *flag = true;
                 }
             }
-            self.attrs.retain(|_, attrs| !attrs.is_empty());
+            Rc::make_mut(&mut self.attrs).retain(|_, attrs| !attrs.is_empty());
         }
     }
 
@@ -1627,7 +1646,7 @@ impl VarTable {
         let Some(value) = value else {
             self.note_mirror_write(key);
             self.journal_value(key);
-            self.values.remove(key);
+            Rc::make_mut(&mut self.values).remove(key);
             if VarAttrs::default().flag(key).is_some() {
                 let flagged: Vec<String> = self
                     .attrs
@@ -1637,11 +1656,14 @@ impl VarTable {
                     .collect();
                 for name in flagged {
                     self.journal_attr(&name);
-                    if let Some(flag) = self.attrs.get_mut(&name).and_then(|a| a.flag_mut(key)) {
+                    if let Some(flag) = Rc::make_mut(&mut self.attrs)
+                        .get_mut(&name)
+                        .and_then(|a| a.flag_mut(key))
+                    {
                         *flag = false;
                     }
                 }
-                self.attrs.retain(|_, attrs| !attrs.is_empty());
+                Rc::make_mut(&mut self.attrs).retain(|_, attrs| !attrs.is_empty());
             }
             return;
         };
@@ -1663,9 +1685,9 @@ impl VarTable {
         }
         self.lists_changed(old, attrs);
         if attrs.is_empty() {
-            self.attrs.remove(name);
+            Rc::make_mut(&mut self.attrs).remove(name);
         } else {
-            self.attrs.insert(name.to_string(), attrs);
+            Rc::make_mut(&mut self.attrs).insert(name.to_string(), attrs);
         }
     }
 
@@ -1711,13 +1733,12 @@ impl VarTable {
         if normalize {
             let mut names = self.string_marked_names(key);
             names.push(name.to_owned());
-            self.values
-                .insert(key.to_owned(), names.join(DATA_DOLLAR_STR));
-        } else if let Some(value) = self.values.get_mut(key) {
+            Rc::make_mut(&mut self.values).insert(key.to_owned(), names.join(DATA_DOLLAR_STR));
+        } else if let Some(value) = Rc::make_mut(&mut self.values).get_mut(key) {
             value.push_str(DATA_DOLLAR_STR);
             value.push_str(name);
         } else {
-            self.values.insert(key.to_owned(), name.to_owned());
+            Rc::make_mut(&mut self.values).insert(key.to_owned(), name.to_owned());
         }
     }
 
@@ -1735,10 +1756,9 @@ impl VarTable {
         self.note_mirror_write(key);
         self.journal_value(key);
         if names.is_empty() {
-            self.values.remove(key);
+            Rc::make_mut(&mut self.values).remove(key);
         } else {
-            self.values
-                .insert(key.to_string(), names.join(DATA_DOLLAR_STR));
+            Rc::make_mut(&mut self.values).insert(key.to_string(), names.join(DATA_DOLLAR_STR));
         }
     }
 }

@@ -124,7 +124,7 @@ fn marker_append_preserves_duplicates_and_import_normalization() {
     ] {
         for name in ["", "a", "b", "new", "α"] {
             let old = seed.join(DATA_DOLLAR_STR);
-            vars.values.insert(key.into(), old.clone());
+            vars.insert(key.into(), old.clone());
             let expected = if seed.contains(&name) {
                 old
             } else {
@@ -495,4 +495,55 @@ fn restoring_a_list_snapshot_undoes_every_later_membership_change() {
     t.restore_attr_string(EXPORTED_VARS, snapshot.clone());
     assert_eq!(t.marked_names(EXPORTED_VARS), ["dropped", "kept"]);
     assert_eq!(t.get(EXPORTED_VARS), snapshot.as_ref());
+}
+
+#[test]
+fn issue2245_mirror_and_attributes_detach_independently() {
+    let mut parent = table();
+    parent.insert("v".into(), "parent".into());
+    parent.track_cell("v");
+    parent.mark_name(EXPORTED_VARS, "v");
+    let mut child = parent.clone();
+    child.remove("__RUBASH_ALIAS_STREAMED");
+    assert!(child.get_mut("absent").is_none());
+    child.mark_name(EXPORTED_VARS, "v");
+    child.remove_unset_marks("missing");
+    assert!(Rc::ptr_eq(&parent.values, &child.values));
+    assert!(Rc::ptr_eq(&parent.attrs, &child.attrs));
+
+    child.get_mut("v").unwrap().push('!');
+    assert!(!Rc::ptr_eq(&parent.values, &child.values));
+    assert!(Rc::ptr_eq(&parent.attrs, &child.attrs));
+    assert!(parent.cell_is_fresh("v"));
+    assert!(!child.cell_is_fresh("v"));
+    assert_eq!(parent["v"], "parent");
+
+    let mut nested = child.clone();
+    nested.unmark_name(EXPORTED_VARS, "v");
+    assert!(Rc::ptr_eq(&nested.values, &child.values));
+    assert!(!Rc::ptr_eq(&nested.attrs, &child.attrs));
+    assert!(child.attr_of("v").exported);
+    assert!(!nested.attr_of("v").exported);
+    child.retain(|_, _| false);
+    assert_eq!(nested["v"], "parent!");
+}
+
+#[test]
+fn issue2245_clone_inside_boundary_can_roll_back_independently() {
+    let mut live = table();
+    live.insert("x".into(), "before".into());
+    live.mark_name(EXPORTED_VARS, "x");
+    let mark = live.open_boundary().boundary_mark().unwrap();
+    live.entry("x".into()).and_modify(|value| value.push('!'));
+    live.remove_unset_marks("x");
+    let mut fork = live.clone();
+    live.roll_back(mark, |_, _, _| {});
+    assert_eq!(live["x"], "before");
+    assert!(live.attr_of("x").exported);
+    assert_eq!(fork["x"], "before!");
+    assert!(!fork.attr_of("x").exported);
+    fork.remove("x");
+    fork.roll_back(mark, |_, _, _| {});
+    assert_eq!(fork["x"], "before");
+    assert!(fork.attr_of("x").exported);
 }
