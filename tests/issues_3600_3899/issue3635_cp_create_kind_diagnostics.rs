@@ -69,33 +69,33 @@ fn run_rubash_in(dir: &Path, script: &str) -> (String, String, Option<i32>) {
     )
 }
 
-fn run_rubash(tag: &str, script: &str) -> (String, String, Option<i32>) {
-    run_rubash_in(&scratch_dir(tag), script)
+// Create a non-writable parent in the scratch tree. A destination under
+// / can yield EROFS instead of EACCES or even succeed on a writable root.
+fn denied_copy(tag: &str, source: &str, kind: &str) {
+    let dir = scratch_dir(tag);
+    let dst = dir.join("blocked").join("target");
+    let dst = dst.display();
+    let script = format!(
+        "mkdir src blocked\nchmod 555 blocked\ncp {source} '{dst}'\n\
+         rc=$?\nchmod 755 blocked\nexit $rc\n"
+    );
+    let (stdout, stderr, rc) = run_rubash_in(&dir, &script);
+    assert_eq!(stdout, "");
+    assert_eq!(rc, Some(1));
+    assert_eq!(
+        stderr,
+        format!("cp: cannot create {kind} '{dst}': Permission denied\n")
+    );
 }
 
 #[test]
 fn cp_regular_file_create_failure_names_regular_file() {
-    let (stdout, stderr, rc) = run_rubash("regular-file", "cp /dev/null /zero-length-file-x3635\n");
-    assert_eq!(stdout, "");
-    assert_eq!(rc, Some(1));
-    assert_eq!(
-        stderr,
-        "cp: cannot create regular file '/zero-length-file-x3635': Permission denied\n"
-    );
+    denied_copy("regular-file", "/dev/null", "regular file");
 }
 
 #[test]
 fn cp_directory_create_failure_names_directory() {
-    let (stdout, stderr, rc) = run_rubash(
-        "directory",
-        "mkdir -p /tmp/rb3635-src/a\ncp -r /tmp/rb3635-src/a /zero-dir-x3635\n",
-    );
-    assert_eq!(stdout, "");
-    assert_eq!(rc, Some(1));
-    assert_eq!(
-        stderr,
-        "cp: cannot create directory '/zero-dir-x3635': Permission denied\n"
-    );
+    denied_copy("directory", "-r src", "directory");
 }
 
 /// GNU copy.c copy_dir: a failed child is diagnosed at ITS node —

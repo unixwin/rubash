@@ -14,6 +14,8 @@ fn rubash(script: &str) -> (String, String, Option<i32>) {
     let output = Command::new(env!("CARGO_BIN_EXE_rubash"))
         .arg("-c")
         .arg(script)
+        // The prefix searches must see only the variables defined by the probe.
+        .env_clear()
         .env("LC_ALL", "C")
         .output()
         .expect("run rubash");
