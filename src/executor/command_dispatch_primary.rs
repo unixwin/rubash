@@ -485,6 +485,12 @@ impl Executor {
                 use_standard_path,
             } => {
                 let mut command = cmd.clone();
+                let consumed = cmd.words.len().saturating_sub(words.len());
+                if command.word_metadata.len() == cmd.words.len() {
+                    command.word_metadata.drain(..consumed);
+                } else {
+                    command.word_metadata.clear();
+                }
                 command.words = words;
                 self.execute_command_without_aliases_with_path(&command, use_standard_path)
             }
