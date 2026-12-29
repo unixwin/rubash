@@ -4481,13 +4481,17 @@ impl Executor {
                     && !self.shell_state.function_def_infos.get(&cmd.words[0])
                         .is_some_and(|info| !info.def_redirects.is_empty())
             })
-            // The child reparses the writer. Restrict its arguments to
-            // bare identifiers and simple variable references so quoting
-            // and compound expansions cannot change in transport.
-            && commands[0].words[1..].iter().all(|word| {
+            // Reparse a quoted argument only with its original token.
+            // Rendering its cooked value loses spaces and quoted newlines.
+            && commands[0].words.iter().enumerate().skip(1).all(|(i, word)| {
                 let name = word.strip_prefix('$').unwrap_or(word);
-                !name.is_empty()
-                    && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                if !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+                    return true;
+                }
+                commands[0].word_metadata.get(i)
+                    .filter(|meta| meta.value == *word)
+                    .and_then(|meta| meta.raw.strip_prefix('"')?.strip_suffix('"'))
+                    .is_some_and(|inner| inner.chars().all(|c| !matches!(c, '"' | '`' | '(' | ')')))
             })
             && self.stdin_string_for_command(commands[0]).is_none()
         {

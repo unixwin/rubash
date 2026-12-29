@@ -90,3 +90,22 @@ echo "$x"
     assert_eq!(out.stdout, b"stream\n");
     assert_eq!(out.stderr, b"side\n");
 }
+
+#[test]
+fn quoted_writer_argument_preserves_fields_and_early_pipe_close() {
+    let probe = r#"
+produce() ( exec awk -v word="$1" 'BEGIN {for(i=0;i<200000;i++)print word;print "reached EOF" > "/dev/stderr"}' )
+take() { read -r a; echo "$a"; }
+v=two
+x=$(produce "one ${v}" | take; echo "${PIPESTATUS[*]}")
+echo "$x"
+"#;
+    let out = Command::new(env!("CARGO_BIN_EXE_rubash"))
+        .args(["-c", probe])
+        .env_remove("BASH_ENV")
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    assert_eq!(out.stdout, b"one two\n141 0\n");
+    assert!(out.stderr.is_empty(), "{:?}", out.stderr);
+}
