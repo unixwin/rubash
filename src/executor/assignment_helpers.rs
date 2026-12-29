@@ -706,7 +706,7 @@ fn unquote_assoc_stored_segment(value: &str) -> String {
     unquote_stored_element_value(value)
 }
 
-fn assoc_entries_uncached(value: &str) -> Vec<(String, String)> {
+pub(crate) fn assoc_entries_uncached(value: &str) -> Vec<(String, String)> {
     let Some(inner) = value
         .strip_prefix('(')
         .and_then(|value| value.strip_suffix(')'))
