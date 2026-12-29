@@ -93,3 +93,26 @@ Same boundary as the mvdan-sh pin (#3033 decides any dedicated lane):
 this pin deliberately adds no CI job; it runs wherever the full
 integration-test set runs — the #3430 pin-stem census enumerates new
 test stems by default, so the module is covered without workflow edits.
+
+## Full issue #2212 differential run
+
+Run the driver once per interpreter from the repository root. Use absolute
+paths to the executables. Each file gets a separate one-hour watchdog.
+
+```sh
+driver=tests/fixtures/ecosuite/bats-core/own-suite/run-own-suite.sh
+bash "$driver" --full "$PWD/third_party/bash/bash" gnu.tsv
+bash "$driver" --full "$PWD/target/release/rubash" rubash.tsv
+diff -u gnu.tsv rubash.tsv
+```
+
+The full run includes all of bats.bats, suite.bats and bats_pipe.bats and
+keeps the signal-sensitive Ctrl-C case. The pinned revision has 422 cases
+in ten files. The driver sets TERM=dumb for the pretty formatter and
+LC_ALL=C.UTF-8. A partial TAP plan leaves its completed cases in the
+ledger and adds an incomplete row with the exit code and counts. Check
+the ledger for failures and incomplete rows even when the driver exits
+successfully. The default CI selection is unchanged.
+
+Run `bash tests/fixtures/ecosuite/bats-core/own-suite/test-driver.sh` to
+check full and filtered selection, timeouts and incomplete TAP output.
