@@ -1307,6 +1307,28 @@ pub(super) fn append_array_value(
     if crate::executor::assignment_expansion::dbg_aav_enabled() {
         eprintln!("[AAV] value={value:?}");
     }
+    // GNU arrayfunc.c:700 assign_compound_array_list starts at zero
+    // for a replacement. With only ordinary words separated by spaces,
+    // splitting, brace/glob expansion and dequoting are all identities.
+    // Build the final map directly, without either intermediate token list.
+    if empty_base && !integer && entries.case == ElementCase::None {
+        if let Some(body) = value.strip_prefix('(').and_then(|v| v.strip_suffix(')')) {
+            if body
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b" _.-".contains(&b))
+            {
+                for (index, field) in body.split_ascii_whitespace().enumerate() {
+                    entries.insert(index, field.to_owned());
+                }
+                return Ok(IndexedAppendOutcome {
+                    entries: Some(entries.mutations),
+                    appended: Vec::new(),
+                    appended_only: false,
+                    bad_subscript: None,
+                });
+            }
+        }
+    }
     // An unquoted expansion's glued fields that hold nothing any later pass
     // acts on stay ONE token here and are stored straight from its slices
     // below, instead of being re-split and then re-scanned field by field.
