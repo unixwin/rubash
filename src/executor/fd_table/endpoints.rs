@@ -459,6 +459,22 @@ impl FileFd {
     }
 }
 
+impl FileFd {
+    /// Hand the open descriptor itself to the caller, keeping its
+    /// number: the adopting walk then holds exactly what its own open
+    /// would have returned. None for a socket or a shared handle, which
+    /// are closed by the drop here.
+    pub(crate) fn into_redirect_file(this: Rc<Self>) -> Option<crate::fd::RedirectFile> {
+        let file = Rc::into_inner(this)?;
+        if file.is_socket || file.closed.replace(true) {
+            return None;
+        }
+        Some(crate::fd::RedirectFile::from(crate::fd::handle_to_file(
+            file.handle,
+        )))
+    }
+}
+
 impl Drop for FileFd {
     fn drop(&mut self) {
         self.close_now();

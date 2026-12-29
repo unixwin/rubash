@@ -549,3 +549,94 @@ fn dynamic_fd_allocation_reuses_holes_up_to_the_soft_limit() {
     );
     assert_eq!(text(&out.stdout), "49\n20\n21\n35\n50\n54\n55\n2 unset\n");
 }
+
+#[cfg(unix)]
+#[test]
+fn compound_output_redirect_is_opened_once() {
+    // GNU 5.3.20 opens each entry once (redir.c do_redirections ->
+    // redir_open), so a target the umask leaves without owner write is
+    // still writable through that open.
+    let dir = scratch_dir("compound-once");
+    let out = run_in(
+        &dir,
+        "umask 222\n\
+         for x in 1 2; do echo for$x; done >n1\n\
+         if :; then echo if; fi >n2\n\
+         while read -r l; do echo $l; done <<<w >n3\n\
+         until false; do echo u; break; done 2>n4 >n5\n\
+         exec 3>n6; echo three >&3; exec 3>&-\n\
+         cat n1 n2 n3 n5 n6",
+    );
+    assert_eq!(text(&out.stderr), "");
+    assert_eq!(text(&out.stdout), "for1\nfor2\nif\nw\nu\nthree\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn exec_walk_keeps_the_saves_a_redirect_can_read() {
+    // GNU 5.3.20 registers the undo save before the dup2 (redir.c
+    // add_undo_redirect), so an entry can name the save of its own
+    // redirector, and a later entry of the list can name an earlier one.
+    let dir = scratch_dir("exec-saves");
+    let out = run_in(
+        &dir,
+        "exec 1>&10; echo self-save\n\
+         exec 9>seed; exec 9>o1 1>&10; echo later-entry\n\
+         exec 1>&2 2>&1; cat seed o1",
+    );
+    assert_eq!(text(&out.stdout), "self-save\n");
+    assert!(text(&out.stderr).ends_with("10: Bad file descriptor\nlater-entry\n"));
+}
+
+#[cfg(unix)]
+#[test]
+fn exec_without_saves_leaves_earlier_descriptors_in_place() {
+    // GNU 5.3.20: each persistent redirect replaces only its own number.
+    let dir = scratch_dir("exec-keep");
+    let out = run_in(
+        &dir,
+        "exec 4<>rw4\n\
+         exec >>out; echo o\n\
+         exec 3>>log\n\
+         echo y3 >&3\n\
+         echo y4 >&4\n\
+         exec 3>&-\n\
+         cat log rw4 out >&2\n\
+         exec >&- >|\"a b\"\n\
+         echo to-ab; exec 4>&-; cat \"a b\" >&2",
+    );
+    assert_eq!(text(&out.stdout), "");
+    assert_eq!(text(&out.stderr), "y3\ny4\no\nto-ab\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn exec_output_through_a_dangling_symlink_keeps_the_link() {
+    // GNU 5.3.20 opens the target once and follows the link: the file it
+    // names gets the output and the link stays a link.
+    let dir = scratch_dir("exec-dangling");
+    let out = run_in(
+        &dir,
+        "ln -s nowhere l; exec >l; echo via; exec >&2; test -L l && cat nowhere",
+    );
+    assert_eq!(text(&out.stderr), "via\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn external_child_keeps_descriptor_numbers_under_a_low_limit() {
+    // GNU 5.3.20 descriptors are real ones, so a child inherits each at
+    // its own number however little room `ulimit -n` leaves above them.
+    let dir = scratch_dir("low-limit-pins");
+    let out = run_in(
+        &dir,
+        "ulimit -n 13\n\
+         exec 12>>hi\n\
+         /bin/bash -c 'echo to-12 >&12'\n\
+         exec 10>>lo\n\
+         /bin/bash -c 'echo to-10 >&10; echo again-12 >&12'\n\
+         cat lo hi",
+    );
+    assert_eq!(text(&out.stderr), "");
+    assert_eq!(text(&out.stdout), "to-10\nto-12\nagain-12\n");
+}
