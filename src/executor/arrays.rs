@@ -327,6 +327,17 @@ fn split_mixed_ifs(value: &str, ifs: &str) -> Vec<String> {
             if index < chars.len() {
                 let (next_unit, _) = next_ifs_unit(&chars, index);
                 if !is_unit_ifs_whitespace(next_unit) && ifs_units.contains(&next_unit) {
+                    // GNU subst.c:list_string consumes only the first byte of
+                    // a nonwhite delimiter after a field and IFS whitespace.
+                    // Its remaining bytes each delimit an empty field. Count
+                    // payload bytes only, never the transport escape. Leading
+                    // whitespace is skipped before GNU enters this loop.
+                    if !current.is_empty() {
+                        let (IfsUnit::Plain(ch) | IfsUnit::Escaped(ch)) = next_unit;
+                        for _ in 1..ch.len_utf8() {
+                            fields.push(std::mem::take(&mut current));
+                        }
+                    }
                     continue;
                 }
             }

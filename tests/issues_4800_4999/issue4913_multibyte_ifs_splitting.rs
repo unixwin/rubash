@@ -38,7 +38,7 @@ IFS=$'\uE002'; arr=(a b); printf '<%s>' ${arr[@]}; echo
     assert_eq!(code, Some(0), "stderr: {stderr}");
     assert_eq!(
         stdout,
-        "<a><b>\n<a><><b>\n<a><b>\n<a><b>\n<a><b>\n<a><b>\n<a><b>\n"
+        "<a><b>\n<a><><b>\n<a><b>\n<a><b>\n<a><><><b>\n<a><b>\n<a><b>\n"
     );
 }
 
@@ -55,4 +55,30 @@ test "$1" = $'a\uE001b' && echo eq=yes || echo eq=no
     );
     assert_eq!(code, Some(0), "stderr: {stderr}");
     assert_eq!(stdout, "argc=1\neq=yes\n");
+}
+
+#[test]
+fn issue4913_whitespace_before_nonwhite_ifs_counts_payload_bytes() {
+    let (stdout, stderr, code) = run_utf8(
+        r#"
+for c in : é $'\uE002' $'\U0001F600'; do
+    IFS="$c "
+    for x in " ${c}b" "a${c} b" "a  ${c} b"; do
+        printf '<%s>' $x
+        echo
+    done
+done
+"#,
+    );
+    assert_eq!(code, Some(0), "stderr: {stderr}");
+    assert_eq!(stderr, "");
+    assert_eq!(
+        stdout,
+        concat!(
+            "<><b>\n<a><b>\n<a><b>\n",
+            "<><b>\n<a><b>\n<a><><b>\n",
+            "<><b>\n<a><b>\n<a><><><b>\n",
+            "<><b>\n<a><b>\n<a><><><><b>\n"
+        )
+    );
 }
