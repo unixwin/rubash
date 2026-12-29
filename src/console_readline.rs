@@ -416,6 +416,72 @@ struct INPUT_RECORD {
 mod tests {
     use super::*;
 
+    // Run in a separate process so changing the console cannot detach the
+    // test runner, and a blocking ReadConsoleInputW cannot hang the suite.
+    #[cfg(windows)]
+    #[test]
+    fn issue5124_console_deadline_after_ignored_event() {
+        use std::os::windows::io::AsRawHandle;
+        use std::time::{Duration, Instant};
+        use windows_sys::Win32::System::Console::{
+            AllocConsole, FreeConsole, WriteConsoleInputW, FOCUS_EVENT,
+        };
+
+        const CHILD: &str = "RUBASH_5124_CONSOLE_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+                .arg("issue5124_console_deadline_after_ignored_event")
+                .env(CHILD, "1")
+                .spawn()
+                .unwrap();
+            let limit = Instant::now() + Duration::from_secs(10);
+            loop {
+                if let Some(status) = child.try_wait().unwrap() {
+                    assert!(status.success(), "console probe failed: {status}");
+                    return;
+                }
+                if Instant::now() >= limit {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    panic!("console read hung after an ignored focus event");
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+
+        // SAFETY: detach only this isolated process from any inherited console.
+        unsafe {
+            FreeConsole();
+            assert_ne!(AllocConsole(), 0);
+        }
+        let input = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open("CONIN$")
+            .unwrap();
+        let mut console = RawConsole {
+            handle: input.as_raw_handle(),
+            cooked_mode: 0,
+            raw: false,
+            pending_high_surrogate: None,
+        };
+        let focus = WIN_INPUT_RECORD {
+            EventType: FOCUS_EVENT as u16,
+            ..Default::default()
+        };
+        let mut written = 0;
+        // SAFETY: input stays open and both pointers are valid for one record.
+        assert_ne!(
+            unsafe { WriteConsoleInputW(console.handle, &focus, 1, &mut written) },
+            0
+        );
+        assert_eq!(written, 1);
+        let end = Instant::now() + Duration::from_millis(100);
+        let err = console.next_key_until(Some(end)).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::TimedOut);
+        assert!(Instant::now() >= end);
+    }
+
     #[test]
     fn arrow_keys_translate_to_csi_sequences() {
         assert_eq!(translate_console_key(0x26, None), vec!['\x1b', '[', 'A']);
