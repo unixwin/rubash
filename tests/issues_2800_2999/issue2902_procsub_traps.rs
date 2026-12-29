@@ -52,3 +52,41 @@ command > third && echo empty
         "created\nnested\nrefused\nempty\n"
     );
 }
+
+// execute_cmd.c:2620 execute_pipeline starts the writer before the reader.
+// Use a finite writer so a regression cannot exhaust the test machine.
+#[test]
+fn function_pipeline_stops_writer_when_reader_returns() {
+    let probe = r#"
+producer() ( exec awk 'BEGIN {for(i=0;i<200000;i++)print "one";print "reached EOF" > "/dev/stderr"}' )
+take() { read -r a; echo "$a"; }
+x=$(producer | take; echo "${PIPESTATUS[*]}")
+echo "$x"
+"#;
+    let out = Command::new(env!("CARGO_BIN_EXE_rubash"))
+        .args(["-c", probe])
+        .env_remove("BASH_ENV")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{:?}", out.stderr);
+    assert_eq!(String::from_utf8(out.stdout).unwrap(), "one\n141 0\n");
+    assert!(out.stderr.is_empty(), "{:?}", out.stderr);
+}
+
+#[test]
+fn function_pipeline_keeps_writer_definition_redirects() {
+    let probe = r#"
+f() ( echo side >&5; echo stream ) 5>&2
+g() { read -r v; echo "$v"; }
+x=$(f | g)
+echo "$x"
+"#;
+    let out = Command::new(env!("CARGO_BIN_EXE_rubash"))
+        .args(["-c", probe])
+        .env_remove("BASH_ENV")
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    assert_eq!(out.stdout, b"stream\n");
+    assert_eq!(out.stderr, b"side\n");
+}

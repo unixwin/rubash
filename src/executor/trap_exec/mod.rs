@@ -6002,6 +6002,36 @@ impl Executor {
         spawn_index: usize,
         spawn_plan: Option<&super::external_setup::ProcsubSpawnPlan>,
     ) -> Option<Rc<FileFd>> {
+        let (child_proc, reader) =
+            self.spawn_shell_writer(source, line, binder_saves, spawn_index, spawn_plan, true)?;
+        let pid = child_proc.id();
+        self.background_children
+            .insert(pid, crate::fd::SpawnedChild::from(child_proc));
+        // rubash#1952: mark the pid as a streamed procsub
+        // producer so the boundary reap can spend its one
+        // bounded grace wait on it (job_builtins.rs).
+        self.procsub_stream_children.insert(pid, false);
+        // GNU process_substitute records the child in $!
+        // (subst.c assigns last_made_pid).
+        self.shell_state.last_background_pid = Some(pid);
+        // rubash#2560: ... and as last_procsub_child
+        // (subst.c procsub_add), which a bare `wait`
+        // settles when it is still $!.
+        self.shell_state.last_procsub_pid = Some(pid);
+        Some(reader)
+    }
+
+    // The parent owns the wait. Only a process substitution registers
+    // the pid as an asynchronous job and changes $!.
+    pub(in crate::executor) fn spawn_shell_writer(
+        &mut self,
+        source: &str,
+        line: Option<usize>,
+        binder_saves: &[(usize, u32, u32)],
+        spawn_index: usize,
+        spawn_plan: Option<&super::external_setup::ProcsubSpawnPlan>,
+        procsub: bool,
+    ) -> Option<(std::process::Child, Rc<FileFd>)> {
         use std::process::Command;
         let exe = test_rubash_binary_from_env()
             .or_else(test_rubash_binary_from_current_exe)
@@ -6082,7 +6112,7 @@ impl Executor {
         // gate.
         env_entries.push((
             crate::signals::BACKGROUND_WRAPPER_PAYLOAD_FACE_KEY.to_string(),
-            "procsub".to_string(),
+            if procsub { "procsub" } else { "simple" }.to_string(),
         ));
         // rubash#3300: the per-spawn proof pair (fd number + nonce).
         // Per-spawn, never forwarded — NOT in FORK_TRANSPORT_KEYS /
@@ -6417,21 +6447,11 @@ impl Executor {
                 if used_capture_write_end {
                     super::shell_options::register_background_capture_writer(pid);
                 }
-                self.background_children
-                    .insert(pid, crate::fd::SpawnedChild::from(child_proc));
-                // rubash#1952: mark the pid as a streamed procsub
-                // producer so the boundary reap can spend its one
-                // bounded grace wait on it (job_builtins.rs).
-                self.procsub_stream_children.insert(pid, false);
-                // GNU process_substitute records the child in $!
-                // (subst.c assigns last_made_pid).
-                self.shell_state.last_background_pid = Some(pid);
-                // rubash#2560: ... and as last_procsub_child
-                // (subst.c procsub_add), which a bare `wait`
-                // settles when it is still $!.
-                self.shell_state.last_procsub_pid = Some(pid);
                 let file = crate::fd::handle_to_file(crate::fd::into_handle(reader));
-                Some(FileFd::from_file(file, format!("<({source})").into()))
+                Some((
+                    child_proc,
+                    FileFd::from_file(file, format!("<({source})").into()),
+                ))
             }
             Err(_) => {
                 for dup in &ambient_fd_dups {

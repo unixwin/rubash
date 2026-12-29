@@ -4444,9 +4444,8 @@ impl Executor {
     /// 141, while on Windows the lingering member is reaped with the
     /// SIGPIPE-shaped status 141 (`wait_for_windows_pipeline_member`;
     /// rubash#2250).
-    /// Admission is a WHITELIST: the tail must be a literal builtin from
-    /// `streaming_builtin_tail` and every prefix member a plain external, so a
-    /// shape this path cannot faithfully stream keeps the existing executor.
+    /// Stream plain external prefixes to a supported builtin, or on Unix
+    /// a plain function call to another function.
     #[cfg(any(windows, unix))]
     fn execute_external_prefix_streaming_tail(
         &mut self,
@@ -4464,6 +4463,51 @@ impl Executor {
         }
         let tail_index = commands.len() - 1;
         let tail = commands[tail_index];
+        // execute_cmd.c:2620 execute_pipeline connects the writer before
+        // running the consumer. A pair of functions can have unbounded
+        // output too. Use the shell writer's fork transport for the first
+        // call and let the second pull from the pipe until it returns.
+        #[cfg(unix)]
+        if commands.len() == 2
+            && crate::builtins::exec::process_replacement_enabled()
+            && self.host_external_command_handler.is_none()
+            && !self.lastpipe_enabled()
+            && !self.shell_state.job_control.get()
+            && commands.iter().all(|cmd| {
+                pipeline_streaming_plain_external(cmd)
+                    && cmd.compound_assignments.is_empty()
+                    && self.command_first_word_is_function(cmd)
+                    && is_exportable_function_name(&cmd.words[0])
+                    && !self.shell_state.function_def_infos.get(&cmd.words[0])
+                        .is_some_and(|info| !info.def_redirects.is_empty())
+            })
+            // The child reparses the writer. Restrict its arguments to
+            // bare identifiers and simple variable references so quoting
+            // and compound expansions cannot change in transport.
+            && commands[0].words[1..].iter().all(|word| {
+                let name = word.strip_prefix('$').unwrap_or(word);
+                !name.is_empty()
+                    && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+            })
+            && self.stdin_string_for_command(commands[0]).is_none()
+        {
+            let writer = commands[0];
+            let source = super::command_text::command_words_source_text(
+                &writer.words,
+                &writer.word_metadata,
+            );
+            if let Some((child, reader)) =
+                self.spawn_shell_writer(&source, None, &[], 0, None, false)
+            {
+                return self.finish_streaming_tail(
+                    tail,
+                    reader,
+                    vec![Some(child)],
+                    vec![0; 2],
+                    vec![],
+                );
+            }
+        }
         if !self.streaming_builtin_tail(tail) {
             return Ok(None);
         }
@@ -4677,17 +4721,32 @@ impl Executor {
         let tail_handle = tail_reader.into_raw_handle() as crate::fd::HANDLE;
         #[cfg(unix)]
         let tail_handle = tail_reader.into_raw_fd() as crate::fd::HANDLE;
+        let reader = std::rc::Rc::new(FileFd {
+            handle: tail_handle,
+            closed: std::cell::Cell::new(false),
+            adopted: false,
+            path: std::path::PathBuf::from("<rubash-pipeline-stdin>"),
+            is_socket: false,
+            datagram_buf: Default::default(),
+        });
+        self.finish_streaming_tail(tail, reader, processes, statuses, prefix_stderr_drains)
+    }
+
+    #[cfg(any(windows, unix))]
+    fn finish_streaming_tail(
+        &mut self,
+        tail: &CommandNode,
+        reader: std::rc::Rc<FileFd>,
+        mut processes: Vec<Option<std::process::Child>>,
+        mut statuses: Vec<i32>,
+        prefix_stderr_drains: Vec<std::thread::JoinHandle<std::io::Result<Vec<u8>>>>,
+    ) -> Result<Option<()>, ExecuteError> {
+        let tail_index = processes.len();
+        let tail_handle = reader.handle;
         let saved_fd0 = self.fd_table.entries.insert(
             0,
             FdEntry {
-                read: Some(FdReadEndpoint::File(std::rc::Rc::new(FileFd {
-                    handle: tail_handle,
-                    closed: std::cell::Cell::new(false),
-                    adopted: false,
-                    path: std::path::PathBuf::from("<rubash-pipeline-stdin>"),
-                    is_socket: false,
-                    datagram_buf: Default::default(),
-                }))),
+                read: Some(FdReadEndpoint::File(reader)),
                 write: None,
                 closed: false,
                 dynamic: false,
