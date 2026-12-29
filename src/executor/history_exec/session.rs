@@ -20,8 +20,8 @@ pub(in crate::executor) fn execute_history_session(
     let mut clear = false;
     let mut mode = HistoryMode::List;
     let mut count: Option<usize> = None;
-    let mut delete_offset: Option<String> = None;
-    let mut operands: Vec<String> = Vec::new();
+    let mut delete_offset: Option<&str> = None;
+    let mut operands: Vec<&str> = Vec::new();
     let mut expecting_offset = false;
     let mut no_more_opts = false;
     // history.def:161-166: track how many of -a/-r/-w/-n were given; GNU
@@ -32,7 +32,7 @@ pub(in crate::executor) fn execute_history_session(
     while i < args.len() {
         let arg = &args[i];
         if expecting_offset {
-            delete_offset = Some(arg.clone());
+            delete_offset = Some(arg.as_str());
             expecting_offset = false;
             i += 1;
             continue;
@@ -55,7 +55,7 @@ pub(in crate::executor) fn execute_history_session(
                         if rest.is_empty() {
                             expecting_offset = true;
                         } else {
-                            delete_offset = Some(rest.to_string());
+                            delete_offset = Some(rest);
                         }
                         break;
                     }
@@ -103,7 +103,7 @@ pub(in crate::executor) fn execute_history_session(
             i += 1;
             continue;
         }
-        operands.push(arg.clone());
+        operands.push(arg.as_str());
         i += 1;
     }
     // internal_getopt reports a missing -d optarg before the builtin runs.
@@ -179,8 +179,6 @@ pub(in crate::executor) fn execute_history_session(
         }
     }
 
-    let ctx = hist_ctx(executor);
-    let histsize = histsize_of(executor);
     let mut shell = session.borrow_mut();
 
     match mode {
@@ -331,7 +329,6 @@ pub(in crate::executor) fn execute_history_session(
                 shell.entries.pop();
                 shell.timestamps.pop();
             }
-            let command = operands.join(" ");
             // history.def:175-178: bare `history -s` (no remaining
             // words, list == NULL) is a no-op success — push_history
             // is only called `if (list)`. But a present operand list
@@ -342,10 +339,18 @@ pub(in crate::executor) fn execute_history_session(
             // The gate is therefore on the operand list, not the
             // joined string.
             if !operands.is_empty() {
+                let joined;
+                let command: &str = if operands.len() == 1 {
+                    operands[0]
+                } else {
+                    joined = operands.join(" ");
+                    &joined
+                };
                 let control = executor.get_env("HISTCONTROL").unwrap_or_default();
                 let ignore = executor.get_env("HISTIGNORE").unwrap_or_default();
+                let histsize = histsize_of(executor);
                 let was_recorded = shell.record(
-                    &command,
+                    command,
                     control,
                     ignore,
                     histsize,
@@ -388,6 +393,7 @@ pub(in crate::executor) fn execute_history_session(
             // operand is processed in order and successful expansions
             // still print, but any failure flips the overall result to
             // EXECUTION_FAILURE (rubash#1627).
+            let ctx = hist_ctx(executor);
             let mut any_failed = false;
             for operand in &operands {
                 let result = shell.expand(operand, ctx);
@@ -425,7 +431,7 @@ pub(in crate::executor) fn execute_history_session(
             };
             let Some(path) = operands
                 .first()
-                .cloned()
+                .map(|s| (*s).to_string())
                 .or_else(|| executor.get_env("HISTFILE").map(String::from))
             else {
                 // builtins/history.def history_builtin file branch: with
@@ -497,7 +503,7 @@ pub(in crate::executor) fn execute_history_session(
                 HistoryMode::Read => shell
                     .read_file_with_arming(
                         &fs_path,
-                        histsize,
+                        histsize_of(executor),
                         write_ts,
                         comment_char_armed_of(executor),
                     )
@@ -505,7 +511,7 @@ pub(in crate::executor) fn execute_history_session(
                 HistoryMode::ReadNew => shell
                     .read_new_file_with_arming(
                         &fs_path,
-                        histsize,
+                        histsize_of(executor),
                         write_ts,
                         comment_char_armed_of(executor),
                     )
@@ -550,8 +556,8 @@ pub(in crate::executor) fn execute_history_session(
         }
         HistoryMode::List => {
             let base = shell.base;
-            let entries = shell.entries.clone();
-            let timestamps = shell.timestamps.clone();
+            let entries = &shell.entries;
+            let timestamps = &shell.timestamps;
             // GNU builtins/history.def (display_history): with
             // HISTTIMEFORMAT set and non-null, each line carries the
             // entry's timestamp rendered by histtime between the
@@ -563,30 +569,50 @@ pub(in crate::executor) fn execute_history_session(
                 Some(n) => entries.len().saturating_sub(n),
                 None => 0,
             };
-            for (index, entry) in entries.iter().enumerate().skip(start) {
-                // GNU history.def:407-408: %5d%c %s with the continuation
-                // marker "*" for entries carrying multi-line histdata.
-                // histdata is only set for interactive continuations;
-                // script entries always print the space marker (history.def:408).
-                let mark = " ";
-                match &time_format {
-                    Some(format) => {
-                        // builtins/history.def histtime via
-                        // lib/readline/history.c history_get_time
-                        // (rubash#1669): strtol stamp parsing, the
-                        // `<text>: invalid timestamp` form, and `??`
-                        // for stamp-less entries.
-                        let rendered = crate::history::render_timestamp(
-                            timestamps.get(index).map(String::as_str),
-                            format,
-                            &executor.shell_state.env_vars,
-                        );
-                        let _ =
-                            writeln!(stdout, "{:>5}{} {}{}", base + index, mark, rendered, entry);
+            let slice = &entries[start..];
+            if let Some(format) = time_format {
+                stdout.reserve(slice.len() * 48);
+                for (offset, entry) in slice.iter().enumerate() {
+                    let index = start + offset;
+                    // GNU history.def:407-408: %5d%c %s with the continuation
+                    // marker "*" for entries carrying multi-line histdata.
+                    // histdata is only set for interactive continuations;
+                    // script entries always print the space marker (history.def:408).
+                    // builtins/history.def histtime via
+                    // lib/readline/history.c history_get_time
+                    // (rubash#1669): strtol stamp parsing, the
+                    // `<text>: invalid timestamp` form, and `??`
+                    // for stamp-less entries.
+                    let rendered = crate::history::render_timestamp(
+                        timestamps.get(index).map(String::as_str),
+                        format,
+                        &executor.shell_state.env_vars,
+                    );
+                    let _ = writeln!(stdout, "{:>5}  {}{}", base + index, rendered, entry);
+                }
+            } else {
+                let est: usize = slice.iter().map(|e| e.len() + 10).sum();
+                stdout.reserve(est);
+                let mut num_buf = [0u8; 20];
+                for (offset, entry) in slice.iter().enumerate() {
+                    let mut n = base + start + offset;
+                    let mut pos = num_buf.len();
+                    loop {
+                        pos -= 1;
+                        num_buf[pos] = b'0' + (n % 10) as u8;
+                        n /= 10;
+                        if n == 0 {
+                            break;
+                        }
                     }
-                    None => {
-                        let _ = writeln!(stdout, "{:>5}{} {}", base + index, mark, entry);
+                    let digits = &num_buf[pos..];
+                    if digits.len() < 5 {
+                        stdout.extend_from_slice(&b"     "[..5 - digits.len()]);
                     }
+                    stdout.extend_from_slice(digits);
+                    stdout.extend_from_slice(b"  ");
+                    stdout.extend_from_slice(entry.as_bytes());
+                    stdout.push(b'\n');
                 }
             }
         }
