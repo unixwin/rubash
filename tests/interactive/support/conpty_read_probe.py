@@ -6,6 +6,7 @@ REPL keystroke by keystroke, and asserts marker payloads — the same shape
 the #805 triage probes and scripts/smoke-read-tty-pty.py use. One leg per
 ticket symptom face:
 
+  escape-keys        #5199   Down Arrow and bare Escape survive read -rsn1.
   n1-typed-ahead      #806-1  `read -n1` with the single key already queued
                               when read starts (one write burst) completes
                               with that key (GNU: one keypress, read.def
@@ -102,7 +103,7 @@ class Session:
     def ready(self, timeout=30):
         deadline = time.time() + timeout
         while time.time() < deadline:
-            if "5.3#" in self.text():
+            if re.search(r"5\.3[#$]", self.text()):
                 return
             time.sleep(0.05)
         raise TimeoutError(f"no prompt; tail={self.text()[-200:]!r}")
@@ -155,6 +156,29 @@ def leg_t_key_in_window(s):
     assert line and "RC=0" in line and "K=[q]" in line, (
         f"marker={line!r} (head-of-line release starved the deadline gate)"
     )
+
+
+def leg_escape_keys(s):
+    # #5199: inject after read enters one-character mode. Compare in the
+    # shell so the output pump never sees a literal escape sequence.
+    for tag, first, width, tail in [
+        ("arrow", "\x1b[B", 2, "[B"),
+        ("bare", "\x1b", 1, "j"),
+    ]:
+        s.write(
+            f'echo "GO#""{tag}"; IFS= read -rsn1 -t 2 a && '
+            f'IFS= read -rsn{width} -t 2 b && '
+            f'''[[ "$a" == $'\\x1b' && "$b" == "{tail}" ]]; '''
+            f'echo "ESC#""{tag}=$?"\r'
+        )
+        assert s.marker("GO#" + tag), "read command did not start"
+        time.sleep(0.4)
+        s.write(first)
+        if tag == "bare":
+            time.sleep(0.4)
+            s.write("j")
+        line = s.marker("ESC#" + tag + "=")
+        assert line and f"ESC#{tag}=0" in line, f"marker={line!r}"
 
 
 def leg_t_line_complete(s):
@@ -253,6 +277,7 @@ def leg_ctrld_midline_flush(s):
 
 
 LEGS = {
+    "escape-keys": leg_escape_keys,
     "n1-typed-ahead": leg_n1_typed_ahead,
     "n1-while-waiting": leg_n1_while_waiting,
     "n1-enter-icrnl": leg_n1_enter_icrnl,
