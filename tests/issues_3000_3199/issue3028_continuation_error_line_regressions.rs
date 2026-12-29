@@ -358,3 +358,27 @@ fn nameref_to_array_element_writes_only_that_element() {
         0,
     );
 }
+
+#[test]
+fn unpaired_backslash_at_eof_advances_only_the_unfinished_word() {
+    check("\\", "", "case.sh: line 2: \\: command not found\n", 127);
+    check(
+        ":\nmissing\\",
+        "",
+        "case.sh: line 3: missing\\: command not found\n",
+        127,
+    );
+    check(
+        "missing\\\\",
+        "",
+        "case.sh: line 1: missing\\: command not found\n",
+        127,
+    );
+    check(
+        "missing \\",
+        "",
+        "case.sh: line 1: missing: command not found\n",
+        127,
+    );
+    check("\\\n", "", "", 0);
+}

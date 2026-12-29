@@ -150,11 +150,10 @@ impl GroupScanFeeder {
         // (nvm.sh -n: ~5420 calls -> ~120; GNU parse.y:3557 read_token
         // streams and never re-walks consumed text — the scan is this
         // port's substitute and only lines that can answer true need it).
-        if line_had_terminator
-            && self.logical_line.ends_with('\\')
-            && ends_with_unquoted_backslash(&self.logical_line)
+        let active_backslash = self.logical_line.ends_with('\\')
             && !in_comsub_heredoc_body
-        {
+            && ends_with_unquoted_backslash(&self.logical_line);
+        if active_backslash && line_had_terminator {
             self.logical_line.pop();
             // GNU parse.y read_token_word on `\` + newline: the pair is
             // elided from the token text but the reader still crosses the
@@ -185,11 +184,14 @@ impl GroupScanFeeder {
             self.brace_join_active = false;
             self.group_clean = false;
             return;
+        } else if active_backslash {
+            // At EOF shell_getc preserves the backslash instead of adding
+            // a newline (parse.y:2735-2744). Finishing the word then reads
+            // once more, advancing line_number (parse.y:2504) before
+            // read_token_word captures simplecmd_lineno (parse.y:5849-5851).
+            // Record that crossing after the literal byte, without popping it.
+            self.continuation_join_columns.push(self.logical_line.len());
         }
-        // parse.y:5379-5384: a backslash before EOF is NOT removed — GNU's
-        // read_token_word ungets EOF and keeps the `\` as a quoted literal
-        // (`echo a\` prints `a\`), so no EOF-pop branch exists here. Only
-        // `\`+`\n` joins lines (handled above).
 
         // Fresh header scan once the accumulated text is stable (after the
         // join decision): a header whose delimiter is completed by the next
