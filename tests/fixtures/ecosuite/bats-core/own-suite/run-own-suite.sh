@@ -18,7 +18,7 @@
 # the eco chain's "path artifact" exclusion, so ledgers do not depend on
 # the checkout or run location.
 #
-# usage: run-own-suite.sh [--full] <shell-under-test> <out.tsv>
+# usage: run-own-suite.sh [--full|--full-inherited-fds] <shell-under-test> <out.tsv>
 #   <shell-under-test> is executed AS `bash`: a PATH shim dir holding a
 #   `bash` symlink is prepended, so bin/bats' `#!/usr/bin/env bash`
 #   shebang and every nested `env bash` resolve to the shell under test.
@@ -38,12 +38,17 @@ set -u
 # --full runs the ten files in #2212, including the three outstanding
 # whole-file counts. Keep the default byte-exact CI pin unchanged.
 full=0
-if [ "${1-}" = --full ]; then
+inherited=0
+if [ "${1-}" = --full-inherited-fds ]; then
+  inherited=1
+  full=1
+  shift
+elif [ "${1-}" = --full ]; then
   full=1
   shift
 fi
 if [ "$#" -ne 2 ]; then
-  echo "usage: $0 [--full] <shell-under-test> <out.tsv>" >&2
+  echo "usage: $0 [--full|--full-inherited-fds] <shell-under-test> <out.tsv>" >&2
   exit 2
 fi
 SHELL_UNDER_TEST=$1
@@ -51,10 +56,15 @@ OUT=$2
 
 OWN_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 BATS_ROOT=$(cd -- "$OWN_DIR/../upstream" && pwd)
-BATS_BIN="$BATS_ROOT/bin/bats"
 
 SCRATCH=$(mktemp -d "${TMPDIR:-/tmp}/bats-own-suite-XXXXXX")
 trap 'rm -rf "$SCRATCH"' EXIT
+if ((inherited)); then
+  echo "Linux inheritance experiment (private copy, issue-205 post-close probe)" >&2
+  python3 "$OWN_DIR/prepare-inherited-fds.py" "$BATS_ROOT" "$SCRATCH/upstream" || exit 1
+  BATS_ROOT="$SCRATCH/upstream"
+fi
+BATS_BIN="$BATS_ROOT/bin/bats"
 SHIM="$SCRATCH/shim"
 mkdir -p "$SHIM" "$SCRATCH/tmp" "$SCRATCH/tap"
 ln -s "$(cd -- "$(dirname -- "$SHELL_UNDER_TEST")" && pwd)/$(basename -- "$SHELL_UNDER_TEST")" "$SHIM/bash"
