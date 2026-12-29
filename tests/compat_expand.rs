@@ -31,8 +31,6 @@ mod assignment_chain_regressions;
 #[path = "compat_expand/assignment_quote_roundtrip_regressions.rs"]
 mod assignment_quote_roundtrip_regressions;
 
-#[path = "compat_expand/cond_regex_empty_branch_regressions.rs"]
-mod cond_regex_empty_branch_regressions;
 #[path = "compat_expand/fuzz_brace_quoted_at_regressions.rs"]
 mod fuzz_brace_quoted_at_regressions;
 
@@ -44,6 +42,9 @@ mod fuzz_positional_digit_split_regressions;
 
 #[path = "compat_expand/carrier_byte_class_regressions.rs"]
 mod carrier_byte_class_regressions;
+
+#[path = "compat_expand/cond_regex_empty_branch_regressions.rs"]
+mod cond_regex_empty_branch_regressions;
 
 #[path = "compat_expand/cond_rhs_operator_regressions.rs"]
 mod cond_rhs_operator_regressions;
