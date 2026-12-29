@@ -10,6 +10,7 @@ use crate::executor::{
     mark_env_name, split_storage_words, unquote_storage_value, unquote_stored_element_value,
     ARRAY_VARS,
 };
+use crate::shell::var_table::ElementEdit;
 
 pub(in crate::executor) fn normalize_array_expanded_value(value: String) -> String {
     // GNU array.c: array element values are stored and retrieved verbatim.
@@ -68,9 +69,7 @@ pub(in crate::executor) fn indexed_array_entries(value: &str) -> BTreeMap<usize,
 /// O(1) linked-list append; the string representation made each write
 /// re-scan the whole array, O(n^2) per fill loop, ~70x GNU on the OMB
 /// element-write shape).
-pub(in crate::executor) fn indexed_array_entries_cached(
-    value: &str,
-) -> std::sync::Arc<BTreeMap<usize, String>> {
+pub(crate) fn indexed_array_entries_cached(value: &str) -> std::sync::Arc<BTreeMap<usize, String>> {
     let cache = indexed_parse_cache()
         .lock()
         .unwrap_or_else(|e| e.into_inner());
@@ -102,6 +101,12 @@ fn indexed_parse_cache() -> &'static std::sync::Mutex<
     CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
 }
 
+/// The parse of a storage string holding one rendered segment, bypassing the
+/// memo (one-element view patches must not fill it).
+pub(crate) fn indexed_array_segment(value: &str) -> BTreeMap<usize, String> {
+    indexed_array_entries_uncached(value)
+}
+
 fn indexed_array_entries_uncached(value: &str) -> BTreeMap<usize, String> {
     if let Some(rendered) = value.strip_prefix(STORAGE_WORD_PREFIX) {
         return rendered_array_entries(rendered);
@@ -131,10 +136,21 @@ pub(in crate::executor) fn resolve_indexed_array_subscript(
         return usize::try_from(index).ok();
     }
 
-    let max_index = indexed_array_entries_cached(value)
-        .keys()
-        .next_back()
-        .copied()?;
+    resolve_indexed_subscript_in(&indexed_array_entries_cached(value), index)
+}
+
+/// `resolve_indexed_array_subscript` for a caller that already holds the
+/// parsed entries: a negative index counts back from `array_max_index` + 1
+/// (arrayfunc.c:1581).
+pub(in crate::executor) fn resolve_indexed_subscript_in(
+    entries: &BTreeMap<usize, String>,
+    index: i128,
+) -> Option<usize> {
+    if index >= 0 {
+        return usize::try_from(index).ok();
+    }
+
+    let max_index = entries.keys().next_back().copied()?;
     let resolved = i128::try_from(max_index)
         .ok()?
         .checked_add(1)?
@@ -511,6 +527,212 @@ where
     }
     mirror.push(')');
     true
+}
+
+/// `append_indexed_mirror_segments` for one element write, keeping the parsed
+/// view in step. `replaced` says `index` was already bound.
+pub(in crate::executor) fn append_indexed_element_segment(
+    env_vars: &mut crate::shell::var_table::VarTable,
+    name: &str,
+    index: usize,
+    element: &str,
+    replaced: bool,
+) -> bool {
+    let mut segment = [STORAGE_WORD_PREFIX_STR, "("].concat();
+    let start = segment.len();
+    push_indexed_segment(&mut segment, index, element);
+    segment.push(')');
+    let change = ElementEdit::SetIndexed {
+        segment: &segment,
+        replaced,
+    };
+    env_vars.edit_element(name, change, |mirror| {
+        if !mirror.ends_with(')') || !mirror.starts_with(&segment[..start]) {
+            return false;
+        }
+        mirror.pop();
+        if mirror.len() != start {
+            mirror.push(' ');
+        }
+        mirror.push_str(&segment[start..]);
+        true
+    })
+}
+
+/// The assoc counterpart: `assoc_storage_append_element` with the parsed view
+/// kept in step.
+pub(in crate::executor) fn append_assoc_element_segment(
+    env_vars: &mut crate::shell::var_table::VarTable,
+    name: &str,
+    key: &str,
+    value: &str,
+    replaced: bool,
+) -> bool {
+    let mut segment = String::from("()");
+    if !crate::executor::assignment_helpers::assoc_storage_append_element(&mut segment, key, value)
+    {
+        return false;
+    }
+    let change = ElementEdit::SetAssoc {
+        segment: &segment,
+        replaced,
+    };
+    env_vars.edit_element(name, change, |mirror| {
+        crate::executor::assignment_helpers::assoc_storage_append_element(mirror, key, value)
+    })
+}
+
+/// The removal twin of `append_indexed_mirror_segments`: cut the segment of
+/// `index` out of a rendered mirror of `count` elements without parsing or
+/// re-rendering the others. `false` leaves the value untouched.
+pub(in crate::executor) fn remove_indexed_mirror_segment(
+    env_vars: &mut crate::shell::var_table::VarTable,
+    name: &str,
+    index: usize,
+    element: &str,
+    count: usize,
+) -> bool {
+    let mut segment = String::new();
+    push_indexed_segment(&mut segment, index, element);
+    let prefix = [STORAGE_WORD_PREFIX_STR, "("].concat();
+    let change = ElementEdit::RemoveIndexed(index);
+    cut_mirror_segment(env_vars, name, &prefix, &segment, count, change)
+}
+
+/// Assoc counterpart: the mirror is `([k]=v ...)` in the form
+/// `assoc_storage_append_element` writes. Entry order is the string's order,
+/// so cutting one segment is what re-rendering the remaining entries yields.
+pub(in crate::executor) fn remove_assoc_mirror_segment(
+    env_vars: &mut crate::shell::var_table::VarTable,
+    name: &str,
+    key: &str,
+    element: &str,
+    count: usize,
+) -> bool {
+    let segment = [
+        "[",
+        &crate::executor::assignment_helpers::quote_assoc_key(key),
+        "]=",
+        &crate::executor::assignment_helpers::quote_assoc_storage_value(element),
+    ]
+    .concat();
+    let change = ElementEdit::RemoveAssoc(key);
+    cut_mirror_segment(env_vars, name, "(", &segment, count, change)
+}
+
+/// Cut `segment` and one separating space out of `name`'s `prefix ... )`
+/// mirror, only when what stays behind is what a full render would write. A
+/// string already known canonical whose last segment is the target is cut
+/// without being read; anything else is scanned once.
+fn cut_mirror_segment(
+    env_vars: &mut crate::shell::var_table::VarTable,
+    name: &str,
+    prefix: &str,
+    segment: &str,
+    count: usize,
+    change: ElementEdit<'_>,
+) -> bool {
+    let canonical = env_vars.is_canonical_array(name);
+    let Some(body) = env_vars
+        .get(name)
+        .and_then(|mirror| mirror.strip_prefix(prefix))
+        .and_then(|rest| rest.strip_suffix(')'))
+    else {
+        return false;
+    };
+    // In a canonical body no quoted value can end in a whole segment (its
+    // quotes are escaped), so a matching tail is the element itself.
+    let tail = body
+        .strip_suffix(segment)
+        .filter(|head| canonical && (head.is_empty() || head.ends_with(' ')))
+        .map(str::len);
+    let known = || {
+        canonical
+            .then(|| find_known_segment(body, segment))
+            .flatten()
+    };
+    let Some(at) = tail
+        .or_else(known)
+        .or_else(|| find_canonical_segment(body, segment, count))
+    else {
+        return false;
+    };
+    // Take one separator along: the one before, or for the first segment the
+    // one after.
+    let end = at + segment.len();
+    let range = if at == 0 {
+        0..end + usize::from(end < body.len())
+    } else {
+        at - 1..end
+    };
+    let range = range.start + prefix.len()..range.end + prefix.len();
+    if !canonical {
+        env_vars.mark_canonical_array(name);
+    }
+    env_vars.edit_element(name, change, |mirror| {
+        mirror.replace_range(range, "");
+        true
+    })
+}
+
+/// Offset of `segment` in a mirror body that is already in canonical form:
+/// exactly `count` top-level segments (an appended overwrite leaves more,
+/// which only a full render folds) and no byte whose re-render could differ
+/// from its current spelling (`$'...'`, control or carrier characters).
+fn find_canonical_segment(body: &str, segment: &str, count: usize) -> Option<usize> {
+    let bytes = body.as_bytes();
+    let heads = |at: usize| {
+        bytes[at..].starts_with(segment.as_bytes())
+            && matches!(bytes.get(at + segment.len()), None | Some(b' '))
+    };
+    let mut found = heads(0).then_some(0);
+    let mut segments = 1;
+    let mut quoted = false;
+    let mut index = 0;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'"' => quoted = !quoted,
+            b'\\' if quoted => index += 1,
+            b' ' if !quoted => {
+                segments += 1;
+                if found.is_none() && heads(index + 1) {
+                    found = Some(index + 1);
+                }
+            }
+            b'\\' | b'\'' if !quoted => return None,
+            // 0xEE/0xEF lead the private use area (carrier characters).
+            0..=0x1f | 0xee | 0xef => return None,
+            b'$' if bytes.get(index + 1) == Some(&b'\'') && !quoted => return None,
+            _ => {}
+        }
+        index += 1;
+    }
+    found.filter(|_| !quoted && segments == count)
+}
+
+/// `find_canonical_segment` for a body already known canonical: a substring
+/// search. A match counts when it starts the body or follows a quote that can
+/// only be closing one: not escaped, and not after `=` or `[` (which open a
+/// value or a key). `None` leaves the answer to the scan.
+fn find_known_segment(body: &str, segment: &str) -> Option<usize> {
+    let bytes = body.as_bytes();
+    let boundary = |at: usize| {
+        at == 0
+            || (at >= 3
+                && bytes[at - 1] == b' '
+                && bytes[at - 2] == b'"'
+                && !matches!(bytes[at - 3], b'=' | b'[')
+                && bytes[..at - 2]
+                    .iter()
+                    .rev()
+                    .take_while(|&&byte| byte == b'\\')
+                    .count()
+                    % 2
+                    == 0)
+    };
+    body.match_indices(segment)
+        .map(|(at, _)| at)
+        .find(|&at| boundary(at))
 }
 
 /// Append the decimal spelling of `value` to `out` without allocating (the

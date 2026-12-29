@@ -13,9 +13,9 @@ pub(in crate::executor) use capture_io::{
     probe_output_redirect_file, redirect_fifo_access_error, redirect_path_is_fifo,
     register_background_capture_writer, restore_stdout_capture, retire_background_capture_writer,
     set_capture_stream, set_stdout_capture_budget, stdout_capture_active,
-    stdout_capture_generation, stdout_capture_write, stdout_capture_write_mapped,
-    take_stdout_capture, write_pipeline_stream, write_stdout_capture_at_generation,
-    DEAD_PIPE_CAPACITY,
+    stdout_capture_budget_armed, stdout_capture_generation, stdout_capture_write,
+    stdout_capture_write_mapped, take_stdout_capture, write_pipeline_stream,
+    write_stdout_capture_at_generation, DEAD_PIPE_CAPACITY,
 };
 pub(crate) use capture_io::{
     flush_process_stdout, write_global_stdout, write_real_stdout_uncaptured, write_stderr_bytes,
@@ -523,7 +523,7 @@ impl Executor {
             // closed entry) is the command's source, not FUNCTION_STDIN.
             && !self.fd_table.is_closed(0)
             && !matches!(self.fd_table.read_endpoint(0), Some(FdReadEndpoint::File(_)))
-            && self.function_stdin_remaining().is_some()
+            && self.shell_state.env_vars.contains_key(FUNCTION_STDIN)
     }
 
     /// rubash#3792: the fd-0 winner is a `<&N` dup (the `&N` spelling —

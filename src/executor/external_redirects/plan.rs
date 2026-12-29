@@ -571,6 +571,25 @@ impl Executor {
         // it), or the real process stdout (fd 1 stays inherited; any OTHER
         // fd pointing there gets a DuplicateHandle so `rubash > log` still
         // merges into log, not the console).
+        let live_capture_stream = crate::executor::shell_options::active_capture_stream();
+        let dead_pipe_closed_stdout = live_capture_stream.is_none()
+            && crate::executor::shell_options::stdout_capture_budget_armed()
+            && {
+                #[cfg(unix)]
+                {
+                    true
+                }
+                #[cfg(not(unix))]
+                {
+                    matches!(
+                        crate::builtins::trap::get_trap_action(
+                            &self.shell_state.env_vars,
+                            "SIGPIPE"
+                        ),
+                        Some(action) if action.is_empty()
+                    )
+                }
+            };
         let mut capture_reader = None;
         let mut capture_generation = 0usize;
         let mut capture_writer: Option<os_pipe::PipeWriter> = None;
@@ -593,21 +612,54 @@ impl Executor {
                 ExternalStdioSlot::RealStdoutSnapshot => Some(dup_process_handle(1)?.into_stdio()),
                 ExternalStdioSlot::LiveStdout => {
                     if capture_active {
-                        let writer = match capture_writer.as_ref() {
-                            Some(writer) => writer,
-                            None => {
-                                let (reader, writer) =
-                                    os_pipe::pipe().map_err(ExecuteError::IoError)?;
-                                capture_reader = Some(reader);
-                                capture_generation =
-                                    crate::executor::shell_options::stdout_capture_generation();
-                                capture_writer.insert(writer)
-                            }
-                        };
-                        let Ok(clone) = writer.try_clone() else {
-                            return Ok(None);
-                        };
-                        Some(Stdio::from(clone))
+                        if let Some(stream) = live_capture_stream {
+                            // rubash#5080: when the active capture frame streams to
+                            // a live pipeline stage pipe, hand the child a direct
+                            // duplicate of that pipe's write end (GNU execute_cmd.c
+                            // execute_pipeline). Buffering through a fresh os_pipe
+                            // would hold output until exit, OOM on endless producers
+                            // (`f() { yes; }; f | head -1`), and surface EPIPE as
+                            // `pipeline consumer closed the pipe` with status 1
+                            // instead of the child's own SIGPIPE status 141.
+                            let dup = crate::fd::duplicate_handle_for_stdio(stream)
+                                .map_err(ExecuteError::IoError)?;
+                            Some(crate::fd::handle_to_redirect_file(dup).into_stdio())
+                        } else if dead_pipe_closed_stdout {
+                            // rubash#5080: dead-pipe stage (`f | true`) — give the
+                            // child a write end whose read end is already closed so
+                            // it receives real kernel SIGPIPE (silent 141) or EPIPE
+                            // (under `trap '' PIPE`) immediately instead of draining
+                            // to EOF / OOMing.
+                            let writer = match capture_writer.as_ref() {
+                                Some(writer) => writer,
+                                None => {
+                                    let (reader, writer) =
+                                        os_pipe::pipe().map_err(ExecuteError::IoError)?;
+                                    drop(reader);
+                                    capture_writer.insert(writer)
+                                }
+                            };
+                            let Ok(clone) = writer.try_clone() else {
+                                return Ok(None);
+                            };
+                            Some(Stdio::from(clone))
+                        } else {
+                            let writer = match capture_writer.as_ref() {
+                                Some(writer) => writer,
+                                None => {
+                                    let (reader, writer) =
+                                        os_pipe::pipe().map_err(ExecuteError::IoError)?;
+                                    capture_reader = Some(reader);
+                                    capture_generation =
+                                        crate::executor::shell_options::stdout_capture_generation();
+                                    capture_writer.insert(writer)
+                                }
+                            };
+                            let Ok(clone) = writer.try_clone() else {
+                                return Ok(None);
+                            };
+                            Some(Stdio::from(clone))
+                        }
                     } else if is_fd1 {
                         None
                     } else {

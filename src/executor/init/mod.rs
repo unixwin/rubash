@@ -1232,6 +1232,7 @@ impl Executor {
                         .map(|dir| crate::shell::state::CwdAnchor {
                             path: field.clone(),
                             dir: std::sync::Arc::new(dir),
+                            identity: Default::default(),
                         });
                     #[cfg(not(unix))]
                     let anchor: Option<crate::shell::state::CwdAnchor> = None;
@@ -1905,6 +1906,8 @@ impl Executor {
             applying_temporary_assignments: false,
             tempenv_promoted_names: Vec::new(),
             tempenv_previous: HashMap::new(),
+            tempenv_frame_snapshots: Vec::new(),
+            tempenv_global_underlay: HashMap::new(),
             tempenv_propagated_names: Vec::new(),
             function_tempenv_names: Vec::new(),
             evalerror_pending: Cell::new(false),

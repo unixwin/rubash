@@ -37,15 +37,15 @@ fi
 ALLOWLIST=$(cat <<'EOF'
 # bind.rs: `d` is a delimiter byte parsed from the spec (always ASCII quote);
 # the error message only echoes it.
-src/builtins/bind/mod.rs::no closing.*d as char
+src/builtins/bind/spec_parse.rs::no closing.*d as char
 # bind.rs: `delimiter: Some(d as char)` — same `d` as above: isolate_sequence
 # only accepts b'"' (0x22) / b'\'' (0x27), so the widened byte is ASCII by
 # construction (never a UTF-8 continuation); the value is echoed in
 # diagnostics and compared for equality (BindSpecError::delimiter).
-src/builtins/bind/mod.rs::delimiter: Some\(d as char\)
+src/builtins/bind/spec_parse.rs::delimiter: Some\(d as char\)
 # bind.rs: `upper & 0x1f` is <= 0x1F by construction — a C0 control char,
 # never a UTF-8 continuation byte (bind -x \C-x keyspec lowering).
-src/builtins/bind/mod.rs::\(upper as u8 & 0x1f\) as char
+src/builtins/bind/spec_parse.rs::\(upper as u8 & 0x1f\) as char
 # cd.rs: `windows_bare_drive_operand` folds a bare `D:` operand to the `/d/`
 # slash-drive form (niubash#481); `bytes[0].is_ascii_alphabetic()` on the same
 # condition pins the widened byte to ASCII, never a UTF-8 continuation byte.
@@ -58,8 +58,8 @@ src/builtins/printf/longdouble/parse_and_format.rs::\(b'0' \+ digit\) as char
 # construction, debug_asserted) plus an ASCII base — never >= 0x80.
 src/builtins/printf/longdouble/parse_and_format.rs::\(base \+ nibble\) as char
 src/builtins/pwd.rs::(as_bytes\(\)|bytes)\[[0-9]+\] as char
-src/executor/alias_helpers.rs::for ch in &text\[cursor\.\.start\]
-src/executor/alias_helpers.rs::for ch in &text\[cursor\.min\(text\.len\(\)\)\.\.\]
+src/executor/alias_helpers/simple_sed.rs::for ch in &text\[cursor\.\.start\]
+src/executor/alias_helpers/simple_sed.rs::for ch in &text\[cursor\.min\(text\.len\(\)\)\.\.\]
 src/executor/arithmetic/expression.rs::is_shell_name_char\(\*ch as char\)
 src/executor/arithmetic/factor.rs::(is_shell_name_(char|start)\(ch as char\)|arithmetic_digit_value\(ch as char|peek\(\)\? as char)
 src/executor/arithmetic/lvalue.rs::(is_shell_name_char\(ch as char\)|peek\(\)\? as char)
@@ -84,7 +84,7 @@ src/executor/builtin_matrix.rs::let l = \*?letter as char;
 # diagnostic is NOT allowlisted: it comes from user argv and is
 # rendered via `diagnostic_byte`, see builtin_opt.rs.)
 src/executor/builtin_opt/mod.rs::sign as char
-src/executor/command_substitution_pipelines.rs::as_bytes\(\)\[[0-9]+\] as char
+src/executor/command_substitution_pipelines/mod.rs::as_bytes\(\)\[[0-9]+\] as char
 src/executor/conditional.rs::is_shell_name_char\(bytes\[name_start - 1\] as char\)
 src/executor/conditional.rs::is_shell_name_start\(bytes\[name_start\] as char\)
 src/executor/declare_local/mod.rs::is_shell_name_(start|char)\(c as char\)
@@ -112,9 +112,10 @@ src/executor/init/mod.rs::bytes\[0\] as char
 src/executor/parameter_case.rs::\} as char\);
 src/executor/parameter_core.rs::bytes\[index\] as char
 src/executor/path/mod.rs::(as_bytes\(\)|bytes)\[[0-9]+\] as char
-src/executor/path/command_spawn.rs::(as_bytes\(\)|bytes)\[[0-9]+\] as char
-src/executor/path/windows_argv.rs::(as_bytes\(\)|bytes)\[[0-9]+\] as char
-src/executor/path/shell_root_map.rs::(as_bytes\(\)|bytes)\[[0-9]+\] as char
+src/executor/path/command_spawn/shebang_and_winuxcmd.rs::(as_bytes\(\)|bytes)\[[0-9]+\] as char
+src/executor/path/windows_argv/arg_translate.rs::(as_bytes\(\)|bytes)\[[0-9]+\] as char
+src/executor/path/shell_root_map/mod.rs::(as_bytes\(\)|bytes)\[[0-9]+\] as char
+src/executor/path/shell_root_map/roots_and_tools.rs::(as_bytes\(\)|bytes)\[[0-9]+\] as char
 src/executor/pipeline_exec/inline_filters.rs::\|byte\| byte as char
 # read_split.rs: `byte_domain_text` (#2819) widens `*byte` only after the
 # `if *byte < 0x80` guard directly above (the else branch routes >= 0x80
@@ -127,7 +128,7 @@ src/executor/read_split.rs::\(\*byte as char\)\.to_string\(\)
 # `raw_byte_unit`), so the widened byte is ASCII by construction — never
 # a UTF-8 continuation byte. The widened char is a unit value, never
 # passed to a predicate.
-src/executor/read_helpers.rs::StdinUnit::Char\(byte as char\)
+src/executor/read_helpers/mod.rs::StdinUnit::Char\(byte as char\)
 src/executor/shift_echo_builtins.rs::\+ 0x40\) as char
 # strmatch.rs (#3839): the five `as char` sites in the strmatch port are
 # the deliberate Latin-1 lift of GNU's single-byte compile (smatch.c:301-304

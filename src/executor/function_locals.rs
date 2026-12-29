@@ -367,6 +367,15 @@ impl Executor {
         let Some(mut scope) = self.shell_state.local_var_scopes.pop() else {
             return HashSet::new();
         };
+        let attr_scope = self.shell_state.local_attr_scopes.pop().unwrap_or_default();
+        let typed_scope = self
+            .shell_state
+            .local_typed_scopes
+            .pop()
+            .unwrap_or_default();
+        if scope.is_empty() && attr_scope.is_empty() && typed_scope.is_empty() {
+            return HashSet::new();
+        }
         // rubash#1525: the frame's PIPESTATUS (shape, vector)
         // snapshot is not a variable binding — pull it out before
         // the name loop and reinstall it with the restored cell.
@@ -392,12 +401,6 @@ impl Executor {
                 self.apply_options_bitmap(&bitmap);
             }
         }
-        let attr_scope = self.shell_state.local_attr_scopes.pop().unwrap_or_default();
-        let typed_scope = self
-            .shell_state
-            .local_typed_scopes
-            .pop()
-            .unwrap_or_default();
         let mut names = HashSet::new();
         for (name, value) in scope {
             names.insert(name.clone());
@@ -484,7 +487,9 @@ impl Executor {
         &mut self,
         args: &[String],
     ) -> Vec<SavedGlobalDeclareLocal> {
-        if self.shell_state.function_depth == 0 || !declare_args_force_global(args) {
+        if !declare_args_force_global(args)
+            || (self.shell_state.function_depth == 0 && self.tempenv_global_underlay.is_empty())
+        {
             return Vec::new();
         }
 
@@ -503,12 +508,25 @@ impl Executor {
             if !seen.insert(name.to_string()) {
                 continue;
             }
-            let Some(scope_index) = self.visible_local_scope_index(name) else {
+            // Outermost shadow owns the true global binding: a top-level
+            // tempenv recorded before any local scope sits outside all local
+            // scopes; otherwise the outermost (lowest-index) local scope holds
+            // the saved global cell (rubash#4681).
+            let target = if self.tempenv_global_underlay.contains_key(name) {
+                SavedGlobalDeclareTarget::TempenvGlobal
+            } else if let Some(scope_index) = self
+                .shell_state
+                .local_var_scopes
+                .iter()
+                .position(|scope| scope.contains_key(name))
+            {
+                SavedGlobalDeclareTarget::LocalScope(scope_index)
+            } else {
                 continue;
             };
             saved_locals.push(SavedGlobalDeclareLocal {
                 name: name.to_string(),
-                scope_index,
+                target,
                 local_value: self.shell_state.env_vars.get(name).cloned(),
                 local_attrs: capture_var_attrs(&self.shell_state.env_vars, name),
                 local_typed: self.shell_state.variables.get(name).cloned(),
@@ -516,22 +534,31 @@ impl Executor {
         }
 
         for saved in &saved_locals {
-            let scope = &self.shell_state.local_var_scopes[saved.scope_index];
-            let attr_scope = &self.shell_state.local_attr_scopes[saved.scope_index];
-            restore_optional_shell_var(
-                &mut self.shell_state.env_vars,
-                &saved.name,
-                scope.get(&saved.name).cloned().flatten(),
-            );
-            set_var_attrs(
-                &mut self.shell_state.env_vars,
-                &saved.name,
-                attr_scope.get(&saved.name).copied().unwrap_or_default(),
-            );
-            let global_typed = self.shell_state.local_typed_scopes[saved.scope_index]
-                .get(&saved.name)
-                .cloned()
-                .flatten();
+            let (global_env, global_attrs, global_typed) = match saved.target {
+                SavedGlobalDeclareTarget::LocalScope(scope_index) => {
+                    let scope = &self.shell_state.local_var_scopes[scope_index];
+                    let attr_scope = &self.shell_state.local_attr_scopes[scope_index];
+                    (
+                        scope.get(&saved.name).cloned().flatten(),
+                        attr_scope.get(&saved.name).copied().unwrap_or_default(),
+                        self.shell_state.local_typed_scopes[scope_index]
+                            .get(&saved.name)
+                            .cloned()
+                            .flatten(),
+                    )
+                }
+                SavedGlobalDeclareTarget::TempenvGlobal => {
+                    if let Some((_, env_val, typed_val, attrs)) =
+                        self.tempenv_global_underlay.get(&saved.name).cloned()
+                    {
+                        (env_val, attrs, typed_val)
+                    } else {
+                        continue;
+                    }
+                }
+            };
+            restore_optional_shell_var(&mut self.shell_state.env_vars, &saved.name, global_env);
+            set_var_attrs(&mut self.shell_state.env_vars, &saved.name, global_attrs);
             self.shell_state.variables.remove(&saved.name);
             if let Some(variable) = global_typed {
                 let _ = self.shell_state.variables.set(&saved.name, variable);
@@ -557,33 +584,39 @@ impl Executor {
         }
 
         for saved in saved_locals {
-            let Some(scope) = self.shell_state.local_var_scopes.get_mut(saved.scope_index) else {
-                continue;
-            };
-            scope.insert(
-                saved.name.clone(),
-                self.shell_state.env_vars.get(&saved.name).cloned(),
-            );
-            let Some(attr_scope) = self
-                .shell_state
-                .local_attr_scopes
-                .get_mut(saved.scope_index)
-            else {
-                continue;
-            };
-            attr_scope.insert(
-                saved.name.clone(),
-                capture_var_attrs(&self.shell_state.env_vars, &saved.name),
-            );
-            let typed_scope = self
-                .shell_state
-                .local_typed_scopes
-                .get_mut(saved.scope_index);
-            if let Some(typed_scope) = typed_scope {
-                typed_scope.insert(
-                    saved.name.clone(),
-                    self.shell_state.variables.get(&saved.name).cloned(),
-                );
+            match saved.target {
+                SavedGlobalDeclareTarget::LocalScope(scope_index) => {
+                    let Some(scope) = self.shell_state.local_var_scopes.get_mut(scope_index) else {
+                        continue;
+                    };
+                    scope.insert(
+                        saved.name.clone(),
+                        self.shell_state.env_vars.get(&saved.name).cloned(),
+                    );
+                    let Some(attr_scope) = self.shell_state.local_attr_scopes.get_mut(scope_index)
+                    else {
+                        continue;
+                    };
+                    attr_scope.insert(
+                        saved.name.clone(),
+                        capture_var_attrs(&self.shell_state.env_vars, &saved.name),
+                    );
+                    if let Some(typed_scope) =
+                        self.shell_state.local_typed_scopes.get_mut(scope_index)
+                    {
+                        typed_scope.insert(
+                            saved.name.clone(),
+                            self.shell_state.variables.get(&saved.name).cloned(),
+                        );
+                    }
+                }
+                SavedGlobalDeclareTarget::TempenvGlobal => {
+                    if let Some(entry) = self.tempenv_global_underlay.get_mut(&saved.name) {
+                        entry.1 = self.shell_state.env_vars.get(&saved.name).cloned();
+                        entry.2 = self.shell_state.variables.get(&saved.name).cloned();
+                        entry.3 = capture_var_attrs(&self.shell_state.env_vars, &saved.name);
+                    }
+                }
             }
             self.shell_state.variables.remove(&saved.name);
             if let Some(variable) = saved.local_typed {

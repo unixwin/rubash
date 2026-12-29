@@ -258,8 +258,8 @@ pub(crate) use arrays::{ansic_quote, ansic_shouldquote};
 // builtins::printf, including the drop helper the declare sparse-cell fix
 // needs to preserve the refuse-to-shadow-mirror rule.
 pub(crate) use arrays::{
-    array_value_at, drop_typed_indexed_array, replace_typed_indexed_array,
-    sync_typed_indexed_storage,
+    array_value_at, drop_typed_indexed_array, indexed_array_entries_cached, indexed_array_segment,
+    replace_typed_indexed_array, sync_typed_indexed_storage,
 };
 use builtin_names::*;
 use command_subst_helpers::*;
@@ -605,14 +605,36 @@ impl From<std::io::Error> for ExecuteError {
 /// under `use super::*`.
 pub(crate) use crate::shell::var_table::VarAttrs;
 
+type TempenvSavedBinding = (Option<String>, Option<crate::shell::Variable>, VarAttrs);
+
+#[derive(Debug, Default, Clone)]
+struct TempenvFrameSnapshot {
+    scope_depth: usize,
+    saved: HashMap<String, TempenvSavedBinding>,
+    unset_names: HashSet<String>,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum SavedGlobalDeclareTarget {
+    LocalScope(usize),
+    TempenvGlobal,
+}
+
 #[derive(Debug)]
 struct SavedGlobalDeclareLocal {
     name: String,
-    scope_index: usize,
+    target: SavedGlobalDeclareTarget,
     local_value: Option<String>,
     local_attrs: VarAttrs,
     local_typed: Option<crate::shell::Variable>,
 }
+
+type TempenvGlobalUnderlayEntry = (
+    usize,
+    Option<String>,
+    Option<crate::shell::Variable>,
+    VarAttrs,
+);
 
 /// One parse diagnostic a run produced, in raw carrier form
 /// (unixwin/niubash#863 GAP-2): the GNU-worded message exactly
@@ -745,7 +767,8 @@ pub(crate) enum RedirectProbeVerdict {
     /// may still carry the entry's real effect (a FIFO's rendezvous
     /// open, a net target's connect, an fd-alias re-open, an input
     /// entry's positional probe): only the setup walks skip; the
-    /// mirror keeps its own open.
+    /// mirror keeps its own open, except for a plain filesystem input
+    /// (`input_open_already_probed`).
     ProbedOther,
 }
 
@@ -1609,6 +1632,18 @@ pub struct Executor {
     /// tempenv value itself (which would otherwise leak back into the
     /// global scope at frame restore).
     tempenv_previous: HashMap<String, (Option<String>, Option<crate::shell::Variable>, VarAttrs)>,
+    /// Per-frame pre-tempenv snapshots in lockstep with `tempenv_marks`, so
+    /// `unset` inside a tempenv-prefixed call pops only the innermost tempenv
+    /// shadow and exposes the underlying binding without corrupting outer
+    /// locals or being clobbered at command exit (rubash#4681).
+    tempenv_frame_snapshots: Vec<TempenvFrameSnapshot>,
+    /// Outermost pre-tempenv global binding snapshot keyed by base name when a
+    /// temporary assignment shadows a global variable (before any local scope
+    /// shadows it). Stores `(owner_frame_depth, env_value, typed_value, attrs)`
+    /// so `declare -g` inside a tempenv-prefixed call updates the underlying
+    /// global binding instead of clobbering the visible tempenv cell, and the
+    /// owning `restore_temporary_assignments` installs the updated global.
+    tempenv_global_underlay: HashMap<String, TempenvGlobalUnderlayEntry>,
     /// GNU variables.c:4485-4525 (push_posix_temp_var): a posix special
     /// builtin's tempenv merged into a function context gets att_propagate
     /// when the bound cell is not a local, so the binding descends into the

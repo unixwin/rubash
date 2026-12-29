@@ -122,7 +122,7 @@ fn bashopts_bitmap_render_matches_per_row_probe() {
 #[test]
 fn state_bits_absent_state_is_the_default_bitmap() {
     let env_vars = fresh_env();
-    assert_eq!(state_bits(&env_vars), default_state_bits());
+    assert_eq!(state_bits(&env_vars), (default_state_bits(), true));
 }
 
 #[test]
@@ -145,4 +145,66 @@ fn other_shopts_keep_independent_names() {
     assert!(option_enabled(&env_vars, "dotglob"));
     assert!(state(&env_vars).contains("dotglob"));
     assert!(!option_enabled(&env_vars, "assoc_expand_once"));
+}
+
+#[test]
+fn shopt_writes_preserve_the_serialized_set_and_live_views() {
+    let mut env = fresh_env();
+    // An imported mirror can be unordered or contain aliases, duplicates,
+    // empty segments or names outside the option table.
+    for extra in ["", "future_option"] {
+        let names = [
+            "xpg_echo",
+            "assoc_expand_once",
+            "cmdhist",
+            "cmdhist",
+            "",
+            "restricted_shell",
+            extra,
+        ];
+        env.insert(SHOPT_STATE.to_string(), names.join(DATA_DOLLAR_STR));
+        let mut expected = state(&env);
+        for (name, enabled) in [
+            ("dotglob", true),
+            ("assoc_expand_once", true),
+            ("array_expand_once", false),
+            ("cmdhist", false),
+            ("dotglob", false),
+        ] {
+            expected.remove("assoc_expand_once");
+            let canonical = canonical_shopt_name(name);
+            if enabled {
+                expected.insert(canonical.to_string());
+            } else {
+                expected.remove(canonical);
+            }
+            let _ = set_option(&mut env, name, enabled);
+            assert_eq!(env[SHOPT_STATE], serialize_state(&expected));
+            assert_eq!(env["BASHOPTS"], bashopts_by_probe(&env));
+        }
+    }
+}
+
+#[test]
+fn redundant_operands_publish_each_write_even_after_posix_walk() {
+    let mut env = fresh_env();
+    env.track_cell(SHOPT_STATE);
+    env.track_cell("BASHOPTS");
+    let _ = set_option_from_posix_walk(&mut env, "inherit_errexit", true);
+    assert_eq!(env.mirror_epoch_of(SHOPT_STATE), Some(1));
+    assert_eq!(env.mirror_epoch_of("BASHOPTS"), Some(0));
+    assert!(!env.contains_key("BASHOPTS"));
+
+    let args = ["-s", "inherit_errexit", "invalid", "inherit_errexit"].map(String::from);
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let status = execute_with_io(&args, &mut env, &mut out, &mut err).unwrap();
+    assert_eq!(status, 1);
+    assert!(out.is_empty());
+    assert!(String::from_utf8(err)
+        .unwrap()
+        .contains("invalid shell option name"));
+    assert_eq!(env.mirror_epoch_of(SHOPT_STATE), Some(3));
+    assert_eq!(env.mirror_epoch_of("BASHOPTS"), Some(2));
+    assert_eq!(env["BASHOPTS"], bashopts_by_probe(&env));
 }

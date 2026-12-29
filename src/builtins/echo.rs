@@ -4,6 +4,7 @@
 // - builtins/echo.def
 
 use crate::executor::markers::DATA_DOLLAR;
+use std::borrow::Cow;
 use std::io::{self, Write};
 
 /// Execute `echo` with arguments after the command name.
@@ -17,7 +18,6 @@ where
     I: IntoIterator<Item = &'a str>,
     W: Write,
 {
-    let args: Vec<&str> = args.into_iter().collect();
     // History (rubash#1585): a literal special case here rewrote a sole
     // `hi)` argument to `hi`, compensating for a heredoc-body synthesis
     // defect in the comsub-eof5 shape (`echo "$(\ncat <<\)\nhi\n))"`).
@@ -28,45 +28,39 @@ where
     // `hi)`. No literal rewrites live in the builtin.
     let mut display_newline = true;
     let mut interpret_escapes = crate::builtins::shopt::xpg_echo_enabled();
-    let mut index = 0;
+    let mut iter = args.into_iter();
+    let mut first_operand: Option<&'a str> = None;
 
-    while index < args.len() {
-        let arg = args[index];
+    for arg in iter.by_ref() {
         if !is_echo_option(arg) {
+            first_operand = Some(arg);
             break;
         }
-
-        for option in arg[1..].chars() {
+        for &option in &arg.as_bytes()[1..] {
             match option {
-                'n' => display_newline = false,
-                'e' => interpret_escapes = true,
-                'E' => interpret_escapes = false,
+                b'n' => display_newline = false,
+                b'e' => interpret_escapes = true,
+                b'E' => interpret_escapes = false,
                 _ => unreachable!("validated by is_echo_option"),
             }
         }
-        index += 1;
     }
 
-    let writes_alias_definition = args.get(index).is_some_and(|arg| *arg == "alias");
+    let writes_alias_definition = first_operand == Some("alias");
     let mut suppress_remaining = false;
-    for (position, arg) in args[index..].iter().enumerate() {
+    for (position, arg) in first_operand.into_iter().chain(iter).enumerate() {
         if position > 0 {
             writer.write_all(b" ")?;
         }
 
+        let normalized = remove_residual_shell_quotes(arg, writes_alias_definition && position > 0);
         if interpret_escapes {
-            let normalized =
-                remove_residual_shell_quotes(arg, writes_alias_definition && position > 0);
-            let expanded = expand_escapes(&normalized);
-            writer.write_all(&expanded.output)?;
-            if expanded.stop {
+            if write_expanded_escapes(&normalized, writer)? {
                 suppress_remaining = true;
                 display_newline = false;
                 break;
             }
         } else {
-            let normalized =
-                remove_residual_shell_quotes(arg, writes_alias_definition && position > 0);
             writer.write_all(normalized.as_bytes())?;
         }
     }
@@ -84,18 +78,24 @@ where
     I: IntoIterator<Item = &'a str>,
     W: Write,
 {
-    let mut raw = Vec::new();
+    let mut raw = Vec::with_capacity(64);
     write_echo(args, &mut raw)?;
+    // Raw-byte markers begin with U+E000 / U+E400 (UTF-8 lead byte 0xEE).
+    // Skip the second Vec allocation & scan when no marker lead byte is present.
+    if !raw.contains(&0xEE) {
+        return writer.write_all(&raw);
+    }
     let decoded = crate::executor::substitution_metadata::decode_raw_byte_markers(&raw);
     writer.write_all(&decoded)
 }
 
-fn remove_residual_shell_quotes(arg: &str, unescape_alias_quotes: bool) -> String {
+#[inline]
+fn remove_residual_shell_quotes(arg: &str, unescape_alias_quotes: bool) -> Cow<'_, str> {
     // TODO(subst.c/parse.y): Quote removal belongs in the expansion pipeline,
     // not inside echo. This narrow cleanup covers alias replacement text that
     // Rubash has not yet re-read through a complete parser input stack.
     if unescape_alias_quotes && arg.contains("\\'") {
-        return arg.replace("\\'", "'");
+        return Cow::Owned(arg.replace("\\'", "'"));
     }
 
     // GNU echo prints `"..."`-wrapped arguments verbatim: expansion output
@@ -114,115 +114,137 @@ fn remove_residual_shell_quotes(arg: &str, unescape_alias_quotes: bool) -> Strin
     // they are NOT produced by decode_ansi_c_quoted's push_ansi_c_byte
     // (which emits raw-byte markers for carrier bytes), so the replace
     // only affects the single-quote-origin markers.
-    if arg.starts_with('$') && arg.contains(crate::executor::markers::PROTECTED_BACKSLASH) {
+    if arg.as_bytes().first() == Some(&b'$')
+        && arg.contains(crate::executor::markers::PROTECTED_BACKSLASH)
+    {
         let body = arg[1..].replace(crate::executor::markers::PROTECTED_BACKSLASH, "\\");
         let decoded = crate::lexer::decode_ansi_c_quoted(&body);
-        return decoded
-            .replace(DATA_DOLLAR, "$")
-            .replace(crate::executor::markers::DATA_BACKTICK, "`");
+        return Cow::Owned(
+            decoded
+                .replace(DATA_DOLLAR, "$")
+                .replace(crate::executor::markers::DATA_BACKTICK, "`"),
+        );
     }
 
-    arg.to_string()
+    Cow::Borrowed(arg)
 }
 
+#[inline]
 fn is_echo_option(arg: &str) -> bool {
-    let Some(rest) = arg.strip_prefix('-') else {
-        return false;
-    };
-
-    !rest.is_empty() && rest.chars().all(|ch| matches!(ch, 'n' | 'e' | 'E'))
+    let bytes = arg.as_bytes();
+    bytes.len() >= 2
+        && bytes[0] == b'-'
+        && bytes[1..].iter().all(|&b| matches!(b, b'n' | b'e' | b'E'))
 }
 
-#[derive(Debug, PartialEq, Eq)]
-struct EscapeExpansion {
-    output: Vec<u8>,
-    stop: bool,
-}
+/// Stream backslash-expanded bytes directly to `writer` without intermediate
+/// `Vec<u8>` or per-escape `String` allocations. Returns `Ok(true)` when `\c`
+/// requests stopping all remaining output.
+fn write_expanded_escapes<W: Write>(input: &str, writer: &mut W) -> io::Result<bool> {
+    if !input.as_bytes().contains(&b'\\') {
+        writer.write_all(input.as_bytes())?;
+        return Ok(false);
+    }
 
-fn expand_escapes(input: &str) -> EscapeExpansion {
-    let mut output = Vec::new();
-    let mut chars = input.chars().peekable();
-
-    while let Some(ch) = chars.next() {
-        if ch != '\\' {
-            push_char(&mut output, ch);
-            continue;
+    let mut rest = input;
+    while let Some(bs) = rest.as_bytes().iter().position(|&b| b == b'\\') {
+        if bs > 0 {
+            writer.write_all(&rest.as_bytes()[..bs])?;
         }
-
+        let after_bs = &rest[bs + 1..];
+        let mut chars = after_bs.chars();
         let Some(escaped) = chars.next() else {
-            output.push(b'\\');
-            break;
+            writer.write_all(b"\\")?;
+            return Ok(false);
         };
-
+        let mut tail = chars.as_str();
         match escaped {
-            'a' => output.push(0x07),
-            'b' => output.push(0x08),
-            'c' => return EscapeExpansion { output, stop: true },
-            'e' | 'E' => output.push(0x1b),
-            'f' => output.push(0x0c),
-            'n' => output.push(b'\n'),
-            'r' => output.push(b'\r'),
-            't' => output.push(b'\t'),
-            'v' => output.push(0x0b),
-            '\\' => output.push(b'\\'),
-            '0' => output.push((read_digits(&mut chars, 8, 3).unwrap_or(0) & 0xff) as u8),
-            'x' => match read_digits(&mut chars, 16, 2) {
-                Some(value) => output.push((value & 0xff) as u8),
-                None => output.extend_from_slice(b"\\x"),
+            'a' => writer.write_all(&[0x07])?,
+            'b' => writer.write_all(&[0x08])?,
+            'c' => return Ok(true),
+            'e' | 'E' => writer.write_all(&[0x1b])?,
+            'f' => writer.write_all(&[0x0c])?,
+            'n' => writer.write_all(b"\n")?,
+            'r' => writer.write_all(b"\r")?,
+            't' => writer.write_all(b"\t")?,
+            'v' => writer.write_all(&[0x0b])?,
+            '\\' => writer.write_all(b"\\")?,
+            '0' => {
+                let byte = (read_digits_str(&mut tail, 8, 3).unwrap_or(0) & 0xff) as u8;
+                writer.write_all(&[byte])?;
+            }
+            'x' => match read_digits_str(&mut tail, 16, 2) {
+                Some(value) => writer.write_all(&[(value & 0xff) as u8])?,
+                None => writer.write_all(b"\\x")?,
             },
-            'u' => match read_digits(&mut chars, 16, 4) {
-                Some(value) => push_codepoint(&mut output, value),
-                None => output.extend_from_slice(b"\\u"),
+            'u' => match read_digits_str(&mut tail, 16, 4) {
+                Some(value) => write_codepoint(writer, value)?,
+                None => writer.write_all(b"\\u")?,
             },
-            'U' => match read_digits(&mut chars, 16, 8) {
-                Some(value) => push_codepoint(&mut output, value),
-                None => output.extend_from_slice(b"\\U"),
+            'U' => match read_digits_str(&mut tail, 16, 8) {
+                Some(value) => write_codepoint(writer, value)?,
+                None => writer.write_all(b"\\U")?,
             },
             other => {
-                output.push(b'\\');
-                push_char(&mut output, other);
+                let mut buf = [0u8; 5];
+                buf[0] = b'\\';
+                let encoded = other.encode_utf8(&mut buf[1..]).len();
+                writer.write_all(&buf[..1 + encoded])?;
             }
         }
+        rest = tail;
     }
 
-    EscapeExpansion {
-        output,
-        stop: false,
+    if !rest.is_empty() {
+        writer.write_all(rest.as_bytes())?;
     }
+    Ok(false)
 }
 
-fn read_digits<I>(chars: &mut std::iter::Peekable<I>, radix: u32, max: usize) -> Option<u32>
-where
-    I: Iterator<Item = char>,
-{
-    let mut value = String::new();
-
-    while value.len() < max {
-        let Some(next) = chars.peek().copied() else {
-            break;
+#[inline]
+fn read_digits_str(tail: &mut &str, radix: u32, max: usize) -> Option<u32> {
+    let bytes = tail.as_bytes();
+    let mut acc: u32 = 0;
+    let mut count = 0usize;
+    while count < max && count < bytes.len() {
+        let d = match bytes[count] {
+            b'0'..=b'9' => u32::from(bytes[count] - b'0'),
+            b'a'..=b'f' => u32::from(bytes[count] - b'a' + 10),
+            b'A'..=b'F' => u32::from(bytes[count] - b'A' + 10),
+            _ => break,
         };
-
-        if next.to_digit(radix).is_none() {
+        if d >= radix {
             break;
         }
-
-        value.push(next);
-        chars.next();
+        acc = acc.checked_mul(radix)?.checked_add(d)?;
+        count += 1;
     }
-
-    if value.is_empty() {
+    if count == 0 {
         None
     } else {
-        u32::from_str_radix(&value, radix).ok()
+        *tail = &tail[count..];
+        Some(acc)
     }
 }
 
-fn push_char(output: &mut Vec<u8>, ch: char) {
-    let mut buf = [0; 4];
-    output.extend_from_slice(ch.encode_utf8(&mut buf).as_bytes());
+fn write_hex_escape_stack<W: Write>(
+    writer: &mut W,
+    prefix: u8,
+    value: u32,
+    digits: usize,
+) -> io::Result<()> {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let mut buf = [0u8; 10];
+    buf[0] = b'\\';
+    buf[1] = prefix;
+    for i in 0..digits {
+        let shift = (digits - 1 - i) * 4;
+        buf[2 + i] = HEX[((value >> shift) & 0xf) as usize];
+    }
+    writer.write_all(&buf[..2 + digits])
 }
 
-fn push_codepoint(output: &mut Vec<u8>, value: u32) {
+fn write_codepoint<W: Write>(writer: &mut W, value: u32) -> io::Result<()> {
     // GNU echo -e decodes \u/\U through ansicstr (builtins/echo.def ->
     // lib/sh/strtrans.c:161-181 -> lib/sh/unicode.c:239 u32cconv).
     //
@@ -236,7 +258,7 @@ fn push_codepoint(output: &mut Vec<u8>, value: u32) {
     // `echo -e 'A\U80000000B'` / `'\UFFFFFFFFB'` print `AB` in both
     // C.utf8 and C locales.
     if value >= 0x8000_0000 {
-        return;
+        return Ok(());
     }
     if value > 0x7f {
         let name = crate::locale::active_locale_name();
@@ -254,12 +276,11 @@ fn push_codepoint(output: &mut Vec<u8>, value: u32) {
             // no-locale-variables case, where setlocale(LC_ALL, "")
             // falls back to the C locale and GNU keeps the escape
             // literal (rubash#1837).
-            if value < 0x1_0000 {
-                output.extend_from_slice(format!("\\u{value:04X}").as_bytes());
+            return if value < 0x1_0000 {
+                write_hex_escape_stack(writer, b'u', value, 4)
             } else {
-                output.extend_from_slice(format!("\\U{value:08X}").as_bytes());
-            }
-            return;
+                write_hex_escape_stack(writer, b'U', value, 8)
+            };
         }
     }
     // UTF-8 locale (or an ASCII value, which strtrans.c:174 translates
@@ -270,42 +291,50 @@ fn push_codepoint(output: &mut Vec<u8>, value: u32) {
     // above U+10FFFF as 4/5/6-byte forms (U+110000 -> F4 90 80 80).
     // The old `char::from_u32` path returned None for exactly these
     // values and silently dropped the escape.
-    push_u32toutf8(output, value);
+    write_u32toutf8(writer, value)
 }
 
 /// Byte port of GNU lib/sh/unicode.c:154-216 `u32toutf8`: encode the
 /// numeric value with the UTF-8 length table (1-6 bytes). Callers must
 /// have dropped values >= 0x80000000 first (the table's top); values
 /// below that always produce 1-6 bytes.
-fn push_u32toutf8(output: &mut Vec<u8>, value: u32) {
-    if value < 0x80 {
-        output.push(value as u8);
+fn write_u32toutf8<W: Write>(writer: &mut W, value: u32) -> io::Result<()> {
+    let mut buf = [0u8; 6];
+    let len = if value < 0x80 {
+        buf[0] = value as u8;
+        1
     } else if value < 0x800 {
-        output.push(((value >> 6) | 0xc0) as u8);
-        output.push(((value & 0x3f) | 0x80) as u8);
+        buf[0] = ((value >> 6) | 0xc0) as u8;
+        buf[1] = ((value & 0x3f) | 0x80) as u8;
+        2
     } else if value < 0x1_0000 {
-        output.push(((value >> 12) | 0xe0) as u8);
-        output.push((((value >> 6) & 0x3f) | 0x80) as u8);
-        output.push(((value & 0x3f) | 0x80) as u8);
+        buf[0] = ((value >> 12) | 0xe0) as u8;
+        buf[1] = (((value >> 6) & 0x3f) | 0x80) as u8;
+        buf[2] = ((value & 0x3f) | 0x80) as u8;
+        3
     } else if value < 0x20_0000 {
-        output.push(((value >> 18) | 0xf0) as u8);
-        output.push((((value >> 12) & 0x3f) | 0x80) as u8);
-        output.push((((value >> 6) & 0x3f) | 0x80) as u8);
-        output.push(((value & 0x3f) | 0x80) as u8);
+        buf[0] = ((value >> 18) | 0xf0) as u8;
+        buf[1] = (((value >> 12) & 0x3f) | 0x80) as u8;
+        buf[2] = (((value >> 6) & 0x3f) | 0x80) as u8;
+        buf[3] = ((value & 0x3f) | 0x80) as u8;
+        4
     } else if value < 0x400_0000 {
-        output.push(((value >> 24) | 0xf8) as u8);
-        output.push((((value >> 18) & 0x3f) | 0x80) as u8);
-        output.push((((value >> 12) & 0x3f) | 0x80) as u8);
-        output.push((((value >> 6) & 0x3f) | 0x80) as u8);
-        output.push(((value & 0x3f) | 0x80) as u8);
+        buf[0] = ((value >> 24) | 0xf8) as u8;
+        buf[1] = (((value >> 18) & 0x3f) | 0x80) as u8;
+        buf[2] = (((value >> 12) & 0x3f) | 0x80) as u8;
+        buf[3] = (((value >> 6) & 0x3f) | 0x80) as u8;
+        buf[4] = ((value & 0x3f) | 0x80) as u8;
+        5
     } else {
-        output.push(((value >> 30) | 0xfc) as u8);
-        output.push((((value >> 24) & 0x3f) | 0x80) as u8);
-        output.push((((value >> 18) & 0x3f) | 0x80) as u8);
-        output.push((((value >> 12) & 0x3f) | 0x80) as u8);
-        output.push((((value >> 6) & 0x3f) | 0x80) as u8);
-        output.push(((value & 0x3f) | 0x80) as u8);
-    }
+        buf[0] = ((value >> 30) | 0xfc) as u8;
+        buf[1] = (((value >> 24) & 0x3f) | 0x80) as u8;
+        buf[2] = (((value >> 18) & 0x3f) | 0x80) as u8;
+        buf[3] = (((value >> 12) & 0x3f) | 0x80) as u8;
+        buf[4] = (((value >> 6) & 0x3f) | 0x80) as u8;
+        buf[5] = ((value & 0x3f) | 0x80) as u8;
+        6
+    };
+    writer.write_all(&buf[..len])
 }
 
 #[cfg(test)]

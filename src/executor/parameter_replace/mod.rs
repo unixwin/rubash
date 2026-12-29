@@ -184,15 +184,6 @@ fn replace_parameter_pattern_inner(
         }
     }
 
-    if global && replacement.is_empty() {
-        if let Some(class) = parse_negated_bracket_filter(pattern) {
-            return value
-                .chars()
-                .filter(|ch| bracket_filter_matches(&class, *ch, nocase))
-                .collect();
-        }
-    }
-
     if !pattern_contains_glob(pattern) {
         // `\x14` is the internal marker for a literal backslash decoded by
         // decode_parameter_pattern_quotes; plain string replacement must
@@ -277,36 +268,24 @@ fn replace_parameter_pattern_inner(
     } else {
         pattern
     };
-    // Candidate boundaries are MATCH units, not chars: a raw-byte marker
-    // pair (U+E000 + payload) or a literal-char escape pair (U+E400 +
-    // char) is one unit — the bound below counts pattern atoms in units,
-    // so a boundary inside a pair would strand a lone marker half and,
-    // worse, the pair itself (two chars) would never be tried as one
-    // unit (rubash#3546: a carrier byte in [...] never matched because
-    // bound 1 pruned the two-char pair slice). The `${v#pat}` /
-    // `${v%pat}` removal walks already exclude these split points
-    // (marker_pair_split_points, rubash#1261); the replace finders must
-    // do the same, or the bound prune is unsound.
-    let indices: Vec<usize> = if value.is_ascii() {
-        (0..=value.len()).collect()
-    } else {
-        let split_points = marker_pair_split_points(value);
-        value
-            .char_indices()
-            .map(|(index, _)| index)
-            .chain(std::iter::once(value.len()))
-            .filter(|index| !split_points.contains(index))
-            .collect()
-    };
-    let plan = PatternMatchPlan::new(value, pattern, nocase, extglob);
-    if plan
-        .tail_ends
-        .as_ref()
-        .is_some_and(std::collections::HashSet::is_empty)
-    {
-        return value.to_string();
+    let extglob_pattern = extglob && pattern_uses_extglob_syntax(pattern);
+    if !extglob_pattern {
+        let amp = |matched: &str| {
+            if expand_amp {
+                expand_replacement_amp(matched, replacement)
+            } else {
+                replacement.to_string()
+            }
+        };
+        if let Some(output) = compiled::replace_plain_glob(value, pattern, &amp, global, nocase) {
+            return output;
+        }
     }
-    let mut output = String::with_capacity(value.len());
+
+    // What is left needs the matcher run on candidate slices: extglob groups,
+    // or a value whose transport spelling joins chars into one match unit.
+    let finder = PatternFinder::new(value, pattern, nocase, extglob);
+    let mut output = String::new();
     let mut cursor = 0;
 
     // GNU pat_subst (subst.c:9238+): the scan runs over positions
@@ -314,12 +293,7 @@ fn replace_parameter_pattern_inner(
     // replacement (`${w//*(a)/Q}` on `abac` is `QQbQQc`, no trailing Q);
     // the empty-VALUE case was handled above.
     while cursor < value.len() {
-        let Some((start, end)) = find_parameter_pattern_match_with_plan(
-            value, pattern, cursor, &indices, nocase, extglob, &plan,
-        ) else {
-            if cursor == 0 {
-                return value.to_string();
-            }
+        let Some((start, end)) = finder.find(cursor) else {
             output.push_str(&value[cursor..]);
             return output;
         };
@@ -336,14 +310,14 @@ fn replace_parameter_pattern_inner(
             // cursor inside the pair — the scan then finds a phantom
             // zero-length match at the end position, and a value
             // ending in a pair gains one spurious trailing replacement
-            // (rubash#3921). `indices` already holds the unit
-            // boundaries (the #3920 finder table); advance to the
-            // next one. A zero-length match at value.len() has no
-            // next boundary, so there is nothing left to copy.
-            match indices.iter().find(|index| **index > end) {
+            // (rubash#3921). The finder holds the unit boundaries (the
+            // #3920 table); advance to the next one. A zero-length match
+            // at value.len() has no next boundary, so there is nothing
+            // left to copy.
+            match finder.next_boundary(end) {
                 Some(next) => {
-                    output.push_str(&value[end..*next]);
-                    cursor = *next;
+                    output.push_str(&value[end..next]);
+                    cursor = next;
                 }
                 None => return output,
             }
@@ -516,13 +490,7 @@ pub(in crate::executor) fn find_parameter_prefix_match(
     } else {
         pattern_match_length_bound(pattern)
     };
-    let split_points = marker_pair_split_points(value);
-    let indices: Vec<usize> = value
-        .char_indices()
-        .map(|(index, _)| index)
-        .chain(std::iter::once(value.len()))
-        .filter(|index| !split_points.contains(index))
-        .collect();
+    let indices = unit_boundaries(value);
     indices
         .iter()
         .enumerate()
@@ -595,13 +563,7 @@ pub(in crate::executor) fn find_parameter_suffix_match(
     } else {
         pattern_match_length_bound(pattern)
     };
-    let split_points = marker_pair_split_points(value);
-    let indices: Vec<usize> = value
-        .char_indices()
-        .map(|(index, _)| index)
-        .chain(std::iter::once(value.len()))
-        .filter(|index| !split_points.contains(index))
-        .collect();
+    let indices = unit_boundaries(value);
     let total = indices.len() - 1;
     indices
         .iter()
@@ -611,88 +573,111 @@ pub(in crate::executor) fn find_parameter_suffix_match(
         .map(|(_, start)| *start)
 }
 
-struct PatternMatchPlan {
+/// Byte offsets of the match-unit boundaries of `value`, both ends included.
+/// Candidate boundaries are MATCH units, not chars: a raw-byte marker pair
+/// (U+E000 + payload) or a literal-char escape pair (U+E400 + char) is one
+/// unit — the length bound counts pattern atoms in units, so a boundary
+/// inside a pair would strand a lone marker half and, worse, the pair itself
+/// would never be tried as one unit (rubash#3546, same split exclusion as
+/// the removal walks, rubash#1261).
+fn unit_boundaries(value: &str) -> Vec<usize> {
+    if value.is_ascii() {
+        return (0..=value.len()).collect();
+    }
+    let split_points = marker_pair_split_points(value);
+    value
+        .char_indices()
+        .map(|(index, _)| index)
+        .chain(std::iter::once(value.len()))
+        .filter(|index| split_points.binary_search(index).is_err())
+        .collect()
+}
+
+/// Leftmost-longest search over one (value, pattern) pair. Everything that
+/// depends on the pair alone is computed once, so each search costs only the
+/// candidates it tries.
+struct PatternFinder<'a> {
+    value: &'a str,
+    pattern: &'a str,
+    nocase: bool,
+    extglob: bool,
+    boundaries: Vec<usize>,
     prechecked: bool,
     bound: Option<usize>,
     tail_ends: Option<std::collections::HashSet<usize>>,
     ends_at_value_end: bool,
 }
 
-impl PatternMatchPlan {
-    fn new(value: &str, pattern: &str, nocase: bool, extglob: bool) -> Self {
-        let prechecked = pattern_pair_gates_clean(pattern, value);
+impl<'a> PatternFinder<'a> {
+    fn new(value: &'a str, pattern: &'a str, nocase: bool, extglob: bool) -> Self {
+        // The bound/tail prunes assume glob-shape atoms; extglob groups change
+        // both the match width and what follows the last `*` (which may be a
+        // group operator), so they are disabled for extglob patterns. A
+        // pattern without a star matches at most BOUND match units; with a
+        // star, a match still ends with the literal text after the last star.
+        // The literal-tail prune uses case-sensitive substring matching, so
+        // it is skipped under `nocasematch` (rubash#4857).
+        // GNU sm_loop.c:121-135: a pattern whose last char is an unquoted `\`
+        // only matches a `\` that is the LAST character of the whole string.
         let extglob_pattern = extglob && pattern_uses_extglob_syntax(pattern);
-        let bound = if extglob_pattern {
-            None
-        } else {
-            pattern_match_length_bound(pattern)
-        };
-        let tail_ends = if extglob_pattern || nocase {
-            None
-        } else {
-            pattern_literal_tail_ends(pattern, value)
-        };
-        let ends_at_value_end = !extglob_pattern && pattern_ends_with_lone_backslash(pattern);
         Self {
-            prechecked,
-            bound,
-            tail_ends,
-            ends_at_value_end,
+            value,
+            pattern,
+            nocase,
+            extglob,
+            boundaries: unit_boundaries(value),
+            prechecked: pattern_pair_gates_clean(pattern, value),
+            bound: if extglob_pattern {
+                None
+            } else {
+                pattern_match_length_bound(pattern)
+            },
+            tail_ends: if extglob_pattern || nocase {
+                None
+            } else {
+                pattern_literal_tail_ends(pattern, value)
+            },
+            ends_at_value_end: !extglob_pattern && pattern_ends_with_lone_backslash(pattern),
         }
     }
-}
 
-fn find_parameter_pattern_match_with_plan(
-    value: &str,
-    pattern: &str,
-    cursor: usize,
-    indices: &[usize],
-    nocase: bool,
-    extglob: bool,
-    plan: &PatternMatchPlan,
-) -> Option<(usize, usize)> {
-    let start_index = match indices.binary_search(&cursor) {
-        Ok(idx) => idx,
-        Err(idx) if idx < indices.len() => idx,
-        Err(_) => return None,
-    };
-
-    let prechecked = plan.prechecked;
-    let candidate_matches = |word: &str| {
-        if prechecked {
-            parameter_pattern_match_prechecked(pattern, word, nocase, extglob)
+    fn matches(&self, word: &str) -> bool {
+        if self.prechecked {
+            parameter_pattern_match_prechecked(self.pattern, word, self.nocase, self.extglob)
         } else {
-            parameter_pattern_match(pattern, word, nocase, extglob)
-        }
-    };
-
-    for (start_pos, start) in indices[start_index..].iter().enumerate() {
-        let ends = &indices[start_index + start_pos..];
-        let mut best: Option<usize> = None;
-        for (end_rel, end) in ends.iter().enumerate() {
-            if let Some(bound) = plan.bound {
-                if end_rel > bound {
-                    break;
-                }
-            }
-            if let Some(allowed) = &plan.tail_ends {
-                if !allowed.contains(end) {
-                    continue;
-                }
-            }
-            if plan.ends_at_value_end && *end != value.len() {
-                continue;
-            }
-            if candidate_matches(&value[*start..*end]) {
-                best = Some(*end);
-            }
-        }
-        if let Some(end) = best {
-            return Some((*start, end));
+            parameter_pattern_match(self.pattern, word, self.nocase, self.extglob)
         }
     }
 
-    None
+    fn next_boundary(&self, offset: usize) -> Option<usize> {
+        let index = self.boundaries.partition_point(|at| *at <= offset);
+        self.boundaries.get(index).copied()
+    }
+
+    fn find(&self, cursor: usize) -> Option<(usize, usize)> {
+        let first = self.boundaries.partition_point(|at| *at < cursor);
+        for start_index in first..self.boundaries.len() {
+            let start = self.boundaries[start_index];
+            let mut ends = &self.boundaries[start_index..];
+            if let Some(bound) = self.bound {
+                ends = &ends[..ends.len().min(bound.saturating_add(1))];
+            }
+            // Longest candidate first, as GNU match_upattern does. `start`
+            // itself is a candidate: a pattern that matches the empty string
+            // is replaced there too (subst.c:9238 match loop; rubash#1091).
+            let found = ends.iter().rev().find(|end| {
+                self.tail_ends
+                    .as_ref()
+                    .is_none_or(|allowed| allowed.contains(end))
+                    && (!self.ends_at_value_end || **end == self.value.len())
+                    && self.matches(&self.value[start..**end])
+            });
+            if let Some(end) = found {
+                return Some((start, *end));
+            }
+        }
+        None
+    }
 }
 
 /// Parse a simple single-character ASCII bracket expression (`[abc]`, `[a-z]`,
@@ -852,49 +837,10 @@ fn pattern_literal_tail_ends(
     Some(ends)
 }
 
-#[derive(Clone, Copy)]
-enum BracketFilterItem {
-    Char(char),
-    Range(char, char),
-}
-
-fn parse_negated_bracket_filter(pattern: &str) -> Option<Vec<BracketFilterItem>> {
-    let inner = pattern
-        .strip_prefix("[^")
-        .or_else(|| pattern.strip_prefix("[!"))?
-        .strip_suffix(']')?;
-    if inner.is_empty() {
-        return None;
-    }
-
-    let chars = inner.chars().collect::<Vec<_>>();
-    let mut items = Vec::new();
-    let mut index = 0;
-    while index < chars.len() {
-        if index + 2 < chars.len() && chars[index + 1] == '-' {
-            items.push(BracketFilterItem::Range(chars[index], chars[index + 2]));
-            index += 3;
-        } else {
-            items.push(BracketFilterItem::Char(chars[index]));
-            index += 1;
-        }
-    }
-    Some(items)
-}
-
-fn bracket_filter_matches(items: &[BracketFilterItem], ch: char, nocase: bool) -> bool {
-    items.iter().any(|item| match *item {
-        BracketFilterItem::Char(value) => {
-            if nocase {
-                value.to_lowercase().eq(ch.to_lowercase())
-            } else {
-                value == ch
-            }
-        }
-        BracketFilterItem::Range(start, end) => start <= ch && ch <= end,
-    })
-}
-
+mod compiled;
+mod near_end;
+pub(in crate::executor) use compiled::{remove_plain_glob, Anchor};
+pub(in crate::executor) use near_end::remove_near_end;
 mod transform_and_quote;
 pub(in crate::executor) use transform_and_quote::{
     apply_parameter_transform, format_key_value_transform_part, invalid_at_transform_base,

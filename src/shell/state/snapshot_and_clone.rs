@@ -205,7 +205,7 @@ pub(crate) struct InteriorSnapshot {
     /// setrlimit), while GNU's substitution child discards its
     /// limits at exit. Twin of `process_umask` above; the `( )`
     /// boundary's version rides `fork_saved_process_rlimits`.
-    process_rlimits: Option<Vec<(char, u64, u64)>>,
+    process_rlimits: Option<crate::builtins::ulimit::RlimitMark>,
 }
 
 impl ShellState {

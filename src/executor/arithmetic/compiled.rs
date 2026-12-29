@@ -1,9 +1,15 @@
+#[path = "compiled/fast_eval.rs"]
+mod fast_eval;
+
 use super::expression::{
     assignment_op_start_in, parse_comma_with, parse_conditional_tail_with, parse_conditional_with,
     parse_logical_and_with,
 };
 use super::{ArithBackend, ArithBinOp, ArithLValue, ArithUnaryOp, ConditionalArithParser};
 use crate::executor::arithmetic::{assignment_operator_at, bash_arith, checked_arithmetic_pow};
+pub(in crate::executor::arithmetic) use fast_eval::{
+    eval_compiled_fast_readonly, eval_compiled_fast_with_executor,
+};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -113,6 +119,30 @@ pub(in crate::executor::arithmetic) struct CompiledArithExpr {
     nodes: Vec<ArithNode>,
     names: Vec<String>,
     root: u32,
+    /// Bitmask of `names` indices written by `Assign` / `PreInc` / `PreDec` /
+    /// `PostInc` / `PostDec` (only valid when `names.len() <= 16`).
+    written_mask: u16,
+    /// True iff `names.len() <= 16` and no name is a dynamic, locale-family, or
+    /// special side-effect shell variable.
+    fast_names_safe: bool,
+}
+
+fn fast_compiled_name_safe(name: &str) -> bool {
+    !crate::executor::arithmetic::arith_parse_cache_is_dynamic(name)
+        && !crate::locale::is_locale_family_name(name)
+        && !matches!(
+            name,
+            "POSIXLY_CORRECT"
+                | "OPTIND"
+                | "PATH"
+                | "BASH_COMPAT"
+                | "BASH_XTRACEFD"
+                | "BASH_ARGV0"
+                | "GLOBIGNORE"
+                | "HISTCMD"
+                | "IGNOREEOF"
+                | "ignoreeof"
+        )
 }
 
 #[inline]
@@ -166,10 +196,32 @@ fn compile_arith_expr(expression: &str) -> Option<CompiledArithExpr> {
     if compiler.pos != compiler.input.len() {
         return None;
     }
+    let mut written_mask: u16 = 0;
+    let fast_names_safe = compiler.names.len() <= 16
+        && compiler
+            .names
+            .iter()
+            .all(|name| fast_compiled_name_safe(name));
+    if fast_names_safe {
+        for node in &compiler.nodes {
+            match node {
+                ArithNode::Assign { var_idx, .. }
+                | ArithNode::PreInc(var_idx)
+                | ArithNode::PreDec(var_idx)
+                | ArithNode::PostInc(var_idx)
+                | ArithNode::PostDec(var_idx) => {
+                    written_mask |= 1u16 << *var_idx;
+                }
+                _ => {}
+            }
+        }
+    }
     Some(CompiledArithExpr {
         nodes: compiler.nodes,
         names: compiler.names,
         root,
+        written_mask,
+        fast_names_safe,
     })
 }
 
@@ -434,8 +486,15 @@ impl ConditionalArithParser<'_> {
         match &compiled.nodes[idx as usize] {
             ArithNode::Lit(value) => Some(*value),
             ArithNode::Var(var_idx) => {
-                let lvalue = self.scalar_lvalue(compiled, *var_idx);
-                let value = self.lvalue_value(&lvalue);
+                let name = &compiled.names[*var_idx as usize];
+                let value = if self.noeval > 0 {
+                    Some(0)
+                } else if !self.env_vars.attr_of(name).nameref {
+                    self.variable_value(name)
+                } else {
+                    let lvalue = self.scalar_lvalue(compiled, *var_idx);
+                    self.lvalue_value(&lvalue)
+                };
                 if value.is_none() && self.error.is_none() {
                     self.fail_operand_expected();
                 }

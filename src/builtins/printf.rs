@@ -154,6 +154,89 @@ where
     execute_with_io_and_store(args, env_vars, None, stdout, stderr, None)
 }
 
+/// Returns `false` when `format`, `value_args`, and `output_var` are provably
+/// locale-independent (pure ASCII, no `\u`/`\U`/`\x`/octal escapes, no float,
+/// time, `%b`, wide `%S`/`%C`, or `'` grouping specifiers, and no active
+/// case-conversion variable attributes).
+fn printf_needs_locale_guard(
+    format: &str,
+    value_args: &[&str],
+    output_var: Option<&str>,
+    env_vars: &crate::shell::var_table::VarTable,
+) -> bool {
+    if !format.is_ascii()
+        || !value_args.iter().all(|arg| arg.is_ascii())
+        || output_var.is_some_and(|v| !v.is_ascii())
+    {
+        return true;
+    }
+    if output_var.is_some()
+        && (env_vars.contains_key("__RUBASH_UPPERCASE_VARS")
+            || env_vars.contains_key("__RUBASH_LOWERCASE_VARS")
+            || env_vars.contains_key("__RUBASH_CAPCASE_VARS"))
+    {
+        return true;
+    }
+    // Single-pass scan over ASCII format bytes for escapes and `%` directives.
+    let bytes = format.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' => {
+                i += 1;
+                if i < bytes.len() {
+                    // Only well-known ASCII single-char escapes are guaranteed
+                    // not to emit bytes >= 0x80 or consult locale (`\u`/`\U`).
+                    if !matches!(
+                        bytes[i],
+                        b'a' | b'b'
+                            | b'c'
+                            | b'e'
+                            | b'E'
+                            | b'f'
+                            | b'n'
+                            | b'r'
+                            | b't'
+                            | b'v'
+                            | b'\\'
+                            | b'\''
+                            | b'"'
+                    ) {
+                        return true;
+                    }
+                }
+            }
+            b'%' => {
+                i += 1;
+                if i < bytes.len() && bytes[i] == b'%' {
+                    i += 1;
+                    continue;
+                }
+                // Skip flags, width, precision; bail to locale guard on `'` or `(`.
+                while i < bytes.len() {
+                    match bytes[i] {
+                        b'-' | b'+' | b' ' | b'#' | b'0'..=b'9' | b'.' | b'*' => i += 1,
+                        _ => break,
+                    }
+                }
+                if i >= bytes.len() {
+                    return true;
+                }
+                // Only simple ASCII-locale-independent specifiers skip the guard.
+                if !matches!(
+                    bytes[i],
+                    b's' | b'q' | b'Q' | b'c' | b'd' | b'i' | b'u' | b'x' | b'X' | b'o'
+                ) {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    false
+}
+
 pub(crate) fn execute_with_io_and_store<'a, I, W, E>(
     args: I,
     env_vars: &mut crate::shell::var_table::VarTable,
@@ -176,7 +259,6 @@ where
     // override here for the builtin's duration — the rubash#1488
     // ShellLocaleGuard mechanism the echo paths already use
     // (rubash#2965). On drop it restores any outer guard's value.
-    let _locale_guard = crate::locale::ShellLocaleGuard::new(&*env_vars);
     // W_ARRAYREF (in-band ARRAYREF_FLAG) is consumed by the executor's
     // SET_VFLAGS pre-pass (printf.def:305); strip any surviving prefix off
     // the operand text so it never leaks into format/arguments.
@@ -273,6 +355,11 @@ where
         return Ok(EX_USAGE);
     };
 
+    // Install ShellLocaleGuard lazily: skip when format & arguments are pure
+    // ASCII with only locale-independent escapes/specifiers and no case-attr
+    // variable is active.
+    let _locale_guard = printf_needs_locale_guard(format, &args[index + 1..], output_var, env_vars)
+        .then(|| crate::locale::ShellLocaleGuard::new(&*env_vars));
     let rendered = render(format, &args[index + 1..], env_vars, output_var.is_some());
     // GNU line-buffers stdout (shell.c:1921-1922 sh_setlinebuf), so
     // the diagnostics interleave with the output in production
@@ -1260,3 +1347,121 @@ fn next_arg<'a>(args: &'a [&str], arg_index: &mut usize) -> &'a str {
 #[cfg(test)]
 #[path = "printf_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod printf_fastpath_tests {
+    use super::*;
+    use crate::lexer::tokenize;
+    use crate::parser::parse;
+
+    #[test]
+    fn locale_guard_predicate_classifies_ascii_vs_locale_sensitive() {
+        let mut env =
+            crate::shell::var_table::VarTable::from_values(std::collections::HashMap::new());
+        assert!(!printf_needs_locale_guard(
+            "%s-%d\n",
+            &["foo", "42"],
+            None,
+            &env
+        ));
+        assert!(!printf_needs_locale_guard(
+            "%q",
+            &["hello world"],
+            None,
+            &env
+        ));
+        assert!(!printf_needs_locale_guard(
+            "%04x %o %u",
+            &["255", "8", "9"],
+            Some("out"),
+            &env
+        ));
+        // Must require locale guard for floats, time, %b, \u, octal/hex escapes, non-ASCII, case attrs.
+        assert!(printf_needs_locale_guard("%.2f", &["3.14"], None, &env));
+        assert!(printf_needs_locale_guard("%(%Y)T", &["0"], None, &env));
+        assert!(printf_needs_locale_guard("%b", &["hi"], None, &env));
+        assert!(printf_needs_locale_guard("\\u0041", &[], None, &env));
+        assert!(printf_needs_locale_guard("\\x80", &[], None, &env));
+        assert!(printf_needs_locale_guard("%s", &["café"], None, &env));
+        assert!(printf_needs_locale_guard("%s", &["hi"], Some("a[é]"), &env));
+        env.insert("__RUBASH_UPPERCASE_VARS".to_string(), "out".to_string());
+        assert!(printf_needs_locale_guard("%s", &["hi"], Some("out"), &env));
+    }
+
+    #[test]
+    fn printf_v_and_stdout_match_legacy_always_guarded_path() {
+        let cases: &[&[&str]] = &[
+            &["-v", "out", "%s-%04d", "item", "7"],
+            &["-vout", "%q", "a b'c"],
+            &["%s %d %x\n", "hi", "42", "255"],
+            &["%q\n", "hello world"],
+            &["%d\n", "not_a_number"],
+            &["%.2f\n", "3.5"],
+        ];
+        for args in cases {
+            let mut env_fast =
+                crate::shell::var_table::VarTable::from_values(std::collections::HashMap::new());
+            let mut vars_fast = VariableStore::from_var_table(&env_fast);
+            let mut out_fast = Vec::new();
+            let mut err_fast = Vec::new();
+            let status_fast = execute_with_io_and_store(
+                args.iter().copied(),
+                &mut env_fast,
+                Some(&mut vars_fast),
+                &mut out_fast,
+                &mut err_fast,
+                None,
+            )
+            .unwrap();
+
+            // Legacy reference: always install ShellLocaleGuard and clone args.
+            let mut env_ref =
+                crate::shell::var_table::VarTable::from_values(std::collections::HashMap::new());
+            let mut vars_ref = VariableStore::from_var_table(&env_ref);
+            let mut out_ref = Vec::new();
+            let mut err_ref = Vec::new();
+            let status_ref = {
+                let _guard = crate::locale::ShellLocaleGuard::new(&env_ref);
+                let cloned: Vec<String> = args.iter().map(|s| (*s).to_string()).collect();
+                execute_with_io_and_store(
+                    cloned.iter().map(String::as_str),
+                    &mut env_ref,
+                    Some(&mut vars_ref),
+                    &mut out_ref,
+                    &mut err_ref,
+                    None,
+                )
+                .unwrap()
+            };
+
+            assert_eq!(status_fast, status_ref, "status mismatch for {args:?}");
+            assert_eq!(out_fast, out_ref, "stdout mismatch for {args:?}");
+            assert_eq!(err_fast, err_ref, "stderr mismatch for {args:?}");
+            assert_eq!(
+                env_fast.get("out"),
+                env_ref.get("out"),
+                "var mismatch for {args:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn executor_printf_v_array_and_posixly_correct_parity() {
+        let mut exec = crate::executor::Executor::new();
+        let script = r#"
+            a=(x y z)
+            printf -v 'a[1]' '%s-%d' mid 2
+            printf -v plain '%q' 'hello world'
+            printf -v POSIXLY_CORRECT '%s' 1
+        "#;
+        let tokens = tokenize(script);
+        let ast = parse(&tokens);
+        exec.execute_ast(&ast).unwrap();
+        assert_eq!(exec.last_exit_code(), 0);
+        assert_eq!(
+            exec.shell_state.env_vars.get("plain").map(String::as_str),
+            Some(r"hello\ world")
+        );
+        assert!(exec.shell_state.env_vars.shell_option_enabled("posix"));
+    }
+}

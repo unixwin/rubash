@@ -1,6 +1,8 @@
 use super::shell_assignment_helpers::render_indexed_outcome;
 use super::*;
 
+mod scalar_append;
+
 impl Executor {
     pub(super) fn apply_shell_assignment_inner(
         &mut self,
@@ -16,6 +18,8 @@ impl Executor {
             if let Some(done) = self.bind_marks_free_scalar(base_name, &value) {
                 return done;
             }
+        } else if let Some(done) = self.append_marks_free_scalar(base_name, &value) {
+            return done;
         }
         // A subscript inside the operand itself (`read a[$x]`, `a[$x]=v`
         // reaching this path) is ExpandedOnce argv data; a subscript that

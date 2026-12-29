@@ -15,8 +15,8 @@ themselves claim that behavior is implemented.
 | `redir.c`, `redir.h`, `tests/redir*.tests`, `tests/vredir*.sub` | Ordered redirections, dynamic descriptors, dup/move/close, heredoc precedence | `src/executor/fd_table.rs`; `src/executor/redirection.rs`; `src/executor/trap_exec.rs`; `src/executor/inherited_stdin.rs` | active | partial | `executor_tests::command_chaining::part_080`; `issue615_inherited_stdin`; `run-redir`; `run-vredir` | migrate external child setup and remove the fd env mirror |
 | `variables.c`, `subst.c`, `builtins/set.def` | Typed shell values, export view, positional/status state | `src/shell/state.rs`; `src/shell/variables.rs` | active | scaffold | `array`; `assoc`; `builtins`; Rust variable tests | route assignment and expansion reads through `VariableStore` |
 | `array.c`, `array2.c`, `arrayfunc.c`, `assoc.c` | Sparse indexed arrays, associative arrays, attributes, nameref | `src/shell/variables.rs`; `src/shell/arrays/` | active | scaffold | `array`; `assoc`; `nameref` | replace delimiter encoding in internal array mutations |
-| `jobs.c`, `nojobs.c`, `builtins/wait.def`, `tests/jobs.tests` | Job identity, completion retention, jobspec resolution, wait ordering | `src/jobs/table.rs`; `src/executor/job_builtins.rs` | active | partial | `run-jobs`; `trap`; focused wait tests | register pipelines and coprocess endpoints in `JobTable` |
-| `coproc_command.c`, `process_substitution.c`, `tests/coproc.tests`, `tests/procsub.tests` | Background endpoints and descriptor lifetime across coproc/procsub | `src/jobs/table.rs`; `src/executor/fd_table.rs`; `src/parser/coproc_command.rs` | active | bridge | `run-coproc`; `run-procsub` | remove upstream bridge after endpoint tests are green |
+| `jobs.c`, `nojobs.c`, `builtins/wait.def`, `tests/jobs.tests` | Job identity, completion retention, jobspec resolution, wait ordering | `src/jobs/table/mod.rs`; `src/executor/job_builtins.rs` | active | partial | `run-jobs`; `trap`; focused wait tests | register pipelines and coprocess endpoints in `JobTable` |
+| `coproc_command.c`, `process_substitution.c`, `tests/coproc.tests`, `tests/procsub.tests` | Background endpoints and descriptor lifetime across coproc/procsub | `src/jobs/table/mod.rs`; `src/executor/fd_table.rs`; `src/parser/coproc_command/mod.rs` | active | bridge | `run-coproc`; `run-procsub` | remove upstream bridge after endpoint tests are green |
 | `lib/readline/*`, `input.c`, `tests/input*.tests` | Interactive line editing and history | `src/input/readline/`; host integration | unreferenced | deferred | interactive host tests | host/editor contract and noninteractive boundary |
 | `lib/intl/*`, locale sources | Locale and message catalog portability | host-owned | active | host-owned | environment-specific | document host locale contract |
 
@@ -90,7 +90,7 @@ This appendix assigns each implementation-shaped GNU Bash source file to a Rubas
 | `builtins/getopt.c` | `skip: shared builtin option parsing; consumers are distributed across executor dispatchers` |
 | `builtins/getopt.h` | `skip: shared builtin option parsing; consumers are distributed across executor dispatchers` |
 | `builtins/getopts.def` | `src/executor/getopts_enable.rs` |
-| `builtins/hash.def` | `src/builtins/hash.rs` |
+| `builtins/hash.def` | `src/builtins/hash/mod.rs` |
 | `builtins/help.def` | `src/builtins/help.rs` |
 | `builtins/history.def` | `src/builtins/history.rs` |
 | `builtins/jobs.def` | `src/builtins/jobs.rs` |
@@ -102,9 +102,9 @@ This appendix assigns each implementation-shaped GNU Bash source file to a Rubas
 | `builtins/psize.c` | `skip: build-time GNU support utility` |
 | `builtins/pushd.def` | `src/builtins/pushd.rs` |
 | `builtins/read.def` | `src/executor/read_builtin.rs` |
-| `builtins/reserved.def` | `src/parser/;src/executor/support_names.rs` |
+| `builtins/reserved.def` | `src/parser/;src/executor/support_names/mod.rs` |
 | `builtins/return.def` | `src/executor/pwd_loop_builtins.rs` |
-| `builtins/set.def` | `src/builtins/set.rs` |
+| `builtins/set.def` | `src/builtins/set/mod.rs` |
 | `builtins/setattr.def` | `src/builtins/setattr.rs` |
 | `builtins/shift.def` | `src/builtins/shift.rs` |
 | `builtins/shopt.def` | `src/builtins/shopt/mod.rs` |
@@ -117,13 +117,13 @@ This appendix assigns each implementation-shaped GNU Bash source file to a Rubas
 | `builtins/ulimit.def` | `src/builtins/ulimit.rs` |
 | `builtins/umask.def` | `src/builtins/umask/mod.rs` |
 | `builtins/wait.def` | `src/builtins/wait.rs` |
-| `command.h` | `src/parser/nodes.rs`; `src/parser/parse_loop.rs` |
+| `command.h` | `src/parser/nodes/mod.rs`; `src/parser/nodes/words.rs`; `src/parser/nodes/command.rs`; `src/parser/parse_loop.rs` |
 | `config-bot.h` | `src/sys/compat.rs` |
 | `config-top.h` | `src/sys/compat.rs` |
 | `conftypes.h` | `src/sys/compat.rs` |
-| `copy_cmd.c` | `src/parser/nodes.rs`; `src/parser/parse_loop.rs` |
-| `dispose_cmd.c` | `src/parser/nodes.rs`; `src/parser/parse_loop.rs` |
-| `dispose_cmd.h` | `src/parser/nodes.rs`; `src/parser/parse_loop.rs` |
+| `copy_cmd.c` | `src/parser/nodes/mod.rs`; `src/parser/nodes/words.rs`; `src/parser/nodes/command.rs`; `src/parser/parse_loop.rs` |
+| `dispose_cmd.c` | `src/parser/nodes/mod.rs`; `src/parser/nodes/words.rs`; `src/parser/nodes/command.rs`; `src/parser/parse_loop.rs` |
+| `dispose_cmd.h` | `src/parser/nodes/mod.rs`; `src/parser/nodes/words.rs`; `src/parser/nodes/command.rs`; `src/parser/parse_loop.rs` |
 | `error.c` | `needs-owner-review: diagnostics are distributed across executor owners` |
 | `error.h` | `needs-owner-review: diagnostics are distributed across executor owners` |
 | `eval.c` | `src/builtins/eval.rs`; `src/executor/command_execute.rs` |
@@ -187,10 +187,10 @@ This appendix assigns each implementation-shaped GNU Bash source file to a Rubas
 | `flags.h` | `src/executor/shell_options.rs` |
 | `general.c` | `src/shell/general.rs` |
 | `general.h` | `src/shell/general.rs` |
-| `hashcmd.c` | `src/builtins/hash.rs`; `src/executor/path.rs` |
-| `hashcmd.h` | `src/builtins/hash.rs`; `src/executor/path.rs` |
-| `hashlib.c` | `src/builtins/hash.rs`; `src/executor/path.rs` |
-| `hashlib.h` | `src/builtins/hash.rs`; `src/executor/path.rs` |
+| `hashcmd.c` | `src/builtins/hash/mod.rs`; `src/executor/path.rs` |
+| `hashcmd.h` | `src/builtins/hash/mod.rs`; `src/executor/path.rs` |
+| `hashlib.c` | `src/builtins/hash/mod.rs`; `src/executor/path.rs` |
+| `hashlib.h` | `src/builtins/hash/mod.rs`; `src/executor/path.rs` |
 | `include/ansi_stdlib.h` | `src/sys/include.rs` |
 | `include/chartypes.h` | `src/sys/include.rs` |
 | `include/filecntl.h` | `src/sys/include.rs` |
@@ -218,19 +218,19 @@ This appendix assigns each implementation-shaped GNU Bash source file to a Rubas
 | `include/unlocked-io.h` | `src/sys/include.rs` |
 | `input.c` | `src/input/input.rs` |
 | `input.h` | `src/input/input.rs` |
-| `jobs.c` | `src/jobs/table.rs`; `src/executor/job_builtins.rs` |
-| `jobs.h` | `src/jobs/table.rs`; `src/executor/job_builtins.rs` |
-| `lib/glob/collsyms.h` | `src/executor/glob.rs` |
-| `lib/glob/glob.c` | `src/executor/glob.rs` |
-| `lib/glob/glob.h` | `src/executor/glob.rs` |
-| `lib/glob/glob_loop.c` | `src/executor/glob.rs` |
-| `lib/glob/gm_loop.c` | `src/executor/glob.rs` |
-| `lib/glob/gmisc.c` | `src/executor/glob.rs` |
-| `lib/glob/sm_loop.c` | `src/executor/glob.rs` |
-| `lib/glob/smatch.c` | `src/executor/glob.rs` |
-| `lib/glob/strmatch.c` | `src/executor/glob.rs` |
-| `lib/glob/strmatch.h` | `src/executor/glob.rs` |
-| `lib/glob/xmbsrtowcs.c` | `src/executor/glob.rs` |
+| `jobs.c` | `src/jobs/table/mod.rs`; `src/executor/job_builtins.rs` |
+| `jobs.h` | `src/jobs/table/mod.rs`; `src/executor/job_builtins.rs` |
+| `lib/glob/collsyms.h` | `src/executor/glob/mod.rs` |
+| `lib/glob/glob.c` | `src/executor/glob/mod.rs` |
+| `lib/glob/glob.h` | `src/executor/glob/mod.rs` |
+| `lib/glob/glob_loop.c` | `src/executor/glob/mod.rs` |
+| `lib/glob/gm_loop.c` | `src/executor/glob/mod.rs` |
+| `lib/glob/gmisc.c` | `src/executor/glob/mod.rs` |
+| `lib/glob/sm_loop.c` | `src/executor/glob/mod.rs` |
+| `lib/glob/smatch.c` | `src/executor/glob/mod.rs` |
+| `lib/glob/strmatch.c` | `src/executor/glob/mod.rs` |
+| `lib/glob/strmatch.h` | `src/executor/glob/mod.rs` |
+| `lib/glob/xmbsrtowcs.c` | `src/executor/glob/mod.rs` |
 | `lib/intl/arg-nonnull.h` | `src/locale/intl/arg_nonnull.rs` |
 | `lib/intl/attribute.h` | `src/locale/intl/attribute.rs` |
 | `lib/intl/bindtextdom.c` | `src/locale/intl/bindtextdom.rs` |
@@ -470,26 +470,26 @@ This appendix assigns each implementation-shaped GNU Bash source file to a Rubas
 | `lib/termcap/termcap.h` | `src/input/termcap.rs` |
 | `lib/termcap/tparam.c` | `src/input/termcap.rs` |
 | `lib/termcap/version.c` | `src/input/termcap.rs` |
-| `lib/tilde/shell.c` | `src/expand/tilde/tilde.rs` |
-| `lib/tilde/tilde.c` | `src/expand/tilde/tilde.rs` |
-| `lib/tilde/tilde.h` | `src/expand/tilde/tilde.rs` |
+| `lib/tilde/shell.c` | `src/expand/tilde/tilde/mod.rs` |
+| `lib/tilde/tilde.c` | `src/expand/tilde/tilde/mod.rs` |
+| `lib/tilde/tilde.h` | `src/expand/tilde/tilde/mod.rs` |
 | `list.c` | `src/shell/list.rs` |
 | `locale.c` | `src/locale/mod.rs` |
 | `mailcheck.c` | `src/shell/mailcheck.rs` |
 | `mailcheck.h` | `src/shell/mailcheck.rs` |
-| `make_cmd.c` | `src/parser/nodes.rs`; `src/parser/parse_loop.rs` |
-| `make_cmd.h` | `src/parser/nodes.rs`; `src/parser/parse_loop.rs` |
-| `mksyntax.c` | `src/lexer/classification.rs`; `src/lexer/scanner.rs` |
-| `nojobs.c` | `src/jobs/table.rs`; host-owned process backend |
+| `make_cmd.c` | `src/parser/nodes/mod.rs`; `src/parser/nodes/words.rs`; `src/parser/nodes/command.rs`; `src/parser/parse_loop.rs` |
+| `make_cmd.h` | `src/parser/nodes/mod.rs`; `src/parser/nodes/words.rs`; `src/parser/nodes/command.rs`; `src/parser/parse_loop.rs` |
+| `mksyntax.c` | `src/lexer/classification.rs`; `src/lexer/scanner/mod.rs` |
+| `nojobs.c` | `src/jobs/table/mod.rs`; host-owned process backend |
 | `parse.y` | `src/parser/mod.rs`; `src/parser/parse_loop.rs` |
 | `parser.h` | `src/parser/mod.rs` |
 | `patchlevel.h` | `src/shell/version.rs` |
-| `pathexp.c` | `src/executor/glob.rs`; `src/parser/pathname_pattern.rs` |
-| `pathexp.h` | `src/executor/glob.rs`; `src/parser/pathname_pattern.rs` |
+| `pathexp.c` | `src/executor/glob/mod.rs`; `src/parser/pathname_pattern.rs` |
+| `pathexp.h` | `src/executor/glob/mod.rs`; `src/parser/pathname_pattern.rs` |
 | `pcomplete.c` | `src/complete/pcomplete.rs` |
 | `pcomplete.h` | `src/complete/pcomplete.rs` |
 | `pcomplib.c` | `src/complete/pcomplib.rs` |
-| `print_cmd.c` | `src/parser/nodes.rs`; `src/parser/parse_loop.rs` |
+| `print_cmd.c` | `src/parser/nodes/mod.rs`; `src/parser/nodes/words.rs`; `src/parser/nodes/command.rs`; `src/parser/parse_loop.rs` |
 | `quit.h` | `src/shell/quit.rs` |
 | `redir.c` | `src/executor/redirection.rs` |
 | `redir.h` | `src/executor/redirection.rs` |
@@ -511,7 +511,7 @@ This appendix assigns each implementation-shaped GNU Bash source file to a Rubas
 | `support/signames.c` | `skip: build/support/example tool` |
 | `support/xcase.c` | `skip: build/support/example tool` |
 | `support/zecho.c` | `skip: build/support/example tool` |
-| `syntax.h` | `src/lexer/classification.rs`; `src/lexer/scanner.rs` |
+| `syntax.h` | `src/lexer/classification.rs`; `src/lexer/scanner/mod.rs` |
 | `test.c` | `src/builtins/test.rs` |
 | `test.h` | `src/builtins/test.rs` |
 | `trap.c` | `src/builtins/trap.rs`; `src/executor/trap_exec.rs` |
