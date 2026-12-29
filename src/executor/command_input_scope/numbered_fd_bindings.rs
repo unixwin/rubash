@@ -34,7 +34,9 @@ impl Executor {
         // rubash#1867: the numbered heredoc/herestring entries stage
         // through the same wrap as every other compound — a definition
         // carrying `3<<<word` binds the text for the body's duration.
-        let result = self.with_loop_fd_heredocs(cmd, body);
+        let result = self.with_table_only_redirect_scope(!cmd.redirects.is_empty(), |executor| {
+            executor.with_loop_fd_heredocs(cmd, body)
+        });
         self.restore_compound_output_redirects(saved_output);
         self.restore_compound_numbered_input_redirects(saved_numbered);
         result

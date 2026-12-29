@@ -760,7 +760,7 @@ impl Executor {
     /// Funnels with a real ordered apply open every entry already and
     /// must not be settled for (a second connect): external commands
     /// outside a pipeline (plan_external_stdio walks the list with
-    /// real handles), function calls (apply_function_call_redirects),
+    /// real handles), function calls (create_function_redirect_targets),
     /// and the builtins whose semantics ARE a redirect apply or a
     /// re-dispatch under one (exec, eval, source/. — they open every
     /// entry through the builtin-redirect / inherited-apply paths).

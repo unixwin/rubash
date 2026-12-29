@@ -764,6 +764,7 @@ impl Executor {
                             // the close here left later `>&N` writes
                             // failing EBADF.
                             if state.persist_move_closes
+                                && !self.external_stand_in.get()
                                 && !target_was_open
                                 && !walk_restored_fds.contains(&source_fd)
                             {

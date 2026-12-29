@@ -482,6 +482,13 @@ impl Executor {
                 dup_file(1)
             }
             Some(FdWriteEndpoint::Stderr) if fd != 2 => dup_file(2),
+            // A symbolic /dev/full holds no handle: open the device, which
+            // the child cannot tell from the descriptor GNU's fork inherits
+            // (the fd >= 3 delivery does the same, rubash#3997).
+            Some(FdWriteEndpoint::FullDevice) => {
+                crate::executor::external_redirects::open_spawn_full_device("/dev/full", false)
+                    .map(|file| (BackgroundStdio::File(file.into()), false))
+            }
             _ => None,
         }
     }

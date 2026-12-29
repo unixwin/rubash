@@ -2146,6 +2146,10 @@ impl Executor {
                     // splice on the same carrier.
                     self.save_compound_output_fd(saved, 1)?;
                     self.save_compound_output_fd(saved, 2)?;
+                    if self.bind_output_fd_alias(redirect, 1, &target)? {
+                        self.share_fd_output_file(1, 2, &target, false);
+                        continue;
+                    }
                     let append = redirect.kind == crate::parser::RedirectKind::CombinedAppend;
                     // rubash#1025: same prepare/bind pair as the Output
                     // arm below — consume the prepare phase's record.
@@ -2210,99 +2214,8 @@ impl Executor {
                     // live binding here, with the implicit-std fallback the
                     // DuplicateOutput arm uses for a source with no
                     // fd-table entry (rubash#170 nest4).
-                    if let Some(source_fd) = super::execution_misc::dev_stdio_redirect_fd(&target) {
-                        // rubash#2276: a socket endpoint's
-                        // spelling-open fails ENXIO (see
-                        // fd_alias_spelling_open_error) — the dup
-                        // below is the pipe rule, not the socket rule.
-                        if let Some(error) = self.fd_alias_spelling_open_error(source_fd) {
-                            return Err(ExecuteError::from(crate::posix_errors::path_error(
-                                &target, error,
-                            )));
-                        }
-                        // rubash#2256: the alias spelling is an open —
-                        // a regular-file endpoint (either direction: a
-                        // read-bound fd's file truncates/appends exactly
-                        // like a write-bound one's) binds a FRESH open
-                        // of its target, under the same noclobber
-                        // verdict a plain target gets (GNU refuses
-                        // `set -C; echo x > /dev/fd/6` naming the
-                        // spelling). The fresh open's failure is the
-                        // redirect's failure, as GNU's open is. Every
-                        // other endpoint kind keeps the dup below.
-                        if let Some(path) = self.fd_alias_reopen_path(source_fd) {
-                            let append = matches!(
-                                redirect.kind,
-                                crate::parser::RedirectKind::Append
-                                    | crate::parser::RedirectKind::CombinedAppend
-                            );
-                            if !append
-                                && !redirect.clobber
-                                && crate::builtins::set::shell_option_enabled(
-                                    &self.shell_state.env_vars,
-                                    "noclobber",
-                                )
-                                && !Self::noclobber_target_is_device_like(&path)
-                            {
-                                // The io payload is the bare reason:
-                                // path_error adds the `{target}: ` head.
-                                // Pre-formatting the head into the
-                                // payload as well printed the spelling
-                                // twice (rubash#2359) — the sibling
-                                // faces (the routing walk's gate, the
-                                // fresh-open serves) carry the
-                                // pre-formatted shape only where the
-                                // renderer writes the error verbatim.
-                                return Err(ExecuteError::from(crate::posix_errors::path_error(
-                                    &target,
-                                    std::io::Error::new(
-                                        std::io::ErrorKind::AlreadyExists,
-                                        "cannot overwrite existing file",
-                                    ),
-                                )));
-                            }
-                            let fresh = FileFd::open_write(path, append, false)
-                                .map_err(|error| crate::posix_errors::path_error(&target, error))?;
-                            self.fd_table
-                                .open_output(fd, FdWriteEndpoint::File(fresh), true);
-                            self.shell_state.env_vars.remove(&fd_closed_key(fd));
-                            self.record_output_fd_ledger(fd);
-                            continue;
-                        }
-                        // rubash#2385: the source is a pipe read end
-                        // with no write endpoint to dup — GNU's open
-                        // attaches to the pipe's other end, so bind
-                        // the complementary write endpoint the
-                        // resolver mints instead of the dup's empty
-                        // write side.
-                        if self.fd_table.output_endpoint(source_fd).is_none() {
-                            if let Some(endpoint) =
-                                self.fd_alias_complementary_write_endpoint(source_fd)
-                            {
-                                self.fd_table.open_output(fd, endpoint, false);
-                                self.shell_state.env_vars.remove(&fd_closed_key(fd));
-                                self.record_output_fd_ledger(fd);
-                                continue;
-                            }
-                        }
-                        if self.fd_table.dup_output(fd, source_fd).is_ok() {
-                            self.record_output_fd_ledger(fd);
-                            continue;
-                        }
-                        if source_fd <= 2 && !self.fd_table.entries.contains_key(&source_fd) {
-                            let endpoint = if source_fd == 1 {
-                                FdWriteEndpoint::Stdout
-                            } else {
-                                FdWriteEndpoint::Stderr
-                            };
-                            self.fd_table.open_output(fd, endpoint, false);
-                            self.shell_state.env_vars.remove(&fd_closed_key(fd));
-                            self.record_output_fd_ledger(fd);
-                            continue;
-                        }
-                        // Source closed or unbound: fall through to the
-                        // literal open, whose failure reports like GNU's
-                        // open() on the alias would.
+                    if self.bind_output_fd_alias(redirect, fd, &target)? {
+                        continue;
                     }
                     // rubash#1025: a noclobber target this compound's
                     // prepare phase already created (O_EXCL) must not be
@@ -2368,6 +2281,120 @@ impl Executor {
         Ok(())
     }
 
+    /// Bind `fd` to the descriptor that `target` names when it spells one
+    /// (`/dev/stderr`, `/dev/fd/N`); false for any other target.
+    fn bind_output_fd_alias(
+        &mut self,
+        redirect: &crate::parser::Redirect,
+        fd: u32,
+        target: &str,
+    ) -> Result<bool, ExecuteError> {
+        let Some(source_fd) = super::execution_misc::dev_stdio_redirect_fd(target) else {
+            return Ok(false);
+        };
+        // rubash#2276: a socket endpoint's
+        // spelling-open fails ENXIO (see
+        // fd_alias_spelling_open_error) — the dup
+        // below is the pipe rule, not the socket rule.
+        if let Some(error) = self.fd_alias_spelling_open_error(source_fd) {
+            return Err(ExecuteError::from(crate::posix_errors::path_error(
+                target, error,
+            )));
+        }
+        // rubash#2256: the alias spelling is an open —
+        // a regular-file endpoint (either direction: a
+        // read-bound fd's file truncates/appends exactly
+        // like a write-bound one's) binds a FRESH open
+        // of its target, under the same noclobber
+        // verdict a plain target gets (GNU refuses
+        // `set -C; echo x > /dev/fd/6` naming the
+        // spelling). The fresh open's failure is the
+        // redirect's failure, as GNU's open is. Every
+        // other endpoint kind keeps the dup below.
+        if let Some(path) = self.fd_alias_reopen_path(source_fd) {
+            let append = matches!(
+                redirect.kind,
+                crate::parser::RedirectKind::Append | crate::parser::RedirectKind::CombinedAppend
+            );
+            if !append
+                && !redirect.clobber
+                && crate::builtins::set::shell_option_enabled(
+                    &self.shell_state.env_vars,
+                    "noclobber",
+                )
+                && !Self::noclobber_target_is_device_like(&path)
+            {
+                // The io payload is the bare reason:
+                // path_error adds the `{target}: ` head.
+                // Pre-formatting the head into the
+                // payload as well printed the spelling
+                // twice (rubash#2359) — the sibling
+                // faces (the routing walk's gate, the
+                // fresh-open serves) carry the
+                // pre-formatted shape only where the
+                // renderer writes the error verbatim.
+                return Err(ExecuteError::from(crate::posix_errors::path_error(
+                    target,
+                    std::io::Error::new(
+                        std::io::ErrorKind::AlreadyExists,
+                        "cannot overwrite existing file",
+                    ),
+                )));
+            }
+            let fresh = FileFd::open_write(path, append, false)
+                .map_err(|error| crate::posix_errors::path_error(target, error))?;
+            self.fd_table
+                .open_output(fd, FdWriteEndpoint::File(fresh), true);
+            self.shell_state.env_vars.remove(&fd_closed_key(fd));
+            self.record_output_fd_ledger(fd);
+            return Ok(true);
+        }
+        // rubash#2385: the source is a pipe read end
+        // with no write endpoint to dup — GNU's open
+        // attaches to the pipe's other end, so bind
+        // the complementary write endpoint the
+        // resolver mints instead of the dup's empty
+        // write side.
+        if self.fd_table.output_endpoint(source_fd).is_none() {
+            if let Some(endpoint) = self.fd_alias_complementary_write_endpoint(source_fd) {
+                self.fd_table.open_output(fd, endpoint, false);
+                self.shell_state.env_vars.remove(&fd_closed_key(fd));
+                self.record_output_fd_ledger(fd);
+                return Ok(true);
+            }
+        }
+        if self.fd_table.dup_output(fd, source_fd).is_ok() {
+            self.record_output_fd_ledger(fd);
+            return Ok(true);
+        }
+        if source_fd <= 2 && !self.fd_table.entries.contains_key(&source_fd) {
+            let endpoint = if source_fd == 1 {
+                FdWriteEndpoint::Stdout
+            } else {
+                FdWriteEndpoint::Stderr
+            };
+            self.fd_table.open_output(fd, endpoint, false);
+            self.shell_state.env_vars.remove(&fd_closed_key(fd));
+            self.record_output_fd_ledger(fd);
+            return Ok(true);
+        }
+        // Source closed or unbound: GNU's open() of the
+        // alias finds no such descriptor. The literal open
+        // could instead reach a descriptor this process
+        // holds privately under that number.
+        if !crate::executor::redirection::dup_source_fd_open(
+            &self.fd_table,
+            source_fd,
+            &HashMap::new(),
+        ) {
+            return Err(ExecuteError::from(crate::posix_errors::path_error(
+                target,
+                std::io::Error::new(std::io::ErrorKind::NotFound, "No such file or directory"),
+            )));
+        }
+        Ok(false)
+    }
+
     /// Scoped fd-table binding for a builtin that reparses its body in
     /// place (eval / fc / source / trap bodies): GNU applies the command's
     /// redirections to real descriptors for the command's whole duration
@@ -2380,8 +2407,23 @@ impl Executor {
         execute: impl FnOnce(&mut Executor) -> Result<T, ExecuteError>,
     ) -> Result<T, ExecuteError> {
         let saved = self.open_compound_output_redirects(cmd)?;
-        let result = execute(self);
+        let result = self.with_table_only_redirect_scope(!cmd.redirects.is_empty(), execute);
         self.restore_compound_output_redirects(saved);
+        result
+    }
+
+    /// Run `body` inside a redirect scope whose restore replays the fd
+    /// table only. A persistent `exec` in the body must not place files
+    /// onto kernel descriptors, which that restore cannot undo
+    /// (rubash#3917).
+    pub(in crate::executor) fn with_table_only_redirect_scope<T>(
+        &mut self,
+        active: bool,
+        body: impl FnOnce(&mut Executor) -> T,
+    ) -> T {
+        self.compound_redirect_scope_depth += usize::from(active);
+        let result = body(self);
+        self.compound_redirect_scope_depth -= usize::from(active);
         result
     }
 

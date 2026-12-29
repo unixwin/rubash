@@ -409,6 +409,148 @@ fn function_redirect_leaves_noclobber_armed_for_the_next_command() {
     assert!(text(&out.stderr).contains("new: cannot overwrite existing file"));
 }
 
+// GNU binds a function call's redirects on the descriptors once, around the
+// body (execute_cmd.c:5606 do_redirections), and runs the body as stored. No
+// body command may open the target again, so an unlinked name stays gone.
+#[cfg(unix)]
+#[test]
+fn function_body_never_reopens_the_call_redirect() {
+    for body in [
+        ":", "[[ x ]]", "x=1", "cd .", "eval :", "{ :; }", "x=$(:)", ": & wait",
+    ] {
+        let dir = scratch_dir("fn-reopen");
+        let script = format!("f() {{ rm gone; {body}; }}; f >gone; echo *");
+        let out = run_in(&dir, &script);
+        assert_eq!(text(&out.stdout), "*\n", "{script}");
+        assert_eq!(text(&out.stderr), "", "{script}");
+    }
+}
+
+// A background job and the shell share the call's open file description, so
+// neither may write from an offset of its own.
+#[cfg(unix)]
+#[test]
+fn function_redirect_keeps_background_output() {
+    let dir = scratch_dir("fn-background");
+    let out = run_in(&dir, "f() { echo a & wait; echo b; }; f >o; cat o");
+    assert_eq!(text(&out.stdout), "a\nb\n");
+}
+
+// GNU forks the job from the shell as redirected (execute_cmd.c:2837), so it
+// writes to the bound device, not to the shell's own stdout.
+#[cfg(target_os = "linux")]
+#[test]
+fn background_job_writes_to_a_bound_full_device() {
+    let dir = scratch_dir("bg-full");
+    for script in [
+        "f() { /bin/echo bg & wait; }; f >/dev/full",
+        "{ /bin/echo bg & wait; } >/dev/full",
+    ] {
+        let out = run_in(&dir, script);
+        assert_eq!(text(&out.stdout), "", "{script}");
+        assert!(
+            text(&out.stderr).contains("No space left on device"),
+            "{script}: {}",
+            text(&out.stderr)
+        );
+    }
+}
+
+// The call's redirects are undone on return (redir.c:1399 undo records), even
+// when `exec` replaced a descriptor they had bound.
+#[cfg(unix)]
+#[test]
+fn function_return_undoes_an_exec_in_its_body() {
+    let dir = scratch_dir("fn-exec");
+    for script in [
+        "f() { exec >x; echo in; }; f >&o; echo after; cat x",
+        "f() { eval 'exec >x'; echo in; }; f 2>/dev/null >&o; echo after; cat x",
+    ] {
+        let out = run_in(&dir, script);
+        assert_eq!(text(&out.stdout), "after\nin\n", "{script}");
+    }
+}
+
+// redir.c:790 do_redirection_internal opens the alias; a descriptor the shell
+// has not opened does not exist, whatever the process holds under its number.
+#[cfg(target_os = "linux")]
+#[test]
+fn append_to_an_unopened_fd_alias_fails() {
+    let dir = scratch_dir("fd-alias");
+    for script in [
+        "f() { echo body; } >>/dev/fd/3; f >o; echo rc=$?; cat o",
+        "{ echo body; } >>/dev/fd/3; echo rc=$?",
+        "f() { echo body; } &>>/dev/fd/3; f >o; echo rc=$?; cat o",
+    ] {
+        let out = run_in(&dir, script);
+        assert_eq!(text(&out.stdout), "rc=1\n", "{script}");
+        assert!(
+            text(&out.stderr).ends_with(": /dev/fd/3: No such file or directory\n"),
+            "{script}: {}",
+            text(&out.stderr)
+        );
+    }
+}
+
+// redir.c:832 r_err_and_out opens an alias like any other target, so
+// noclobber protects the file behind it.
+#[cfg(target_os = "linux")]
+#[test]
+fn combined_redirect_to_an_alias_honours_noclobber() {
+    let dir = scratch_dir("alias-noclobber");
+    let out = run_in(
+        &dir,
+        "exec 2>e; set -C; { echo a; } &>/dev/stderr; echo rc=$?; cat e",
+    );
+    let stdout = text(&out.stdout);
+    assert!(stdout.starts_with("rc=1\n"), "{stdout}");
+    assert!(stdout.contains("/dev/stderr: cannot overwrite existing file"));
+}
+
+// execute_cmd.c:5522 applies an external command's redirects in the forked
+// child, so a move there leaves the shell's own descriptor open.
+#[cfg(unix)]
+#[test]
+fn external_command_move_keeps_the_shell_descriptor() {
+    let dir = scratch_dir("external-move");
+    let out = run_in(&dir, "exec 5>o; rm -f x 3>&5-; echo hi >&5; cat o");
+    assert_eq!(text(&out.stdout), "hi\n");
+    assert_eq!(text(&out.stderr), "");
+}
+
+// execute_cmd.c:5606 applies a builtin's redirects once. A second pass over
+// `3>&1-` finds the source already closed.
+#[cfg(unix)]
+#[test]
+fn eval_applies_a_descriptor_move_once() {
+    let dir = scratch_dir("eval-move");
+    let out = run_in(&dir, "{ eval 'echo b >&3' 3>&1-; } >o; cat o");
+    assert_eq!(text(&out.stdout), "b\n");
+    assert_eq!(text(&out.stderr), "");
+}
+
+// builtins/common.c:320 sh_chkwrite names the builtin whichever scope bound
+// the descriptor.
+#[cfg(target_os = "linux")]
+#[test]
+fn failed_write_names_the_builtin_under_every_scope() {
+    let dir = scratch_dir("fn-full");
+    for script in [
+        "f() { echo x; }; f >/dev/full",
+        "f() { echo x; } >/dev/full; f",
+        "{ echo x; } >/dev/full",
+        "exec >/dev/full; echo x",
+    ] {
+        let out = run_in(&dir, script);
+        assert_eq!(out.status.code(), Some(1), "{script}");
+        assert!(
+            text(&out.stderr).ends_with("echo: write error: No space left on device\n"),
+            "{script}: {}",
+            text(&out.stderr)
+        );
+    }
+}
+
 #[test]
 fn tempenv_stays_invisible_to_redirect_words() {
     let dir = scratch_dir("tempenv");

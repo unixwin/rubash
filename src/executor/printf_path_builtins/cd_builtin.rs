@@ -206,7 +206,7 @@ impl Executor {
                     // endpoint==Stdout shortcut covered only that one
                     // shape and let an `exec >file` binding drop the
                     // output on the floor.
-                    self.write_default_stdout(&stdout_default)?;
+                    self.write_builtin_default_stdout(cmd, &stdout_default)?;
                 }
             }
             if !stderr_default.is_empty() {

@@ -2490,6 +2490,9 @@ pub struct Executor {
     /// `execute_external_file_builtin` absorbs the unwinding `IoError`
     /// without letting `command_execute` prepend `self.error_prefix()`.
     external_write_diagnosed: Cell<bool>,
+    /// An in-process emulation of an external command is standing in for
+    /// the forked child: what its redirect walk closes dies with it.
+    external_stand_in: Cell<bool>,
     /// How many LEADING words of the last alias expansion came from alias
     /// VALUES (parse.y push_string): only that prefix is alias-introduced
     /// syntax; every word after it is original input whose post-expansion

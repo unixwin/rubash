@@ -612,7 +612,7 @@ impl Executor {
             // the shared open file description (see
             // injected_redirect_fd_is_bound).
             if self.injected_redirect_fd_is_bound(redirect, 1) {
-                self.write_default_stdout(stdout)?;
+                self.write_builtin_default_stdout(cmd, stdout)?;
             } else {
                 let target = self.expand_redirect_target(redirect);
                 if is_closed_redirect_target(&target) {
@@ -631,7 +631,7 @@ impl Executor {
                 }
             }
         } else {
-            self.write_default_stdout(stdout)?;
+            self.write_builtin_default_stdout(cmd, stdout)?;
         }
 
         Ok(())

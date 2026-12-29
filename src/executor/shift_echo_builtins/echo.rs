@@ -137,8 +137,7 @@ impl Executor {
             return Ok(());
         }
 
-        self.write_default_stdout(&output)?;
         self.exit_code = 0;
-        Ok(())
+        self.write_builtin_default_stdout(cmd, &output)
     }
 }

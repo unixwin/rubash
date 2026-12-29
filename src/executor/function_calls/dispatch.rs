@@ -77,9 +77,8 @@ impl Executor {
             || function_redirects_affect_body(call_cmd);
         // The stdio slots (1/2) the definition redirect list rebinds. Those
         // bindings are applied to the fd table AFTER the call-site ones, so
-        // the call-site's per-leaf stdio splice for such a slot is moot —
-        // and harmful, because the splice re-applies at every leaf after the
-        // definition binding (rubash#726: `f(){ echo ERR >&2; } 2>&1; f 2>e`
+        // the call's own bind creates such a target and the definition's
+        // binding covers it (rubash#726: `f(){ echo ERR >&2; } 2>&1; f 2>e`
         // must print ERR, not write e).
         let definition_stdio_fds: Vec<u32> = definition_redirects
             .as_ref()
@@ -106,30 +105,20 @@ impl Executor {
             .unwrap_or_default();
         let mut call_opened = Vec::new();
         let mut definition_opened = Vec::new();
-        let redirected_body = if body_needs_redirects {
-            let mut commands = body.commands.clone();
+        if body_needs_redirects {
             // GNU applies the invocation's redirects first
-            // (execute_cmd.c:5606, execute_builtin_or_function's
-            // do_redirections on the call's redirect list before dispatch)
-            // and the stored DEFINITION redirects only when the body
-            // command itself runs (execute_cmd.c:854 do_redirections over
-            // tc->redirects, the body copy from execute_function:5205) —
-            // the definition-level binding is the inner one and wins for
-            // the body. `fn() { command : <&5; } 5</dev/null` called as
-            // `fn 5<&-' therefore keeps fd 5 open in the body (fatal.sh
-            // FTL_FNREDIR); splicing in the definition redirects first let
-            // the call-site `5<&-' close what the body still needed.
-            call_opened =
-                self.apply_function_call_redirects(&mut commands, call_cmd, &definition_stdio_fds)?;
+            // (execute_cmd.c:5606 do_redirections on the call's list) and
+            // the stored definition redirects only when the body command
+            // itself runs (execute_cmd.c:854), so the definition-level
+            // binding is the inner one and wins for the body:
+            // `fn() { command : <&5; } 5</dev/null` called as `fn 5<&-`
+            // keeps fd 5 open in the body.
+            call_opened = self.create_function_redirect_targets(call_cmd, &definition_stdio_fds)?;
             if let Some(definition_redirects) = &definition_redirects {
                 definition_opened =
-                    self.apply_function_call_redirects(&mut commands, definition_redirects, &[])?;
+                    self.create_function_redirect_targets(definition_redirects, &[])?;
             }
-            Some(Ast { commands })
-        } else {
-            None
-        };
-        let body_ast = redirected_body.as_ref().unwrap_or_else(|| body.as_ref());
+        }
         // GNU shares fd 0 between caller and function: capture the parent's
         // FUNCTION_STDIN cursor before function_call_stdin carves the
         // remainder so the child's consumed prefix can fold back onto it.
@@ -552,18 +541,11 @@ impl Executor {
         //
         // Bind the definition's whole ordered output list — stdio slots
         // included, not only the numbered (>2) entries — on the real fd
-        // table. The per-leaf stdio splice in apply_function_call_redirects
-        // carries at most one stdout/stderr leg and is skipped once the
-        // call-site splice claimed the slot, so a definition-level
-        // `2>&1 >err' never reached the body (rubash#726: `f(){ echo OUT;
-        // echo ERR >&2; } 2>&1 >err; f 1>out' sent OUT to stdout). Only the
-        // stdout/stderr OPEN/APPEND legs are spliced per-leaf (a dup leg is
-        // never spliced — see is_stdout_splice_redirect), and the definition
-        // is spliced AFTER the call site, so the ordered fd-table binding is
-        // what makes the definition authoritative. open_compound_output_
-        // redirects walks left to right like redir.c:767-955; an injected
-        // call-site splice on a slot it rebinds is then skipped because the
-        // fd-table binding wins (injected_redirect_fd_is_bound).
+        // table: that ordered binding is what makes the definition
+        // authoritative over the call site (rubash#726: `f(){ echo OUT;
+        // echo ERR >&2; } 2>&1 >err; f 1>out' must send OUT to err).
+        // open_compound_output_redirects walks left to right like
+        // redir.c:237 do_redirections.
         // Numbered INPUT legs keep their existing binding path.
         let is_output_leg = |redirect: &Redirect| {
             matches!(
@@ -670,7 +652,7 @@ impl Executor {
             && definition_body_redirects.is_none()
         {
             self.with_ambient_line(body_open_line, |executor| {
-                executor.execute_ast_inner(&body_ast.commands)
+                executor.execute_ast_inner(&body.commands)
             })
         } else {
             self.park_function_redirects(call_opened);
@@ -694,7 +676,7 @@ impl Executor {
                     let body_result = {
                         let body_run = |executor: &mut Executor| {
                             executor.with_ambient_line(body_open_line, |executor| {
-                                executor.execute_ast_inner(&body_ast.commands)
+                                executor.execute_ast_inner(&body.commands)
                             })
                         };
                         match &definition_body_redirects {

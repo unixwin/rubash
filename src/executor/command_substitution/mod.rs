@@ -2087,6 +2087,7 @@ impl Executor {
             special_builtin_failed: Cell::new(false),
             last_builtin_write_failed: Cell::new(false),
             external_write_diagnosed: Cell::new(false),
+            external_stand_in: Cell::new(false),
             alias_introduced_words: Cell::new(0),
             redirect_target_memo: RefCell::new(HashMap::new()),
             redirect_target_single_glob_match: RefCell::new(std::collections::HashSet::new()),

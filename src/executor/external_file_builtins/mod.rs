@@ -162,6 +162,7 @@ impl Executor {
         // into EPIPE -> exit_code 141 instead of killing the enclosing
         // shell/coproc group (rubash#3475 / rubash#4088).
         self.external_write_diagnosed.set(false);
+        let was_stand_in = self.external_stand_in.replace(true);
         let handled = {
             #[cfg(unix)]
             let _sigpipe_guard = crate::signals::sigpipe_block_guard();
@@ -180,6 +181,7 @@ impl Executor {
                         name,
                         &self.shell_state.env_vars,
                     ) {
+                        self.external_stand_in.set(was_stand_in);
                         return Ok(false);
                     }
                     let mut pwd_cmd = cmd.clone();
@@ -193,6 +195,7 @@ impl Executor {
                         name,
                         &self.shell_state.env_vars,
                     ) {
+                        self.external_stand_in.set(was_stand_in);
                         return Ok(false);
                     }
                     let mut printf_cmd = cmd.clone();
@@ -221,6 +224,7 @@ impl Executor {
                 _ => Ok(false),
             }
         };
+        self.external_stand_in.set(was_stand_in);
         // GNU: every arm above stands in for a forked disk child
         // (execute_cmd.c:5522 execute_disk_command), so an output write
         // that meets a pipe with no readers is the child's SIGPIPE

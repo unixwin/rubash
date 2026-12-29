@@ -171,6 +171,16 @@ impl Executor {
         let Some(endpoint) = self.fd_table.output_endpoint(fd) else {
             return Ok(());
         };
+        // A zero-byte payload issues no write(2), so a sink that rejects
+        // every write has nothing to reject.
+        if output.is_empty()
+            && matches!(
+                endpoint,
+                FdWriteEndpoint::FullDevice | FdWriteEndpoint::ProcContentWrite
+            )
+        {
+            return Ok(());
+        }
         match endpoint {
             // GNU dup2 (`2>&1`) copies the open file description: a write to
             // an fd bound to Stdout must land wherever fd 1 currently goes —

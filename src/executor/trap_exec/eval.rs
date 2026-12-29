@@ -201,7 +201,6 @@ impl Executor {
             return Ok(());
         }
 
-        self.write_buffered_builtin_output(cmd, &[], &[])?;
         // With nothing to bind, the bracket below only consumes the
         // one-shot respawn face (rubash#4046).
         if !compound_command_has_redirects(cmd) {

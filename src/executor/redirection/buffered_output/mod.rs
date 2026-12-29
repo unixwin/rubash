@@ -532,6 +532,44 @@ impl Executor {
     }
 }
 
+impl Executor {
+    /// A builtin's write to the shell's live fd 1. GNU's sh_chkwrite
+    /// (builtins/common.c:320) reports a failed write in the builtin's name
+    /// and returns status 1, whichever scope bound the descriptor: its own
+    /// redirect, an enclosing group or call, or `exec`. A broken pipe or a
+    /// closed descriptor stays with the caller, which has its own rules.
+    pub(in crate::executor) fn write_builtin_default_stdout(
+        &mut self,
+        cmd: &CommandNode,
+        output: &[u8],
+    ) -> Result<(), ExecuteError> {
+        let error = match self.write_default_stdout(output) {
+            Err(error)
+                if !is_broken_pipe_output_error(&error) && !is_closed_output_error(&error) =>
+            {
+                error
+            }
+            other => return other,
+        };
+        let ExecuteError::IoError(io_error) = &error else {
+            return Err(error);
+        };
+        if builtin_output_write_is_unchecked(cmd) {
+            return Ok(());
+        }
+        let command = cmd.words.first().map(String::as_str).unwrap_or("command");
+        let text = format!(
+            "{}{command}: write error: {}\n",
+            self.diagnostic_prefix(),
+            crate::posix_errors::message(io_error)
+        );
+        let _ = self.write_default_stderr(text.as_bytes());
+        self.exit_code = 1;
+        self.last_builtin_write_failed.set(true);
+        Ok(())
+    }
+}
+
 /// GNU builtins route their exit status through `sh_chkwrite`
 /// (builtins/common.c:320), which reports `write error` and fails the
 /// builtin when stdout is closed — but only on code paths that call it.
