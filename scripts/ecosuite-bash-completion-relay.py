@@ -112,7 +112,9 @@ class Repaints:
 
     prefix = b"\r" + PROMPT_TAIL.encode()
 
-    def __init__(self):
+    def __init__(self, incremental=False):
+        self.incremental = incremental
+        self.line = b""
         self.pending = b""
         self.emitted = b""
 
@@ -128,6 +130,13 @@ class Repaints:
             out.extend(plain)
             if b"\n" in plain:
                 self.emitted = b""
+            # Current Unix rubash appends ordinary keys directly and
+            # falls back to a full frame for replacement edits. Remember
+            # the visible prompt line even when split across PTY reads.
+            if self.incremental and plain:
+                self.line = (self.line + plain).rsplit(b"\n", 1)[-1][-65536:]
+                if self.line.startswith(self.prefix[1:]):
+                    self.emitted = self.line[len(self.prefix) - 1:]
             pos = start
             if pos == len(data):
                 break
@@ -139,6 +148,7 @@ class Repaints:
                     out.extend(b"\b" * (len(self.emitted) - common))
                     out.extend(buf[common:])
                 self.emitted = buf
+                self.line = self.prefix[1:] + buf
                 pos = match.end()
             elif not match and (
                 self.prefix.startswith(data[pos:])
@@ -162,7 +172,7 @@ def main(argv):
     shell_argv = argv[1:]
     editor = os.environ.get("RELAY_EDITOR", os.path.basename(shell_argv[0]))
     niu = NiuFrames() if editor == "niu" else None
-    frames = None if editor == "gnu" else Repaints()
+    frames = None if editor == "gnu" else Repaints(incremental=editor == "rubash")
 
     # The suite's pty is our stdio. Take it raw so the kernel neither
     # echoes the harness's bytes back nor turns ^C into SIGINT: both must

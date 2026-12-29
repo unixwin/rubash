@@ -35,6 +35,14 @@ class RelayTests(unittest.TestCase):
                              expected, cut)
             self.assertFalse(frames.pending)
 
+    def test_incremental_echo_then_replacement(self):
+        before = b'/@f "a\\b/'
+        after = b'f "ab/e"'
+        frame = b"\r/@" + after + b"\x1b[K\r\x1b[10C"
+        decoder = Repaints(incremental=True)
+        output = b"".join(decoder.feed(bytes([c])) for c in before + frame)
+        self.assertEqual(output, before + b'\b\b\bb/e"')
+
     def test_prompt_like_output_is_not_a_frame(self):
         data = b"\r/@literal\r\n\r/@bad\x1b[K\r\x1b[9C\r\n"
         frames = Repaints()

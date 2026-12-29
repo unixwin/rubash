@@ -5640,8 +5640,7 @@ fn candidate_is_directory<S: BuildHasher>(
 /// quote at all, and the quoting follows the quote context the
 /// completed word sits in — inside single quotes only the quote
 /// itself is special, inside double quotes the dollar set is,
-/// unquoted the rl_filename_quote_characters default set
-/// (" \t\n\"'`@$><=;|&{(") takes a backslash.
+/// unquoted matches use Bash's default backslash table.
 fn quote_completion_insertion(
     text: &str,
     policy: &crate::api::capabilities::CompletionPolicy,
@@ -5695,29 +5694,21 @@ fn quote_completion_insertion(
             out.push(c);
         }
     } else {
-        for c in text.chars() {
-            if matches!(
-                c,
-                ' ' | '\t'
-                    | '\n'
-                    | '"'
-                    | '\''
-                    | '`'
-                    | '@'
-                    | '$'
-                    | '>'
-                    | '<'
-                    | '='
-                    | ';'
-                    | '|'
-                    | '&'
-                    | '{'
-                    | '('
-                    | '\\'
-                    | '*'
-                    | '?'
-                    | '['
-            ) {
+        // complete.c:1836 make_quoted_replacement selects whether
+        // to quote. bashline.c:4480 bash_quote_filename then uses
+        // sh_backslash_quote's default table for the entire match.
+        if !text.chars().any(|c| FILENAME_QUOTE_CHARACTERS.contains(c))
+            && !crate::builtins::complete::completion_quote_context(
+                line,
+                line.len(),
+                &line[word_start..],
+            )
+            .found_quote
+        {
+            return text.to_owned();
+        }
+        for (i, c) in text.chars().enumerate() {
+            if crate::builtins::quoting::bstab_needs_quote(c) || (i == 0 && c == '#') {
                 out.push('\\');
             }
             out.push(c);
@@ -6153,7 +6144,7 @@ fn perform_completion(executor: &mut Executor, st: &mut EditState, insert: bool)
             } else {
                 !insertion.is_empty() || typed.is_empty()
             };
-        let insertion = quote_completion_insertion(&insertion, &policy, &line, word_start);
+        let insertion = quote_completion_insertion(&insertion, &policy, &line[..point], word_start);
         extended = inserts && insertion != typed;
         if extended || single {
             let mut buffer = String::with_capacity(line.len() + insertion.len() + 1);

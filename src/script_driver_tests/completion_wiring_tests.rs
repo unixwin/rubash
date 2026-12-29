@@ -622,3 +622,36 @@ fn tab_directory_mark_respects_point_and_readline_variable() {
         assert_eq!(st.cursor, st.buffer.len());
     }
 }
+
+#[test]
+fn tab_quotes_both_brackets_once_filename_quoting_is_triggered() {
+    let mut executor = executor_with("_f() { COMPREPLY=('[x]'); }; complete -o filenames -F _f f");
+    let mut st = state(r"f \[x");
+    apply_edit_char(&mut executor, &mut st, '\t');
+    assert_eq!(st.buffer, r"f \[x\] ");
+}
+
+#[test]
+fn completion_helper_empty_option_slice_supplies_no_argument() {
+    // bash-completion's _comp_split caller forwards all but its final
+    // parameter. A separate quoted empty string must still survive.
+    let executor = executor_with(
+        r#"capture() { result="$#:$*"; }
+           forward() { capture "${@:1:$#-1}" arr "${@:$#}"; }
+           forward data; empty=$result
+           forward -l data; options=$result
+           set -- a b
+           capture "${@:9}"; beyond=$result
+           capture ''"${@:1:0}"; adjacent=$result
+           capture "${*:1:0}"; star=$result"#,
+    );
+    for (name, expected) in [
+        ("empty", "2:arr data"),
+        ("options", "3:-l arr data"),
+        ("beyond", "0:"),
+        ("adjacent", "1:"),
+        ("star", "1:"),
+    ] {
+        assert_eq!(executor.env_vars()[name], expected, "{name}");
+    }
+}

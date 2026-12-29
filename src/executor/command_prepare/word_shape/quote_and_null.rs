@@ -313,6 +313,11 @@ fn quoted_span_at_list(content: &str, executor: &Executor) -> Option<bool> {
                         // `${@:-x}`-family: the operator yields a scalar
                         // word, not the positional list.
                         AtOperator::Scalar => false,
+                        // subst.c:3745 pos_params can return no words
+                        // even with nonempty positionals. At this empty
+                        // result gate the slice already ran. Do not
+                        // evaluate its offset or length a second time.
+                        AtOperator::Slice => true,
                         // List ops and the `+` set-check both expand the
                         // @-list — empty positionals mean an empty list.
                         _ => positional.is_empty(),
@@ -332,6 +337,7 @@ fn quoted_span_at_list(content: &str, executor: &Executor) -> Option<bool> {
                         AtOperator::SetCheck => elements.is_some_and(|v| v.is_empty()),
                         // The list itself expands: unset OR zero-element
                         // arrays are empty lists (quoted_dollar_at).
+                        AtOperator::Slice => true,
                         AtOperator::List => elements.is_none_or(|v| v.is_empty()),
                     });
                 }
@@ -358,7 +364,8 @@ fn quoted_span_at_list(content: &str, executor: &Executor) -> Option<bool> {
 }
 
 /// The operator family following `@` or `[@]` inside `${...}`:
-///   List     — bare/slice/pattern/substitution/transform ops that expand
+///   Slice    — the selected elements, independent of source length.
+///   List     — bare/pattern/substitution/transform ops that expand
 ///              the @-list itself (`${@}`, `${@:0:2}`, `${@#p}`, `${@Q}`).
 ///   SetCheck — `+` (with or without `:`): GNU expands the parameter's
 ///              list for the set test, so chk_atstar still runs
@@ -369,6 +376,7 @@ fn quoted_span_at_list(content: &str, executor: &Executor) -> Option<bool> {
 #[derive(Clone, Copy)]
 enum AtOperator {
     List,
+    Slice,
     SetCheck,
     Scalar,
 }
@@ -380,8 +388,8 @@ fn at_operator_kind(rest: &str) -> AtOperator {
         return match op {
             Some('+') => AtOperator::SetCheck,
             Some('-' | '=' | '?') => AtOperator::Scalar,
-            // `${@:0}` / `${@: -1}` — subscript slice keeps the list.
-            _ => AtOperator::List,
+            // `${@:0}` / `${@: -1}` — the selected list may be empty.
+            _ => AtOperator::Slice,
         };
     }
     match first {

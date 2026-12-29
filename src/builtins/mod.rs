@@ -29,6 +29,7 @@ pub(crate) mod prefix;
 pub mod printf;
 pub mod pushd;
 pub mod pwd;
+pub(crate) mod quoting;
 pub mod set;
 pub mod setattr;
 pub mod shift;
