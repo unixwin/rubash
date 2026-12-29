@@ -234,6 +234,9 @@ mod issue2666_globsort_session_cwd;
 #[path = "issues_2500_2699/issue2666_quoted_class_name.rs"]
 mod issue2666_quoted_class_name;
 
+#[path = "issues_2500_2699/issue2666_remaining.rs"]
+mod issue2666_remaining;
+
 // Folded from tests/issues_2800_2999.rs (rubash#4202).
 mod common;
 

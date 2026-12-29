@@ -3402,7 +3402,7 @@ impl Executor {
         {
             if let Some(raw_str) = raw {
                 let inner = &raw_str[1..raw_str.len() - 1];
-                return vec![self.expand_embedded_parameters_mut_with_context(
+                return vec![self.expand_raw_embedded_parameters_mut(
                     inner,
                     SubstitutionQuoteContext::DoubleQuoted,
                 )];
@@ -3429,10 +3429,8 @@ impl Executor {
             })
         {
             if let Some(raw) = raw {
-                return vec![self.expand_embedded_parameters_mut_with_context(
-                    raw,
-                    SubstitutionQuoteContext::Unquoted,
-                )];
+                return vec![self
+                    .expand_raw_embedded_parameters_mut(raw, SubstitutionQuoteContext::Unquoted)];
             }
         }
         // GNU subst.c materializes a complete quoted arithmetic expansion before
