@@ -278,3 +278,30 @@ At every phase keep ordinary sessions on their existing path. Run the
 legacy handler delegation tests and ordinary pipeline regression suite
 separately. Any failed confinement gate keeps the new mode experimental.
 Never recover from a failed confined build by launching a normal shell.
+
+## Phase 1 host audit (rubash#4204)
+
+At rubash `bc2778fed` and niubash `66dc7a09`, [ledger §6](../api-ledger.md)
+covers the host inventory. The remaining bare `Executor::new()` in
+niubash’s `read_invocation_script_operand` is used only for PATH lookup
+in dump and pretty-print modes. It can use `Session::find_script_on_path`
+through the existing builder. No new symbols are required.
+The historical Executor counts in ledger §2.2 predate niubash#1302.
+The runtime's `tests/api_seam_ratchet.rs` checks for direct executor
+access, including `executor_mut`, in the runtime and binary.
+
+| Host operation | Consumer contract |
+| --- | --- |
+| Submit a line | Call `prepare_line` once, skip a discard and pass the returned text to `run` with the document offset. The reader expands aliases. Use `run_line` for the combined operation at offset zero. |
+| Inspect and execute | `parse` returns an owned syntax view. Read parse errors and signal discards from the run classification. The separate platform rewrite route still uses a tier-B AST with `execute_ast` and drains `take_classification`. |
+| Wait at the prompt | Inspect `poll_pending_traps` even without input. A trap can print or exit. Drain `take_classification` on `ExitCode` to distinguish a signal discard from an explicit exit with the same status 130. |
+| Edit and read scripts | Use `api::bind` offline, then the session binding view and `run_bind_x_command`. The session owns script PATH lookup, redirected fd 0 and the pending hangup mark. |
+| Forward console events | The session handle and `ConsoleSignalHandle::new()` share process channels. Windows forwards Ctrl+C while Unix relies on kernel delivery. Stop and quit offers report acceptance by a foreground wait. |
+
+**Interrupt decision.** niubash's console threads forward process events.
+They have no requirement to address one worker session. Defer a targeted
+`InterruptHandle` until a worker needs per-session INT trap delivery.
+`CancelToken` provides cooperative cancellation without signal semantics.
+
+The rubash consumer in `tests/compat_runtime_api/session_api.rs` imports
+only the API from rubash. The platform AST tests live in `session_ast.rs`.
