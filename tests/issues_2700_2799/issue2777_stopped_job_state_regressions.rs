@@ -19,7 +19,7 @@
 //! only when a deferral happens with checkjobs set.
 //!
 //! rubash has no waitchld/WUNTRACED poller: a stop sent by its
-//! own `kill` is recorded as a DEFERRED mark (src/jobs/table.rs)
+//! own `kill` is recorded as a DEFERRED mark (src/jobs/table/lifecycle.rs)
 //! and published by apply_deferred_state_marks only after an
 //! observation event (the shell blocked on a foreground wait) or
 //! after the mark has aged 5ms past a command boundary. In the

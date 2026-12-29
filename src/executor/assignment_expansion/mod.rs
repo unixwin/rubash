@@ -28,6 +28,25 @@ pub(in crate::executor) const DATA_DOUBLE_QUOTE: &str =
 /// Whitelist bytes needing no expansion on an assignment RHS (#609).
 pub(in crate::executor) const FAST_RHS_LITERAL: &[u8] = b"_-@%+=:,./-";
 
+/// Whether `value` holds a carrier that only the general copy decodes. The
+/// first test looks for their lead bytes in whole blocks, without an early
+/// exit, so the compiler can vectorize it.
+pub(in crate::executor) fn holds_ifs_carrier(value: &str) -> bool {
+    let lead = |b: u8| (b == markers::IFS_GLUE as u8) | (b == 0xee);
+    value
+        .as_bytes()
+        .chunks(64)
+        .any(|block| block.iter().fold(false, |hit, &b| hit | lead(b)))
+        && value.contains([markers::IFS_GLUE, markers::ANSI_C_IFS_GUARD])
+}
+
+/// The cooked token of a quoted word holds its source text and nothing but
+/// word-boundary carriers beside it.
+pub(in crate::executor) fn cooked_is_source_text(cooked: &str, source: &str) -> bool {
+    let visible = |c: &char| matches!(c, ' '..='~' | '\n' | '\t');
+    cooked.chars().filter(visible).eq(source.chars())
+}
+
 pub(in crate::executor) enum FastPlainRhs<'a> {
     Literal(&'a str),
     Var(&'a str),
@@ -606,20 +625,22 @@ impl Executor {
         }
         self.fast_plain_copy(src)
     }
-    /// `NAME=${...}` / `NAME="${...}"` whose word has the typed form: one
-    /// read and one operator instead of the quoting, tilde and walker passes.
-    fn typed_braced_rhs(&self, value: &str, raw: &str) -> Option<String> {
-        let body = if value == raw {
-            raw
-        } else {
-            let body = raw.strip_prefix('"')?.strip_suffix('"')?;
-            let cooked = value.strip_prefix(markers::QUOTED_WORD_VALUE_PREFIX_STR)?;
-            let cooked = cooked
-                .strip_suffix(markers::PARAM_NAME_END_MARKER)
-                .unwrap_or(cooked);
-            (cooked == body).then_some(body)?
-        };
-        self.expand_typed_braced_word(body)
+    /// `NAME=word` / `NAME="word"` made of literal text and typed
+    /// references: reads and operators instead of the quoting, tilde and
+    /// walker passes.
+    pub(in crate::executor) fn typed_rhs(&self, value: &str, raw: &str) -> Option<String> {
+        // Unquoted: the cooked token may carry word-boundary bytes between
+        // the references.
+        if !raw.starts_with('"') {
+            return cooked_is_source_text(value, raw)
+                .then(|| self.expand_typed_assignment_body(raw))?;
+        }
+        let body = raw.strip_prefix('"')?.strip_suffix('"')?;
+        let cooked = value.strip_prefix(markers::QUOTED_WORD_VALUE_PREFIX_STR)?;
+        if !cooked_is_source_text(cooked, body) {
+            return None;
+        }
+        self.expand_typed_quoted_body(body)
     }
     // Borrowed read behind `$name`: one clone of the walker's cell
     // (shell_variable_value); dynamics and `set -u` stay general.
@@ -633,7 +654,7 @@ impl Executor {
             return None;
         }
         let value = self.shell_variable_value(src).unwrap_or_default();
-        (!value.contains([markers::IFS_GLUE, markers::ANSI_C_IFS_GUARD])).then_some(value)
+        (!holds_ifs_carrier(&value)).then_some(value)
     }
 
     /// `literal$text` splice for the word-funnel assignment path
@@ -722,7 +743,7 @@ impl Executor {
         if let Some(fast) = self.fast_plain_scalar_rhs(value, raw) {
             return fast;
         }
-        if let Some(expanded) = raw.and_then(|raw| self.typed_braced_rhs(value, raw)) {
+        if let Some(expanded) = raw.and_then(|raw| self.typed_rhs(value, raw)) {
             return expanded;
         }
         // rubash#1463 route (b): a pure assignment word whose RHS mixes

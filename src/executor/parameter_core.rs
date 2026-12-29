@@ -791,7 +791,7 @@ impl Executor {
             return None;
         }
         if self.is_assoc_parameter_array(base) {
-            let count = self.shell_state.env_vars.assoc_view(&name)?.entries.len();
+            let count = self.shell_state.env_vars.assoc_view(&name)?.len();
             return Some(ArrayExtent {
                 assoc: true,
                 count,
