@@ -557,7 +557,9 @@ fn declaration_literal_assignment_fast_path_admits_and_constructs() {
             cmd.words
         );
         if let Some(expanded) = fast {
-            let piped = executor.expand_command_words(cmd).expect("pipeline failed");
+            let piped = executor
+                .expand_command_words_generic(cmd)
+                .expect("pipeline failed");
             assert_eq!(
                 format!("{expanded:?}"),
                 format!("{piped:?}"),

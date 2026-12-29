@@ -1790,6 +1790,9 @@ impl Executor {
         expanded.conditional_command = cmd.conditional_command.clone();
         expanded.brace_group = cmd.brace_group.clone();
         expanded.line = cmd.line;
+        expanded.first_word_end_line = cmd.first_word_end_line;
+        expanded.first_element_redirect = cmd.first_element_redirect;
+        expanded.time_prefix_first_element_end_line = cmd.time_prefix_first_element_end_line;
         Some(expanded)
     }
 
@@ -2111,6 +2114,13 @@ impl Executor {
             return Ok(expanded);
         }
 
+        self.expand_command_words_generic(cmd)
+    }
+
+    pub(in crate::executor) fn expand_command_words_generic(
+        &mut self,
+        cmd: &CommandNode,
+    ) -> Result<CommandNode, ExecuteError> {
         let preserve_word_metadata = Self::preserves_word_metadata(cmd);
 
         // rubash#353: assignment RHS values get the same read-time locale
