@@ -209,19 +209,37 @@ fn issue2905_compgen_command_path_preserves_explicit_dot_order() {
 }
 
 #[test]
-fn issue2905_compgen_command_path_does_not_reexpand_home() {
+fn issue2905_compgen_command_path_bounds_home_expansion() {
     let root = std::env::temp_dir().join(format!("rubash-2905-home-{}", std::process::id()));
     fs::create_dir(&root).unwrap();
     fs::create_dir_all(root.join("~/bin/app")).unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_rubash"))
-        .args(["--noprofile", "--norc", "-c", "compgen -c -- '~/bin/a'"])
-        .current_dir(&root)
-        .env("HOME", "~")
-        .env_remove("BASH_ENV")
-        .output()
-        .unwrap();
+    fs::create_dir_all(root.join("~/sub/bin/another")).unwrap();
+    fs::create_dir_all(root.join("~/sub/sub/bin/also")).unwrap();
+    let run = |home: &str| {
+        Command::new(env!("CARGO_BIN_EXE_rubash"))
+            .args([
+                "--noprofile",
+                "--norc",
+                "-c",
+                "compgen -c -- '~/bin/a'; compgen -d -- '~/bin/a'; compgen -f -- '~/bin/a'",
+            ])
+            .current_dir(&root)
+            .env("HOME", home)
+            .env_remove("BASH_ENV")
+            .output()
+            .unwrap()
+    };
+    let literal = run("~");
+    let nested = run("~/sub");
+    let missing = run("~/missing");
     fs::remove_dir_all(&root).unwrap();
-    assert!(output.status.success(), "{output:?}");
-    assert!(output.stderr.is_empty(), "{output:?}");
-    assert_eq!(output.stdout, b"~/bin/app\n");
+    for out in [&literal, &nested, &missing] {
+        assert!(out.stderr.is_empty(), "{out:?}");
+    }
+    assert!(literal.status.success());
+    assert_eq!(literal.stdout, b"~/bin/app\n~/bin/app\n~/bin/app\n");
+    assert!(nested.status.success());
+    assert_eq!(nested.stdout, b"~/bin/also\n~/bin/another\n~/bin/another\n");
+    assert_eq!(missing.status.code(), Some(1));
+    assert!(missing.stdout.is_empty());
 }

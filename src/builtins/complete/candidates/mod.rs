@@ -223,28 +223,32 @@ pub(super) fn path_completion_candidates<S: BuildHasher>(
     // $HOME and rewrite the physical prefix back to `~`.
     if word.starts_with("~/") {
         if let Some(home) = env_vars.get("HOME").filter(|home| !home.is_empty()) {
+            // bashline.c:2073 expands the command hint before Readline
+            // expands the directory once (lib/readline/complete.c:2547).
+            let command_home;
+            let home = if matches!(kind, PathCompletionKind::Command) && home.starts_with("~/") {
+                command_home = format!("{home}{}", &home[1..]);
+                command_home.as_str()
+            } else {
+                home.as_str()
+            };
             let expanded = format!("{home}{}", &word[1..]);
-            let rewritten = list_path_candidates(&expanded, kind, env_vars, settings)
+            return list_path_candidates(&expanded, kind, env_vars, settings)
                 .into_iter()
                 .map(|mut candidate| {
                     candidate.text = candidate
                         .text
-                        .strip_prefix(home.as_str())
+                        .strip_prefix(home)
                         .map(|rest| format!("~{rest}"))
                         .unwrap_or(candidate.text);
                     candidate
                 })
-                .collect::<Vec<_>>();
-            if !rewritten.is_empty() {
-                return rewritten;
-            }
+                .collect();
         }
     }
     list_path_candidates(word, kind, env_vars, settings)
 }
 
-// bashline.c:2073 and lib/readline/complete.c:2547 expand at bounded
-// lookup stages. Never feed a HOME starting with "~/" back into expansion.
 fn list_path_candidates<S: BuildHasher>(
     word: &str,
     kind: PathCompletionKind,
