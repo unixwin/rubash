@@ -9,9 +9,12 @@ pub(super) fn execute_source_with_args(
     source_name: Option<&str>,
     redirect_cmd: Option<&CommandNode>,
 ) -> Result<(), ExecuteError> {
-    let old_positional_params = executor.positional_params();
-    let source_positional_params: Vec<String> = args.to_vec();
-    let had_source_args = !source_positional_params.is_empty();
+    let had_source_args = !args.is_empty();
+    let old_positional_params = if had_source_args {
+        Some(executor.positional_params())
+    } else {
+        None
+    };
     let old_source_marker = executor.get_env("__RUBASH_IN_SOURCE").map(str::to_string);
     let old_script_name = executor.get_env("__RUBASH_SCRIPT_NAME").map(str::to_string);
     let old_bash_argv0 = executor.get_env("BASH_ARGV0").map(str::to_string);
@@ -54,7 +57,7 @@ pub(super) fn execute_source_with_args(
         executor.set_env("__RUBASH_SCRIPT_NAME", source_name);
     }
     if had_source_args {
-        executor.set_positional_params(source_positional_params.clone());
+        executor.set_positional_params(args.to_vec());
     }
 
     let old_dollar_vars_changed = executor.shell_state.dollar_vars_changed_by_set;
@@ -182,8 +185,8 @@ pub(super) fn execute_source_with_args(
             && executor.shell_state.function_depth == 0
         {
             // keep the sourced script's new positionals
-        } else {
-            executor.set_positional_params(old_positional_params);
+        } else if let Some(saved) = old_positional_params {
+            executor.set_positional_params(saved);
         }
     }
     executor.shell_state.dollar_vars_changed_by_set = old_dollar_vars_changed;
