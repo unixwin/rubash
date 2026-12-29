@@ -22,11 +22,18 @@
 //! canonical AGENTS.md baseline shape.
 
 use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 fn rubash_script(script: &str) -> (String, String, Option<i32>) {
-    let dir = std::env::temp_dir().join("issue391-probe");
-    let _ = std::fs::create_dir_all(&dir);
-    let _ = std::fs::remove_file(dir.join("e"));
+    // nextest runs sibling cases in separate processes. Isolate both
+    // probe.sh and the glob fixture, including concurrent libtest calls.
+    static SEQ: AtomicUsize = AtomicUsize::new(0);
+    let dir = std::env::temp_dir().join(format!(
+        "issue391-probe-{}-{}",
+        std::process::id(),
+        SEQ.fetch_add(1, Ordering::Relaxed)
+    ));
+    std::fs::create_dir(&dir).expect("create private probe directory");
     std::fs::write(dir.join("e"), b"").expect("create file e");
     let script_path = dir.join("probe.sh");
     std::fs::write(&script_path, script).expect("write probe");
@@ -35,6 +42,7 @@ fn rubash_script(script: &str) -> (String, String, Option<i32>) {
         .current_dir(&dir)
         .output()
         .expect("run rubash");
+    let _ = std::fs::remove_dir_all(&dir);
     (
         String::from_utf8_lossy(&output.stdout).to_string(),
         String::from_utf8_lossy(&output.stderr).to_string(),

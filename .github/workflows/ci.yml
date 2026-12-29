@@ -26,6 +26,9 @@ jobs:
         with:
           components: rustfmt
 
+      - name: Test rustfmt workspace discovery and Windows command batching
+        run: python3 scripts/check_rustfmt_test.py
+
       - name: Check Rust formatting
         run: python3 scripts/check-rustfmt.py
 
