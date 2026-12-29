@@ -626,7 +626,7 @@ fn try_mark_quoted_ifs_fast(
     if first != last {
         return None;
     }
-    let inner = &raw[1..raw.len() - 1];
+    let inner = raw.get(1..raw.len() - 1)?;
     let inner_bytes = inner.as_bytes();
 
     if first == b'"' {
@@ -661,31 +661,20 @@ fn try_mark_quoted_ifs_fast(
                 return None;
             }
         }
-        // Shape 2a: plain ASCII `"literal"` without escapes, expansions, quotes,
-        // glob metacharacters, or IFS characters.
-        if inner.is_ascii()
-            && !inner_bytes.iter().any(|&b| {
-                matches!(
-                    b,
-                    b'"' | b'\'' | b'\\' | b'$' | b'`' | b'*' | b'?' | b'[' | b'@' | b'+' | b'!'
-                )
-            })
-            && !ifs.as_bytes().iter().any(|b| inner_bytes.contains(b))
-            && cooked_with_marks == inner
-        {
-            return Some((cooked_with_marks.to_string(), true));
-        }
-    } else if first == b'\'' {
-        // Shape 2b: plain ASCII `'literal'` without quotes, backticks, or IFS characters.
-        if inner.is_ascii()
-            && !inner_bytes
-                .iter()
-                .any(|&b| matches!(b, b'\'' | b'"' | b'`'))
-            && !ifs.as_bytes().iter().any(|b| inner_bytes.contains(b))
-            && cooked_with_marks == inner
-        {
-            return Some((cooked_with_marks.to_string(), true));
-        }
+    } else if first != b'\'' {
+        return None;
     }
+
+    // Only shortcut literal bytes that both quote modes copy unchanged.
+    // Raw equality alone cannot prove this for carrier bytes or shell syntax.
+    if cooked_with_marks == inner
+        && inner_bytes
+            .iter()
+            .all(|&b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.' | b'/'))
+        && !ifs.as_bytes().iter().any(|b| inner_bytes.contains(b))
+    {
+        return Some((cooked_with_marks.to_string(), true));
+    }
+
     None
 }

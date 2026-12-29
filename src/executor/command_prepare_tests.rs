@@ -719,3 +719,28 @@ fn ifs_unset_preserves_quoted_whitespace_and_newline_in_argv_and_for_list() {
         "<definex y\\\n/>"
     );
 }
+
+#[test]
+fn quoted_ifs_literal_fast_path_respects_cooking_and_ifs() {
+    use super::mark_quoted_ifs_from_raw_checked as mark;
+    use crate::executor::markers::{DATA_DOLLAR, IFS_GLUE};
+
+    // A single-quoted dollar cooks to DATA_DOLLAR, never a bare '$'.
+    assert_eq!(mark("'$x'", "$x", " \t\n", false), ("$x".into(), false));
+    let cooked = format!("{DATA_DOLLAR}x");
+    assert_eq!(mark("'$x'", &cooked, " \t\n", false), (cooked, true));
+
+    // The simulation compares against cooked text with existing glue stripped.
+    let inner = format!("a{IFS_GLUE}b");
+    for quote in ['\'', '"'] {
+        let plain = format!("{quote}a-b{quote}");
+        assert_eq!(mark(&plain, "a-b", " \t\n", false), ("a-b".into(), true));
+        assert_eq!(
+            mark(&plain, "a-b", "-", false),
+            (format!("a{IFS_GLUE}-b"), true)
+        );
+
+        let raw = format!("{quote}{inner}{quote}");
+        assert_eq!(mark(&raw, &inner, " \t\n", false), (inner.clone(), false));
+    }
+}
