@@ -2,6 +2,9 @@
 #[path = "compat_redir/redir_clobber_readwrite.rs"]
 mod redir_clobber_readwrite;
 
+#[path = "compat_redir/redir_varassign_name.rs"]
+mod redir_varassign_name;
+
 #[path = "compat_redir/redir_fast_lanes.rs"]
 mod redir_fast_lanes;
 

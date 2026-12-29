@@ -10362,6 +10362,27 @@ impl Executor {
             redirect.kind,
             crate::parser::RedirectKind::CloseInput | crate::parser::RedirectKind::CloseOutput
         );
+        // GNU redir.c:298-333 redirection_expand: a word that is not one
+        // field is AMBIGUOUS_REDIRECT, and for a `{var}` entry
+        // redirection_error (redir.c:141) reports the variable's name.
+        let opens_file = matches!(
+            redirect.kind,
+            crate::parser::RedirectKind::Input
+                | crate::parser::RedirectKind::ReadWrite
+                | crate::parser::RedirectKind::Output
+                | crate::parser::RedirectKind::Append
+                | crate::parser::RedirectKind::ClobberOutput
+        );
+        let raw = &redirect.target_metadata.raw;
+        if opens_file
+            && (self.redirect_operand_ambiguous(redirect, raw, &target)
+                || (target.is_empty()
+                    && !crate::executor::execution_misc::raw_word_has_quoted_span(raw)))
+        {
+            return Err(ExecuteError::IoError(std::io::Error::other(format!(
+                "{name}: ambiguous redirect"
+            ))));
+        }
         if !is_close && self.dynamic_fd_assignment_readonly(name) {
             // GNU sets up the redirection (creating output targets, opening
             // input files) before failing the assignment, and the command
@@ -10811,7 +10832,15 @@ impl Executor {
                         Some(redirect),
                         &target,
                         redirect.clobber,
-                    )?
+                    )
+                    // redir.c:141: the noclobber refusal names the variable.
+                    .map_err(|error| match error.kind() {
+                        std::io::ErrorKind::AlreadyExists => std::io::Error::new(
+                            error.kind(),
+                            format!("{name}: cannot overwrite existing file"),
+                        ),
+                        _ => error,
+                    })?
                 } else {
                     None
                 };
