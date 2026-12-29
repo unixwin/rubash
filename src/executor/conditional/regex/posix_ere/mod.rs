@@ -76,6 +76,61 @@ fn bracket_expression_end(chars: &[char], start: usize) -> Option<usize> {
     translate_bracket_expression(chars, start, false).map(|(next, _)| next)
 }
 
+/// Move each empty branch of an alternation behind its non-empty ones
+/// (`a||b` -> `a|b|`, `(|b)` -> `(b|)`). glibc regexec (lib/sh/shmatch.c
+/// sh_regmatch) returns the leftmost-LONGEST match, so an empty branch wins
+/// only when no other branch matches there; the regex crate prefers branches
+/// left to right and would stop at the empty one. An empty branch holds no
+/// group, so capture numbering is unchanged.
+pub(in super::super) fn move_empty_ere_branches_last(pattern: &str) -> String {
+    let chars: Vec<char> = pattern.chars().collect();
+    // Per open level: finished non-empty branches, empty-branch count, and
+    // the branch being read.
+    let mut stack: Vec<(Vec<String>, usize, String)> = Vec::new();
+    let mut level: (Vec<String>, usize, String) = Default::default();
+    let end_branch = |level: &mut (Vec<String>, usize, String)| {
+        if level.2.is_empty() {
+            level.1 += 1;
+        } else {
+            let branch = std::mem::take(&mut level.2);
+            level.0.push(branch);
+        }
+    };
+    let join = |level: (Vec<String>, usize, String)| {
+        let (mut branches, empty, _) = level;
+        branches.resize(branches.len() + empty, String::new());
+        branches.join("|")
+    };
+    let mut i = 0usize;
+    while i < chars.len() {
+        let next = match chars[i] {
+            '\\' => (i + 2).min(chars.len()),
+            '[' => bracket_expression_end(&chars, i).unwrap_or(i + 1),
+            _ => i + 1,
+        };
+        match chars[i] {
+            '(' => stack.push(std::mem::take(&mut level)),
+            ')' if !stack.is_empty() => {
+                end_branch(&mut level);
+                let inner = join(std::mem::take(&mut level));
+                level = stack.pop().unwrap_or_default();
+                level.2.push('(');
+                level.2.push_str(&inner);
+                level.2.push(')');
+            }
+            '|' => end_branch(&mut level),
+            _ => level.2.extend(&chars[i..next]),
+        }
+        i = next;
+    }
+    // An unclosed group is an error for the compiler to report.
+    if !stack.is_empty() {
+        return pattern.to_string();
+    }
+    end_branch(&mut level);
+    join(level)
+}
+
 /// glibc regcomp (REG_BADRPT): a repetition operator with no
 /// quantifiable operand — at the start of the pattern or a
 /// subexpression, right after `|` or `(`, or right after an anchor

@@ -1899,6 +1899,7 @@ impl Executor {
         // tables (glibc regcomp resolves them through wctype); in byte
         // mode they pass through to the regex crate's ASCII classes,
         // which are exactly the single-byte tables (rubash#1621).
+        let pattern = move_empty_ere_branches_last(&pattern);
         let pattern = translate_posix_bracket_classes(&pattern, !byte_mode);
         // GNU regcomp rejects an unknown `[:name:]` with REG_ECTYPE
         // ("Invalid character class name"); the regex crate parses the
