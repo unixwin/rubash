@@ -535,3 +535,22 @@ fn arm4_duplicate_stdout_preserves_one_shot_failure() {
     assert_eq!(snap.trace.write_faults, 1);
     assert_eq!(snap.stdout, "after=1\n", "{snap:?}");
 }
+
+#[test]
+fn arm4_seeded_cat_redirects_count_stdout_only() {
+    for script in [
+        r#"cat < "$OUT/in.txt" > "$OUT/out.txt""#,
+        r#"cat "$OUT/in.txt" >> "$OUT/out.txt""#,
+        "cat <<EOF >> \"$OUT/out.txt\"\npayload\nEOF",
+    ] {
+        let plan = FaultPlan::seeded(0x4404, FaultArm::WriteFailure);
+        assert_eq!(plan.write_fail_on, Some(1));
+        let snap = run_with_plan("arm4-cat", plan, |dir| {
+            std::fs::write(dir.join("in.txt"), "payload\n").unwrap();
+            format!("cd ./missing-directory; {script}")
+        });
+        assert!(snap.stderr.contains("missing-directory"), "{snap:?}");
+        assert_eq!(snap.trace.write_faults, 1, "{script}: {snap:?}");
+        assert_ne!(snap.status, 0, "{script}: {snap:?}");
+    }
+}
