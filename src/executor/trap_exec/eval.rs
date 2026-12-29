@@ -76,40 +76,30 @@ fn eval_source_has_delimiter_bytes(source: &str) -> bool {
 
 #[inline]
 fn eval_is_special_var_name(name: &str) -> bool {
-    matches!(
-        name,
-        "BASH_ALIASES"
-            | "BASH_CMDS"
-            | "BASH_COMPAT"
-            | "DIRSTACK"
-            | "PIPESTATUS"
-            | "COMP_WORDS"
-            | "GROUPS"
-            | "FUNCNAME"
-            | "BASH_SOURCE"
-            | "BASH_LINENO"
-            | "BASH_ARGC"
-            | "BASH_ARGV"
-            | "BASH_REMATCH"
-            | "POSIXLY_CORRECT"
-            | "RANDOM"
-            | "SRANDOM"
-            | "SECONDS"
-            | "LINENO"
-            | "EPOCHSECONDS"
-            | "EPOCHREALTIME"
-            | "BASHPID"
-            | "PPID"
-            | "UID"
-            | "EUID"
-            | "SHLVL"
-            | "BASH_SUBSHELL"
-            | "OPTIND"
-            | "HISTCMD"
-            | "PWD"
-            | "OLDPWD"
-            | "_"
-    )
+    // GNU variables.c:1558 get_bash_command reads the executing command,
+    // not the stored scalar. Leave every live parameter to the evaluator.
+    Executor::is_live_parameter_name(name)
+        || matches!(
+            name,
+            "BASH_ALIASES"
+                | "BASH_CMDS"
+                | "BASH_COMPAT"
+                | "DIRSTACK"
+                | "COMP_WORDS"
+                | "BASH_LINENO"
+                | "BASH_ARGC"
+                | "BASH_ARGV"
+                | "BASH_REMATCH"
+                | "POSIXLY_CORRECT"
+                | "PPID"
+                | "UID"
+                | "EUID"
+                | "SHLVL"
+                | "OPTIND"
+                | "PWD"
+                | "OLDPWD"
+                | "_"
+        )
 }
 
 #[inline]
@@ -430,6 +420,7 @@ impl Executor {
         if eval_is_plain_colon_noop(trimmed)
             && !self.shell_state.functions.contains_key(":")
             && !self.shell_state.aliases.contains_key(":")
+            && !crate::builtins::enable::is_disabled(&self.shell_state.env_vars, ":")
         {
             self.exit_code = 0;
             self.compound_redirect_failed.set(false);
@@ -443,10 +434,12 @@ impl Executor {
             && !trimmed.contains(['\'', '"', '$', '`', '\\', '\n'])
         {
             let mut pairs: Vec<(&str, &str)> = Vec::new();
-            for stmt in trimmed.split(';') {
+            // GNU parse.y:1373,1401 simple_list allows one trailing
+            // separator, but each interior separator needs two commands.
+            for stmt in trimmed.strip_suffix(';').unwrap_or(trimmed).split(';') {
                 let stmt = stmt.trim_matches([' ', '\t']);
                 if stmt.is_empty() {
-                    continue;
+                    return false;
                 }
                 for word in stmt.split([' ', '\t']).filter(|w| !w.is_empty()) {
                     let Some((name, EvalFastRhs::Literal(val))) =
