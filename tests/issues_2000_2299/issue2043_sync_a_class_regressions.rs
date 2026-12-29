@@ -40,6 +40,8 @@ fn run(script: &str, dir: &std::path::Path) -> Output {
     let output = Command::new(rubash())
         .arg("-c")
         .arg(script)
+        // Pin coreutils diagnostic quoting independently of the host locale.
+        .env("LC_ALL", "C")
         .current_dir(dir)
         .output()
         .expect("spawn rubash");
