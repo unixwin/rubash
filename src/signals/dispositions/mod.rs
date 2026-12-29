@@ -93,6 +93,7 @@ pub fn session_dispositions_release() {
 /// this comment feared from catching them unconditionally).
 #[cfg(unix)]
 pub(in crate::signals) mod kernel_signals;
+#[cfg(unix)]
 mod kernel_sigpipe;
 
 /// The signals `kernel_signals` manages, paired with their trap-table
