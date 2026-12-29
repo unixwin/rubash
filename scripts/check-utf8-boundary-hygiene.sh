@@ -112,7 +112,7 @@ src/executor/external_file_builtins/options_diag.rs::\*letter as char
 src/executor/init/mod.rs::bytes\[0\] as char
 src/executor/parameter_case.rs::\} as char\);
 src/executor/parameter_core.rs::bytes\[index\] as char
-src/executor/path/mod.rs::(as_bytes\(\)|bytes)\[[0-9]+\] as char
+src/executor/path/cwd_display.rs::(as_bytes\(\)|bytes)\[[0-9]+\] as char
 src/executor/path/command_spawn/shebang_and_winuxcmd.rs::(as_bytes\(\)|bytes)\[[0-9]+\] as char
 src/executor/path/windows_argv/arg_translate.rs::(as_bytes\(\)|bytes)\[[0-9]+\] as char
 src/executor/path/shell_root_map/mod.rs::(as_bytes\(\)|bytes)\[[0-9]+\] as char
