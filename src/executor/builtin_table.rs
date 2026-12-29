@@ -65,9 +65,9 @@
 //! `BUILTIN_NAMES`, `SPECIAL_BUILTINS` and the five dispatch tables
 //! stay in place until Phase 6 retires them.
 
-use super::command_registry::Introspection;
 #[cfg(test)]
-use super::command_registry::{CmdPrimarySlot, LateSlot, PipelineSlot, PrimarySlot};
+use super::command_registry::{CmdPrimarySlot, PipelineSlot, PrimarySlot};
+use super::command_registry::{Introspection, LateSlot};
 use std::ops::BitOr;
 
 /// One canonical processor identity: the distinct dispatch arm a
@@ -271,7 +271,6 @@ impl HandlerSlot {
     /// entries `arch`, `basename`, `dirname`, `stty`, `uname`). The
     /// table reuses the funnel's `LateSlot` (rubash#4204 slice 1):
     /// the two faces share one body set per name.
-    #[cfg(test)]
     pub(crate) fn cmd_late_slot(self) -> Option<LateSlot> {
         Some(match self {
             HandlerSlot::Bg => LateSlot::Bg,
