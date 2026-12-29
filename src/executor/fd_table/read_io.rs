@@ -420,24 +420,33 @@ impl FdTable {
         let mut limit_reached = false;
         let mut rewind: Option<u64> = None;
         // GNU builtins/read.def:834 read_builtin, :1193-1209 read_mbchar:
-        // NUL is never a UTF-8 continuation. Even after a malformed lead
-        // byte it is pushed back for the delimiter test. With -r and no
-        // character budget, the first NUL alone decides the boundary.
-        let raw_nul = raw
+        // ASCII bytes (0x00..=0x7F) are never UTF-8 continuations; even after
+        // a malformed lead byte an ASCII delimiter byte is pushed back for the
+        // delimiter test. With -r and no character budget, the first matching
+        // ASCII delimiter byte alone decides the boundary.
+        let raw_ascii_delim = if raw
             && !exact
             && char_limit.is_none()
-            && delimiter == '\0'
-            && self.read_delim_word_byte.unwrap_or(0) == 0;
-        let mut scan = (!raw_nul).then(|| {
+            && delimiter.is_ascii()
+            && self
+                .read_delim_word_byte
+                .is_none_or(|byte| byte == delimiter as u8)
+        {
+            Some(delimiter as u8)
+        } else {
+            None
+        };
+        let mut scan = raw_ascii_delim.is_none().then(|| {
             FdRecordScan::new(delimiter, self.read_delim_word_byte, char_limit, exact, raw)
         });
+        let mut chunk_buf = [0u8; 4096];
         'chunks: loop {
             // All previous chunks were consumed in full. Only result and
             // scan carry state across reads; keep the prefetched suffix
             // in the current chunk until the shared offset is rewound.
-            let chunk = match crate::fd::read_some(file.handle, 8192) {
-                Ok(chunk) if chunk.is_empty() => break,
-                Ok(chunk) => chunk,
+            let got = match crate::fd::read_into(file.handle, &mut chunk_buf) {
+                Ok(0) => break,
+                Ok(n) => n,
                 Err(error) => {
                     // rubash#3777: the byte-wise loop records the first
                     // hard read error on an otherwise empty record
@@ -452,28 +461,20 @@ impl FdTable {
                     break;
                 }
             };
-            let Some(scan) = &mut scan else {
+            let chunk = &chunk_buf[..got];
+            if let Some(delim_byte) = raw_ascii_delim {
                 consumed = true;
-                let mut chunk = chunk;
-                if let Ok(record) = std::ffi::CStr::from_bytes_until_nul(&chunk) {
-                    let end = record.to_bytes().len();
+                if let Some(end) = chunk.iter().position(|&b| b == delim_byte) {
                     // GNU lib/sh/zread.c:294 zsyncfd rewinds the unread suffix.
                     rewind = Some((chunk.len() - end - 1) as u64);
-                    chunk.truncate(end);
+                    result.extend_from_slice(&chunk[..end]);
                     delimiter_found = true;
-                }
-                // Reuse the read allocation for the first chunk. Never
-                // keep the prefetched suffix for a later command.
-                if result.is_empty() {
-                    result = chunk;
-                } else {
-                    result.extend_from_slice(&chunk);
-                }
-                if delimiter_found {
                     break;
                 }
+                result.extend_from_slice(chunk);
                 continue;
-            };
+            }
+            let scan = scan.as_mut().expect("scan initialized for non-fast path");
             for (index, &byte) in chunk.iter().enumerate() {
                 consumed = true;
                 result.push(byte);
