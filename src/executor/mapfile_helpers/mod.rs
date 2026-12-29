@@ -735,11 +735,7 @@ impl Executor {
     /// pipe reads leaving the tail).
     pub(in crate::executor) fn mapfile_source_sync(&mut self, source: &mut MapfileRecordSource) {
         source.sync_offset();
-        if let Some(target) = source.staged_target_offset() {
-            self.shell_state
-                .env_vars
-                .insert(FUNCTION_STDIN_OFFSET.to_string(), target.to_string());
-        }
+        source.publish_staged(self);
     }
 
     /// Bind one record into the live array stores (typed cell + mirror)
@@ -954,14 +950,9 @@ impl Executor {
             && cmd.heredoc_redirects.is_empty()
             && self.function_stdin_is_command_source(cmd)
         {
+            self.apply_comsub_stdin_writeback();
             if let Some(text) = self.function_stdin_remaining() {
-                let origin = self
-                    .shell_state
-                    .env_vars
-                    .get(FUNCTION_STDIN_OFFSET)
-                    .and_then(|value| value.parse::<u64>().ok())
-                    .unwrap_or(0);
-                return Some(MapfileRecordSource::staged(text, origin));
+                return Some(MapfileRecordSource::staged(text, self.stdin_cursor()));
             }
         }
         if let Some(input) = self.stdin_string_for_command_mut(cmd) {

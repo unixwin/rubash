@@ -290,6 +290,8 @@ impl ShellState {
         // umask is snapshotted — the child region runs against this
         // same process, so only a snapshot taken NOW lets the restore
         // put the parent's mask back (see the field docs).
+        // The child starts on the parent's stdin stream.
+        self.env_vars.set_stdin_rebound(false);
         saved.fork_saved_process_umask = crate::builtins::umask::snapshot_process_umask();
         // rubash#2636: the same fork boundary snapshots the PROCESS
         // rlimit set — a `ulimit` set inside the region re-limits

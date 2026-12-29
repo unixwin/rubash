@@ -12,3 +12,5 @@ mod issue5122_comsub_exit_trap_ran_isolation;
 mod issue5175_assignment_expanded_name_backslashes;
 #[path = "issues_5000_5199/issue5199_read_rsn1_esc_sequence.rs"]
 mod issue5199_read_rsn1_esc_sequence;
+#[path = "issues_5000_5199/issue5344_prefix_rebuild_word_metadata.rs"]
+mod issue5344_prefix_rebuild_word_metadata;

@@ -76,13 +76,17 @@ impl Executor {
         // form IS a builtin (anything else keeps the historical
         // not-a-shell-builtin report under the literal name).
         let mut operands = operands;
+        let consumed = cmd.words.len().saturating_sub(operands.len());
+        let first_raw = if cmd.word_metadata.len() == cmd.words.len() {
+            cmd.word_metadata
+                .get(consumed)
+                .map(|metadata| metadata.raw.as_str())
+        } else {
+            None
+        };
         if let Some(first) = operands.first().cloned() {
             if let Some(dequoted) = super::command_prepare::midword_backslash_fallback_builtin_word(
-                self,
-                &first,
-                cmd.word_metadata
-                    .get(1)
-                    .map(|metadata| metadata.raw.as_str()),
+                self, &first, first_raw,
             ) {
                 if crate::executor::builtin_names::is_shell_builtin_name(&dequoted) {
                     operands[0] = dequoted;
@@ -103,6 +107,11 @@ impl Executor {
         };
 
         let mut builtin_cmd = cmd.clone();
+        if builtin_cmd.word_metadata.len() == cmd.words.len() {
+            builtin_cmd.word_metadata.drain(..consumed);
+        } else {
+            builtin_cmd.word_metadata.clear();
+        }
         builtin_cmd.words = args.to_vec();
 
         if crate::builtins::enable::is_disabled(&self.shell_state.env_vars, name) {
