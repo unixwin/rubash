@@ -118,6 +118,10 @@ fn find_cut(side: &Side, pattern: &[char], anchor: Anchor, longest: bool) -> Opt
     let (mut lead, mut trail, mut width) = (false, false, 0usize);
     let (mut from, mut to) = (0, 0);
     let mut at = 0;
+    // GNU sm_loop.c:398 BRACKMATCH treats an unclosed '[' as a literal.
+    // Beyond the final ']' each '[' consumes one unit. Avoid rescanning
+    // that entire suffix for every opening bracket.
+    let bracket_limit = pattern.iter().rposition(|&ch| ch == ']').unwrap_or(0);
     while at < pattern.len() {
         if pattern[at] == '*' {
             if width == 0 {
@@ -133,7 +137,11 @@ fn find_cut(side: &Side, pattern: &[char], anchor: Anchor, longest: bool) -> Opt
         if trail {
             return None;
         }
-        let (_, next) = case_pattern_atom_matches(pattern, at, 'a', false, false);
+        let next = if pattern[at] == '[' && at >= bracket_limit {
+            at + 1
+        } else {
+            case_pattern_atom_matches(pattern, at, 'a', false, false).1
+        };
         width += 1;
         at = next;
         to = next;

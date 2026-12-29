@@ -59,6 +59,10 @@ impl GlobSegments {
         let mut segments = Vec::new();
         let mut first_atom = 0;
         let mut at = 0;
+        // GNU sm_loop.c:398 BRACKMATCH treats an unclosed '[' as a literal.
+        // Beyond the final ']' each '[' consumes one unit. Avoid rescanning
+        // that entire suffix for every opening bracket.
+        let bracket_limit = pattern.iter().rposition(|&ch| ch == ']').unwrap_or(0);
         while at < pattern.len() {
             if pattern[at] == '*' {
                 segments.push(first_atom..atoms.len());
@@ -68,7 +72,11 @@ impl GlobSegments {
             }
             // The atom matcher owns the grammar: where an atom ends does not
             // depend on the unit it is offered.
-            let (_, next) = case_pattern_atom_matches(&pattern, at, 'a', false, nocase);
+            let next = if pattern[at] == '[' && at >= bracket_limit {
+                at + 1
+            } else {
+                case_pattern_atom_matches(&pattern, at, 'a', false, nocase).1
+            };
             atoms.push(Atom {
                 at,
                 positional: pattern[at] == '\\' && at + 1 == pattern.len(),
