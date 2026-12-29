@@ -50,6 +50,15 @@ pub(crate) struct FdTable {
     /// fd-table record scanners key their byte compare on it; serves
     /// outside a `read` (`select`) leave it `None`.
     pub(crate) read_delim_word_byte: Option<u8>,
+    // Cache only seekability, never an offset. A weak reference distinguishes
+    // descriptor reuse without keeping the previous file open.
+    seekable_reader: std::rc::Weak<FileFd>,
+    /// rubash#3232: `(handle, is_pipe, is_disk)` classified by the one
+    /// fstat the `read` acquisition already paid for (the blocking-read
+    /// probe). `read_file_bytes` consumes it for the same handle instead
+    /// of statting again; the acquisition clears it on entry and exit, so
+    /// it never outlives the read that took it.
+    pub(crate) read_kind_hint: Option<(crate::fd::HANDLE, bool, bool)>,
     /// dup2 snapshots for `FdWriteEndpoint::Stdout` markers (rubash#223):
     /// `N>&1` hands fd N the stdout OBJECT fd 1 held at dup time — the
     /// active capture buffer's generation when one was active, or the real
@@ -109,6 +118,8 @@ impl FdTable {
             read_error: None,
             read_coproc_pipe_eof: None,
             read_delim_word_byte: None,
+            read_kind_hint: None,
+            seekable_reader: std::rc::Weak::new(),
             stdout_alias_generation: std::collections::HashMap::new(),
             kernel_place_persistent: false,
             kernel_close_persistent: false,
@@ -2250,7 +2261,13 @@ impl FdTable {
         // while-read over a large file O(bytes) syscalls where GNU is
         // O(bytes/chunk). Deadline reads stay byte-wise (per-byte
         // wait_readable, read.def check_read_timeout).
-        if self.read_deadline.is_none() && crate::fd::is_disk_file(file.handle) {
+        let is_disk = match self.read_kind_hint {
+            Some((handle, _, disk)) if handle == file.handle => disk,
+            _ => crate::fd::is_disk_file(file.handle),
+        };
+        // GNU general.c:634 fd_ispipe probes SEEK_CUR before buffered
+        // input. Disk classification alone does not prove seekability.
+        if self.read_deadline.is_none() && is_disk && self.can_rewind_reader(&file) {
             return self.read_file_bytes_buffered(
                 file,
                 delimiter,
@@ -2396,6 +2413,17 @@ impl FdTable {
         Some(result)
     }
 
+    fn can_rewind_reader(&mut self, file: &Rc<FileFd>) -> bool {
+        if self.seekable_reader.ptr_eq(&Rc::downgrade(file)) {
+            return true;
+        }
+        if crate::fd::file_position(file.handle).is_err() {
+            return false;
+        }
+        self.seekable_reader = Rc::downgrade(file);
+        true
+    }
+
     /// Chunked record read for seekable disk files (see read_file_bytes):
     /// read 8 KiB chunks, scan for the delimiter / char limit, then seek
     /// the shared handle back to the consumed boundary — zreadc + zsyncfd
@@ -2412,9 +2440,10 @@ impl FdTable {
         _escape_aware: bool,
         raw: bool,
     ) -> Option<Vec<u8>> {
-        let Ok(origin) = crate::fd::file_position(file.handle) else {
-            return None;
-        };
+        // GNU read.def zsyncfd: read a chunk at the live shared offset, then
+        // rewind RELATIVELY over the unconsumed suffix. No origin query is
+        // needed and every record is served from bytes read by this call,
+        // so the shared offset and the data can never go stale.
         let mut result: Vec<u8> = Vec::new();
         let mut consumed = false;
         let mut delimiter_found = false;
@@ -2428,7 +2457,6 @@ impl FdTable {
             // All previous chunks were consumed in full. Only result and
             // scan carry state across reads; keep the prefetched suffix
             // in the current chunk until the shared offset is rewound.
-            let scanned_from = result.len();
             let chunk = match crate::fd::read_some(file.handle, 8192) {
                 Ok(chunk) if chunk.is_empty() => break,
                 Ok(chunk) => chunk,
@@ -2447,7 +2475,6 @@ impl FdTable {
                 }
             };
             for (index, &byte) in chunk.iter().enumerate() {
-                let absolute = scanned_from + index;
                 consumed = true;
                 result.push(byte);
                 let seq_end = scan.sequence_ending_at(&result, result.len());
@@ -2455,7 +2482,7 @@ impl FdTable {
                     FdScanAction::Data => {}
                     FdScanAction::DataLimit => {
                         limit_reached = true;
-                        rewind = Some(origin + (absolute as u64) + 1);
+                        rewind = Some((chunk.len() - index - 1) as u64);
                         break 'chunks;
                     }
                     FdScanAction::Delimiter { drop } => {
@@ -2464,14 +2491,18 @@ impl FdTable {
                         // rewind over.
                         result.truncate(result.len() - drop);
                         delimiter_found = true;
-                        rewind = Some(origin + (absolute as u64) + 1);
+                        rewind = Some((chunk.len() - index - 1) as u64);
                         break 'chunks;
                     }
                 }
             }
         }
-        if let Some(position) = rewind {
-            let _ = crate::fd::seek_absolute(file.handle, position);
+        if let Some(back) = rewind.filter(|&back| back > 0) {
+            if let Err(error) = crate::fd::seek_back(file.handle, back) {
+                self.seekable_reader = std::rc::Weak::new();
+                self.read_error = Some(crate::posix_errors::message(&error));
+                return None;
+            }
         }
         if !consumed {
             return None;
@@ -2988,5 +3019,77 @@ mod tests {
         table.open_output(14, FdWriteEndpoint::Stderr, false);
         assert!(!table.is_open_for_read(14));
         assert!(table.is_open_for_write(14));
+    }
+}
+
+#[cfg(all(test, unix))]
+mod seekable_read_rewind_tests {
+    use super::*;
+
+    fn handle_of(table: &FdTable, fd: u32) -> crate::fd::HANDLE {
+        match table.read_endpoint(fd) {
+            Some(FdReadEndpoint::File(live)) => live.handle,
+            _ => panic!("expected a file endpoint"),
+        }
+    }
+
+    #[test]
+    fn nonseekable_disk_hint_does_not_discard_the_next_record() {
+        use std::io::Write;
+        use std::os::fd::OwnedFd;
+
+        let (reader, mut writer) = std::io::pipe().unwrap();
+        writer.write_all(b"a\nb\n").unwrap();
+        drop(writer);
+        let file = FileFd::from_file(OwnedFd::from(reader).into(), "pipe".into());
+        let mut table = FdTable::new();
+        // Model a disk-classified handle on which SEEK_CUR fails.
+        table.read_kind_hint = Some((file.handle, false, true));
+        table.open_input(10, FdReadEndpoint::File(file), true);
+        for expected in ["a", "b"] {
+            assert_eq!(
+                table
+                    .read_text(10, '\n', None, false, false, false)
+                    .as_deref(),
+                Some(expected)
+            );
+        }
+    }
+
+    /// The seekable record reader reads at the live shared offset and
+    /// rewinds relatively (GNU zsyncfd): one seekability probe per file, the
+    /// shared offset lands exactly past each record, and an in-place
+    /// same-size rewrite between two reads is seen immediately (nothing is
+    /// served from a cache).
+    #[test]
+    fn seekable_reads_rewind_relatively_and_never_serve_stale_bytes() {
+        let path = std::env::temp_dir().join(format!("rubash_rdrewind_{}", std::process::id()));
+        std::fs::write(&path, "a\nb\nc\n").unwrap();
+        let file = FileFd::open_read(path.clone()).unwrap();
+        let mut table = FdTable::new();
+        table.open_input(10, FdReadEndpoint::File(file), true);
+        let handle = handle_of(&table, 10);
+        let positions = crate::fd::FILE_POSITION_CALLS.with(|c| c.get());
+        let rewinds = crate::fd::SEEK_BACK_CALLS.with(|c| c.get());
+        assert_eq!(
+            table
+                .read_text(10, '\n', None, false, false, false)
+                .as_deref(),
+            Some("a")
+        );
+        assert_eq!(crate::fd::file_position(handle).unwrap(), 2);
+        // same-size in-place rewrite between two reads (rubash §16.5 kill case)
+        std::fs::write(&path, "A\nB\nC\n").unwrap();
+        assert_eq!(
+            table
+                .read_text(10, '\n', None, false, false, false)
+                .as_deref(),
+            Some("B")
+        );
+        assert_eq!(crate::fd::file_position(handle).unwrap(), 4);
+        let origin_queries = crate::fd::FILE_POSITION_CALLS.with(|c| c.get()) - positions - 2;
+        assert_eq!(origin_queries, 1, "probe seekability once for both reads");
+        assert_eq!(crate::fd::SEEK_BACK_CALLS.with(|c| c.get()) - rewinds, 2);
+        let _ = std::fs::remove_file(&path);
     }
 }
