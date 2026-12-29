@@ -399,7 +399,8 @@ impl Executor {
             // form; anything else (e.g. a stray trailing '!' in ${!bad!})
             // is a bad substitution in GNU.
             if let Some(indirect) = self.indirect_parameter_body(inner) {
-                if !Self::is_valid_indirect_expression(indirect) {
+                let indirect_is_shell_name = !indirect.is_empty() && is_shell_name(indirect);
+                if !indirect_is_shell_name && !Self::is_valid_indirect_expression(indirect) {
                     if defer_bad_subst {
                         return (None, true);
                     }
@@ -433,49 +434,94 @@ impl Executor {
                 // whole expansion is empty — WSL 5.3.0:
                 // `declare x; echo "[${!x}]"` prints `[]` and the script
                 // continues (rubash#529).
-                if !indirect.is_empty() && is_shell_name(indirect) {
-                    let source_found = match self.nameref_resolution(indirect) {
-                        NamerefResolution::Target(_) => true,
-                        NamerefResolution::NotNameref => {
-                            self.shell_state.env_vars.contains_key(indirect)
-                                || is_marked_var(
+                if indirect_is_shell_name {
+                    let attrs = self.shell_state.env_vars.attr_of(indirect);
+                    if !attrs.nameref {
+                        match self.shell_state.env_vars.get(indirect) {
+                            Some(raw) => {
+                                if !attrs.array && !attrs.assoc && !is_array_storage(raw) {
+                                    if !Self::is_valid_indirect_target(raw) {
+                                        return (
+                                            Some((
+                                                raw.clone(),
+                                                "invalid variable name".to_string(),
+                                                1,
+                                            )),
+                                            false,
+                                        );
+                                    }
+                                } else if let Some(t) = self.indirect_source_scalar_value(indirect)
+                                {
+                                    if !Self::is_valid_indirect_target(&t) {
+                                        return (
+                                            Some((t, "invalid variable name".to_string(), 1)),
+                                            false,
+                                        );
+                                    }
+                                }
+                            }
+                            None => {
+                                let source_found = is_marked_var(
                                     &self.shell_state.env_vars,
                                     DECLARED_UNSET_VARS,
                                     indirect,
-                                )
-                                || self.pipestatus_cell_exists(indirect)
-                        }
-                        NamerefResolution::Unresolved
-                        | NamerefResolution::Circular
-                        | NamerefResolution::MaxDepth => false,
-                    };
-                    match self.shell_state.env_vars.get(indirect) {
-                        None if !source_found => {
-                            return (
-                                Some((
-                                    indirect.to_string(),
-                                    "invalid indirect expansion".to_string(),
-                                    1,
-                                )),
-                                false,
-                            );
-                        }
-                        None => {
-                            // Declared-unset entry: the expansion is empty,
-                            // never a diagnostic (rubash#529).
-                        }
-                        Some(_) => {
-                            // GNU validates t — the scalar-form value from
-                            // parameter_brace_find_indir (array element 0
-                            // / assoc key "0") — not the raw storage text
-                            // (rubash#1147: `${!a}` with a=(p q) validated
-                            // the marker-joined storage and leaked it).
-                            if let Some(t) = self.indirect_source_scalar_value(indirect) {
-                                if !Self::is_valid_indirect_target(&t) {
+                                ) || self.pipestatus_cell_exists(indirect);
+                                if !source_found {
                                     return (
-                                        Some((t, "invalid variable name".to_string(), 1)),
+                                        Some((
+                                            indirect.to_string(),
+                                            "invalid indirect expansion".to_string(),
+                                            1,
+                                        )),
                                         false,
                                     );
+                                }
+                            }
+                        }
+                    } else {
+                        let source_found = match self.nameref_resolution(indirect) {
+                            NamerefResolution::Target(_) => true,
+                            NamerefResolution::NotNameref => {
+                                self.shell_state.env_vars.contains_key(indirect)
+                                    || is_marked_var(
+                                        &self.shell_state.env_vars,
+                                        DECLARED_UNSET_VARS,
+                                        indirect,
+                                    )
+                                    || self.pipestatus_cell_exists(indirect)
+                            }
+                            NamerefResolution::Unresolved
+                            | NamerefResolution::Circular
+                            | NamerefResolution::MaxDepth => false,
+                        };
+                        match self.shell_state.env_vars.get(indirect) {
+                            None if !source_found => {
+                                return (
+                                    Some((
+                                        indirect.to_string(),
+                                        "invalid indirect expansion".to_string(),
+                                        1,
+                                    )),
+                                    false,
+                                );
+                            }
+                            None => {
+                                // Declared-unset entry: the expansion is empty,
+                                // never a diagnostic (rubash#529).
+                            }
+                            Some(_) => {
+                                // GNU validates t — the scalar-form value from
+                                // parameter_brace_find_indir (array element 0
+                                // / assoc key "0") — not the raw storage text
+                                // (rubash#1147: `${!a}` with a=(p q) validated
+                                // the marker-joined storage and leaked it).
+                                if let Some(t) = self.indirect_source_scalar_value(indirect) {
+                                    if !Self::is_valid_indirect_target(&t) {
+                                        return (
+                                            Some((t, "invalid variable name".to_string(), 1)),
+                                            false,
+                                        );
+                                    }
                                 }
                             }
                         }
@@ -579,22 +625,29 @@ impl Executor {
                             // NOT the pure form and keeps the error.
                             let pure_keys_form =
                                 close == tail.len() && matches!(&tail[1..close - 1], "@" | "*");
-                            let base_exists = match self.nameref_resolution(head) {
-                                NamerefResolution::Target(target) => {
-                                    let base = target.split('[').next().unwrap_or(target.as_str());
-                                    self.shell_state.env_vars.contains_key(base)
-                                        || self.shell_state.variables.get(base).is_some()
-                                        || self.pipestatus_cell_exists(base)
+                            let base_exists = if !self.shell_state.env_vars.attr_of(head).nameref {
+                                self.shell_state.env_vars.contains_key(head)
+                                    || self.shell_state.variables.get(head).is_some()
+                                    || self.pipestatus_cell_exists(head)
+                            } else {
+                                match self.nameref_resolution(head) {
+                                    NamerefResolution::Target(target) => {
+                                        let base =
+                                            target.split('[').next().unwrap_or(target.as_str());
+                                        self.shell_state.env_vars.contains_key(base)
+                                            || self.shell_state.variables.get(base).is_some()
+                                            || self.pipestatus_cell_exists(base)
+                                    }
+                                    NamerefResolution::NotNameref => {
+                                        self.shell_state.env_vars.contains_key(head)
+                                            || self.shell_state.variables.get(head).is_some()
+                                            || self.pipestatus_cell_exists(head)
+                                    }
+                                    // Unresolved (empty/unresolvable cell), Circular,
+                                    // and MaxDepth all mean find_variable returned
+                                    // NULL for the base.
+                                    _ => false,
                                 }
-                                NamerefResolution::NotNameref => {
-                                    self.shell_state.env_vars.contains_key(head)
-                                        || self.shell_state.variables.get(head).is_some()
-                                        || self.pipestatus_cell_exists(head)
-                                }
-                                // Unresolved (empty/unresolvable cell), Circular,
-                                // and MaxDepth all mean find_variable returned
-                                // NULL for the base.
-                                _ => false,
                             };
                             if !base_exists && !pure_keys_form {
                                 return (
@@ -616,9 +669,8 @@ impl Executor {
                             if close == tail.len() {
                                 let subscript = &tail[1..close - 1];
                                 if subscript != "@" && subscript != "*" {
-                                    let reference = format!("{head}{}", &tail[..close]);
                                     if let Some(element) =
-                                        self.array_element_parameter_value(&reference)
+                                        self.array_element_parameter_value(indirect)
                                     {
                                         if !Self::is_valid_indirect_target(&element) {
                                             return (

@@ -497,6 +497,20 @@ impl Executor {
                 .unwrap_or_default();
         }
 
+        // Plain indirect identifier fast path (`${!ref}`): `!` followed by a
+        // valid shell identifier contains no quotes, bad-substitution syntax,
+        // or prefix-list suffix, so dispatch straight to indirect expansion.
+        if let Some(indirect_name) = name.strip_prefix('!') {
+            if is_shell_name(indirect_name) {
+                if let Some(value) = self.expand_braced_special_or_indirect_parameter(
+                    name,
+                    !extquote_name_quoted_context(),
+                ) {
+                    return value;
+                }
+            }
+        }
+
         // GNU subst.c:10272-10288 (parameter_brace_expand): the parameter
         // name is terminated by the first character that cannot be part of
         // it; when that character starts no operator the switch default
