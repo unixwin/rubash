@@ -9,52 +9,66 @@ struct ShellOption {
     name: &'static str,
 }
 
-const SHELL_OPTIONS: &[ShellOption] = &[
-    ShellOption { name: "allexport" },
-    ShellOption {
-        name: "braceexpand",
-    },
-    ShellOption {
-        name: "emacs",
-        // Non-interactive Bash starts with both readline editing modes off.
-        // The executor uses this same state for `bash -c`/script execution.
-    },
-    ShellOption { name: "errexit" },
-    ShellOption { name: "errtrace" },
-    ShellOption { name: "functrace" },
-    ShellOption { name: "hashall" },
-    ShellOption { name: "histexpand" },
-    ShellOption {
-        name: "history",
-        // History is an interactive-shell feature and is off for scripts.
-    },
-    // GNU builtins/set.def:194-237 (o_options): `igncr` is a Cygwin-only
-    // option and does not exist upstream.
-    ShellOption { name: "ignoreeof" },
-    ShellOption {
-        name: "interactive-comments",
-    },
-    ShellOption { name: "keyword" },
-    ShellOption { name: "monitor" },
-    ShellOption { name: "noclobber" },
-    ShellOption { name: "noexec" },
-    ShellOption { name: "noglob" },
-    ShellOption { name: "nolog" },
-    ShellOption { name: "notify" },
-    ShellOption { name: "nounset" },
-    ShellOption { name: "onecmd" },
-    ShellOption { name: "physical" },
-    ShellOption { name: "pipefail" },
-    ShellOption { name: "posix" },
-    ShellOption { name: "privileged" },
-    // GNU builtins/set.def:194-237 (o_options): `restricted` is not a
-    // `set -o` option upstream — restriction is a separate shell flag set
-    // by `set -r`/`bash -r` (flags.c change_flag) and never appears in the
-    // o_options enumeration or SHELLOPTS.
-    ShellOption { name: "verbose" },
-    ShellOption { name: "vi" },
-    ShellOption { name: "xtrace" },
-];
+// Keep the display order, bitmap positions and storage keys together.
+// The identifier is the storage suffix, the literal is the exact set -o
+// spelling (GNU builtins/set.def:252 find_minus_o_option).
+macro_rules! shell_options {
+    ($($slot:ident => $name:literal,)+) => {
+        const SHELL_OPTIONS: &[ShellOption] = &[$(ShellOption { name: $name },)+];
+        const SHELL_OPTION_SLOTS: usize = SHELL_OPTIONS.len() + 1;
+        const SETOPT_KEYS: [&str; SHELL_OPTION_SLOTS] = [
+            $(concat!("__RUBASH_SETOPT_", stringify!($slot)),)+
+            "__RUBASH_SETOPT_restricted",
+        ];
+
+        /// Match literals directly so cached probes in the command walker
+        /// don't pay for a binary search on every option read (rubash#3232).
+        /// The flag-only restricted slot follows the set -o rows and stays
+        /// out of SHELLOPTS. Unknown names retain the caller's map fallback.
+        #[inline]
+        pub(crate) fn shell_option_bit(name: &str) -> Option<u32> {
+            #[allow(non_camel_case_types)]
+            enum Slot { $($slot,)+ restricted }
+            match name {
+                $($name => Some(Slot::$slot as u32),)+
+                "restricted" => Some(Slot::restricted as u32),
+                _ => None,
+            }
+        }
+    };
+}
+
+// GNU builtins/set.def:194-237 o_options, in listing order. The Cygwin-only
+// igncr is absent. Non-interactive shells start with emacs, vi and history off.
+shell_options! {
+    allexport => "allexport",
+    braceexpand => "braceexpand",
+    emacs => "emacs",
+    errexit => "errexit",
+    errtrace => "errtrace",
+    functrace => "functrace",
+    hashall => "hashall",
+    histexpand => "histexpand",
+    history => "history",
+    ignoreeof => "ignoreeof",
+    interactive_comments => "interactive-comments",
+    keyword => "keyword",
+    monitor => "monitor",
+    noclobber => "noclobber",
+    noexec => "noexec",
+    noglob => "noglob",
+    nolog => "nolog",
+    notify => "notify",
+    nounset => "nounset",
+    onecmd => "onecmd",
+    physical => "physical",
+    pipefail => "pipefail",
+    posix => "posix",
+    privileged => "privileged",
+    verbose => "verbose",
+    vi => "vi",
+    xtrace => "xtrace",
+}
 
 // GNU prints `set -o` listings with MINUS_O_FORMAT "%-15s\t%s\n"
 // (builtins/set.def:281) and `shopt -o` listings with OPTFMT "%-20s\t%s\n"
@@ -179,47 +193,6 @@ pub(crate) fn shell_option_names() -> impl Iterator<Item = &'static str> {
     SHELL_OPTIONS.iter().map(|option| option.name)
 }
 
-/// The `__RUBASH_SETOPT_<name>` storage key of every bitmap-universe
-/// option, in bit order ([`shell_option_bit`]): the `SHELL_OPTIONS` rows
-/// (with `-` folded to `_`) followed by the flag-only `restricted` slot.
-/// Precomputed so the per-probe path never builds a key (the stack-buffer
-/// build plus its `str::from_utf8` re-validation was ~40% of each
-/// uncached probe) and so writers can overwrite the stored value in place
-/// instead of allocating a fresh key String per flip.
-const SETOPT_KEYS: [&str; SHELL_OPTION_SLOTS] = [
-    "__RUBASH_SETOPT_allexport",
-    "__RUBASH_SETOPT_braceexpand",
-    "__RUBASH_SETOPT_emacs",
-    "__RUBASH_SETOPT_errexit",
-    "__RUBASH_SETOPT_errtrace",
-    "__RUBASH_SETOPT_functrace",
-    "__RUBASH_SETOPT_hashall",
-    "__RUBASH_SETOPT_histexpand",
-    "__RUBASH_SETOPT_history",
-    "__RUBASH_SETOPT_ignoreeof",
-    "__RUBASH_SETOPT_interactive_comments",
-    "__RUBASH_SETOPT_keyword",
-    "__RUBASH_SETOPT_monitor",
-    "__RUBASH_SETOPT_noclobber",
-    "__RUBASH_SETOPT_noexec",
-    "__RUBASH_SETOPT_noglob",
-    "__RUBASH_SETOPT_nolog",
-    "__RUBASH_SETOPT_notify",
-    "__RUBASH_SETOPT_nounset",
-    "__RUBASH_SETOPT_onecmd",
-    "__RUBASH_SETOPT_physical",
-    "__RUBASH_SETOPT_pipefail",
-    "__RUBASH_SETOPT_posix",
-    "__RUBASH_SETOPT_privileged",
-    "__RUBASH_SETOPT_verbose",
-    "__RUBASH_SETOPT_vi",
-    "__RUBASH_SETOPT_xtrace",
-    "__RUBASH_SETOPT_restricted",
-];
-
-/// `SHELL_OPTIONS` rows plus the flag-only `restricted` slot.
-const SHELL_OPTION_SLOTS: usize = 28;
-
 /// Default-on options as a bitmap (bit layout: [`shell_option_bit`]):
 /// braceexpand (1), hashall (6), interactive-comments (10). Same truth as
 /// [`shell_option_default`]; `default_bits_agree_with_shell_option_default`
@@ -246,27 +219,6 @@ pub(crate) fn shell_option_enabled<S: BuildHasher>(
         .get(&key)
         .map(|value| value == "1")
         .unwrap_or_else(|| shell_option_default(name))
-}
-
-/// Bit position of `name` in the cached option bitmap (rubash#3232):
-/// `SHELL_OPTIONS` in declaration order, with the flag-only
-/// `restricted` in the slot right after them. `None` for a name outside
-/// the bitmap universe.
-///
-/// `SHELL_OPTIONS` is byte-sorted (GNU set.def:194-237 o_options is
-/// alphabetical too), so the lookup is a binary search — ~5 compares —
-/// instead of the old linear `position` scan, which cost up to 27
-/// string compares per probe (xtrace is the last row) and sat under
-/// every cached probe and all 23 letters of `$-`. The ordering invariant
-/// is pinned by `shell_options_table_is_sorted`.
-pub(crate) fn shell_option_bit(name: &str) -> Option<u32> {
-    if name == "restricted" {
-        return Some(SHELL_OPTIONS.len() as u32);
-    }
-    SHELL_OPTIONS
-        .binary_search_by(|option| option.name.cmp(name))
-        .ok()
-        .map(|index| index as u32)
 }
 
 /// The whole `set -o` option state as one bitmap (bit layout:
@@ -566,8 +518,7 @@ mod tests {
 
     #[test]
     fn shell_options_table_is_sorted() {
-        // shell_option_bit binary-searches SHELL_OPTIONS; a row inserted
-        // out of byte order would silently lose its bit.
+        // Keep set -o and SHELLOPTS listings in GNU order.
         for pair in SHELL_OPTIONS.windows(2) {
             assert!(
                 pair[0].name < pair[1].name,
@@ -595,6 +546,10 @@ mod tests {
         assert_eq!(shell_option_bit("not_an_option"), None);
         assert_eq!(shell_option_bit("extdebug"), None);
         assert_eq!(shell_option_bit(""), None);
+        // Storage suffixes and near matches are not option names.
+        for name in ["interactive_comments", "Xtrace", "xtrac", "xtrace ", "vi\0"] {
+            assert_eq!(shell_option_bit(name), None, "{name:?}");
+        }
     }
 
     #[test]
