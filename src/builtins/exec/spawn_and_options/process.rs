@@ -133,6 +133,16 @@ pub(in crate::builtins::exec) fn external_exec_process(
     if !clean_env {
         apply_exported_environment(&mut process, program, env_vars);
         crate::executor::path::apply_required_windows_child_environment(&mut process, env_vars);
+        // GNU builtins/exec.def:218 exec_builtin resets handlers while
+        // preserving SIG_IGN (trap.c:1480 reset_signal_handlers). Windows
+        // needs an explicit transport. Unix inherits it across execve.
+        #[cfg(windows)]
+        {
+            let ignored = crate::builtins::trap::transport_inherited_ignores(env_vars);
+            if !ignored.is_empty() {
+                process.env(crate::builtins::trap::TRAP_ORIG_IGNORES, ignored);
+            }
+        }
         // rubash#3310: GNU builtins/exec.def:193-201 — `exec` replaces
         // the shell, so adjust_shell_level(-1) runs before
         // maybe_make_export_env (variables.c:848-890), unless this is
@@ -336,6 +346,7 @@ where
 mod tests {
     use super::*;
     use std::collections::HashMap;
+    use std::ffi::OsStr;
     use std::path::Path;
 
     fn collected_envs(cmd: &Command) -> HashMap<String, String> {
@@ -429,5 +440,59 @@ mod tests {
             Some(r"C:\Windows;C:\Users")
         );
         assert_eq!(envs.get("PWD").map(String::as_str), Some("/c/Users"));
+    }
+
+    fn exec_env_value(
+        env_vars: &crate::shell::var_table::VarTable,
+        clean_env: bool,
+        key: &str,
+    ) -> Option<String> {
+        let cmd = external_exec_process(
+            Path::new("/bin/true"),
+            "true",
+            &[],
+            env_vars,
+            clean_env,
+            None,
+            Path::new("."),
+            crate::executor::ChildCwdStamp::Unstamped,
+            false,
+        );
+        cmd.get_envs().find_map(|(k, v)| {
+            if k == OsStr::new(key) {
+                v.map(|val| val.to_string_lossy().into_owned())
+            } else {
+                None
+            }
+        })
+    }
+
+    #[test]
+    fn issue5188_external_exec_transports_ignores_only_on_windows() {
+        let mut env_vars = crate::shell::var_table::VarTable::default();
+        crate::builtins::trap::set_trap(&mut env_vars, "SIGTERM", "");
+        crate::builtins::trap::set_trap(&mut env_vars, "SIGHUP", "");
+        crate::builtins::trap::set_trap(&mut env_vars, "EXIT", "");
+        assert_eq!(
+            exec_env_value(&env_vars, false, crate::builtins::trap::TRAP_ORIG_IGNORES).as_deref(),
+            cfg!(windows).then_some("SIGHUP:SIGTERM")
+        );
+    }
+
+    #[test]
+    fn issue5188_external_exec_skips_action_traps_and_clean_env() {
+        let mut action_env = crate::shell::var_table::VarTable::default();
+        crate::builtins::trap::set_trap(&mut action_env, "SIGTERM", "echo x");
+        assert_eq!(
+            exec_env_value(&action_env, false, crate::builtins::trap::TRAP_ORIG_IGNORES),
+            None
+        );
+
+        let mut ignored_env = crate::shell::var_table::VarTable::default();
+        crate::builtins::trap::set_trap(&mut ignored_env, "SIGTERM", "");
+        assert_eq!(
+            exec_env_value(&ignored_env, true, crate::builtins::trap::TRAP_ORIG_IGNORES),
+            None
+        );
     }
 }
