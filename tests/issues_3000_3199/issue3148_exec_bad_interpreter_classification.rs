@@ -79,6 +79,8 @@ impl Fixture {
                 "#!/nonexistent-interp\r\necho never\n",
                 0o755,
             ),
+            ("badblank", "#! nosuchfile\necho never\n", 0o755),
+            ("badtab", "#!\t /nonexistent-interp -x\necho never\n", 0o755),
             ("textscript", "echo ran-text\n", 0o755),
             ("goodscript", "#!/bin/sh\necho ran-good\n", 0o755),
             ("notexec", "#!/nonexistent-interp\necho never\n", 0o644),
@@ -344,4 +346,23 @@ fn dash_c_form_prolog_is_zero() {
     );
     assert!(output.stdout.is_empty(), "dash-c: stdout must be empty");
     assert_eq!(output.status.code().unwrap_or(-1), 126, "dash-c: rc");
+}
+
+// execute_cmd.c:5969 getinterp skips leading blanks before scanning the name.
+#[test]
+fn shebang_blanks_before_interpreter() {
+    expect(
+        "./badblank\n",
+        "",
+        "case.sh: ./badblank: nosuchfile: bad interpreter: No such file or directory\n",
+        126,
+        "badblank",
+    );
+    expect(
+        "exec ./badtab\n",
+        "",
+        "case.sh: @FIX@/badtab: /nonexistent-interp: bad interpreter: No such file or directory\n",
+        126,
+        "badtab",
+    );
 }
