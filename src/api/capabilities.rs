@@ -44,6 +44,17 @@ pub trait ExternalCommandHandler {
         argv: &[String],
         env: &HashMap<String, String>,
     ) -> Option<HostExternalCommandOutput>;
+
+    /// Called with the executing shell's working directory even if the
+    /// script unsets or overwrites PWD. Returning None still delegates.
+    fn handle_command_with_cwd(
+        &mut self,
+        argv: &[String],
+        env: &HashMap<String, String>,
+        _cwd: &std::path::Path,
+    ) -> Option<HostExternalCommandOutput> {
+        self.handle_command(argv, env)
+    }
 }
 
 /// Sudo/elevation requests as data (Windows; §5.5).

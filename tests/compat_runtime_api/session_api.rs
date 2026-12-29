@@ -1332,3 +1332,48 @@ mod phase1_faces {
         );
     }
 }
+
+#[test]
+fn handler_shares_state_and_receives_the_executing_directory() {
+    struct Track(Vec<PathBuf>);
+    impl ExternalCommandHandler for Track {
+        fn handle_command(
+            &mut self,
+            _: &[String],
+            _: &HashMap<String, String>,
+        ) -> Option<HostExternalCommandOutput> {
+            panic!("session must supply the working directory")
+        }
+        fn handle_command_with_cwd(
+            &mut self,
+            _: &[String],
+            _: &HashMap<String, String>,
+            cwd: &Path,
+        ) -> Option<HostExternalCommandOutput> {
+            self.0.push(cwd.to_path_buf());
+            Some(HostExternalCommandOutput {
+                stdout: format!(
+                    "{}:{}\n",
+                    self.0.len(),
+                    cwd.file_name().unwrap().to_string_lossy()
+                )
+                .into_bytes(),
+                stderr: Vec::new(),
+                status: 0,
+            })
+        }
+    }
+    let root = temp_dir("handler-cwd");
+    let dir = root.join("outer");
+    std::fs::create_dir_all(dir.join("inner")).unwrap();
+    let mut session = Session::builder()
+        .working_directory(&dir)
+        .external_command_handler(Box::new(Track(Vec::new())))
+        .build()
+        .unwrap();
+    let outcome=session.run(r#"unset PWD; hostcmd > a; v=$(cd inner; unset PWD; hostcmd); echo "$v" > b; hostcmd > c"#,&opts()).unwrap();
+    assert_eq!(outcome.status, 0);
+    assert_eq!(read(&dir, "a"), "1:outer\n");
+    assert_eq!(read(&dir, "b"), "2:inner\n");
+    assert_eq!(read(&dir, "c"), "3:outer\n");
+}

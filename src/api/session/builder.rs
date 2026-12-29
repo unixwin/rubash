@@ -293,8 +293,8 @@ impl SessionBuilder {
         }
         if let Some(handler) = self.external_command_handler {
             let handler = RefCell::new(handler);
-            executor.set_host_external_command_handler(move |argv, env| {
-                handler.borrow_mut().handle_command(argv, env)
+            executor.set_host_external_command_handler_with_cwd(move |argv, env, cwd| {
+                handler.borrow_mut().handle_command_with_cwd(argv, env, cwd)
             });
         }
         #[cfg(windows)]

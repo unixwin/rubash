@@ -1234,8 +1234,8 @@ impl Executor {
             .map(|(name, value)| (name.clone(), value.clone()))
             .collect();
         self.host_external_command_handler
-            .as_mut()
-            .and_then(|handler| (handler.0)(&cmd.words, &host_env))
+            .as_ref()
+            .and_then(|handler| (handler.0)(&cmd.words, &host_env, self.session_cwd()))
     }
 
     fn handle_external_shortcuts(&mut self, cmd: &CommandNode) -> Result<bool, ExecuteError> {
