@@ -1,5 +1,22 @@
 use super::*;
 
+// GNU parse.y:867,893,979: each DONE reduces only the innermost
+// loop. On a failed parse, a nested loop's DONE is no evidence that
+// the outer production can finish (report_syntax_error, parse.y:6899).
+fn has_loop_closer(tokens: &[Token], opener: usize) -> bool {
+    let mut stack = Vec::new();
+    for i in opener + 1..tokens.len() {
+        if stack.is_empty()
+            && is_keyword(tokens, i, "done")
+            && command_boundary_keyword_allowed(tokens, i)
+        {
+            return true;
+        }
+        update_compound_boundary_stack(tokens, i, &mut stack);
+    }
+    false
+}
+
 pub(super) fn try_parse_compound_start(
     tokens: &[Token],
     i: usize,
@@ -125,13 +142,10 @@ pub(super) fn try_parse_compound_start(
         } else {
             "until"
         };
-        // No `done` anywhere in the remaining stream: input either ended
+        // No matching `done`: input either ended
         // inside the loop ("from `while' command on line N") or a foreign
         // closer aborted it ("near unexpected token `X'").
-        if !tokens[i + 1..]
-            .iter()
-            .any(|t| t.kind == TokenKind::Keyword && t.value == "done")
-        {
+        if !has_loop_closer(tokens, i) {
             let command = match first_mismatched_closer(&tokens[i + 1..], opener) {
                 None => unclosed_keyword_eof_node(
                     tokens,
@@ -441,13 +455,10 @@ pub(super) fn try_parse_compound_start(
             return Some(i + 2);
         }
 
-        // No `done` in the remaining stream: input either ended inside
+        // No matching `done`: input either ended inside
         // the `for` body ("from `for' command on line N") or a foreign
         // closer aborted it ("near unexpected token `X'").
-        if !tokens[i + 1..]
-            .iter()
-            .any(|t| t.kind == TokenKind::Keyword && t.value == "done")
-        {
+        if !has_loop_closer(tokens, i) {
             let command = match first_mismatched_closer(&tokens[i + 1..], "for") {
                 None => unclosed_keyword_eof_node(
                     tokens,
@@ -636,12 +647,9 @@ pub(super) fn try_parse_compound_start(
             return Some(next_i);
         }
 
-        // Same unclosed-at-EOF rule as `for`: no `done` remaining means
+        // Same unclosed-at-EOF rule as `for`: no matching `done` means
         // input ended inside the `select` body or a foreign closer ended it.
-        if !tokens[i + 1..]
-            .iter()
-            .any(|t| t.kind == TokenKind::Keyword && t.value == "done")
-        {
+        if !has_loop_closer(tokens, i) {
             let command = match first_mismatched_closer(&tokens[i + 1..], "select") {
                 None => unclosed_keyword_eof_node(
                     tokens,

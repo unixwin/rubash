@@ -76,7 +76,19 @@ pub(super) fn parse_brace_group_command(
                 .last()
                 .is_some_and(token_completes_brace_group_command)
         };
-        if !completed {
+        // The folded body slice ends immediately before a real '}'.
+        // An unfinished compound there sees that token, not EOF
+        // (GNU parse.y:6833 report_syntax_error, group_command:1196).
+        let body = if completed {
+            super::parse_loop::parse_body_with_diagnostics(&body_tokens, source, source_line_offset)
+        } else {
+            Vec::new()
+        };
+        if !completed
+            || body.last().is_some_and(|cmd| {
+                cmd.has_assignment(super::parse_error_view::KEY_PARSE_ERROR_EOF_COMPOUND)
+            })
+        {
             let mut command = CommandNode::new();
             // GNU parse.y:1264-1290 compound_list — the group body's last
             // command must be terminated. GNU reports the yacc error at the
@@ -119,11 +131,7 @@ pub(super) fn parse_brace_group_command(
             open_delimiter_metadata: delimiter_metadata("{"),
             close_delimiter: "}".to_string(),
             close_delimiter_metadata: delimiter_metadata("}"),
-            body: super::parse_loop::parse_body_with_diagnostics(
-                &body_tokens,
-                source,
-                source_line_offset,
-            ),
+            body,
         }));
         return Some(finish_compound_command(command, tokens, start + 1));
     }
