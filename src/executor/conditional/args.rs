@@ -1,8 +1,32 @@
 use super::super::pattern_contains_glob;
 use super::pattern::{
-    case_pattern_matches, case_pattern_matches_nocase, eq_ignore_case_locale,
-    sides_need_byte_char_matching,
+    case_pattern_matches, case_pattern_matches_nocase, case_pattern_matches_prechecked,
+    eq_ignore_case_locale, sides_need_byte_char_matching,
 };
+
+/// rubash#3232: pattern verdict for an ASCII-clean (pattern, word) pair, or
+/// `None` when either side could trip the byte-spelling / byte-locale gates.
+/// Both gates are containment predicates: the byte-locale gate needs a
+/// non-ASCII text char on a side, the byte-spelling gate needs a 0xEE lead
+/// byte, a control byte other than TAB/LF, or the comsub payload sentinel
+/// (U+E319, non-ASCII). A pair of pure-ASCII strings with no such control
+/// byte trips neither, so the matcher body can run directly and skip the
+/// locale-name resolution `sides_need_byte_locale_units` performs per call.
+pub(in crate::executor) fn ascii_clean_pattern_matches(
+    pattern: &str,
+    word: &str,
+    nocase: bool,
+) -> Option<bool> {
+    let clean = |text: &str| {
+        text.bytes()
+            .all(|b| b < 0x80 && (b >= 0x20 || b == b'\t' || b == b'\n'))
+    };
+    if clean(pattern) && clean(word) {
+        Some(case_pattern_matches_prechecked(pattern, word, nocase))
+    } else {
+        None
+    }
+}
 
 pub(in crate::executor) fn is_conditional_file_unary(op: &str) -> bool {
     matches!(
@@ -237,6 +261,9 @@ pub(in crate::executor) fn conditional_pattern_or_string_matches(
     // degenerates to the same literal compare with both spellings
     // normalized first.
     if pattern_contains_glob(right) || sides_need_byte_char_matching(right, left) {
+        if let Some(verdict) = ascii_clean_pattern_matches(right, left, nocase) {
+            return verdict;
+        }
         if nocase {
             case_pattern_matches_nocase(right, left)
         } else {
