@@ -139,3 +139,11 @@ fn bracket_key_test_under_expand_once() {
         "0\n0\n0\n1\n1\n0\n",
     );
 }
+
+#[test]
+fn read_element_indirect_dynamic_subscript_uses_live_context() {
+    check(
+        r#"a=(old); idx=SECONDS; SECONDS=7; read 'a[idx]' <<< value; test "${a[0]}" = old && test "${a[7]:-${a[8]}}" = value && echo ok"#,
+        "ok\n",
+    );
+}

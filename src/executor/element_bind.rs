@@ -397,12 +397,49 @@ impl Executor {
             .all(|byte| byte.is_ascii_alphanumeric() || b"_+-*/% ".contains(&byte))
             || subscript.contains("++")
             || subscript.contains("--")
-            || subscript.contains("RANDOM")
-            || subscript.contains("SECONDS")
-            || subscript.contains("EPOCH")
-            || subscript.contains("BASH_MONOSECONDS")
         {
             return None;
+        }
+        // Any identifier whose value is not a plain decimal integer (e.g.
+        // `idx=SECONDS`, `idx='x+1'`) can follow indirect arithmetic
+        // references into dynamic shell variables (`SECONDS`, `RANDOM`,
+        // `LINENO`, ...) that the scratch evaluator lacks live context for.
+        let bytes = subscript.as_bytes();
+        let mut cursor = 0usize;
+        while cursor < bytes.len() {
+            if bytes[cursor].is_ascii_alphabetic() || bytes[cursor] == b'_' {
+                let start = cursor;
+                cursor += 1;
+                while cursor < bytes.len()
+                    && (bytes[cursor].is_ascii_alphanumeric() || bytes[cursor] == b'_')
+                {
+                    cursor += 1;
+                }
+                let ident = &subscript[start..cursor];
+                if matches!(
+                    ident,
+                    "RANDOM"
+                        | "SRANDOM"
+                        | "SECONDS"
+                        | "EPOCHSECONDS"
+                        | "EPOCHREALTIME"
+                        | "BASH_MONOSECONDS"
+                        | "LINENO"
+                ) {
+                    return None;
+                }
+                if let Some(raw_val) = self.shell_state.env_vars.get(ident) {
+                    let trimmed = raw_val.trim();
+                    let digits = trimmed.strip_prefix(['+', '-']).unwrap_or(trimmed);
+                    if !trimmed.is_empty()
+                        && (digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()))
+                    {
+                        return None;
+                    }
+                }
+            } else {
+                cursor += 1;
+            }
         }
         let (index, writes, _) =
             super::arithmetic::eval_conditional_arith_value_categorized_with_writes(
