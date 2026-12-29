@@ -154,3 +154,24 @@ fn pipestatus_reports_the_sigpipe_shaped_producer() {
     assert_eq!(rc, 0, "stderr: {err}");
     assert_eq!(out, "y\ny\ny\nst=0 ps=141 0\n");
 }
+
+// niubash#1497: a redirected first stage must stream into the consumer.
+// The watchdog in run() bounds the old unbounded producer capture.
+#[test]
+fn redirected_device_producer_stops_when_head_exits() {
+    let s = Scratch::new("urandom");
+    let (out, err, rc) = run(&s, "tr -dc a-z0-9 < /dev/urandom | head -c 6");
+    assert_eq!(rc, 0, "stderr: {err}");
+    assert_eq!(out.len(), 6, "stdout: {out:?}, stderr: {err}");
+    assert!(out
+        .bytes()
+        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()));
+}
+
+#[test]
+fn explicit_device_stdin_streams_through_multiple_pipes() {
+    let s = Scratch::new("zero");
+    let (out, err, rc) = run(&s, "tr a b 0</dev/zero | head -c 8 | wc -c");
+    assert_eq!(rc, 0, "stderr: {err}");
+    assert_eq!(out.trim(), "8", "stderr: {err}");
+}
