@@ -387,7 +387,7 @@ impl Executor {
                 // /dev/full`, and the internally-emulated /bin/echo all
                 // took that bare channel). Mirror the Closed arm: diag
                 // into the opposite stream, status + write-failed flag.
-                if let Err(error) = crate::fd::write_redirect_file_all(&file, &bytes) {
+                if let Err(error) = crate::fd::write_redirect_for_fd(fd, &file, &bytes) {
                     if fd == 1 && !bytes.is_empty() {
                         let command = cmd.words.first().map(String::as_str).unwrap_or("command");
                         diag.push_str(&format!(
@@ -402,7 +402,7 @@ impl Executor {
                 }
             }
             OutputTarget::SharedFile(file) => {
-                crate::fd::write_all(file.handle, &bytes)?;
+                crate::fd::write_all_with_fd(Some(fd), file.handle, &bytes)?;
             }
             OutputTarget::PipeChannel(channel) => {
                 // rubash#2385: a stage's drained bytes append to the

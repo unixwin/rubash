@@ -21,3 +21,16 @@ pub(crate) mod unix;
 
 #[cfg(unix)]
 pub use unix::*;
+
+/// A redirect's socket takes its own platform-specific send path.
+pub(crate) fn write_redirect_for_fd(
+    fd: u32,
+    file: &RedirectFile,
+    bytes: &[u8],
+) -> std::io::Result<()> {
+    #[cfg(windows)]
+    if file.is_socket() {
+        return file.write_all(bytes);
+    }
+    write_all_with_fd(Some(fd), file.as_raw(), bytes)
+}

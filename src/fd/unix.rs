@@ -939,7 +939,12 @@ pub fn read_some(h: HANDLE, n: usize) -> std::io::Result<Vec<u8>> {
 }
 
 pub fn write_all(h: HANDLE, bytes: &[u8]) -> std::io::Result<()> {
-    crate::fault_injection::maybe_inject_write_fault(None)?;
+    write_all_with_fd(None, h, bytes)
+}
+
+/// Keep the shell descriptor distinct from the backing OS handle.
+pub(crate) fn write_all_with_fd(fd: Option<u32>, h: HANDLE, bytes: &[u8]) -> std::io::Result<()> {
+    crate::fault_injection::maybe_inject_write_fault(fd)?;
     let mut off = 0usize;
     while off < bytes.len() {
         let n = unsafe { libc::write(h, bytes[off..].as_ptr().cast(), bytes.len() - off) };

@@ -17,7 +17,7 @@ mod active;
 #[cfg(any(test, debug_assertions))]
 pub(crate) use active::{
     clamp_open_files_limit, maybe_inject_read_eintr, maybe_inject_spawn_error,
-    maybe_inject_wait_eintr, maybe_inject_write_fault, spawn_command,
+    maybe_inject_wait_eintr, maybe_inject_write_fault, spawn_command, write_fault_armed,
 };
 #[cfg(any(test, debug_assertions))]
 pub use active::{FaultArm, FaultPlan, FaultScope, FaultTrace, SplitMix64, WriteFaultKind};

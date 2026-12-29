@@ -310,7 +310,7 @@ impl Executor {
                 crate::fd::write_all(fd.handle, output)?;
             }
             FdWriteEndpoint::File(file_fd) => {
-                crate::fd::write_all(file_fd.handle, output)?;
+                crate::fd::write_all_with_fd(Some(fd), file_fd.handle, output)?;
             }
             FdWriteEndpoint::PipeChannel(channel) => {
                 // rubash#2385: append at the shared queue's tail; the
@@ -405,7 +405,8 @@ impl Executor {
                     Ok(())
                 }
                 FdWriteEndpoint::File(file_fd) => {
-                    crate::fd::write_all(file_fd.handle, output).map_err(ExecuteError::from)
+                    crate::fd::write_all_with_fd(Some(fd), file_fd.handle, output)
+                        .map_err(ExecuteError::from)
                 }
                 _ => Ok(()),
             });

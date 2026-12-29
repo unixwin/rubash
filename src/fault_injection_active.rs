@@ -301,6 +301,15 @@ pub(crate) fn maybe_inject_wait_eintr() -> io::Result<()> {
     maybe_inject_eintr(false)
 }
 
+pub(crate) fn write_fault_armed() -> bool {
+    INJECTOR.with(|cell| {
+        cell.borrow()
+            .plan
+            .as_ref()
+            .is_some_and(|plan| plan.write_fail_on.is_some())
+    })
+}
+
 pub(crate) fn maybe_inject_write_fault(fd: Option<u32>) -> io::Result<()> {
     INJECTOR.with(|cell| {
         let mut state = cell.borrow_mut();
@@ -310,10 +319,9 @@ pub(crate) fn maybe_inject_write_fault(fd: Option<u32>) -> io::Result<()> {
         let Some(fail_on) = plan.write_fail_on else {
             return Ok(());
         };
-        if let (Some(target_fd), Some(actual_fd)) = (plan.write_only_fd, fd) {
-            if target_fd != actual_fd {
-                return Ok(());
-            }
+        // An internal handle without a logical shell fd cannot match a filter.
+        if plan.write_only_fd.is_some() && plan.write_only_fd != fd {
+            return Ok(());
         }
         state.trace.write_calls += 1;
         let call_idx = state.trace.write_calls;
