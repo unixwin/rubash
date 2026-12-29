@@ -627,7 +627,6 @@ impl Executor {
         // receive the raw source and splice for themselves at their own
         // parse boundary.
         let words = split_shell_words(&self.comsub_body_alias_splice_extracted(source));
-        let saved_positional_params = self.shell_state.positional_window_cloned();
         // GNU subst.c:7143 command_substitute feeds the body to
         // parse_and_execute, so the real parser owns each word's quoting:
         // `"$x"` stays one field, `""` stays one empty argument, and `"*"`
@@ -666,7 +665,9 @@ impl Executor {
             && !comsub_trap_context_disqualifies
         {
             if let Some(output) = self.run_function_command_substitution(&words) {
-                self.set_positional_params(saved_positional_params);
+                // run_function_command_substitution restores the entire
+                // ShellState, including the caller's shifted window. A
+                // declined call returns before touching the arguments.
                 let status = self.last_command_substitution_status.get().unwrap_or(0);
                 // Shell text -> raw capture bytes: decode marker pairs once
                 // so readback/assignment_text encode exactly once.
@@ -677,7 +678,6 @@ impl Executor {
                 );
             }
         }
-        self.set_positional_params(saved_positional_params);
         if command_substitution_words_contain_here_string(&words) {
             // The words were already stream-expanded above; pass the raw
             // source so run_ast's own splice performs the single expansion

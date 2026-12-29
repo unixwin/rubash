@@ -1639,7 +1639,7 @@ impl Executor {
                 // positional window (consumed above); ordinary shells
                 // start empty and get their parameters from the
                 // invocation (ShellInvocation::apply_to_executor_before_startup).
-                positional_params: respawn_positional_params,
+                positional_params: respawn_positional_params.into(),
                 positional_offset: 0,
                 // GNU: PIPESTATUS starts unset (empty); it materializes on
                 // the first pipeline/simple-command execution (rubash#1364).

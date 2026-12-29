@@ -207,6 +207,50 @@ mod unit_tests {
     }
 
     #[test]
+    fn command_substitution_and_pipeline_preserve_shifted_arguments() {
+        // subst.c:7143 command_substitute, execute_cmd.c:2620 execute_pipeline.
+        let mut executor = Executor::new();
+        executor.stdout_capture = Some(Vec::new());
+        let ast = parse(&tokenize(
+            r#"set -- skip one 'two words' three
+shift
+f() { shift; set -- inner "$1"; printf '%s:%s:%s' "$#" "$1" "$2"; }
+v=$(f red blue)
+printf '%s / %s:%s:%s\n' "$v" "$#" "$1" "$2"
+v=$(shift; printf '%s:%s' "$#" "$1")
+printf '%s / %s:%s:%s\n' "$v" "$#" "$1" "$2"
+set -- stage | shift
+printf '%s:%s:%s\n' "$#" "$1" "$2""#,
+        ));
+        executor.execute_ast(&ast).unwrap();
+        assert_eq!(
+            executor.stdout_capture.take().unwrap(),
+            b"2:inner:blue / 3:one:two words\n2:two words / 3:one:two words\n3:one:two words\n"
+        );
+    }
+
+    #[test]
+    fn command_substitution_shares_argument_storage_until_replaced() {
+        let mut parent = Executor::new();
+        parent.set_positional_params((0..2050).map(|i| i.to_string()).collect());
+        let mut child = parent.command_substitution_executor();
+        let shared = |child: &Executor| {
+            std::rc::Rc::ptr_eq(
+                &parent.shell_state.positional_params,
+                &child.shell_state.positional_params,
+            )
+        };
+        assert!(shared(&child));
+        child.execute_ast(&parse(&tokenize("shift 1025"))).unwrap();
+        assert!(shared(&child));
+        assert_eq!(child.shell_state.positional_window()[0], "1025");
+        child.execute_ast(&parse(&tokenize("shift 1025"))).unwrap();
+        assert_eq!(child.positional_len(), 0);
+        assert_eq!(parent.positional_len(), 2050);
+        assert_eq!(parent.shell_state.positional_window()[0], "0");
+    }
+
+    #[test]
     fn function_pipeline_command_substitution_pipes_stage_output() {
         // Issue #70: the function-call fast path used to run f with
         // `| while ...` as literal positional params instead of piping f's

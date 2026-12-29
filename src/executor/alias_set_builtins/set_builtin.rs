@@ -244,7 +244,13 @@ impl Executor {
             }
             self.shell_state.dollar_vars_changed_by_set = true;
             let new_params = &cmd.words[2..];
-            let params = &mut self.shell_state.positional_params;
+            // A fork snapshot still owns the old arguments. Replacing
+            // them wholesale needs no copy of the previous contents.
+            let Some(params) = std::rc::Rc::get_mut(&mut self.shell_state.positional_params) else {
+                self.set_positional_params(new_params.to_vec());
+                self.exit_code = 0;
+                return Ok(());
+            };
             let shared = params.len().min(new_params.len());
             for (dst, src_word) in params[..shared].iter_mut().zip(&new_params[..shared]) {
                 dst.clone_from(src_word);

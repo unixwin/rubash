@@ -6,11 +6,18 @@ impl Executor {
         let offset = self.shell_state.positional_offset;
         let len = self.shell_state.positional_params.len();
         if offset >= len {
-            self.shell_state.positional_params.clear();
+            if let Some(params) = std::rc::Rc::get_mut(&mut self.shell_state.positional_params) {
+                params.clear();
+            } else {
+                self.shell_state.positional_params = Default::default();
+            }
             self.shell_state.positional_offset = 0;
         } else if offset > 1024 && offset >= len / 2 {
-            self.shell_state.positional_params.drain(..offset);
-            self.shell_state.positional_offset = 0;
+            // Compaction is optional. A snapshot still needs the prefix.
+            if let Some(params) = std::rc::Rc::get_mut(&mut self.shell_state.positional_params) {
+                params.drain(..offset);
+                self.shell_state.positional_offset = 0;
+            }
         }
     }
 

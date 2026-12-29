@@ -369,8 +369,10 @@ impl Executor {
                 // ()), hence the flag guard on this branch.
                 *self.shell_state.bash_arg_bottom.borrow_mut() = Some(Vec::new());
             }
-            let old_positional_params =
-                std::mem::replace(&mut self.shell_state.positional_params, args.to_vec());
+            let old_positional_params = std::mem::replace(
+                &mut self.shell_state.positional_params,
+                args.to_vec().into(),
+            );
             let old_positional_offset =
                 std::mem::replace(&mut self.shell_state.positional_offset, 0);
             (

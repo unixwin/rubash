@@ -332,7 +332,10 @@ pub struct ShellState {
     /// Definition source locations for DEBUG trap reporting.
     pub(crate) function_definition_locations: FunctionTable<FunctionDefinitionLocation>,
     /// variables.c positional_params ($1..$#, $*, $@).
-    pub(crate) positional_params: Vec<String>,
+    /// Share the backing strings across fork snapshots (subst.c:7143
+    /// command_substitute, execute_cmd.c:2620 execute_pipeline). Each
+    /// shell owns its offset. Only reuse storage when uniquely owned.
+    pub(crate) positional_params: Rc<Vec<String>>,
     /// Offset-window base for `shift` (variables.c `loptend` port): `$1`
     /// is `positional_params[positional_offset]`, `$#` is
     /// `len - offset`. `shift n` bumps the offset instead of
