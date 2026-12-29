@@ -156,6 +156,13 @@ pub fn prompt_display_width(line: &str) -> usize {
     width
 }
 
+/// GNU Readline display.c:3015 _rl_move_cursor_relative backs up by
+/// display columns, not bytes, after printing past the edit point.
+#[cfg(unix)]
+pub(crate) fn back_over(text: &str) -> String {
+    "\x08".repeat(text.chars().map(char_width).sum())
+}
+
 /// The per-keystroke repaint (readline.c rl_redisplay, reduced): CR to the
 /// prompt column, the prompt tail, the buffer, erase-to-end, then reposition
 /// the cursor at the edit point. The caller prints the full prompt once per

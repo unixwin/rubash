@@ -4545,24 +4545,18 @@ pub fn run_interactive_stdin(executor: &mut Executor) -> i32 {
                         Ok(Some(c)) => match apply_edit_char(executor, &mut st, c) {
                             EditOutcome::None => {
                                 if let Some(display) = st.completion_display.take() {
-                                    // A completion attempt staged a
-                                    // match list: emit it on its own
-                                    // lines, then repaint the edited
-                                    // line (redraw_line minus its
-                                    // leading '\r' — the last list
-                                    // line already ended with the
-                                    // list EOL, leaving the cursor at
-                                    // column 0).
+                                    // complete.c:1751 display_matches forces a fresh
+                                    // redisplay after the list. The new row is empty,
+                                    // so print through the tail and back up to point.
                                     let eol = completion_list_eol();
                                     let mut frame = String::from(eol);
                                     frame.push_str(&display);
                                     frame.push_str(eol);
-                                    let redraw = crate::console_readline::redraw_line(
-                                        &prompt_tail,
-                                        &st.buffer,
-                                        st.cursor,
-                                    );
-                                    frame.push_str(&redraw[1..]);
+                                    frame.push_str(&prompt_tail);
+                                    frame.push_str(&st.buffer);
+                                    frame.push_str(&crate::console_readline::back_over(
+                                        &st.buffer[st.cursor..],
+                                    ));
                                     guard.write_bytes(&frame);
                                     prev_frame = Some((st.buffer.clone(), st.cursor));
                                 } else {
@@ -6766,11 +6760,9 @@ impl Drop for UnixTtyEditGuard {
 }
 
 /// rubash#1722: one repaint of the Unix tty edit line, readline's
-/// rl_redisplay shape (lib/readline/display.c): the common case — text
-/// inserted at the point, nothing else changed — emits ONLY the
-/// inserted text (the terminal already shows the rest of the line);
-/// an unchanged line emits nothing; anything else (motion, deletion,
-/// a widget rewrite) takes the full repaint
+/// rl_redisplay shape (lib/readline/display.c): back up for leftward
+/// motion and reprint the affected suffix for insertion. An unchanged
+/// line emits nothing. Other edits take the full repaint
 /// (console_readline::redraw_line). `prev` carries the last painted
 /// (buffer, cursor) across the keys of one prompt.
 #[cfg(unix)]
@@ -6782,9 +6774,9 @@ fn tty_redraw(
 ) {
     let frame = match prev.as_ref() {
         Some((prev_buffer, prev_cursor))
-            if *prev_buffer == st.buffer && *prev_cursor == st.cursor =>
+            if *prev_buffer == st.buffer && st.cursor <= *prev_cursor =>
         {
-            String::new()
+            crate::console_readline::back_over(&st.buffer[st.cursor..*prev_cursor])
         }
         Some((prev_buffer, prev_cursor)) => {
             let pc = *prev_cursor;
@@ -6795,7 +6787,9 @@ fn tty_redraw(
                 && st.buffer[..pc] == prev_buffer[..pc]
                 && st.buffer[st.cursor..] == prev_buffer[pc..];
             if append_at_point {
-                st.buffer[pc..st.cursor].to_string()
+                let mut frame = st.buffer[pc..].to_string();
+                frame.push_str(&crate::console_readline::back_over(&st.buffer[st.cursor..]));
+                frame
             } else {
                 crate::console_readline::redraw_line(prompt_tail, &st.buffer, st.cursor)
             }
