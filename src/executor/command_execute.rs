@@ -1207,10 +1207,13 @@ impl Executor {
         // identifier because `[` and `]` are not legal variable characters.
         let mut diagnostics = Vec::new();
         for word in &cmd.words[..prefix_end] {
-            let Some((left, _)) = word.split_once('=') else {
-                continue;
+            let name = match super::arrays::split_element_assignment(word) {
+                Some((name, ..)) => name,
+                None => match word.split_once('=') {
+                    Some((left, _)) => left.strip_suffix('+').unwrap_or(left),
+                    None => continue,
+                },
             };
-            let name = left.strip_suffix('+').unwrap_or(left);
             if !is_shell_name(name) {
                 let line = format!(
                     "{}`{}': not a valid identifier

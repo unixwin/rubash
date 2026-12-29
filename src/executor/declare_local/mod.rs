@@ -404,16 +404,20 @@ impl Executor {
                     Some(raw) => Self::raw_word_is_assignment(raw),
                     None => Self::raw_word_is_assignment(arg),
                 };
-                let Some((lhs, value)) = arg.split_once('=') else {
+                let Some((lhs, append, value)) =
+                    crate::executor::arrays::split_element_assignment(arg).or_else(|| {
+                        let (lhs, value) = arg.split_once('=')?;
+                        Some(match lhs.strip_suffix('+') {
+                            Some(lhs) => (lhs, true, value),
+                            None => (lhs, false, value),
+                        })
+                    })
+                else {
                     // `declare name[sub]` without `=` is a size-hint
                     // declaration; GNU discards the subscript text without
                     // evaluating it (declare.def:605 making_array_special).
                     return Ok(arg.clone());
                 };
-                let (lhs, append) = lhs
-                    .strip_suffix('+')
-                    .map(|lhs| (lhs, true))
-                    .unwrap_or((lhs, false));
                 let compound = value
                     .strip_prefix(COMPOUND_ASSIGNMENT_MARKER)
                     .unwrap_or(value);
