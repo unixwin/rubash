@@ -1,7 +1,10 @@
 mod command;
+mod kind_view;
 mod words;
 
 pub use command::*;
+#[allow(unused_imports)]
+pub(crate) use kind_view::CommandKind;
 pub use words::*;
 use words::{case_pattern_has_extglob, case_pattern_has_glob, case_pattern_operators};
 
