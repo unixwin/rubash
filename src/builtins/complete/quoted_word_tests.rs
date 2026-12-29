@@ -217,8 +217,23 @@ mod quoted_word_cases {
         let (fns, jobs): (Vec<String>, Vec<JobCandidate>) = (Vec::new(), Vec::new());
         let underlay = crate::shell::var_table::TempenvListingUnderlay::new();
 
+        std::fs::create_dir_all(dir.join("qab/sub")).unwrap();
+        #[cfg(unix)]
+        {
+            std::fs::create_dir_all(dir.join("q\"b")).unwrap();
+            std::fs::write(dir.join("q\"b").join("e\""), "x").unwrap();
+        }
         for (flag, word, expected) in [
-            ("-f", "q'b/e", Some("q'b/e\n")),
+            ("-f", "q'b/e", None),
+            ("-d", "q'ab/sub", None),
+            ("-f", "q'ab/sub", Some("q'ab/sub\n")),
+            ("-f", "q'ab/z", Some("q'ab/z\n")),
+            #[cfg(unix)]
+            ("-f", "q\"b/e", None),
+            #[cfg(unix)]
+            ("-f", "q\"ab/z", Some("q\"ab/z\n")),
+            #[cfg(unix)]
+            ("-d", "q\"b", Some("q\"b\n")),
             ("-d", "q'b", Some("q'b\n")),
             ("-f", "\"\"", None),
         ] {
@@ -246,31 +261,6 @@ mod quoted_word_cases {
                     assert_eq!(String::from_utf8_lossy(&out), "", "{flag} {word:?}");
                     assert_eq!(status, EXECUTION_FAILURE, "{flag} {word:?}");
                 }
-            }
-        }
-
-        #[cfg(unix)]
-        {
-            std::fs::create_dir_all(dir.join("q\"b")).unwrap();
-            std::fs::write(dir.join("q\"b").join("e\""), "x").unwrap();
-            for (flag, word, want) in [("-f", "q\"b/e", "q\"b/e\"\n"), ("-d", "q\"b", "q\"b\n")] {
-                let mut out = Vec::new();
-                let mut err = Vec::new();
-                let status = execute_compgen_with_dynamic(
-                    &[flag.to_string(), "--".to_string(), word.to_string()],
-                    &env,
-                    &aliases,
-                    &fns,
-                    &jobs,
-                    "compgen",
-                    None,
-                    &underlay,
-                    &mut out,
-                    &mut err,
-                )
-                .unwrap();
-                assert_eq!(String::from_utf8_lossy(&out), want, "{flag} {word:?}");
-                assert_eq!(status, EXECUTION_SUCCESS, "{flag} {word:?}");
             }
         }
 
