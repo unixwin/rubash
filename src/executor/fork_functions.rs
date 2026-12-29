@@ -115,7 +115,7 @@ impl ReceivedBlock {
                 self.names(),
                 |_| FunctionDefInfo {
                     body_kind: Some(crate::parser::FunctionBodyKind::BraceGroup),
-                    def_redirects: Vec::new(),
+                    def_redirects: Default::default(),
                 },
                 imported_def_infos,
             ),
@@ -400,8 +400,8 @@ impl Executor {
                 .shell_state
                 .function_def_infos
                 .get(name)
-                .map(|info| info.def_redirects.as_slice())
-                .unwrap_or(&[]);
+                .map(|info| &info.def_redirects)
+                .unwrap_or(&crate::parser::ast_print::NO_DEF_REDIRECTS);
             let value = function_export_value(body, def_redirects);
             if allowed
                 && self.function_travels_in_block(name)

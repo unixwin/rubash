@@ -11394,9 +11394,8 @@ impl Executor {
                 .shell_state
                 .function_def_infos
                 .get(&name)
-                .map(|info| info.def_redirects.as_slice())
-                .unwrap_or(&[])
-                .to_vec();
+                .map(|info| info.def_redirects.clone())
+                .unwrap_or_default();
             let env_name = exported_function_env_name(&name);
             let prior_value = self.shell_state.env_vars.get(&env_name).cloned();
             let prior_marked = self

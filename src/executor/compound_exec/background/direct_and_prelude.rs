@@ -431,8 +431,8 @@ impl Executor {
                 .shell_state
                 .function_def_infos
                 .get(name)
-                .map(|info| info.def_redirects.as_slice())
-                .unwrap_or(&[]);
+                .map(|info| &info.def_redirects)
+                .unwrap_or(&crate::parser::ast_print::NO_DEF_REDIRECTS);
             let same_definition = || {
                 parse_exported_function_body(&value).is_some_and(|(commands, redirects)| {
                     exported_function_env_value(&commands, &redirects)

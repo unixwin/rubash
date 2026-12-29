@@ -106,7 +106,7 @@ pub(in crate::executor) fn is_exportable_function_name(name: &str) -> bool {
 /// SEVAL_FUNCDEF|SEVAL_ONECMD (builtins/evalstring.c).
 pub(in crate::executor) enum ExportedFunctionParse {
     /// One straight function definition: defined, att_exported kept.
-    Defined(Vec<CommandNode>, Vec<crate::parser::Redirect>),
+    Defined(Vec<CommandNode>, crate::parser::ast_print::DefRedirects),
     /// The `() {` prefix check failed: the entry is an ordinary
     /// variable; the function silently stays undefined.
     NotAFunctionValue,
@@ -282,7 +282,7 @@ fn import_parse_diagnostics(cmd: &CommandNode, synthetic: &str) -> Vec<(usize, S
 
 pub(in crate::executor) fn parse_exported_function_body(
     value: &str,
-) -> Option<(Vec<CommandNode>, Vec<crate::parser::Redirect>)> {
+) -> Option<(Vec<CommandNode>, crate::parser::ast_print::DefRedirects)> {
     // Carrier-comparison callers (compound_exec) only need the
     // defined-or-not reading under a name that is already a live
     // function; the name is irrelevant to the body shape, so reuse
@@ -299,7 +299,7 @@ pub(in crate::executor) fn exported_function_env_name(name: &str) -> String {
 
 pub(in crate::executor) fn exported_function_env_value(
     body: &[CommandNode],
-    def_redirects: &[crate::parser::Redirect],
+    def_redirects: &crate::parser::ast_print::DefRedirects,
 ) -> String {
     if body.is_empty() {
         if def_redirects.is_empty() {
@@ -324,7 +324,7 @@ pub(in crate::executor) fn exported_function_env_value(
 
 /// Function-definition redirections rendered after the closing brace of an
 /// exportstr value (print_cmd.c prints them via print_redirection_list).
-fn redirect_suffix_text(def_redirects: &[crate::parser::Redirect]) -> String {
+fn redirect_suffix_text(def_redirects: &crate::parser::ast_print::DefRedirects) -> String {
     if def_redirects.is_empty() {
         return String::new();
     }

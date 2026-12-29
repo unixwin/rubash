@@ -93,7 +93,7 @@ fn own_redirect_parts(cmd: &CommandNode) -> (Vec<String>, Vec<String>) {
     let mut parts = Vec::new();
     let mut bodies = Vec::new();
     let mut heredoc_index = 0usize;
-    for redirect in crate::parser::ast_print::collected_redirects(cmd) {
+    for redirect in crate::parser::ast_print::collected_redirects(cmd).list {
         if crate::executor::support_names::is_injected_group_redirect(&redirect) {
             continue;
         }
@@ -102,7 +102,10 @@ fn own_redirect_parts(cmd: &CommandNode) -> (Vec<String>, Vec<String>) {
                 crate::parser::ast_print::heredoc_redirect_info(cmd, &redirect, heredoc_index);
             heredoc_index += 1;
             parts.push(crate::parser::ast_print::heredoc_header(&info));
-            bodies.push(crate::parser::ast_print::heredoc_body_text(cmd, &info));
+            bodies.push(crate::parser::ast_print::heredoc_body_text(
+                cmd.heredoc.as_deref(),
+                &info,
+            ));
         } else {
             parts.push(crate::parser::ast_print::print_redirection_text(&redirect));
         }

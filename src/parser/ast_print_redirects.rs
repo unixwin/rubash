@@ -72,36 +72,29 @@ impl Printer {
 
     // ---- redirections ----
 
-    /// Render a redirect slice in order (def-redirect lists and exportstr
-    /// roundtrips). Heredoc headers print inline; their bodies cannot be
-    /// deferred across a `}` boundary the way GNU's global printer does, so
-    /// only the header is emitted.
-    pub(super) fn print_redirect_slice(&mut self, redirects: &[Redirect]) {
-        let count = redirects.len();
-        for (index, redirect) in redirects.iter().enumerate() {
-            if redirect.kind == RedirectKind::HereDoc {
-                let info = HereDocRedirect {
-                    fd: redirect.fd,
-                    fd_var: redirect.fd_var.clone(),
-                    operator: redirect.operator.clone(),
-                    operator_metadata: redirect.operator_metadata.clone(),
-                    delimiter: redirect.target.clone(),
-                    delimiter_metadata: redirect.target_metadata.clone(),
-                    strip_tabs: redirect.operator.ends_with("<<-"),
-                    quoted_delimiter: false,
-                    here_string: false,
-                    body: None,
-                    body_carrier: None,
-                    target_start_position: None,
-                    gather_line: None,
-                };
-                self.cprintf(&heredoc_header(&info));
-            } else {
-                self.print_redirection(redirect);
+    /// print_redirection_list for a function definition's redirections
+    /// (print_cmd.c print_function_def / named_function_string): the
+    /// headers, then every here-document body.
+    pub(super) fn print_def_redirects(&mut self, redirects: &DefRedirects) {
+        let count = redirects.list.len();
+        let mut heredocs = redirects.heredocs.iter();
+        for (index, redirect) in redirects.list.iter().enumerate() {
+            match redirect.kind {
+                RedirectKind::HereDoc => {
+                    if let Some(info) = heredocs.next() {
+                        self.cprintf(&heredoc_header(info));
+                        let body = heredoc_body_text(None, info);
+                        self.deferred_heredocs.push(DeferredHeredoc { body });
+                    }
+                }
+                _ => self.print_redirection(redirect),
             }
             if index + 1 < count {
                 self.cprintf(" ");
             }
+        }
+        if !self.deferred_heredocs.is_empty() && self.printing_connection == 0 {
+            self.print_heredoc_bodies();
         }
     }
 
@@ -125,10 +118,10 @@ impl Printer {
             self.print_command_list(&function.body);
             self.print_deferred_heredocs("");
             self.cprintf(" )");
-            let def_redirects = self.collect_redirects(cmd);
+            let def_redirects = self.definition_redirects(cmd);
             if !def_redirects.is_empty() {
                 self.cprintf(" ");
-                self.print_redirect_slice(&def_redirects);
+                self.print_def_redirects(&def_redirects);
             }
             self.was_heredoc = false;
         } else {
@@ -138,12 +131,12 @@ impl Printer {
         self.indentation -= self.indentation_amount;
         self.inside_function_def = self.inside_function_def.saturating_sub(1);
         if function.body_kind != crate::parser::FunctionBodyKind::Subshell {
-            let def_redirects = self.collect_redirects(cmd);
+            let def_redirects = self.definition_redirects(cmd);
             if def_redirects.is_empty() {
                 self.newline("}");
             } else {
                 self.newline("} ");
-                self.print_redirect_slice(&def_redirects);
+                self.print_def_redirects(&def_redirects);
             }
         } else {
             self.newline("}");
@@ -160,7 +153,7 @@ impl Printer {
                 let info = self.heredoc_info(cmd, redirect, heredoc_index);
                 heredoc_index += 1;
                 self.cprintf(&heredoc_header(&info));
-                let body = heredoc_body_text(cmd, &info);
+                let body = heredoc_body_text(cmd.heredoc.as_deref(), &info);
                 self.deferred_heredocs.push(DeferredHeredoc { body });
             } else {
                 self.print_redirection(redirect);
@@ -186,6 +179,18 @@ impl Printer {
         heredoc_index: usize,
     ) -> HereDocRedirect {
         heredoc_redirect_info(cmd, redirect, heredoc_index)
+    }
+
+    pub(super) fn definition_redirects(&self, cmd: &CommandNode) -> DefRedirects {
+        DefRedirects {
+            list: self.collect_redirects(cmd),
+            heredocs: cmd
+                .heredoc_redirects
+                .iter()
+                .filter(|info| !info.here_string)
+                .cloned()
+                .collect(),
+        }
     }
 
     pub(super) fn collect_redirects(&self, cmd: &CommandNode) -> Vec<Redirect> {

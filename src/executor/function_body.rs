@@ -9,7 +9,7 @@
 //! cache cannot go stale), and the child keeps the text and parses it when
 //! the body is first looked at.
 
-use crate::parser::{Ast, CommandNode, Redirect};
+use crate::parser::{Ast, CommandNode};
 use std::cell::{OnceCell, RefCell};
 
 /// Printed text plus the parse gate it was printed under: the comsub
@@ -82,7 +82,10 @@ impl FunctionAst {
     /// The exportstr value of a definition that carries no redirections.
     fn export_text(&self) -> String {
         cached(&self.export, || {
-            crate::executor::function_env::exported_function_env_value(&self.commands, &[])
+            crate::executor::function_env::exported_function_env_value(
+                &self.commands,
+                &Default::default(),
+            )
         })
     }
 
@@ -211,7 +214,10 @@ impl std::fmt::Debug for FunctionAst {
 
 /// The exportstr of `body`, reusing the cached print when the definition
 /// carries no redirections.
-pub(crate) fn function_export_value(body: &FunctionAst, def_redirects: &[Redirect]) -> String {
+pub(crate) fn function_export_value(
+    body: &FunctionAst,
+    def_redirects: &crate::parser::ast_print::DefRedirects,
+) -> String {
     if def_redirects.is_empty() && !body.is_known_empty() {
         body.export_text()
     } else {

@@ -79,11 +79,17 @@ impl Printer {
         // following command belongs to the enclosing list logic.
         if let Some(background) = &cmd.background_command {
             self.skip_this_indent += 1;
+            self.printing_connection += 1;
             self.make_command_string(&background.command);
-            self.cprintf(" &");
+            self.printing_connection -= 1;
+            self.print_background_connector();
             return;
         }
 
+        // A backgrounded command is the first half of a `&` connection: its
+        // here-document bodies follow the `&`.
+        let connection = usize::from(cmd.background);
+        self.printing_connection += connection;
         let mut rendered_compound = true;
         if let Some(for_command) = &cmd.for_command {
             self.print_for_command(for_command);
@@ -125,8 +131,9 @@ impl Printer {
             // the closing brace) — the generic trailing print below must
             // not repeat it.
             self.print_function_def_node(cmd);
+            self.printing_connection -= connection;
             if cmd.background {
-                self.cprintf(" &");
+                self.print_background_connector();
             }
             return;
         } else if let Some(select) = &cmd.select_command {
@@ -174,8 +181,18 @@ impl Printer {
             self.cprintf(" ");
             self.print_redirection_list(cmd);
         }
+        self.printing_connection -= connection;
         if cmd.background {
+            self.print_background_connector();
+        }
+    }
+
+    /// print_cmd.c case '&': print_deferred_heredocs (" &").
+    fn print_background_connector(&mut self) {
+        if self.deferred_heredocs.is_empty() {
             self.cprintf(" &");
+        } else {
+            self.print_deferred_heredocs(" &");
         }
     }
 
