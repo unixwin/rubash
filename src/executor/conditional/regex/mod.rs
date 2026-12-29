@@ -54,7 +54,7 @@ pub(super) fn cond_fast_arith_operand(
         // evaluator, whose decimal literal wraps exactly like GNU.
         plain_variable_subscript_index(name, env_vars).filter(|value| *value <= i64::MAX as i128)
     } else {
-        None
+        crate::executor::arithmetic::try_cond_arith_expression(raw, env_vars)
     }
 }
 
