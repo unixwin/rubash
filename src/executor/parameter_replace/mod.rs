@@ -68,8 +68,15 @@ fn replace_parameter_pattern_inner(
     // GNU parameter_brace_patsub (subst.c:9451-9465): with `//` the match
     // type is MATCH_ANY and a leading `#`/`%` is literal; only the
     // single-slash form anchors at the beginning (`#`) or end (`%`).
+    let admits = |pattern: &str, lead: &str, trail: &str| {
+        extglob_substitution_admits(value, pattern, lead, trail, nocase, extglob)
+    };
+
     if !global {
         if let Some(prefix_pattern) = pattern.strip_prefix('#') {
+            if !admits(prefix_pattern, "", "*") {
+                return value.to_string();
+            }
             let Some(end) = find_parameter_prefix_match(value, prefix_pattern, nocase, extglob)
             else {
                 return value.to_string();
@@ -82,6 +89,9 @@ fn replace_parameter_pattern_inner(
         }
 
         if let Some(suffix_pattern) = pattern.strip_prefix('%') {
+            if !admits(suffix_pattern, "*", "") {
+                return value.to_string();
+            }
             let Some(start) = find_parameter_suffix_match(value, suffix_pattern, nocase, extglob)
             else {
                 return value.to_string();
@@ -106,6 +116,10 @@ fn replace_parameter_pattern_inner(
         // compares FOLD(*string) == FOLD(0) which is always false for a
         // non-empty string — so no position matches and the loop breaks
         // immediately, returning the value unchanged.
+        return value.to_string();
+    }
+
+    if !admits(pattern, "*", "*") {
         return value.to_string();
     }
 
@@ -336,6 +350,30 @@ fn replace_parameter_pattern_inner(
     }
 
     output
+}
+
+/// GNU subst.c:5360-5390 match_upattern first matches the pattern, with a `*`
+/// on each unanchored side, against the whole value; under FNM_EXTMATCH such a
+/// `*` never tries the end of the string before an `@(..)` or `+(..)`, so
+/// `${v/%@()/x}` replaces nothing. An empty value is only matched by a
+/// pattern beginning with `*` unless the match is anchored at the end
+/// (lib/glob/gm_loop.c match_pattern_char).
+fn extglob_substitution_admits(
+    value: &str,
+    pattern: &str,
+    lead: &str,
+    trail: &str,
+    nocase: bool,
+    extglob: bool,
+) -> bool {
+    if !(extglob && pattern_uses_extglob_syntax(pattern)) {
+        return true;
+    }
+    if value.is_empty() && !trail.is_empty() && !pattern.starts_with('*') {
+        return false;
+    }
+    let whole = format!("{lead}{pattern}{trail}");
+    parameter_pattern_match(&whole, value, nocase, extglob)
 }
 
 /// Case sensitivity wrapper for pattern-substitution matching. GNU applies
