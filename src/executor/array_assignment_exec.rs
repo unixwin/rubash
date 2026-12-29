@@ -346,13 +346,16 @@ impl Executor {
         if !command_word_is_array_element_assignment(cmd, 0) {
             return false;
         }
-        let Some((left, value)) = cmd.words[0].split_once('=') else {
+        // The fallback serves an expanded subscript that no longer balances
+        // (`a[\"]=v`): the parser already classified the word on its source.
+        let Some((left, append, value)) = split_element_assignment(&cmd.words[0]).or_else(|| {
+            let (left, value) = cmd.words[0].split_once('=')?;
+            Some(match left.strip_suffix('+') {
+                Some(left) => (left, true, value),
+                None => (left, false, value),
+            })
+        }) else {
             return false;
-        };
-        let (left, append) = if let Some(left) = left.strip_suffix('+') {
-            (left, true)
-        } else {
-            (left, false)
         };
         let Some((name, index)) = left.split_once('[') else {
             return false;

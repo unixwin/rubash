@@ -53,73 +53,29 @@ use crate::executor::markers::{DATA_DOLLAR, STORAGE_WORD_PREFIX};
 use crate::lexer::remove_shell_quotes;
 use crate::CommandNode;
 
+/// Split `name[subscript]=value` / `name[subscript]+=value` into
+/// (`name[subscript]`, append, value). GNU general.c:480 assignment() runs
+/// skipsubscript (subst.c:2186 -> skip_matched_pair subst.c:2086) over the
+/// WHOLE subscript before it looks for the `=`, so an `=` inside the
+/// subscript (`a[i+=1]=x`, `a[i==1?5:6]=y`, an associative `h[k+=]=2`) is
+/// subscript text. Every reader of an element assignment word splits here,
+/// never at the first `=`. None when the word is not of that shape, including
+/// a `]` followed by anything else (`a[foo]bar]=v`: command not found).
+pub(super) fn split_element_assignment(word: &str) -> Option<(&str, bool, &str)> {
+    let open = word.find('[')?;
+    if !is_shell_name(&word[..open]) {
+        return None;
+    }
+    let end = skipsubscript_close(word.as_bytes(), open)? + 1;
+    let (lhs, rest) = word.split_at(end);
+    match rest.strip_prefix("+=") {
+        Some(value) => Some((lhs, true, value)),
+        None => rest.strip_prefix('=').map(|value| (lhs, false, value)),
+    }
+}
+
 pub(super) fn is_array_element_assignment_word(word: &str) -> bool {
-    let Some((left, _)) = word.split_once('=') else {
-        return false;
-    };
-    let left = left.strip_suffix('+').unwrap_or(left);
-    let Some((name, index)) = left.split_once('[') else {
-        return false;
-    };
-    if !is_shell_name(name) {
-        return false;
-    }
-    // GNU skipsubscript (subst.c:2186 -> skip_matched_pair subst.c:2086):
-    // the subscript closes at the `]` that returns the bracket count to
-    // zero; nested `[` increments it, and quotes, escapes, backticks,
-    // `$(...)` and `${...}` hide their contents. `declare m["foo[bar"]=v`
-    // expands to `m[foo[bar]=v`, whose nested `[` leaves the subscript
-    // unterminated — GNU reports `not a valid identifier` — while
-    // `a[foo]bar]=v` has subscript `foo` and a `bar]` suffix that makes
-    // the word not an assignment at all (GNU: command not found).
-    let bytes = index.as_bytes();
-    let mut depth = 0usize;
-    let mut single = false;
-    let mut double = false;
-    let mut index_pos = 0usize;
-    while index_pos < bytes.len() {
-        let ch = bytes[index_pos];
-        if ch == b'\\' && !single {
-            index_pos += 2;
-            continue;
-        }
-        if single {
-            if ch == b'\'' {
-                single = false;
-            }
-            index_pos += 1;
-            continue;
-        }
-        if double {
-            if ch == b'"' {
-                double = false;
-            }
-            index_pos += 1;
-            continue;
-        }
-        match ch {
-            b'\'' => single = true,
-            b'"' => double = true,
-            b'`' => {
-                index_pos += 1;
-                while index_pos < bytes.len() && bytes[index_pos] != b'`' {
-                    index_pos += if bytes[index_pos] == b'\\' { 2 } else { 1 };
-                }
-            }
-            b'$' if bytes.get(index_pos + 1) == Some(&b'(')
-                || bytes.get(index_pos + 1) == Some(&b'{') =>
-            {
-                index_pos = skip_dollar_pair(bytes, index_pos + 1);
-                continue;
-            }
-            b'[' => depth += 1,
-            b']' if depth == 0 => return index_pos == bytes.len() - 1,
-            b']' => depth -= 1,
-            _ => {}
-        }
-        index_pos += 1;
-    }
-    false
+    split_element_assignment(word).is_some()
 }
 
 /// Whether `cmd.words[index]` is an array-element assignment word.
@@ -140,62 +96,6 @@ pub(super) fn command_word_is_array_element_assignment(cmd: &CommandNode, index:
     cmd.words
         .get(index)
         .is_some_and(|word| is_array_element_assignment_word(word))
-}
-
-/// Skip a `$(`/`${` body starting at the delimiter (`(`/`{`) position,
-/// tracking nested delimiters, quotes, escapes and backticks
-/// (skip_matched_pair handling of `$(...)`/`${...}`).
-fn skip_dollar_pair(bytes: &[u8], open_pos: usize) -> usize {
-    let (open, close) = if bytes[open_pos] == b'(' {
-        (b'(', b')')
-    } else {
-        (b'{', b'}')
-    };
-    let mut depth = 1usize;
-    let mut single = false;
-    let mut double = false;
-    let mut index = open_pos + 1;
-    while index < bytes.len() {
-        let ch = bytes[index];
-        if ch == b'\\' && !single {
-            index += 2;
-            continue;
-        }
-        if single {
-            if ch == b'\'' {
-                single = false;
-            }
-            index += 1;
-            continue;
-        }
-        if double {
-            if ch == b'"' {
-                double = false;
-            }
-            index += 1;
-            continue;
-        }
-        match ch {
-            b'\'' => single = true,
-            b'"' => double = true,
-            b'`' => {
-                index += 1;
-                while index < bytes.len() && bytes[index] != b'`' {
-                    index += if bytes[index] == b'\\' { 2 } else { 1 };
-                }
-            }
-            _ if ch == open => depth += 1,
-            _ if ch == close => {
-                depth -= 1;
-                if depth == 0 {
-                    return index + 1;
-                }
-            }
-            _ => {}
-        }
-        index += 1;
-    }
-    bytes.len()
 }
 
 pub(super) fn append_scalar_value(current: &str, value: &str) -> String {
