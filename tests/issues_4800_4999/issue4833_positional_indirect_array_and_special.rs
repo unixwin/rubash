@@ -444,3 +444,31 @@ printf '<%s>' P${!ref[*]}S; echo
         )
     );
 }
+
+#[test]
+fn indirect_nounset_distinguishes_source_target_and_value() {
+    // GNU Bash 5.3.20, subst.c:7883 parameter_brace_expand_indir.
+    // In -c mode an unset target exits 127, unlike a script file (1).
+    for (script, status, diagnostic) in [
+        (
+            r#"set -u; unset ref; echo "${!ref}""#,
+            1,
+            "ref: invalid indirect expansion\n",
+        ),
+        (
+            r#"set -u; ref=missing; unset missing; echo "${!ref}""#,
+            127,
+            "!ref: unbound variable\n",
+        ),
+    ] {
+        let out = run_script(script);
+        assert_eq!(out.status.code(), Some(status), "{script}");
+        assert!(out.stdout.is_empty(), "{script}");
+        assert!(out.stderr.ends_with(diagnostic.as_bytes()), "{out:?}");
+    }
+
+    let out = run_script(r#"set -u; ref=target; target=ok; echo "${!ref}""#);
+    assert!(out.status.success());
+    assert_eq!(out.stdout, b"ok\n");
+    assert!(out.stderr.is_empty());
+}

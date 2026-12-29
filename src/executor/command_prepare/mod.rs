@@ -903,10 +903,7 @@ impl Executor {
         match resolved {
             None => Some(FastPlainScalarCopy::Empty),
             Some(s) => {
-                if s.contains([
-                    crate::executor::markers::IFS_GLUE,
-                    crate::executor::markers::ANSI_C_IFS_GUARD,
-                ]) {
+                if crate::executor::assignment_expansion::holds_ifs_carrier(s) {
                     return None;
                 }
                 if s.len() <= 128 {
