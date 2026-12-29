@@ -179,3 +179,6 @@ mod redirected_builtin_descriptors;
 
 #[path = "compat_runtime_api/startup_fd_table.rs"]
 mod startup_fd_table;
+
+#[path = "compat_expand/fuzz_glob_double_slash_regressions.rs"]
+mod fuzz_glob_double_slash_regressions;
