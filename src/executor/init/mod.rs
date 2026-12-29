@@ -1518,6 +1518,8 @@ impl Executor {
             expansion_probe_active: std::rc::Rc::new(std::cell::Cell::new(false)),
             return_trap_running: false,
             signal_trap_running: false,
+            winch_trap_running: false,
+            sigchld_trap_running: false,
             error_trap_running: false,
             exit_trap_running: false,
             subshell_element_root_depth: std::cell::Cell::new(None),
