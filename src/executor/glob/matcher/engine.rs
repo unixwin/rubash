@@ -45,6 +45,9 @@ pub(in super::super) fn gmatch(
                 if guard == DotMode::DotDot && n == 0 && sdot_or_dotdot_at(name, 0) {
                     return false;
                 }
+                if extglob {
+                    return wildcard_run(pattern, p, name, n, guard, nocase);
+                }
                 let star_start = p;
                 while p < pattern.len() && pattern[p] == '*' {
                     p += 1;
@@ -153,6 +156,69 @@ pub(in super::super) fn gmatch(
         }
     }
     n == name.len()
+}
+
+/// The `*` arm of sm_loop.c GMATCH under FNM_EXTMATCH (sm_loop.c:168-312),
+/// for a `*` at `p` that does not itself open a group.
+fn wildcard_run(
+    pattern: &[char],
+    p: usize,
+    name: &[char],
+    mut n: usize,
+    guard: DotMode,
+    nocase: bool,
+) -> bool {
+    let group_end = |i: usize| {
+        extglob_at(pattern, i)
+            .then(|| patscan_group_end(pattern, i + 1))
+            .flatten()
+    };
+    let rest_matches =
+        |i: usize, n: usize, dot: DotMode| gmatch(pattern, i, name, n, true, dot, nocase);
+    // sm_loop.c:170-228: the whole run of `*`/`?` is taken at once. Each plain
+    // `?` consumes a character; a `?(..)` or `*(..)` group is tried here and
+    // skipped when it does not lead to a match.
+    let mut i = p + 1;
+    while i < pattern.len() && matches!(pattern[i], '*' | '?') {
+        match group_end(i) {
+            Some(end) => {
+                let found = if pattern[i] == '?' {
+                    rest_matches(i, n, if n == 0 { guard } else { DotMode::Off })
+                } else {
+                    (n..name.len()).any(|split| rest_matches(i, split, DotMode::Off))
+                };
+                if found {
+                    return true;
+                }
+                i = end + 1;
+            }
+            None => {
+                if pattern[i] == '?' {
+                    if n == name.len() {
+                        return false;
+                    }
+                    n += 1;
+                }
+                i += 1;
+            }
+        }
+    }
+    if i == pattern.len() {
+        return true;
+    }
+    // sm_loop.c:255-261, 293: before an `@(..)`, `+(..)` or `!(..)` the end of
+    // the name is never tried, except that a `!(..)` reached there matches.
+    let before_group = group_end(i).is_some();
+    if before_group && pattern[i] == '!' && n == name.len() {
+        return true;
+    }
+    // sm_loop.c:306: the backtracking recursion drops the leading dot flags.
+    let end = if before_group {
+        name.len()
+    } else {
+        name.len() + 1
+    };
+    (n..end).any(|split| rest_matches(i, split, DotMode::Off))
 }
 
 /// Port of sm_loop.c EXTMATCH for one extglob group. `paren` is the index of

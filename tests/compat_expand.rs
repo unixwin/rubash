@@ -118,6 +118,8 @@ mod slice_view_regressions;
 
 #[path = "compat_expand/fuzz_glob_extglob_empty_match_regressions.rs"]
 mod fuzz_glob_extglob_empty_match_regressions;
+#[path = "compat_expand/fuzz_glob_extglob_star_end_regressions.rs"]
+mod fuzz_glob_extglob_star_end_regressions;
 #[path = "compat_expand/fuzz_quoted_operator_operand_regressions.rs"]
 mod fuzz_quoted_operator_operand_regressions;
 
