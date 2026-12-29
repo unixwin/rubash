@@ -230,7 +230,9 @@ impl Executor {
         let value = match classify_fast_plain_scalar_rhs(&assignment.value, Some(raw_value))? {
             FastPlainRhs::Literal(literal) => literal,
             FastPlainRhs::Var(source) => self.plain_element_variable(source)?,
-            FastPlainRhs::Array(_) => return None,
+            FastPlainRhs::Array(_)
+            | FastPlainRhs::Indirect(_)
+            | FastPlainRhs::IndirectIndexed(_, _) => return None,
         };
         let associative = is_marked_var(&self.shell_state.env_vars, ASSOC_VARS, name)
             || self.is_assoc_parameter_array(name);

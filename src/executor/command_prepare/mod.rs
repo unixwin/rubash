@@ -1,7 +1,7 @@
 mod ifs_marks;
 mod inert_word;
-mod plain_word;
 mod plain_concat;
+mod plain_word;
 mod word_shape;
 pub(in crate::executor) use word_shape::is_unquoted_declaration_builtin;
 

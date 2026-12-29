@@ -159,10 +159,10 @@ impl Executor {
             return None;
         }
         if let Some(of) = body.strip_prefix('#') {
-            let (value, rest) = self.plain_operand(of)?;
+            let (value, rest) = self.plain_rhs_operand(of)?;
             return rest.is_empty().then(|| value.len().to_string());
         }
-        let (value, operator) = self.plain_operand(body)?;
+        let (value, operator) = self.plain_rhs_operand(body)?;
         if operator.is_empty() {
             return Some(value.to_string());
         }
@@ -214,7 +214,7 @@ impl Executor {
 
     /// The printable value of a leading `name` or `name[sub]`, and the text
     /// after it.
-    fn plain_operand<'a>(&self, body: &'a str) -> Option<(&str, &'a str)> {
+    fn plain_rhs_operand<'a>(&self, body: &'a str) -> Option<(&str, &'a str)> {
         let end = body
             .bytes()
             .position(|b| !(b.is_ascii_alphanumeric() || b == b'_'))

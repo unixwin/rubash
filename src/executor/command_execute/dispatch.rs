@@ -500,8 +500,10 @@ impl Executor {
             }
         };
         Self::note_simple_command_plan(cmd, &expanded);
-        if let Cow::Owned(ref mut node) = expanded && let Some(result) = self.execute_expanded_short(cmd, node) {
-            return result;
+        if let Cow::Owned(ref mut node) = expanded {
+            if let Some(result) = self.execute_expanded_short(cmd, node) {
+                return result;
+            }
         }
         // Same FORCE_EOF mapping when word expansion completed without an
         // error result but latched the nounset flag. The `(( ))` command

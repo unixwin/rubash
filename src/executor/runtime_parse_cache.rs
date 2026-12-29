@@ -193,7 +193,12 @@ impl RuntimeParseCache {
         Some(reads)
     }
 
-    pub(crate) fn insert(&mut self, key: RuntimeParseCacheKey, ast: impl Into<Rc<Ast>>, post_extglob_gate: bool) {
+    pub(crate) fn insert(
+        &mut self,
+        key: RuntimeParseCacheKey,
+        ast: impl Into<Rc<Ast>>,
+        post_extglob_gate: bool,
+    ) {
         self.insert_entry(key, ast, post_extglob_gate, None);
     }
 

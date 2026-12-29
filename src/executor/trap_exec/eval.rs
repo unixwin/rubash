@@ -816,8 +816,15 @@ impl Executor {
                 Some(read) => self.execute_eval_read(&read, cmd, !redirects_bound, true).0,
                 None => {
                     let record = reads.map(|reads| (reads, 0, 1));
-                    self.execute_eval_source_inner(source, caller_line, cmd, !redirects_bound, true, record)
-                        .0
+                    self.execute_eval_source_inner(
+                        source,
+                        caller_line,
+                        cmd,
+                        !redirects_bound,
+                        true,
+                        record,
+                    )
+                    .0
                 }
             }
         };
