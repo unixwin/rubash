@@ -34,6 +34,7 @@ pub(crate) use extglob::extglob_case_pattern_matches;
 pub(in crate::executor) use extglob::extglob_case_pattern_matches_nocase;
 pub(in crate::executor) use extglob::extglob_case_pattern_matches_nocase_with_word_chars;
 pub(crate) use extglob::extglob_case_pattern_matches_with_word_chars;
+pub(in crate::executor) use extglob::literal_extglob_widths;
 use regex::*;
 
 thread_local! {

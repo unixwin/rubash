@@ -275,3 +275,14 @@ fn global_replace_matches_empty_extglob_spans() {
         "QQQQ"
     );
 }
+
+#[test]
+fn literal_extglob_widths_preserve_longest_and_optional_matches() {
+    let replace =
+        |value, pattern| replace_parameter_pattern(value, pattern, "<&>", true, true, true, true);
+    assert_eq!(replace("xABa", "@(a|ab)"), "x<AB><a>");
+    assert_eq!(replace("abz", "?(a|ab)"), "<ab><>z");
+    assert_eq!(replace("aba", "@(a|b)a"), "a<ba>");
+    assert_eq!(replace("axxxb", "@(a*|b)"), "<axxxb>");
+    assert_eq!(replace("abc", "@(a|@(bc|d))"), "<a><bc>");
+}

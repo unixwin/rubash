@@ -490,6 +490,7 @@ struct PatternFinder<'a> {
     extglob: bool,
     boundaries: Vec<usize>,
     prechecked: bool,
+    min_width: usize,
     bound: Option<usize>,
     tail_ends: Option<std::collections::HashSet<usize>>,
     ends_at_value_end: bool,
@@ -507,18 +508,26 @@ impl<'a> PatternFinder<'a> {
         // GNU sm_loop.c:121-135: a pattern whose last char is an unquoted `\`
         // only matches a `\` that is the LAST character of the whole string.
         let extglob_pattern = extglob && pattern_uses_extglob_syntax(pattern);
+        let prechecked = pattern_pair_gates_clean(pattern, value);
+        // GNU subst.c:5397 match_upattern tries longest first. Only prune
+        // impossible widths when we know the matcher sees ordinary chars.
+        let (min_width, bound) = if !extglob_pattern {
+            (0, pattern_match_length_bound(pattern))
+        } else if prechecked {
+            super::conditional::literal_extglob_widths(pattern)
+                .map_or((0, None), |(min, max)| (min, Some(max)))
+        } else {
+            (0, None)
+        };
         Self {
             value,
             pattern,
             nocase,
             extglob,
             boundaries: unit_boundaries(value),
-            prechecked: pattern_pair_gates_clean(pattern, value),
-            bound: if extglob_pattern {
-                None
-            } else {
-                pattern_match_length_bound(pattern)
-            },
+            prechecked,
+            min_width,
+            bound,
             tail_ends: if extglob_pattern || nocase {
                 None
             } else {
@@ -549,8 +558,12 @@ impl<'a> PatternFinder<'a> {
             if let Some(bound) = self.bound {
                 ends = &ends[..ends.len().min(bound.saturating_add(1))];
             }
-            // Longest candidate first, as GNU match_upattern does. `start`
-            // itself is a candidate: a pattern that matches the empty string
+            if ends.len() <= self.min_width {
+                break;
+            }
+            let ends = &ends[self.min_width..];
+            // Longest first, as in GNU match_upattern. Include `start`
+            // when min_width is zero: a pattern matching the empty string
             // is replaced there too (subst.c:9238 match loop; rubash#1091).
             let found = ends.iter().rev().find(|end| {
                 self.tail_ends
