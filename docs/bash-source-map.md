@@ -111,7 +111,7 @@ needed.
 | `test.c`, `builtins/test.def` | `src/builtins/test.rs` | Now | `test` and `[` behavior should share one implementation. |
 | `alias.c`, `alias.h`, `builtins/alias.def` | `src/executor/alias_*.rs`, `src/builtins/alias.rs` | Later | Alias expansion and the builtin interface are separate active owners. |
 | `array.c`, `array2.c`, `arrayfunc.c`, `assoc.c` | `src/shell/variables.rs`, `src/shell/arrays/`, `src/executor/arrays.rs` | Later | Keep typed storage and command execution ownership separate; do not create GNU-named shell placeholder files. |
-| `jobs.c`, `nojobs.c`, `jobs.h` | `src/jobs/table.rs`, `src/executor/job_builtins.rs` | Later | Job state is a Windows-compatible semantic table; POSIX process-group helpers are not standalone Rust owners. |
+| `jobs.c`, `nojobs.c`, `jobs.h` | `src/jobs/table/mod.rs`, `src/executor/job_builtins.rs` | Later | Job state is a Windows-compatible semantic table; POSIX process-group helpers are not standalone Rust owners. |
 | `trap.c`, `sig.c`, `siglist.c` | `src/builtins/trap.rs`, `src/executor/trap_exec.rs`; host-owned signal delivery | Later | Trap behavior and host signal delivery are separate contracts. |
 | `input.c`, `bashline.c`, `lib/readline/*` | `src/input/` or external line editor | Later | Prefer crate-backed line editing before considering Bash readline parity. |
 | `pcomplete.c`, `pcomplib.c`, `builtins/complete.def` | `src/complete/` | Later | Depends on readline/input and shell metadata. |

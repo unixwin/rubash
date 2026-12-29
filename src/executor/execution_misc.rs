@@ -1038,118 +1038,17 @@ pub(in crate::executor) fn eval_source_for_reparse(source: &str) -> String {
     // pair and is user data, so only BARE carriers restore; the pair
     // rides through verbatim (keep-pair: the re-parse source is still
     // transport text, rubash#840).
-    let source = crate::executor::markers::restore_bare_sentinels(
+    // GNU builtins/eval.def:49 -> evalstring -> parse_and_execute re-parses the
+    // expanded text verbatim: an unmatched backtick inside double quotes is a
+    // syntax error (`unexpected EOF while looking for matching ``'`, status 2),
+    // never literal data (rubash#4724).
+    crate::executor::markers::restore_bare_sentinels(
         &source,
         &[
             (crate::executor::markers::ANSI_C_QUOTE_MARKER, "'"),
             (crate::executor::markers::ANSI_C_DQUOTE_MARKER, "\""),
         ],
-    );
-    protect_unmatched_double_quoted_backticks(&source)
-}
-
-fn protect_unmatched_double_quoted_backticks(source: &str) -> String {
-    // GNU parse.y:5416-5432 (read_token_word, the backtick arm of the
-    // double-quote scanner) + subst.c:925-932
-    // (string_extract_double_quoted backquote mode): an UNESCAPED backtick
-    // inside double quotes opens a backquote command substitution whose
-    // body keeps its own quoting; the unit ends at the matching unescaped
-    // backtick. `eval 'x="`echo "("`"'` must reach the re-parse with the
-    // substitution intact (rubash#258 BUG_CSUBBTQUOT / modernish
-    // bin/modernish:1580). Only a backtick with no closing partner is
-    // treated as literal data (the original protector's unmatched case)
-    // and travels as the DATA_BACKTICK carrier.
-    let chars: Vec<char> = source.chars().collect();
-    let mut output = String::with_capacity(source.len());
-    let mut index = 0usize;
-    let mut in_single = false;
-    // GNU parse.y:3990-3994 / 5557-5559: backslash escapes the next char inside
-    // ANSI-C `$'...'` single quotes (P_ALLOWESC), never inside ordinary `'...'`
-    // single quotes where every character up to the closing `'` is literal
-    // (rubash#4724).
-    let mut in_ansi_c_single = false;
-    let mut in_double = false;
-    let mut escaped = false;
-    while index < chars.len() {
-        let ch = chars[index];
-        index += 1;
-        if escaped {
-            output.push(ch);
-            escaped = false;
-            continue;
-        }
-        if in_single {
-            if in_ansi_c_single && ch == '\\' {
-                output.push(ch);
-                escaped = true;
-                continue;
-            }
-            if ch == '\'' {
-                in_single = false;
-                in_ansi_c_single = false;
-            }
-            output.push(ch);
-            continue;
-        }
-        if ch == '\\' {
-            output.push(ch);
-            escaped = true;
-            continue;
-        }
-        if !in_double && ch == '$' && chars.get(index) == Some(&'\'') {
-            output.push('$');
-            output.push('\'');
-            index += 1;
-            in_single = true;
-            in_ansi_c_single = true;
-            continue;
-        }
-        match ch {
-            '\'' if !in_double => {
-                in_single = true;
-                output.push(ch);
-            }
-            '"' => {
-                in_double = !in_double;
-                output.push(ch);
-            }
-            '`' if in_double => {
-                // Scan for the closing unescaped backtick of the backquote
-                // unit; the body is copied verbatim (nested quotes belong
-                // to the inner command).
-                let mut scan = index;
-                let mut unit_escaped = false;
-                let mut close = None;
-                while scan < chars.len() {
-                    let unit_ch = chars[scan];
-                    if unit_escaped {
-                        unit_escaped = false;
-                        scan += 1;
-                        continue;
-                    }
-                    if unit_ch == '\\' {
-                        unit_escaped = true;
-                        scan += 1;
-                        continue;
-                    }
-                    if unit_ch == '`' {
-                        close = Some(scan);
-                        break;
-                    }
-                    scan += 1;
-                }
-                match close {
-                    Some(close) => {
-                        output.extend(&chars[index - 1..=close]);
-                        index = close + 1;
-                    }
-                    None => output.push(crate::executor::markers::DATA_BACKTICK),
-                }
-            }
-            _ => output.push(ch),
-        }
-    }
-    output
+    )
 }
 
 /// GNU lib/sh/random.c state: `rseed` is RANDOM's Park-Miller seed
@@ -1705,11 +1604,12 @@ mod command_substitution_payload_tests {
     }
 
     #[test]
-    fn single_quote_trailing_backslash_does_not_shift_backtick_protection() {
-        use super::protect_unmatched_double_quoted_backticks;
-        // rubash#4724: backslash inside ordinary `'...'` is literal and must
-        // not escape the closing single quote; otherwise a `"` in a later
-        // single-quoted span opens `in_double` and rewrites `` ` `` to 0x1a.
+    fn eval_source_for_reparse_preserves_backticks_without_sub_rewrite() {
+        use super::eval_source_for_reparse;
+        // rubash#4724: eval_source_for_reparse must leave backticks untouched
+        // (never rewriting unmatched double-quoted backticks to 0x1a / DATA_BACKTICK)
+        // so both single-quoted literal backticks and genuinely unmatched
+        // double-quoted backticks reach the re-parse with GNU bash semantics.
         for case in [
             r#"printf '%s|' '\''"`'"#,
             r#"printf '%s|' '\' '"`'"#,
@@ -1717,11 +1617,13 @@ mod command_substitution_payload_tests {
             r#"printf '%s|' '\''x"y`'"#,
             r#"printf '%s|' \$'\' '"`'"#,
             r#"printf '%s|' $'\\\'' '"`'"#,
+            r#"printf "%s|" "a`b""#,
+            r#"echo "a`b"#,
         ] {
-            let out = protect_unmatched_double_quoted_backticks(case);
+            let out = eval_source_for_reparse(case);
             assert_eq!(
                 out, case,
-                "single-quoted backtick must not be rewritten for {case}"
+                "backtick must not be rewritten to 0x1a for {case}"
             );
         }
     }
