@@ -97,6 +97,7 @@ impl Executor {
         // flags.c:257. (lastpipe's last element keeps the variable —
         // it IS the current shell.)
         let saved_job_control = self.shell_state.job_control.replace(false);
+        let children_before = self.child_pids();
         // rubash#2694: the same fork argument for the PROCESS umask.
         // The element runs in place on this process, so a `umask`
         // executed inside the element re-masks the parent shell
@@ -472,6 +473,8 @@ impl Executor {
             .set(saved_login_cleared);
         // rubash#2487: the element's job-control erasure dies with it.
         self.shell_state.job_control.set(saved_job_control);
+        // The element's substitutions are children of the element.
+        self.mark_children_of_fork(&children_before);
         // rubash#2694: the element's process-umask changes die with it.
         if let Some(mask) = saved_process_umask {
             crate::builtins::umask::apply_process_umask(mask);

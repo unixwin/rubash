@@ -88,3 +88,43 @@ fn read_that_reaches_eof_sees_the_producer_gone() {
         "",
     );
 }
+
+/// GNU forks before it expands the redirections of an external command
+/// (execute_cmd.c:5771 execute_disk_command) and before it runs a pipeline
+/// element (execute_cmd.c:2620 execute_pipeline). A substitution started
+/// there is a child of that fork, so the shell has nothing to wait for.
+#[test]
+fn wait_n_ignores_the_substitutions_of_a_forked_child() {
+    for started in [
+        "/bin/true < <(sleep 0.5; exit 5)",
+        "/bin/true > >(sleep 0.5; exit 5)",
+        "/bin/true 3< <(sleep 0.5; exit 5)",
+        "$t < <(sleep 0.5; exit 5)",
+        "command /bin/true < <(sleep 0.5; exit 5)",
+        "command -p true_missing 2>/dev/null < <(sleep 0.5; exit 5)",
+        ": <(sleep 0.5; exit 5) | :",
+        ": | : <(sleep 0.5; exit 5)",
+        "/bin/true | /bin/true <(sleep 0.5; exit 5)",
+    ] {
+        check(
+            &format!("t=/bin/true\n{started}\nwait -n; echo $?"),
+            "127\n",
+        );
+    }
+}
+
+/// Words are expanded before that fork, and builtins, functions and groups
+/// are redirected without one: these stay children of the shell.
+#[test]
+fn wait_n_still_finds_the_substitutions_of_the_shell_itself() {
+    for started in [
+        "/bin/true <(sleep 0.5; exit 5)",
+        ": < <(sleep 0.5; exit 5)",
+        ": > >(sleep 0.5; exit 5)",
+        "f() { :; }; f < <(sleep 0.5; exit 5)",
+        "{ :; } < <(sleep 0.5; exit 5)",
+        "shopt -s lastpipe; : | : <(sleep 0.5; exit 5)",
+    ] {
+        check(&format!("{started}\nwait -n; echo $?"), "5\n");
+    }
+}

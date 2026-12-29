@@ -46,8 +46,9 @@ impl Executor {
             }
         }
         let mut error = None;
-        for output in &files.outputs {
+        for (index, output) in files.outputs.iter().enumerate() {
             if error.is_none() {
+                let children_before = self.child_pids();
                 let mut live = ProcsubLiveStdio::default();
                 if let Some(pipe) = live_pipes.get_mut(&output.path) {
                     if let Some(read) = pipe.read.take() {
@@ -88,6 +89,12 @@ impl Executor {
                 }
                 if let Err(output_error) = self.execute_output_process_substitution(output, live) {
                     error = Some(output_error);
+                }
+                if files
+                    .forked_after_outputs
+                    .is_some_and(|words| index >= words)
+                {
+                    self.mark_children_of_fork(&children_before);
                 }
             }
         }
@@ -171,7 +178,7 @@ impl Executor {
             let carriers = std::mem::take(&mut self.assignment_input_process_substitution_files);
             self.cleanup_process_substitution_files(ProcessSubstitutionFiles {
                 inputs: carriers,
-                outputs: Vec::new(),
+                ..Default::default()
             });
         }
         if self.assignment_output_process_substitutions.is_empty() {

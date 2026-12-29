@@ -693,6 +693,7 @@ pub(in crate::executor) struct SubshellProcessSave {
         Vec<(u32, i32, Option<i32>, std::time::Instant)>,
     pub(in crate::executor) pending_coproc_retirements: Vec<u32>,
     pub(in crate::executor) procsub_stream_children: HashMap<u32, bool>,
+    pub(in crate::executor) forked_procsub_children: std::collections::HashSet<u32>,
 }
 
 /// rubash#3071: one apply_temporary_assignments frame's record of the
@@ -974,6 +975,11 @@ pub struct Executor {
     /// to whether the boundary reap has spent its one bounded grace
     /// wait for the pid (see refresh_background_jobs_impl).
     procsub_stream_children: HashMap<u32, bool>,
+    /// Process substitutions that GNU starts in a forked child, not in the
+    /// shell: the redirections of an external command (execute_cmd.c:5771
+    /// execute_disk_command) and everything in a pipeline element
+    /// (execute_cmd.c:2620 execute_pipeline). `wait` does not see them.
+    forked_procsub_children: std::collections::HashSet<u32>,
     /// Background-job completions the boundary reap has already
     /// observed (try_wait returned) but whose job-table visibility is
     /// deferred to the next GNU observation point — a foreground

@@ -2249,6 +2249,7 @@ impl Executor {
         for (pid, status, term_signal) in finished {
             self.background_children.remove(&pid);
             self.procsub_stream_children.remove(&pid);
+            self.forked_procsub_children.remove(&pid);
             // rubash#169: the reaped child no longer holds a capture pipe
             // write end — retire it from the writer set (drain when last).
             let drained = crate::executor::shell_options::retire_background_capture_writer(pid);
@@ -2907,6 +2908,7 @@ impl Executor {
             return Ok(WaitPidOutcome::NotFound);
         };
         self.procsub_stream_children.remove(&pid);
+        self.forked_procsub_children.remove(&pid);
         // GNU jobs.c:3064 wait_for + wait.def:178-191 wait_intr_flag: the
         // blocking waitpid is interruptible — a trapped signal longjmps out
         // and wait returns 128+sig while the job stays live. The mailbox
@@ -3182,6 +3184,7 @@ impl Executor {
             return self.wait_for_background_pid(pids[0], false, false);
         }
         self.procsub_stream_children.remove(&pid);
+        self.forked_procsub_children.remove(&pid);
         // Per-member state. `statuses` holds the exit status once known
         // (recorded for members already Completed, reaped for the rest);
         // `stopped` the stop signal of a member that re-stopped;
@@ -3826,6 +3829,7 @@ impl Executor {
                         .collect();
                     self.background_children.clear();
                     self.procsub_stream_children.clear();
+                    self.forked_procsub_children.clear();
                     for _pid in &pids {
                         // rubash#1304: `disown -a` leaves nothing
                         // waitable (GNU: a later `wait <pid>` reports
@@ -4104,6 +4108,22 @@ impl Executor {
         self.background_children.contains_key(&pid)
             && !self.shell_state.job_table.pid_to_job.contains_key(&pid)
             && !self.shell_state.coproc_names.contains_key(&pid)
+            && !self.forked_procsub_children.contains(&pid)
+    }
+
+    pub(in crate::executor) fn child_pids(&self) -> std::collections::HashSet<u32> {
+        self.background_children.keys().copied().collect()
+    }
+
+    /// Record that the children started since `before` belong to a process
+    /// GNU forks (see `forked_procsub_children`).
+    pub(in crate::executor) fn mark_children_of_fork(
+        &mut self,
+        before: &std::collections::HashSet<u32>,
+    ) {
+        let started = self.background_children.keys().copied();
+        self.forked_procsub_children
+            .extend(started.filter(|pid| !before.contains(pid)));
     }
 
     /// Resolve an operand of `wait`, which also accepts the pid of a running

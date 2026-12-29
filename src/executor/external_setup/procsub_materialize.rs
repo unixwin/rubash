@@ -148,6 +148,12 @@ impl Executor {
                 )?;
             }
         }
+        // GNU forks an external command before do_redirections
+        // (execute_cmd.c:5771 execute_disk_command), so from here on its
+        // substitutions are not children of the shell.
+        let forked = self.runs_as_disk_command(&rewritten.words);
+        files.forked_after_outputs = forked.then_some(files.outputs.len());
+        let children_before = self.child_pids();
         // rubash#2195/#2196: redirect-derived substitutions are
         // tracked by their position in the ORDERED redirect list —
         // the sequence do_redirections (redir.c:237) walks in order,
@@ -884,7 +890,30 @@ impl Executor {
             );
             files.outputs[*output_index].spawn_plan = plan;
         }
+        if forked {
+            self.mark_children_of_fork(&children_before);
+        }
         Ok((rewritten, files))
+    }
+
+    /// `command [-p] name` counts as `name`: execute_simple_command drops the
+    /// prefix (execute_cmd.c:4419 check_command_builtin) before it looks `name` up.
+    fn runs_as_disk_command(&self, words: &[String]) -> bool {
+        let mut words = words.iter().map(String::as_str);
+        let mut name = words.next();
+        let mut functions = true;
+        while name == Some("command") && self.function_name_for_command_word("command").is_none() {
+            functions = false;
+            name = words.next();
+            while matches!(name, Some("-p" | "--")) {
+                name = words.next();
+            }
+        }
+        name.is_some_and(|name| {
+            !name.starts_with('-')
+                && !is_shell_builtin_name(name)
+                && !(functions && self.function_name_for_command_word(name).is_some())
+        })
     }
 
     fn materialize_standalone_process_substitution_word(

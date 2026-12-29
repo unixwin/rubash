@@ -1913,6 +1913,7 @@ impl Executor {
             subshell_process_saves: Vec::new(),
             procsub_feed_handles: Vec::new(),
             procsub_stream_children: HashMap::new(),
+            forked_procsub_children: Default::default(),
             pending_job_completions: Vec::new(),
             pending_coproc_retirements: Vec::new(),
             pending_timed_coproc_reports: Vec::new(),
