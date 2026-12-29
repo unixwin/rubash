@@ -155,11 +155,6 @@ fn find_cut(side: &Side, pattern: &[char], anchor: Anchor, longest: bool) -> Opt
         // The star is on the free side: the first start that matches wins,
         // searched from the end that gives the wanted match length.
         (Anchor::Prefix, true, false) | (Anchor::Suffix, false, true) => {
-            // Plain text in an ASCII value is a substring search, which the
-            // caller's shortcut does faster than any walk here.
-            if body.iter().all(|&ch| is_plain(ch)) && side.value.is_ascii() {
-                return None;
-            }
             let prefix = matches!(anchor, Anchor::Prefix);
             let forwards = prefix != longest;
             let mut start = if forwards { 0 } else { length };
@@ -185,6 +180,76 @@ fn find_cut(side: &Side, pattern: &[char], anchor: Anchor, longest: bool) -> Opt
     }
 }
 
+/// GNU subst.c:5124 remove_upattern / :5195 remove_wpattern. An ASCII
+/// literal starts and ends on the same boundaries in either locale. With
+/// a free star the first/last occurrence determines the cut, even when the
+/// rest of the value is multibyte. CTLESC and the private-use transport
+/// plane (UTF-8 lead byte EE) can hide or quote a unit, so leave those
+/// values to the staged matcher.
+fn remove_ascii(value: &str, pattern: &str, anchor: Anchor, longest: bool) -> Option<String> {
+    let prefix = matches!(anchor, Anchor::Prefix);
+    let free = if prefix {
+        pattern.strip_prefix('*')
+    } else {
+        pattern.strip_suffix('*')
+    };
+    let body = free.unwrap_or(pattern);
+    let literal = |ch: char| {
+        is_plain(ch)
+            || (ch.is_ascii_control() && !crate::lexer::ansi::is_assignment_carrier_byte(ch as u32))
+    };
+    let bytes = value.as_bytes();
+    let forwards = prefix != longest;
+    let plain_value = || memchr::memchr2(CTLESC as u8, 0xee, bytes).is_none();
+    let (at, width) = if body.chars().all(literal) {
+        if !plain_value() {
+            return None;
+        }
+        if free.is_none() {
+            let kept = if prefix {
+                value.strip_prefix(body)
+            } else {
+                value.strip_suffix(body)
+            };
+            return Some(kept.unwrap_or(value).to_owned());
+        }
+        let at = match (body.as_bytes(), forwards) {
+            ([byte], true) => memchr::memchr(*byte, bytes),
+            ([byte], false) => memchr::memrchr(*byte, bytes),
+            (_, true) => value.find(body),
+            (_, false) => value.rfind(body),
+        };
+        (at, body.len())
+    } else {
+        // A small positive list of literal members is a byte set. Ranges,
+        // negation, escapes and named classes stay with the atom parser.
+        let [b'[', a, b, b']'] = *body.as_bytes() else {
+            return None;
+        };
+        let member =
+            |c: u8| c.is_ascii_graphic() && !matches!(c, b'!' | b'^' | b'-' | b'[' | b']' | b'\\');
+        if free.is_none() || !member(a) || !member(b) || !plain_value() {
+            return None;
+        }
+        let at = if forwards {
+            memchr::memchr2(a, b, bytes)
+        } else {
+            memchr::memrchr2(a, b, bytes)
+        };
+        (at, 1)
+    };
+    Some(
+        at.map_or(value, |i| {
+            if prefix {
+                &value[i + width..]
+            } else {
+                &value[..i]
+            }
+        })
+        .to_owned(),
+    )
+}
+
 /// The removal, when it can be decided from one end of the value.
 pub(in crate::executor) fn remove_near_end(
     value: &str,
@@ -193,9 +258,8 @@ pub(in crate::executor) fn remove_near_end(
     longest: bool,
     extglob: bool,
 ) -> Option<String> {
-    // Literal text is one string comparison, which the callers do themselves.
-    if !pattern.is_empty() && pattern.chars().all(is_plain) {
-        return None;
+    if let Some(kept) = remove_ascii(value, pattern, anchor, longest) {
+        return Some(kept);
     }
     if extglob && pattern.contains('(') && pattern_uses_extglob_syntax(pattern) {
         return None;
@@ -230,4 +294,58 @@ pub(in crate::executor) fn remove_near_end(
         },
     };
     Some(kept.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn distant_delimiters_use_byte_search_in_both_directions() {
+        // Pin dispatch as well as results without a wall-clock threshold.
+        let pad = "é".to_owned() + &"a".repeat(40_000);
+        for (body, first, last) in [
+            (":", ":", ":"),
+            ("[:;]", ";", ":"),
+            ("\n", "\n", "\n"),
+            ("\x01", "\x01", "\x01"),
+        ] {
+            let value = format!("{pad}{first}mid{last}tail");
+            let prefix = format!("*{body}");
+            let suffix = format!("{body}*");
+            for (pattern, anchor, longest, expected) in [
+                (&prefix, Anchor::Prefix, false, format!("mid{last}tail")),
+                (&prefix, Anchor::Prefix, true, "tail".to_owned()),
+                (&suffix, Anchor::Suffix, false, format!("{pad}{first}mid")),
+                (&suffix, Anchor::Suffix, true, pad.clone()),
+            ] {
+                assert_eq!(
+                    remove_ascii(&value, pattern, anchor, longest),
+                    Some(expected)
+                );
+            }
+        }
+        assert_eq!(
+            remove_ascii(&pad, "Q", Anchor::Suffix, false),
+            Some(pad.clone())
+        );
+    }
+
+    #[test]
+    fn transport_and_pattern_syntax_stay_with_the_matcher() {
+        for value in ["a\u{11}:b", "a\u{e000}\u{e03b}b", "a\u{e400}:b"] {
+            assert_eq!(remove_ascii(value, "*:", Anchor::Prefix, false), None);
+        }
+        for pattern in [
+            "*[!a]",
+            "*[^a]",
+            "*[a-z]",
+            "*[[:alpha:]]",
+            "*?",
+            r"*\*",
+            "*(a)",
+        ] {
+            assert_eq!(remove_ascii("é:a", pattern, Anchor::Prefix, false), None);
+        }
+    }
 }

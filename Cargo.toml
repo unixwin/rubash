@@ -62,6 +62,7 @@ alloc-counter = []
 # public path and every internal `crate::token_str` call site unchanged.
 rubash-token-str = { path = "crates/token-str", version = "1.5.7" }
 regex = "1"
+memchr = "2"
 os_pipe = "1.2"
 # rubash#3232: FxHash for the VarTable name-keyed maps — SipHash was the
 # #1 profiled cost of scalar variable access. Only VarTable uses it for
