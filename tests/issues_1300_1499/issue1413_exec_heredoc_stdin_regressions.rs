@@ -27,3 +27,21 @@ fn exec_heredoc_and_herestring_redirect_shell_stdin() {
     assert_eq!(stderr, "");
     assert_eq!(code, Some(0));
 }
+
+#[test]
+fn plain_call_and_stderr_dup_share_the_same_stdin_policy() {
+    // GNU execute_cmd.c:5395 execute_function inherits fd 0 in both cases.
+    // Compare the two dispatch paths without pinning a particular cursor
+    // position while Rubash's virtual stdin differs from a kernel pipe.
+    let probe = |redirect: &str| {
+        let script = format!(
+            "exec <<< 'one\ntwo'\nf() {{ read x; echo \"in:$x\"; }}\nf{redirect}\nread z\necho \"out:$z\""
+        );
+        let (out, err, status) = rubash(&script);
+        assert_eq!(status, Some(0));
+        assert!(err.is_empty(), "{err}");
+        assert!(out.starts_with("in:one\nout:"), "{out}");
+        out
+    };
+    assert_eq!(probe(""), probe(" 2>&1"));
+}
