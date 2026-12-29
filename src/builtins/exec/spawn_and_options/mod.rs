@@ -212,7 +212,7 @@ where
         setup.cwd_stamp(),
         in_subshell_paren,
     );
-    setup.apply(&mut process);
+    setup.apply(&mut process, clean_env);
     process.stdout(Stdio::piped()).stderr(Stdio::piped());
     // std's Command::output() defaults stdin to Stdio::null() when .stdin()
     // is never called — a capture-path `$(exec cat)` then reads EOF on a
@@ -312,7 +312,7 @@ where
         setup.cwd_stamp(),
         in_subshell_paren,
     );
-    setup.apply(&mut process);
+    setup.apply(&mut process, clean_env);
     process.stdout(child_stdout).stderr(child_stderr);
     // rubash#2803: genuinely closed std fds (see
     // execute_with_child_stdio_closing): std arranges the inherited

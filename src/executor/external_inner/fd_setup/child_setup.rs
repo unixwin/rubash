@@ -68,17 +68,19 @@ impl ChildFdSetup {
         self.cwd_stamp
     }
 
-    /// Replay the setup onto a fully composed child Command (after
-    /// its env_clear / exported-environment pass, so the transport
-    /// keys survive `exec -c` like the descriptors themselves do).
-    pub(crate) fn apply(&self, process: &mut Command) {
-        for (key, value) in &self.env {
-            match value {
-                Some(value) => {
-                    process.env(key, value);
-                }
-                None => {
-                    process.env_remove(key);
+    /// GNU builtins/exec.def:202 exec_builtin passes an empty environment
+    /// for exec -c. On Unix the descriptor pins survive independently of
+    /// the transport variables. Windows still needs its handle transport.
+    pub(crate) fn apply(&self, process: &mut Command, clean_env: bool) {
+        if !cfg!(unix) || !clean_env {
+            for (key, value) in &self.env {
+                match value {
+                    Some(value) => {
+                        process.env(key, value);
+                    }
+                    None => {
+                        process.env_remove(key);
+                    }
                 }
             }
         }

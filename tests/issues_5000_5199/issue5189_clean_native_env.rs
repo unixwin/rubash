@@ -44,6 +44,12 @@ fn clean_assignments_reach_the_child_after_double_dash() {
 #[cfg(unix)]
 #[test]
 fn clean_unix_children_receive_no_exports() {
+    // Exercise descriptor transport even when the runner inherits no extra fds.
+    assert_eq!(clean_output("exec 9>/dev/null; exec -c /usr/bin/env"), "");
+    assert_eq!(
+        clean_output("exec 9>&1; exec -c /bin/sh -c 'echo ok >&9'"),
+        "ok\n"
+    );
     for prefix in ["exec -c", "env -i"] {
         assert_eq!(clean_output(&format!("{prefix} /usr/bin/env")), "");
     }
