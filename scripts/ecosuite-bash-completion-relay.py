@@ -46,7 +46,7 @@ import threading
 PROMPT_TAIL = os.environ.get("RELAY_PROMPT_TAIL", "/@")
 # Frame: CR prompt-tail buffer ESC[K CR ESC[<col>C
 FRAME_RE = re.compile(
-    rb"\r" + re.escape(PROMPT_TAIL.encode()) + rb"(.*?)\x1b\[K\r\x1b\[(\d+)C",
+    rb"\r" + re.escape(PROMPT_TAIL.encode()) + rb"([^\r\n]*?)\x1b\[K\r\x1b\[(\d{1,8})C",
     re.DOTALL,
 )
 
@@ -107,12 +107,72 @@ class NiuFrames:
         return bytes(output)
 
 
+class Repaints:
+    """Reduce complete repaint frames, retaining incomplete ones across reads."""
+
+    prefix = b"\r" + PROMPT_TAIL.encode()
+
+    def __init__(self, incremental=False):
+        self.incremental = incremental
+        self.line = b""
+        self.pending = b""
+        self.emitted = b""
+
+    def feed(self, chunk):
+        data = self.pending + chunk
+        out = bytearray()
+        pos = 0
+        while pos < len(data):
+            start = data.find(b"\r", pos)
+            if start < 0:
+                start = len(data)
+            plain = data[pos:start]
+            out.extend(plain)
+            if b"\n" in plain:
+                self.emitted = b""
+            # Current Unix rubash appends ordinary keys directly and
+            # falls back to a full frame for replacement edits. Remember
+            # the visible prompt line even when split across PTY reads.
+            if self.incremental and plain:
+                self.line = (self.line + plain).rsplit(b"\n", 1)[-1][-65536:]
+                if self.line.startswith(self.prefix[1:]):
+                    self.emitted = self.line[len(self.prefix) - 1:]
+            pos = start
+            if pos == len(data):
+                break
+            match = FRAME_RE.match(data, pos)
+            if match and int(match[2]) == len(self.prefix) - 1 + len(match[1]):
+                buf = match[1]
+                if buf:
+                    common = len(os.path.commonprefix([self.emitted, buf]))
+                    out.extend(b"\b" * (len(self.emitted) - common))
+                    out.extend(buf[common:])
+                self.emitted = buf
+                self.line = self.prefix[1:] + buf
+                pos = match.end()
+            elif not match and (
+                self.prefix.startswith(data[pos:])
+                or (data.startswith(self.prefix, pos)
+                    and len(data) - pos < 65536 and b"\n" not in data[pos:])
+            ):
+                # The second CR belongs to ESC[K CR ESC[nC. Searching
+                # backwards for the last CR would leak half a frame.
+                break
+            else:
+                out.append(13)
+                pos += 1
+        self.pending = data[pos:]
+        return bytes(out)
+
+
 def main(argv):
     if len(argv) < 2:
         sys.stderr.write("usage: relay.py <shell> [args...]\n")
         return 2
     shell_argv = argv[1:]
-    niu = NiuFrames() if os.path.basename(shell_argv[0]) == "niu" else None
+    editor = os.environ.get("RELAY_EDITOR", os.path.basename(shell_argv[0]))
+    niu = NiuFrames() if editor == "niu" else None
+    frames = None if editor == "gnu" else Repaints(incremental=editor == "rubash")
 
     # The suite's pty is our stdio. Take it raw so the kernel neither
     # echoes the harness's bytes back nor turns ^C into SIGINT: both must
@@ -141,6 +201,10 @@ def main(argv):
     if pid == 0:
         # Child: the shell, stdio on the pty slave.
         try:
+            # Readline caches the width at startup. Setting it only on
+            # the parent side races exec and can truncate the echoed
+            # source command to the default 80 columns.
+            set_winsize(0)
             os.execvp(shell_argv[0], shell_argv)
         except OSError as e:
             sys.stderr.write("relay: exec %s failed: %s\n" % (shell_argv[0], e))
@@ -158,10 +222,10 @@ def main(argv):
 
     signal.signal(signal.SIGHUP, terminate_shell)
     signal.signal(signal.SIGTERM, terminate_shell)
-    set_winsize(master_fd)
     # Forward SIGWINCH-less: size is fixed by the suite (24x240).
 
     stop = threading.Event()
+    painted = threading.Event()
 
     def pump_in():
         # Harness -> shell, byte-for-byte.
@@ -174,6 +238,18 @@ def main(argv):
                 if not data:
                     break
                 try:
+                    # niu coalesces a burst of keys into a single paint.
+                    # Let it echo the command before a Tab can replace it:
+                    # conftest waits for that literal echo before sending
+                    # its marker. Forward every key once, even if no paint
+                    # arrives (e.g. a non-editing input mode).
+                    if niu:
+                        prefix, tab, rest = data.partition(b"\t")
+                        if prefix and tab:
+                            painted.clear()
+                            os.write(master_fd, prefix)
+                            painted.wait(timeout=0.5)
+                            data = tab + rest
                     os.write(master_fd, data)
                 except OSError:
                     break
@@ -186,17 +262,7 @@ def main(argv):
 
     def pump_out():
         # Shell -> harness, with repaint frames normalized to plain echo.
-        pending = b""
-        emitted = b""  # buffer text already emitted for the current line
         out = os.fdopen(os.dup(stdout_fd), "wb", buffering=0)
-
-        def flush_tail():
-            # Child is gone: anything still held back goes out verbatim.
-            nonlocal pending
-            if pending:
-                out.write(pending)
-                pending = b""
-
         try:
             while not stop.is_set():
                 try:
@@ -205,86 +271,16 @@ def main(argv):
                     break
                 if not chunk:
                     break
-                pending += niu.feed(chunk) if niu else chunk
-                # Extract leading frames / passthrough bytes.
-                while pending:
-                    m = FRAME_RE.match(pending)
-                    if m and m.start() == 0:
-                        buf = m.group(1)
-                        col = int(m.group(2))
-                        # Sanity: col must equal prompt width + buffer width
-                        # for this to be a genuine repaint frame.
-                        if col == len(PROMPT_TAIL.encode()) + len(buf):
-                            if buf == b"":
-                                # Fresh line (^C abort / new prompt): the
-                                # buffer is empty; emit nothing, reset.
-                                emitted = b""
-                            elif buf.startswith(emitted):
-                                out.write(buf[len(emitted):])
-                                emitted = buf
-                            elif emitted.startswith(buf):
-                                # Deletion: backspace over the removed tail.
-                                # (Suite inputs do not delete mid-line except
-                                # via ^C, which resets through an empty
-                                # frame; kept for byte honesty.)
-                                out.write(b"\x08" * (len(emitted) - len(buf)))
-                                emitted = buf
-                            else:
-                                # Replacement: re-emit from common prefix.
-                                n = 0
-                                while (n < min(len(emitted), len(buf))
-                                       and emitted[n] == buf[n]):
-                                    n += 1
-                                out.write(
-                                    b"\x08" * (len(emitted) - n) + buf[n:]
-                                )
-                                emitted = buf
-                            pending = pending[m.end():]
-                            continue
-                        # Not a genuine frame (col mismatch): fall through
-                        # and pass the bytes verbatim.
-                    # No frame at head: pass through up to the next frame
-                    # start, or the whole pending chunk if none.
-                    m2 = FRAME_RE.search(pending)
-                    if m2 is None:
-                        # Hold back a trailing fragment that may be the
-                        # start of a frame split across reads: a lone \r
-                        # whose following bytes are a prefix of, or start
-                        # with, the prompt tail.
-                        cut = len(pending)
-                        idx = pending.rfind(b"\r")
-                        if idx != -1:
-                            after = pending[idx + 1:]
-                            tail = PROMPT_TAIL.encode()
-                            if after == tail[:len(after)] or (
-                                after.startswith(tail)
-                            ):
-                                cut = idx
-                        head = pending[:cut]
-                        out.write(head)
-                        if b"\n" in head:
-                            emitted = b""
-                        pending = pending[cut:]
-                        break
-                    head = pending[:m2.start()]
-                    out.write(head)
-                    if b"\n" in head:
-                        emitted = b""
-                    pending = pending[m2.start():]
-                    # Loop: the frame at head is handled next iteration.
-                    # If it is not a genuine frame, the branch above falls
-                    # through; guard against a spin by emitting one byte.
-                    if pending.startswith(b"\r" + PROMPT_TAIL.encode()):
-                        mm = FRAME_RE.match(pending)
-                        if mm and int(mm.group(2)) != (
-                            len(PROMPT_TAIL.encode()) + len(mm.group(1))
-                        ):
-                            out.write(pending[:1])
-                            pending = pending[1:]
+                if niu:
+                    chunk = niu.feed(chunk)
+                out.write(frames.feed(chunk) if frames else chunk)
+                if niu and chunk:
+                    painted.set()
         finally:
+            if frames:
+                out.write(frames.pending)
             if niu:
-                pending += niu.pending
-            flush_tail()
+                out.write(niu.pending)
             stop.set()
             try:
                 out.close()
@@ -296,6 +292,7 @@ def main(argv):
     t_in.start()
     t_out.start()
     _, status = os.waitpid(pid, 0)
+    t_out.join(timeout=1)  # drain the final PTY output before closing
     stop.set()
     try:
         os.close(master_fd)

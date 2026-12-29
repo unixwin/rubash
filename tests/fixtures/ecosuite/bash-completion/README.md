@@ -9,6 +9,29 @@ records the GNU oracle + rubash battery verdicts per test face. (The
 `bash_completion-2.14.0` file beside this tree is the separate rubash#2900
 distro-file pin; it stays untouched.)
 
+## Same-host GNU Bash 5.3.20 comparison (#2905)
+
+[Per-case matrix](own-suite/matrix.tsv) · [Run notes and triage](../../../../docs/bash-completion-2905.md)
+
+On Linux, build the three binaries first. Use the pinned GNU source
+(`git submodule update --init third_party/bash`, then configure and make
+in that directory). Run from the rubash checkout with Python 3.9+,
+pytest, pytest-xdist, pexpect, and GNU timeout available.
+
+```sh
+python3 scripts/bash_completion_matrix.py \
+    --gnu third_party/bash/bash --rubash target/debug/rubash \
+    --niu ../niubash/target/debug/niu --jobs 8
+```
+
+The script runs the three legs in order, each with a fresh HOME, and
+writes `matrix.tsv` and per-leg versions, logs, JUnit, and verdicts to
+`target/issue-suites/results/2905` (override with `--out`). Check its
+exit status before using the results. Test failures are data. A failed
+runner, wrong binary, empty leg, or changed case set is a harness error.
+The historical 5.2 ledger below supplies only the expected test IDs.
+The census gate and its historical tolerance list are unchanged.
+
 ## Provenance
 
 - Source: https://github.com/scop/bash-completion

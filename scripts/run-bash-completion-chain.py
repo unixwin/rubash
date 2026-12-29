@@ -8,9 +8,8 @@ totals plus a histogram of error/failure signatures, so divergences are
 filed by mechanism instead of being absorbed into a suite tally.
 
 This is an on-demand eco chain, not a CI job: whether any of this is wired
-into CI is the open decision in rubash#3033. The suite itself is not in
-this repo; point --suite at a bash-completion checkout (the ecosuite
-workspace keeps one at vendor/bash-completion).
+into CI is the open decision in rubash#3033. The pinned checkout is at
+tests/fixtures/ecosuite/bash-completion/upstream.
 
 Exit status: 0 when pytest executed to completion (pass/fail mix is data
 for the ledger, not a harness failure); 2 when the harness itself failed
@@ -25,6 +24,7 @@ import argparse
 import collections
 import os
 import re
+import shlex
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
@@ -65,19 +65,24 @@ def main():
     if not os.path.isdir(os.path.join(testdir, "t")):
         sys.stderr.write("suite layout not found under %s\n" % args.suite)
         return 2
+    args.out = os.path.abspath(args.out)
     os.makedirs(args.out, exist_ok=True)
     junit = os.path.join(args.out, "bash-completion-junit.xml")
     ledger = os.path.join(args.out, "bash-completion-ledger.txt")
 
     env = os.environ.copy()
-    env["BASH_COMPLETION_TEST_BASH"] = "%s %s %s" % (
-        args.python, RELAY, os.path.abspath(args.shell))
+    env["BASH_COMPLETION_TEST_BASH"] = shlex.join(
+        [args.python, RELAY, os.path.abspath(args.shell)]
+    )
+    # A previous run's report must never count as fresh evidence.
+    if os.path.exists(junit):
+        os.unlink(junit)
 
     cmd = [args.python, "-m", "pytest", "t", "-q",
            "-n", str(args.jobs), "--junitxml", junit]
     proc = subprocess.run(cmd, cwd=testdir, env=env)
-    if not os.path.exists(junit):
-        sys.stderr.write("pytest produced no junit output (rc=%d)\n" % proc.returncode)
+    if proc.returncode not in (0, 1) or not os.path.exists(junit):
+        sys.stderr.write("pytest did not finish with a usable report (rc=%d)\n" % proc.returncode)
         return 2
 
     total = fails = errs = skips = 0
@@ -98,6 +103,10 @@ def main():
                     named[sig].append("%s::%s" % (tc.get("classname"), tc.get("name")))
         if tc.find("skipped") is not None:
             skips += 1
+
+    if not total:
+        sys.stderr.write("pytest reported zero test cases\n")
+        return 2
 
     with open(ledger, "w") as fh:
         fh.write("bash-completion chain ledger (shell=%s)\n" % args.shell)

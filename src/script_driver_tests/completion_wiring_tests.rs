@@ -594,3 +594,64 @@ fn issue4691_filename_completion_keeps_duplicate_basenames_from_distinct_dirs() 
     let want = format!("a{}a", gnu_match_list_eol());
     assert_eq!(st.completion_display.as_deref(), Some(want.as_str()));
 }
+
+#[test]
+fn tab_unique_match_before_tail_does_not_append_space() {
+    let mut executor = executor_with("complete -W apple fruit");
+    let mut st = state("fruit aX");
+    st.cursor -= 1;
+    apply_edit_char(&mut executor, &mut st, '\t');
+    assert_eq!(st.buffer, "fruit appleX");
+    assert_eq!(st.cursor, "fruit apple".len());
+}
+
+#[test]
+fn tab_directory_mark_respects_point_and_readline_variable() {
+    let mut executor = executor_with("complete -o filenames -W scripts folder");
+    let mut st = state("folder sc/");
+    st.cursor -= 1;
+    apply_edit_char(&mut executor, &mut st, '\t');
+    assert_eq!(st.buffer, "folder scripts/");
+    assert_eq!(st.cursor, "folder scripts".len());
+
+    run_source(&mut executor, "bind 'set mark-directories off'", false);
+    for prefix in ["folder ", "folder '"] {
+        let mut st = state(&format!("{prefix}sc"));
+        apply_edit_char(&mut executor, &mut st, '\t');
+        assert_eq!(st.buffer, format!("{prefix}scripts"));
+        assert_eq!(st.cursor, st.buffer.len());
+    }
+}
+
+#[test]
+fn tab_quotes_both_brackets_once_filename_quoting_is_triggered() {
+    let mut executor = executor_with("_f() { COMPREPLY=('[x]'); }; complete -o filenames -F _f f");
+    let mut st = state(r"f \[x");
+    apply_edit_char(&mut executor, &mut st, '\t');
+    assert_eq!(st.buffer, r"f \[x\] ");
+}
+
+#[test]
+fn completion_helper_empty_option_slice_supplies_no_argument() {
+    // bash-completion's _comp_split caller forwards all but its final
+    // parameter. A separate quoted empty string must still survive.
+    let executor = executor_with(
+        r#"capture() { result="$#:$*"; }
+           forward() { capture "${@:1:$#-1}" arr "${@:$#}"; }
+           forward data; empty=$result
+           forward -l data; options=$result
+           set -- a b
+           capture "${@:9}"; beyond=$result
+           capture ''"${@:1:0}"; adjacent=$result
+           capture "${*:1:0}"; star=$result"#,
+    );
+    for (name, expected) in [
+        ("empty", "2:arr data"),
+        ("options", "3:-l arr data"),
+        ("beyond", "0:"),
+        ("adjacent", "1:"),
+        ("star", "1:"),
+    ] {
+        assert_eq!(executor.env_vars()[name], expected, "{name}");
+    }
+}

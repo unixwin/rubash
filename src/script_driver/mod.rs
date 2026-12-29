@@ -5686,8 +5686,7 @@ fn candidate_is_directory<S: BuildHasher>(
 /// quote at all, and the quoting follows the quote context the
 /// completed word sits in — inside single quotes only the quote
 /// itself is special, inside double quotes the dollar set is,
-/// unquoted the rl_filename_quote_characters default set
-/// (" \t\n\"'`@$><=;|&{(") takes a backslash.
+/// unquoted matches use Bash's default backslash table.
 fn quote_completion_insertion(
     text: &str,
     policy: &crate::api::capabilities::CompletionPolicy,
@@ -5741,29 +5740,21 @@ fn quote_completion_insertion(
             out.push(c);
         }
     } else {
-        for c in text.chars() {
-            if matches!(
-                c,
-                ' ' | '\t'
-                    | '\n'
-                    | '"'
-                    | '\''
-                    | '`'
-                    | '@'
-                    | '$'
-                    | '>'
-                    | '<'
-                    | '='
-                    | ';'
-                    | '|'
-                    | '&'
-                    | '{'
-                    | '('
-                    | '\\'
-                    | '*'
-                    | '?'
-                    | '['
-            ) {
+        // complete.c:1836 make_quoted_replacement selects whether
+        // to quote. bashline.c:4480 bash_quote_filename then uses
+        // sh_backslash_quote's default table for the entire match.
+        if !text.chars().any(|c| FILENAME_QUOTE_CHARACTERS.contains(c))
+            && !crate::builtins::complete::completion_quote_context(
+                line,
+                line.len(),
+                &line[word_start..],
+            )
+            .found_quote
+        {
+            return text.to_owned();
+        }
+        for (i, c) in text.chars().enumerate() {
+            if crate::builtins::quoting::bstab_needs_quote(c) || (i == 0 && c == '#') {
                 out.push('\\');
             }
             out.push(c);
@@ -5879,7 +5870,7 @@ fn quote_quoted_completion(
 /// `completion_open_quote` found: the start of the completed text and the
 /// quote character. Returns whether the line changed.
 fn insert_quoted_completion(
-    executor: &Executor,
+    mark_directory: Option<bool>,
     st: &mut EditState,
     candidates: &[crate::api::capabilities::Candidate],
     policy: &crate::api::capabilities::CompletionPolicy,
@@ -5889,17 +5880,8 @@ fn insert_quoted_completion(
 ) -> bool {
     let (start, quote_char) = open_quote;
     let single = candidates.len() == 1;
-    let directory = single && candidate_is_directory(&candidates[0], policy, executor.env_vars());
     let insertion = if single {
-        // The engine marks a directory candidate with a trailing `/` — an
-        // insert-layer signal, not part of the name. readline adds the
-        // slash itself, behind the closing quote (append_to_match).
-        let text = candidates[0].text.as_str();
-        if directory {
-            text.strip_suffix('/').unwrap_or(text).to_string()
-        } else {
-            text.to_string()
-        }
+        candidates[0].text.clone()
     } else {
         let texts: Vec<String> = candidates.iter().map(|c| c.text.clone()).collect();
         common_prefix(&texts)
@@ -5937,10 +5919,10 @@ fn insert_quoted_completion(
         if !policy.suppress_append {
             tail.push(' ');
         }
-        if directory {
+        if let Some(mark) = mark_directory {
             // No double slash at the end of the line, none before a `/`
             // the line already holds after the match.
-            if !(at_end && buffer.ends_with('/')) && !line[end..].starts_with('/') {
+            if mark && !(at_end && buffer.ends_with('/')) && !line[end..].starts_with('/') {
                 buffer.push('/');
                 cursor += 1;
             }
@@ -6137,7 +6119,7 @@ fn perform_completion(executor: &mut Executor, st: &mut EditState, insert: bool)
     st.completion_tabbed = true;
     let line = st.buffer.clone();
     let point = st.cursor.min(line.len());
-    let (candidates, policy) = executor.complete_line_detailed(&line, point);
+    let (mut candidates, policy) = executor.complete_line_detailed(&line, point);
     if candidates.is_empty() {
         return;
     }
@@ -6151,9 +6133,30 @@ fn perform_completion(executor: &mut Executor, st: &mut EditState, insert: bool)
     } else {
         None
     };
+    // complete.c:1924 append_to_match: a directory with marking off
+    // still takes the directory branch (no space or closing quote).
+    let mark_directory = (insert
+        && candidates.len() == 1
+        && candidate_is_directory(&candidates[0], &policy, executor.env_vars()))
+    .then_some(mark_directories);
+    if mark_directory.is_some() {
+        // The engine marks directory candidates for host editors. Remove
+        // that mark before quoting and applying readline's append rules.
+        let text = &mut candidates[0].text;
+        if text.len() > 1 && text.ends_with('/') {
+            text.pop();
+        }
+    }
     if let Some(open_quote) = open_quote {
-        extended =
-            insert_quoted_completion(executor, st, &candidates, &policy, &line, point, open_quote);
+        extended = insert_quoted_completion(
+            mark_directory,
+            st,
+            &candidates,
+            &policy,
+            &line,
+            point,
+            open_quote,
+        );
     }
     if insert && open_quote.is_none() {
         let wordbreaks = crate::builtins::complete::comp_wordbreaks(&executor.shell_state.env_vars);
@@ -6187,23 +6190,21 @@ fn perform_completion(executor: &mut Executor, st: &mut EditState, insert: bool)
             } else {
                 !insertion.is_empty() || typed.is_empty()
             };
-        let insertion = quote_completion_insertion(&insertion, &policy, &line, word_start);
+        let insertion = quote_completion_insertion(&insertion, &policy, &line[..point], word_start);
         extended = inserts && insertion != typed;
         if extended || single {
             let mut buffer = String::with_capacity(line.len() + insertion.len() + 1);
             buffer.push_str(&line[..word_start]);
             buffer.push_str(&insertion);
             let mut cursor = word_start + insertion.len();
-            if single && !policy.suppress_append {
-                if candidate_is_directory(&candidates[0], &policy, executor.env_vars()) {
-                    if !insertion.ends_with('/') {
-                        buffer.push('/');
-                        cursor += 1;
-                    }
-                } else {
-                    buffer.push(' ');
+            if let Some(mark) = mark_directory {
+                if mark && !insertion.ends_with('/') && !line[point..].starts_with('/') {
+                    buffer.push('/');
                     cursor += 1;
                 }
+            } else if single && !policy.suppress_append && point == line.len() {
+                buffer.push(' ');
+                cursor += 1;
             }
             buffer.push_str(&line[point..]);
             st.buffer = buffer;

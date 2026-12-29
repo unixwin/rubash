@@ -138,7 +138,7 @@ fn needs_backslash(ch: char, prev: Option<char>) -> bool {
         // (shquote.c COPY_CHAR_P in the HANDLE_MULTIBYTE branch).
         return false;
     }
-    if bstab_needs_quote(ch) {
+    if crate::builtins::quoting::bstab_needs_quote(ch) {
         return true;
     }
     // shquote.c: `#` at the start of the string is a comment char.
@@ -150,38 +150,6 @@ fn needs_backslash(ch: char, prev: Option<char>) -> bool {
         return matches!(prev, None | Some(':' | '='));
     }
     false
-}
-
-/// GNU shquote.c `bstab` table: characters that always receive a backslash.
-/// Control characters (TAB, NL) are listed for fidelity to the C source but
-/// are caught earlier by the `is_control()` ansic_shouldquote gate.
-fn bstab_needs_quote(ch: char) -> bool {
-    matches!(
-        ch,
-        '\t' | '\n'
-            | ' '
-            | '!'
-            | '"'
-            | '$'
-            | '&'
-            | '\''
-            | '('
-            | ')'
-            | '*'
-            | ','
-            | ';'
-            | '<'
-            | '>'
-            | '?'
-            | '['
-            | '\\'
-            | ']'
-            | '^'
-            | '`'
-            | '{'
-            | '|'
-            | '}'
-    )
 }
 
 /// GNU strtrans.c ansic_quote over the raw byte string (printf %q of a
