@@ -384,12 +384,8 @@ impl Executor {
         expression: &str,
         value: String,
     ) -> Option<String> {
-        let Some((array_name, key)) = parse_array_subscript(expression) else {
-            return None;
-        };
-        let Some(array_name) = self.resolved_variable_name(array_name) else {
-            return None;
-        };
+        let (array_name, key) = parse_array_subscript(expression)?;
+        let array_name = self.resolved_variable_name(array_name)?;
         let array_name = array_name.as_str();
         if !is_shell_name(array_name)
             || is_marked_var(&self.shell_state.env_vars, READONLY_VARS, array_name)
