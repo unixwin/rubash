@@ -402,24 +402,15 @@ where
     // on this platform (rubash#1054). Bare `trap` keeps the trapped-only
     // listing in both modes.
     let list_all = posix && print_commands && selected.is_none();
-    let signals: Vec<String> = match selected {
-        Some(signals) => signals.to_vec(),
-        None if list_all => canonical_trap_order(platform),
-        None => canonical_trap_order(platform)
-            .into_iter()
-            .filter(|signal| trap_list(env_vars).contains(signal))
-            .collect(),
-    };
-
-    let orig_ignores = orig_ignored_signals(env_vars);
-    for signal in signals {
-        if let Some(action) = env_vars.get(&trap_key(&signal)) {
-            if actions_only {
+    let orig_ignores = actions_only.then(|| orig_ignored_signals(env_vars));
+    let mut show = |signal: &str| -> io::Result<()> {
+        if let Some(action) = env_vars.get(&trap_key(signal)) {
+            if let Some(orig_ignores) = &orig_ignores {
                 // GNU display_traps DISP_ACTIONONLY: a signal that was
                 // ignored when the shell started is skipped entirely; a
                 // runtime ignore ("trap '' SIG") prints an empty line.
-                if orig_ignores.iter().any(|ignored| ignored == &signal) {
-                    continue;
+                if orig_ignores.iter().any(|ignored| ignored == signal) {
+                    return Ok(());
                 }
                 writeln!(stdout, "{action}")?;
             } else {
@@ -427,7 +418,7 @@ where
                     stdout,
                     "trap -- {} {}",
                     shell_quote(action),
-                    display_signal_name(&signal, posix)
+                    display_signal_name(signal, posix)
                 )?;
             }
         } else if posix && (selected.is_some() || list_all) {
@@ -437,10 +428,24 @@ where
             // only trapped ones) — for explicitly selected signals and for
             // the whole-table `-p` listing (rubash#1054). The default
             // (non-posix) display never grows entries.
-            writeln!(stdout, "trap -- - {}", display_signal_name(&signal, posix))?;
+            writeln!(stdout, "trap -- - {}", display_signal_name(signal, posix))?;
         }
+        Ok(())
+    };
+
+    if let Some(signals) = selected {
+        return signals.iter().try_for_each(|signal| show(signal));
     }
-    Ok(())
+    // GNU builtins/trap.def:333 display_traps visits each slot in order.
+    // Decode our installed set once per listing, never once per slot.
+    // POSIX -p also needs the default dispositions, even for an empty set.
+    let installed = (!list_all).then(|| trap_list(env_vars));
+    if installed.as_ref().is_some_and(|set| set.is_empty()) {
+        return Ok(());
+    }
+    canonical_trap_order(platform)
+        .filter(|signal| installed.as_ref().is_none_or(|set| set.contains(*signal)))
+        .try_for_each(show)
 }
 
 /// The signal name `trap -p` prints for `signal`. POSIX mode strips the
@@ -458,21 +463,20 @@ fn display_signal_name(signal: &str, posix: bool) -> &str {
 /// Trap-table iteration order matching GNU trap.c display_traps: EXIT
 /// (index 0), real signals in numeric order, then DEBUG, ERROR, RETURN
 /// (rubash keys the ERR trap as "ERR").
-fn canonical_trap_order(platform: Platform) -> Vec<String> {
-    std::iter::once("EXIT".to_string())
+fn canonical_trap_order(platform: Platform) -> impl Iterator<Item = &'static str> {
+    std::iter::once("EXIT")
         .chain(platform.signal_table().iter().map(|entry| {
             // Slots 32/33 have no glibc name (sig_name holds ""); GNU's
             // whole-table listings print them as bare numbers
             // (`trap -- - 32`), so the order keeps them under their
             // signal number (rubash#1054).
             if entry.sig_name.is_empty() {
-                entry.number_str.to_string()
+                entry.number_str
             } else {
-                entry.sig_name.to_string()
+                entry.sig_name
             }
         }))
-        .chain(["DEBUG", "ERR", "RETURN"].iter().map(|s| s.to_string()))
-        .collect()
+        .chain(["DEBUG", "ERR", "RETURN"])
 }
 
 fn shell_quote(value: &str) -> String {
