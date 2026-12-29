@@ -641,13 +641,16 @@ impl Executor {
                         *value = self.convert_array_element_value(&name, value);
                     }
                 }
-                replace_typed_indexed_array(
-                    &mut self.shell_state.variables,
-                    &name,
-                    values.iter().cloned(),
-                );
-                store_indexed_array(&mut self.shell_state.env_vars, &name, values);
-                let _ = self.write_buffered_builtin_output(cmd, &[], &stderr);
+                store_indexed_array_state(&mut self.shell_state, &name, values);
+                if !stderr.is_empty()
+                    || !cmd.redirects.is_empty()
+                    || cmd.redirect_out.is_some()
+                    || cmd.append.is_some()
+                    || cmd.redirect_err.is_some()
+                    || cmd.redirect_err_append.is_some()
+                {
+                    let _ = self.write_buffered_builtin_output(cmd, &[], &stderr);
+                }
                 return 0;
             }
             let mut entries = if origin.is_some() {

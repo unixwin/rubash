@@ -399,8 +399,23 @@ pub(in crate::executor) fn format_indexed_array_storage(
     storage
 }
 
+fn format_indexed_array_slice(values: &[String]) -> String {
+    let est: usize = 3 + values.iter().map(|v| v.len() + 10).sum::<usize>();
+    let mut storage = String::with_capacity(est);
+    storage.push(STORAGE_WORD_PREFIX);
+    storage.push('(');
+    for (index, value) in values.iter().enumerate() {
+        if index != 0 {
+            storage.push(' ');
+        }
+        push_indexed_segment(&mut storage, index, value);
+    }
+    storage.push(')');
+    storage
+}
+
 pub(in crate::executor) fn format_indexed_array_values(values: Vec<String>) -> String {
-    format_indexed_array_storage(values.into_iter().enumerate().collect())
+    format_indexed_array_slice(&values)
 }
 
 fn feed_indexed_parse_cache(storage: &str, entries: &std::sync::Arc<BTreeMap<usize, String>>) {
@@ -1019,6 +1034,17 @@ fn push_indexed_segment(mirror: &mut String, index: usize, value: &str) {
         mirror.push('"');
         mirror.push_str(value);
         mirror.push('"');
+    } else if let Some(prefix) = value.strip_suffix('\n') {
+        if prefix
+            .bytes()
+            .all(|b| (0x20..0x7f).contains(&b) && b != b'\'' && b != b'\\')
+        {
+            mirror.push_str("$'");
+            mirror.push_str(prefix);
+            mirror.push_str("\\n'");
+        } else {
+            mirror.push_str(&quote_array_value(value));
+        }
     } else {
         mirror.push_str(&quote_array_value(value));
     }
@@ -1230,9 +1256,10 @@ pub(in crate::executor) fn store_indexed_array_state(
     name: &str,
     values: Vec<String>,
 ) {
-    let entries: BTreeMap<usize, String> = values.iter().cloned().enumerate().collect();
-    sync_typed_indexed_array(&mut state.variables, name, &entries);
-    store_indexed_array(&mut state.env_vars, name, values);
+    let storage = format_indexed_array_slice(&values);
+    replace_typed_indexed_array(&mut state.variables, name, values.into_iter());
+    state.env_vars.insert(name.to_string(), storage);
+    mark_env_name(&mut state.env_vars, ARRAY_VARS, name);
 }
 
 /// GNU subst.c:4807 dequote_string: strip every CTLESC carrier pair, keeping

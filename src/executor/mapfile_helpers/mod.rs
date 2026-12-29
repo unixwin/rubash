@@ -646,6 +646,10 @@ impl Executor {
             std::collections::BTreeMap::new()
         };
         mark_env_name(&mut self.shell_state.env_vars, "__RUBASH_ARRAY_VARS", name);
+        let mut needs_convert = self.shell_state.env_vars.attr_of(name).integer
+            || is_marked_var(&self.shell_state.env_vars, UPPERCASE_VARS, name)
+            || is_marked_var(&self.shell_state.env_vars, LOWERCASE_VARS, name)
+            || is_marked_var(&self.shell_state.env_vars, CAPCASE_VARS, name);
         let limit = count.filter(|limit| *limit > 0);
         let mut kept = 0usize;
         let mut skipped = 0usize;
@@ -706,12 +710,20 @@ impl Executor {
                         .get(name)
                         .map(|current| indexed_array_entries(current))
                         .unwrap_or_default();
+                    needs_convert = self.shell_state.env_vars.attr_of(name).integer
+                        || is_marked_var(&self.shell_state.env_vars, UPPERCASE_VARS, name)
+                        || is_marked_var(&self.shell_state.env_vars, LOWERCASE_VARS, name)
+                        || is_marked_var(&self.shell_state.env_vars, CAPCASE_VARS, name);
                 }
             }
             // rubash#3659: the callback above received the raw record
             // (GNU mapfile.def:195-203); the attribute conversion applies
             // at the bind, like bind_array_element.
-            let record = self.convert_array_element_value(name, &record);
+            let record = if needs_convert {
+                self.convert_array_element_value(name, &record)
+            } else {
+                record
+            };
             let previous_max = entries.keys().next_back().copied();
             entries.insert(target, record.clone());
             self.bind_mapfile_element_live(name, &entries, target, &record, previous_max);
