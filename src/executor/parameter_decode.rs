@@ -451,6 +451,7 @@ pub(in crate::executor) fn remove_matching_prefix(
     ) {
         return output;
     }
+    let prechecked = removal_pair_gates_clean(pattern, value);
     // rubash#4649: hoist staging of `pattern` and `value` once outside the
     // boundary loop for non-extglob patterns whenever `value` has no marker
     // pairs (`0xEE` / `CTLESC`), unlocking O(n) scans for newlines, control
@@ -476,7 +477,6 @@ pub(in crate::executor) fn remove_matching_prefix(
     // order the collected Vec produced. Boundaries that would split a
     // marker pair are not candidates (marker_pair_split_points).
     let split_points = marker_pair_split_points(value);
-    let prechecked = removal_pair_gates_clean(pattern, value);
     let candidate_matches = |word: &str| {
         if prechecked {
             removal_pattern_matches_prechecked(pattern, word, extglob)
@@ -539,6 +539,7 @@ pub(in crate::executor) fn remove_matching_suffix(
     ) {
         return output;
     }
+    let prechecked = removal_pair_gates_clean(pattern, value);
     // rubash#4649: hoist staging of `pattern` and `value` once outside the
     // boundary loop for non-extglob patterns whenever `value` has no marker
     // pairs (`0xEE` / `CTLESC`).
@@ -559,7 +560,6 @@ pub(in crate::executor) fn remove_matching_suffix(
     // with the same marker-pair split exclusion (rubash#1261: the `%`
     // form stranded the U+E000 sentinel half).
     let split_points = marker_pair_split_points(value);
-    let prechecked = removal_pair_gates_clean(pattern, value);
     let candidate_matches = |word: &str| {
         if prechecked {
             removal_pattern_matches_prechecked(pattern, word, extglob)
