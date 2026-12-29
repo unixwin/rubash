@@ -15,12 +15,12 @@
 //!  - second word of the simple command: `coproc a ! ...`,
 //!    `coproc NAME ! ...` (after COPROC WORD the parser commits
 //!    to the named form and demands a shell_command).
-//! A `!` after two or more words is a plain word and still
-//! parses (`coproc a b ! c`, `coproc echo hi !`), as does a
-//! quoted "!" (`coproc echo "!"`). A bare `coproc time ...`
-//! keeps its existing behavior (see the #1652 notes: the
-//! time-prefix coproc path itself diverges from GNU and is a
-//! separate issue).
+//!    A `!` after two or more words is a plain word and still
+//!    parses (`coproc a b ! c`, `coproc echo hi !`), as does a
+//!    quoted "!" (`coproc echo "!"`). A bare `coproc time ...`
+//!    keeps its existing behavior (see the #1652 notes: the
+//!    time-prefix coproc path itself diverges from GNU and is a
+//!    separate issue).
 //!
 //! Expectations verified against GNU bash. The error aborts the
 //! script at the offending line: earlier lines run, later lines

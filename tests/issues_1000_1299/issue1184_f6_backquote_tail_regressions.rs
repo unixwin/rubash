@@ -124,8 +124,15 @@ fn backquote_tail_assignment_route_control() {
     assert_gnu("x=`printf '%s' \\\\`\necho \"[$x]\"\n", "assign", "[\\]\n");
 }
 
-/// Control: a mid-body escaped backslash is untouched either way.
+/// Control: a mid-body escaped backslash folds to one `\` in the
+/// extracted body (`echo \x`), and the body's own parse then decides its
+/// fate. GNU folds `\x` to `x` (read_token_word strips the escape before
+/// any character), so GNU prints `[x]`. Under the owner-ruled rubash#2919
+/// contract an unquoted backslash before a path-segment byte stays
+/// literal — the accepted cost named in the issue (`echo a\b` -> `a\b`,
+/// `echo \n` -> `\n`) — so rubash prints `[\x]`. The expectation is the
+/// sanctioned #2919 divergence from GNU, not a GNU-measured value.
 #[test]
 fn backquote_mid_body_escaped_backslash_control() {
-    assert_gnu(r#"echo "[`echo \\x`]""#, "mid", "[x]\n");
+    assert_gnu(r#"echo "[`echo \\x`]""#, "mid", "[\\x]\n");
 }

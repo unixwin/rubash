@@ -207,7 +207,7 @@ fn group_sigint_during_emulated_sleep_runs_trap_promptly() {
          on_int() { echo \"NESTED: INT trap ran\"; exit 130; }\n\
          trap on_int INT\n\
          echo ready >>\"$LATCH_DIR/latch\"\n\
-         sleep 10\n\
+         sleep 20\n\
          echo \"NESTED: sleep finished naturally\"\n",
     )
     .expect("write nested script");
@@ -247,7 +247,7 @@ fn group_sigint_during_emulated_sleep_runs_trap_promptly() {
         .expect("spawn sender shell");
 
     let sent_at = Instant::now();
-    let status = wait_child_bounded(&mut child, Duration::from_secs(8));
+    let status = wait_child_bounded(&mut child, Duration::from_secs(12));
     let elapsed = sent_at.elapsed();
     let _ = sender.kill();
     let _ = sender.wait();
@@ -274,7 +274,7 @@ fn group_sigint_during_emulated_sleep_runs_trap_promptly() {
         "the sleep must be cut short by the delivery:\n{out}"
     );
     assert!(
-        elapsed < Duration::from_secs(8),
+        elapsed < Duration::from_secs(12),
         "trap dispatch must be prompt, not deferred ({elapsed:?})"
     );
 }

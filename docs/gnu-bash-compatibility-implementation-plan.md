@@ -485,7 +485,7 @@ Implement:
 Primary modules:
 
 - `src/parser/mod.rs`, `src/parser/parse_loop.rs`
-- `src/parser/conditional_command.rs`
+- `src/parser/conditional_command/mod.rs`, `src/parser/conditional_command/args_expr.rs`
 - `src/parser/array_element_assignment.rs`
 - `src/parser/arithmetic_for.rs`
 - `src/parser/extglob_pattern.rs`

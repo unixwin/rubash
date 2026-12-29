@@ -139,7 +139,7 @@ mod assignments {
         let tokens = tokenize(input);
         // PATH=/usr/bin: and $PATH are separate tokens because $ starts a new word
         assert!(
-            tokens.len() >= 1,
+            !tokens.is_empty(),
             "Expected at least 1 token, got {}",
             tokens.len()
         );
@@ -311,3 +311,6 @@ mod brace_expansion {
 
 #[path = "lexer_tests/edge_cases.rs"]
 mod edge_cases;
+
+#[path = "parameter_transform_tests/mod.rs"]
+mod parameter_transform_tests;

@@ -51,7 +51,9 @@ fn issue_2578_trailing_break_is_current_word() {
 
 #[test]
 fn issue_2578_colon_breaks_word() {
-    assert_eq!(probe_words("foo a:b", 7), "foo a : b|3|b");
+    // rubash#2846 carves out a single-ASCII-letter leading `X:` drive prefix;
+    // any colon after a multi-letter head breaks the word per COMP_WORDBREAKS.
+    assert_eq!(probe_words("foo aa:b", 8), "foo aa : b|3|b");
 }
 
 #[test]

@@ -6,8 +6,8 @@
 //! - `BASH` was forward-slash drive form (D:/...);
 //! - the self-injected TMPDIR default (no TMPDIR/TEMP/TMP in the parent
 //!   env) was backslash Windows form.
-//! Inherited values keep their verbatim import (GNU semantics); only
-//! self-produced values are normalized.
+//!   Inherited values keep their verbatim import (GNU semantics); only
+//!   self-produced values are normalized.
 
 use std::process::Command;
 

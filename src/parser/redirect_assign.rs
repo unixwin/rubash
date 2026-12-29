@@ -193,14 +193,20 @@ pub(super) fn assign_redirect_err_target(
             .clone()
             .or_else(|| command.redirect_out.clone())
         {
-            command.redirect_err_append = Some(Box::new(redirect_node_with_raw(
+            let mut err_mirror = redirect_node_with_raw(
                 "2>>",
                 Some(2),
                 &redirect.target,
                 &redirect.target_metadata.raw,
                 true,
                 false,
-            )));
+            );
+            err_mirror.memo_source = Some((
+                redirect.kind.clone(),
+                redirect.operator.clone(),
+                redirect.fd,
+            ));
+            command.redirect_err_append = Some(Box::new(err_mirror));
             return Some(index + 1);
         }
     }
@@ -270,18 +276,19 @@ pub(super) fn assign_output_redirect_raw(
     // ordered `redirects` list so fd-1 propagation never mistakes them for
     // the command's own stdout redirect. A `{var}` redirect allocates a
     // fresh descriptor (redir.c redir_varassign) and never binds fd 1.
+    let memo_source = (
+        redirect.kind.clone(),
+        redirect.operator.clone(),
+        redirect.fd,
+    );
     if redirect.fd_var.is_none() && redirect.fd.unwrap_or(1) == 1 {
         command.redirect_out = Some(Box::new(redirect));
     }
     if operator == "&>" {
-        command.redirect_err_append = Some(Box::new(redirect_node_with_raw(
-            operator,
-            Some(2),
-            target,
-            raw_target,
-            true,
-            false,
-        )));
+        let mut err_mirror =
+            redirect_node_with_raw(operator, Some(2), target, raw_target, true, false);
+        err_mirror.memo_source = Some(memo_source);
+        command.redirect_err_append = Some(Box::new(err_mirror));
     }
 }
 
@@ -306,17 +313,18 @@ pub(super) fn assign_append_redirect_raw(
     let redirect =
         redirect_node_with_fd_var_raw(operator, fd, fd_var, target, raw_target, true, false);
     command.redirects.push(redirect.clone());
+    let memo_source = (
+        redirect.kind.clone(),
+        redirect.operator.clone(),
+        redirect.fd,
+    );
     if redirect.fd_var.is_none() && redirect.fd.unwrap_or(1) == 1 {
         command.append = Some(Box::new(redirect));
     }
     if operator == "&>>" {
-        command.redirect_err_append = Some(Box::new(redirect_node_with_raw(
-            operator,
-            Some(2),
-            target,
-            raw_target,
-            true,
-            false,
-        )));
+        let mut err_mirror =
+            redirect_node_with_raw(operator, Some(2), target, raw_target, true, false);
+        err_mirror.memo_source = Some(memo_source);
+        command.redirect_err_append = Some(Box::new(err_mirror));
     }
 }

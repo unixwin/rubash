@@ -96,7 +96,7 @@ fn hash_records_the_as_found_relative_spelling() {
 #[test]
 fn hash_records_absolute_element_verbatim() {
     let root = fixture("absolute");
-    let body = format!("PATH=\"$FIX/rel1:/usr/bin:/bin\"\nfoo\ntype foo\n");
+    let body = "PATH=\"$FIX/rel1:/usr/bin:/bin\"\nfoo\ntype foo\n".to_string();
     let out = run(&root, &body);
     let abs = format!("{}/rel1/foo", root.display());
     assert!(

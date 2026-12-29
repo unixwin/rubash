@@ -76,7 +76,7 @@ fn case_pattern_raw_has_outside_quotes(raw: &str) -> bool {
             && chars.get(index + 1) == Some(&'(')
             && index
                 .checked_sub(1)
-                .map_or(true, |prev| chars[prev] != chars[index])
+                .is_none_or(|prev| chars[prev] != chars[index])
         {
             if let Some(close) = crate::lexer::skip_parenthesized_unit_corrected(&chars, index + 1)
             {
@@ -498,7 +498,14 @@ fn quote_aware_case_pattern(
             }
         }
         let segment = chars[start..index].iter().collect::<String>();
-        let expanded = expand_word(&segment);
+        // The segment between the source quotes is SOURCE text that never
+        // passed the lexer's dequote walk: apply the walk's entry contract
+        // (rubash#3816) so a literal byte colliding with a transport
+        // carrier rides as an owner-tagged raw-byte marker pair — GNU
+        // read_token_word's got_character (parse.y:5695-5700) puts a
+        // CTLESC in front of a raw CTLESC/CTLNUL byte at read time, so a
+        // bare carrier in the expanded word can only be quoting.
+        let expanded = expand_word(&crate::lexer::ansi::tag_literal_source_span(&segment));
         // The segment text between the source quotes is expanded, and
         // the decode runs in expansion-result mode: quote characters
         // the expansion produced are data, not pattern quoting, and
@@ -662,7 +669,8 @@ fn escape_case_pattern_literal(value: &str) -> String {
         if (ch as u32) == RAW_BYTE_MARKER_ESCAPE {
             if let Some(&payload) = chars.peek() {
                 if (RAW_BYTE_MARKER_FIRST..=RAW_BYTE_MARKER_LAST).contains(&(payload as u32)) {
-                    escaped.push(chars.next().expect("peeked raw-byte payload"));
+                    escaped.push(payload);
+                    let _ = chars.next();
                 }
             }
         }
@@ -676,130 +684,6 @@ fn escape_case_pattern_literal(value: &str) -> String {
         }
     }
     escaped
-}
-
-#[cfg(test)]
-mod case_arm_static_tests {
-    //! Perf #662: the static-literal short-circuit must agree with the
-    //! slow path per pattern shape — GNU execute_cmd.c:3686/3712
-    //! re-expands dynamic arms every attempt (match.c/cond.c), so only
-    //! proven-static text may borrow.
-    use super::case_arm_pattern_is_static_literal;
-    use crate::executor::Executor;
-    use crate::parser::CasePattern;
-    use std::borrow::Cow;
-
-    #[test]
-    fn static_shapes_borrow_stored_text() {
-        for shape in [
-            "foo",
-            "*.sh",
-            "[a-z]",
-            "a?c",
-            "a b",
-            "caf\u{e9}",
-            "+x%/=:;!#&@()|",
-        ] {
-            let pattern = CasePattern::new(shape.to_string(), 0, 0);
-            assert!(
-                case_arm_pattern_is_static_literal(&pattern.text, &pattern.raw_text),
-                "static {shape:?} rejected"
-            );
-            match Executor::new().expand_case_pattern(&pattern) {
-                Cow::Borrowed(text) => assert_eq!(text, shape),
-                Cow::Owned(_) => panic!("static {shape:?} took the slow path"),
-            }
-        }
-    }
-
-    #[test]
-    fn dynamic_shapes_take_slow_path() {
-        for (text, raw) in [
-            ("$v", "$v"),
-            ("`id`", "`id`"),
-            ("*", "\"*\""),
-            ("a", "'a'"),
-            ("\\a", "\\a"),
-            ("~/x", "~/x"),
-            ("{a,b}", "{a,b}"),
-            ("<(x)", "<(x)"),
-            ("a\u{e317}b", "a\u{e317}b"),
-            ("a\u{11}b", "a\u{11}b"),
-        ] {
-            assert!(
-                !case_arm_pattern_is_static_literal(text, raw),
-                "dynamic {raw:?} admitted"
-            );
-        }
-        let mut executor = Executor::new();
-        executor.set_env("V", "foo");
-        match executor.expand_case_pattern(&CasePattern::new("$V".to_string(), 0, 0)) {
-            Cow::Owned(text) => assert_eq!(text, "foo"),
-            Cow::Borrowed(_) => panic!("dynamic $V borrowed"),
-        }
-    }
-
-    #[test]
-    fn escquote_2421_shapes_expand_like_gnu() {
-        // rubash#2421: an escape pair in a quote-free case pattern must
-        // reach the matcher intact (GNU execute_cmd.c:3712-3736 +
-        // pathexp.c:212 quote_string_for_globbing): the quoted character
-        // is literal, an unquoted `*` after it stays a live glob. Before
-        // the fix the guard scheme detached the `\`, the expander ate
-        // the bare `"`/`$`, and `\"*` collapsed to `\*` (literal star).
-        for arm in [
-            "\\\"*", "\\$*", "\\a*", "\\\\*", "\\\"", "a\\\"b", "\\\"a", "*\\\"", "\\*", "\\[*",
-            "\\`*",
-        ] {
-            let pattern = CasePattern::new(arm.to_string(), 0, 0);
-            let mut executor = Executor::new();
-            assert_eq!(
-                executor.expand_case_pattern(&pattern).into_owned(),
-                arm,
-                "arm {arm:?} must survive expansion verbatim"
-            );
-        }
-        // The lexer spells `\"` / `\'` in word text as the data-quote
-        // carriers \x18 / \x17 (the backslash is consumed at read time);
-        // both must decode to the matcher's escape spelling.
-        for (text, expected) in [
-            ("\u{18}*", "\\\"*"),
-            ("a\u{18}b", "a\\\"b"),
-            ("\u{18}", "\\\""),
-            ("*\u{18}x", "*\\\"x"),
-            ("\u{17}*", "\\'*"),
-            ("a\u{17}b", "a\\'b"),
-        ] {
-            let pattern = CasePattern::new(text.to_string(), 0, 0);
-            let mut executor = Executor::new();
-            assert_eq!(
-                executor.expand_case_pattern(&pattern).into_owned(),
-                expected,
-                "carrier arm {text:?} must decode to {expected:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn arms_match_like_gnu_per_shape() {
-        for (script, code) in [
-            ("case foo in foo) true;; *) false;; esac", 0),
-            ("case foo in bar) true;; *) false;; esac", 1),
-            ("case foo in f*) true;; *) false;; esac", 0),
-            ("case 'a b' in a\\ b) true;; *) false;; esac", 0),
-            ("v=foo; case foo in $v) true;; *) false;; esac", 0),
-            ("v=bar; case foo in $v) true;; *) false;; esac", 1),
-            ("case foo in $(echo foo)) true;; *) false;; esac", 0),
-            ("v='f*'; case foo in \"$v\") true;; *) false;; esac", 1),
-            ("case a in \\a) true;; *) false;; esac", 0),
-        ] {
-            let tokens = crate::lexer::tokenize(script);
-            let ast = crate::parser::parse(&tokens);
-            let mut executor = Executor::new();
-            executor.execute_ast(&ast).ok();
-            assert_eq!(executor.last_exit_code(), code, "{script:?}");
-        }
-    }
 }
 
 impl Executor {
@@ -874,13 +758,15 @@ impl Executor {
         // class before any clause is tested (rubash#1130) — the
         // simple-command pre-scan never sees the subject.
         {
-            let scan_text = if case_command.word_metadata.raw.is_empty() {
-                case_command.word.as_str()
-            } else {
-                case_command.word_metadata.raw.as_str()
-            };
+            // rubash#4416: the scan adjudicates the COOKED word — the
+            // lexer's quote/escape carriers — exactly like a
+            // simple-command word; the raw spelling is display context
+            // only. Scanning the raw source made `'$x'` and `\$x` live
+            // references and raised a false nounset FATAL under set -u.
+            let raw = (!case_command.word_metadata.raw.is_empty())
+                .then_some(case_command.word_metadata.raw.as_str());
             if let Some(error) =
-                self.parameter_expansion_error_in_word_isolated_with_raw(scan_text, Some(scan_text))
+                self.parameter_expansion_error_in_word_isolated_with_raw(&case_command.word, raw)
             {
                 return self.raise_word_expansion_error(error);
             }
@@ -980,11 +866,35 @@ impl Executor {
                     if pattern_error.is_some() {
                         return true;
                     }
+                    if is_catchall_star_case_pattern(pattern) {
+                        return true;
+                    }
+                    if !nocasematch && is_static_ascii_case_literal(pattern) {
+                        return word == pattern.text;
+                    }
                     if pattern.text.contains('$') || pattern.text.contains('`') {
                         let raw = (!pattern.raw_text.is_empty()).then_some(pattern.raw_text.as_str());
-                        self.apply_parameter_assignment_expansions_in_word(&pattern.text);
+                        // rubash#4416: for an unquoted escaped pattern the
+                        // parser keeps the raw spelling (`{\$bar}`) so the
+                        // matcher can honor its escapes; the nounset scan
+                        // must judge the COOKED word instead — the dialect
+                        // every other pre-scan consumes — or `\$bar`
+                        // adjudicates as a live `$bar`. When the raw token
+                        // carried quotes the parser already stored the
+                        // cooked value, so only the escaped-only spelling
+                        // needs cooking.
+                        let scan_text = if pattern
+                            .raw_text
+                            .chars()
+                            .any(|ch| matches!(ch, '\'' | '"'))
+                        {
+                            pattern.text.clone()
+                        } else {
+                            crate::lexer::remove_shell_quotes(&pattern.text)
+                        };
+                        self.apply_parameter_assignment_expansions_in_word(&scan_text);
                         pattern_error = self
-                            .parameter_expansion_error_in_word_isolated_with_raw(&pattern.text, raw);
+                            .parameter_expansion_error_in_word_isolated_with_raw(&scan_text, raw);
                         if pattern_error.is_some() {
                             return true;
                         }
@@ -1021,11 +931,11 @@ impl Executor {
                     } else if nocasematch {
                         case_pattern_matches_nocase_with_word_chars(
                             &stripped,
-                            &word,
+                            word,
                             &mut word_chars,
                         )
                     } else {
-                        case_pattern_matches_with_word_chars(&stripped, &word, &mut word_chars)
+                        case_pattern_matches_with_word_chars(&stripped, word, &mut word_chars)
                     }
                 });
             if let Some(error) = pattern_error.take() {
@@ -1235,7 +1145,14 @@ impl Executor {
                 if chars[index] == '\\' {
                     if run_start < index {
                         let run: String = chars[run_start..index].iter().collect();
-                        output.push_str(&self.expand_case_pattern_run(&run));
+                        let tilde_prefix_quoted =
+                            run_start == 0 && run.starts_with('~') && !run.contains('/');
+                        output.push_str(
+                            &self.expand_case_pattern_run(
+                                &run,
+                                run_start == 0 && !tilde_prefix_quoted,
+                            ),
+                        );
                     }
                     // Emit the pair verbatim; a trailing lone `\` emits
                     // alone (the matcher reads it as a literal backslash).
@@ -1267,7 +1184,14 @@ impl Executor {
                     // passing through expansion here.
                     if run_start < index {
                         let run: String = chars[run_start..index].iter().collect();
-                        output.push_str(&self.expand_case_pattern_run(&run));
+                        let tilde_prefix_quoted =
+                            run_start == 0 && run.starts_with('~') && !run.contains('/');
+                        output.push_str(
+                            &self.expand_case_pattern_run(
+                                &run,
+                                run_start == 0 && !tilde_prefix_quoted,
+                            ),
+                        );
                     }
                     output.push('\\');
                     output.push(if chars[index] == crate::executor::markers::DATA_DQUOTE {
@@ -1279,11 +1203,47 @@ impl Executor {
                     run_start = index;
                     continue;
                 }
+                if chars[index] == crate::executor::markers::DATA_BACKSLASH {
+                    // rubash#4509: the lexer spells an unquoted `\\` pair
+                    // in word text as DATA_BACKSLASH — the backslash the
+                    // read consumed left its survivor as DATA, exactly
+                    // the CTLESC-marked backslash parse.y:5366-5398
+                    // produces. GNU re-emits that quoting for strmatch as
+                    // `\\` (execute_cmd.c:3733-3736 keeps the pattern's
+                    // backslashes for the matcher; quote_string_for_globbing
+                    // re-escapes every glob_char_p char, pathexp.c:212,
+                    // and glob_char_p includes `\`, pathexp.c:164-188), so
+                    // sm_loop.c:527 reads one literal backslash and a
+                    // bracket expression keeps its closing `]`. Letting
+                    // the carrier ride into the run expander restored a
+                    // SINGLE `\`, and the decode then read `\]` as a
+                    // quoted member: `*[\"\$\`\\]*` never matched a
+                    // backslash (shellquote's both-algos arm). Emit the
+                    // matcher spelling directly — the same doubling
+                    // conditional.rs applies to the `[[ == ]]` RHS
+                    // (rubash#1092).
+                    if run_start < index {
+                        let run: String = chars[run_start..index].iter().collect();
+                        let tilde_prefix_quoted =
+                            run_start == 0 && run.starts_with('~') && !run.contains('/');
+                        output.push_str(
+                            &self.expand_case_pattern_run(
+                                &run,
+                                run_start == 0 && !tilde_prefix_quoted,
+                            ),
+                        );
+                    }
+                    output.push('\\');
+                    output.push('\\');
+                    index += 1;
+                    run_start = index;
+                    continue;
+                }
                 index += 1;
             }
             if run_start < chars.len() {
                 let run: String = chars[run_start..].iter().collect();
-                output.push_str(&self.expand_case_pattern_run(&run));
+                output.push_str(&self.expand_case_pattern_run(&run, run_start == 0));
             }
             let restored = output.replace(PROTECTED_CASE_PATTERN_BACKSLASH, "\\");
             // No surrounding-quote strip: quotes at the edges of the
@@ -1306,8 +1266,22 @@ impl Executor {
     /// applied to the protected text (rubash#2421). The decode runs in
     /// expansion-result mode: quote characters the expansion produced
     /// are data, not pattern quoting (rubash#2428).
-    fn expand_case_pattern_run(&mut self, run: &str) -> String {
-        let expanded = self.expand_word_mut(run);
+    fn expand_case_pattern_run(&mut self, run: &str, at_word_start: bool) -> String {
+        let expanded = if at_word_start {
+            self.expand_word_mut(run)
+        } else {
+            // Continuation runs after an escape pair are not word-initial:
+            // keep embedded parameter/command/arithmetic expansion (including
+            // `:=` assignment side effects) without re-running word-initial
+            // tilde expansion on a following literal `~` (e.g. `\\~/x`).
+            let _xpass = crate::executor::expand_braced_indices::SubXpassFrame::new();
+            let _wctx = crate::executor::expand_braced_indices::WordCtxGuard::new_if_absent();
+            self.apply_parameter_assignment_expansions_in_word(run);
+            self.expand_embedded_parameters_mut_with_context(
+                run,
+                SubstitutionQuoteContext::Unquoted,
+            )
+        };
         decode_case_pattern_expansion(&expanded)
     }
 
@@ -1324,10 +1298,8 @@ impl Executor {
         let mut map = std::collections::HashMap::new();
         let mut rest = raw;
         while let Some((_, end, name)) = find_case_pattern_array_at(rest) {
-            if !map.contains_key(&name) {
-                let entry = self.case_pattern_array_at_first(&name);
-                map.insert(name, entry);
-            }
+            map.entry(name.clone())
+                .or_insert_with(|| self.case_pattern_array_at_first(&name));
             rest = &rest[end..];
         }
         map
@@ -1541,5 +1513,206 @@ impl Executor {
         }
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod case_arm_static_tests {
+    //! Perf #662: the static-literal short-circuit must agree with the
+    //! slow path per pattern shape — GNU execute_cmd.c:3686/3712
+    //! re-expands dynamic arms every attempt (match.c/cond.c), so only
+    //! proven-static text may borrow.
+    use super::case_arm_pattern_is_static_literal;
+    use crate::executor::Executor;
+    use crate::parser::CasePattern;
+    use std::borrow::Cow;
+
+    #[test]
+    fn static_shapes_borrow_stored_text() {
+        for shape in [
+            "foo",
+            "*.sh",
+            "[a-z]",
+            "a?c",
+            "a b",
+            "caf\u{e9}",
+            "+x%/=:;!#&@()|",
+        ] {
+            let pattern = CasePattern::new(shape.to_string(), 0, 0);
+            assert!(
+                case_arm_pattern_is_static_literal(&pattern.text, &pattern.raw_text),
+                "static {shape:?} rejected"
+            );
+            match Executor::new().expand_case_pattern(&pattern) {
+                Cow::Borrowed(text) => assert_eq!(text, shape),
+                Cow::Owned(_) => panic!("static {shape:?} took the slow path"),
+            }
+        }
+    }
+
+    #[test]
+    fn dynamic_shapes_take_slow_path() {
+        for (text, raw) in [
+            ("$v", "$v"),
+            ("`id`", "`id`"),
+            ("*", "\"*\""),
+            ("a", "'a'"),
+            ("\\a", "\\a"),
+            ("~/x", "~/x"),
+            ("{a,b}", "{a,b}"),
+            ("<(x)", "<(x)"),
+            ("a\u{e317}b", "a\u{e317}b"),
+            ("a\u{11}b", "a\u{11}b"),
+        ] {
+            assert!(
+                !case_arm_pattern_is_static_literal(text, raw),
+                "dynamic {raw:?} admitted"
+            );
+        }
+        let mut executor = Executor::new();
+        executor.set_env("V", "foo");
+        match executor.expand_case_pattern(&CasePattern::new("$V".to_string(), 0, 0)) {
+            Cow::Owned(text) => assert_eq!(text, "foo"),
+            Cow::Borrowed(_) => panic!("dynamic $V borrowed"),
+        }
+    }
+
+    #[test]
+    fn escquote_2421_shapes_expand_like_gnu() {
+        // rubash#2421: an escape pair in a quote-free case pattern must
+        // reach the matcher intact (GNU execute_cmd.c:3712-3736 +
+        // pathexp.c:212 quote_string_for_globbing): the quoted character
+        // is literal, an unquoted `*` after it stays a live glob. Before
+        // the fix the guard scheme detached the `\`, the expander ate
+        // the bare `"`/`$`, and `\"*` collapsed to `\*` (literal star).
+        for arm in [
+            "\\\"*", "\\$*", "\\a*", "\\\\*", "\\\"", "a\\\"b", "\\\"a", "*\\\"", "\\*", "\\[*",
+            "\\`*",
+        ] {
+            let pattern = CasePattern::new(arm.to_string(), 0, 0);
+            let mut executor = Executor::new();
+            assert_eq!(
+                executor.expand_case_pattern(&pattern).into_owned(),
+                arm,
+                "arm {arm:?} must survive expansion verbatim"
+            );
+        }
+        // The lexer spells `\"` / `\'` in word text as the data-quote
+        // carriers \x18 / \x17 (the backslash is consumed at read time);
+        // both must decode to the matcher's escape spelling.
+        for (text, expected) in [
+            ("\u{18}*", "\\\"*"),
+            ("a\u{18}b", "a\\\"b"),
+            ("\u{18}", "\\\""),
+            ("*\u{18}x", "*\\\"x"),
+            ("\u{17}*", "\\'*"),
+            ("a\u{17}b", "a\\'b"),
+        ] {
+            let pattern = CasePattern::new(text.to_string(), 0, 0);
+            let mut executor = Executor::new();
+            assert_eq!(
+                executor.expand_case_pattern(&pattern).into_owned(),
+                expected,
+                "carrier arm {text:?} must decode to {expected:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn arms_match_like_gnu_per_shape() {
+        for (script, code) in [
+            ("case foo in foo) true;; *) false;; esac", 0),
+            ("case foo in bar) true;; *) false;; esac", 1),
+            ("case foo in f*) true;; *) false;; esac", 0),
+            ("case 'a b' in a\\ b) true;; *) false;; esac", 0),
+            ("v=foo; case foo in $v) true;; *) false;; esac", 0),
+            ("v=bar; case foo in $v) true;; *) false;; esac", 1),
+            ("case foo in $(echo foo)) true;; *) false;; esac", 0),
+            ("v='f*'; case foo in \"$v\") true;; *) false;; esac", 1),
+            ("case a in \\a) true;; *) false;; esac", 0),
+        ] {
+            let tokens = crate::lexer::tokenize(script);
+            let ast = crate::parser::parse(&tokens);
+            let mut executor = Executor::new();
+            executor.execute_ast(&ast).ok();
+            assert_eq!(executor.last_exit_code(), code, "{script:?}");
+        }
+    }
+}
+
+fn is_catchall_star_case_pattern(pattern: &crate::parser::CasePattern) -> bool {
+    pattern.text == "*"
+        && (pattern.raw_text.is_empty() || pattern.raw_text == "*")
+        && pattern.operator_metadata.is_empty()
+}
+
+fn is_static_ascii_case_literal(pattern: &crate::parser::CasePattern) -> bool {
+    !pattern.has_glob
+        && !pattern.has_extglob
+        && pattern.operator_metadata.is_empty()
+        && (pattern.raw_text.is_empty() || pattern.raw_text == pattern.text)
+        && !pattern.text.is_empty()
+        && pattern.text.bytes().all(|b| {
+            b.is_ascii()
+                && b >= 0x20
+                && !matches!(
+                    b,
+                    b'*' | b'?'
+                        | b'['
+                        | b']'
+                        | b'\\'
+                        | b'$'
+                        | b'`'
+                        | b'\''
+                        | b'"'
+                        | b'~'
+                        | b'('
+                        | b')'
+                        | b'@'
+                        | b'!'
+                        | b'+'
+                )
+        })
+}
+
+#[cfg(test)]
+mod case_static_literal_fastpath_tests {
+    use super::*;
+    use crate::parser::CasePattern;
+
+    fn mk_pat(text: &str, raw_text: &str, has_glob: bool) -> CasePattern {
+        CasePattern {
+            text: text.to_string(),
+            raw_text: raw_text.to_string(),
+            operators: Vec::new(),
+            operator_metadata: Vec::new(),
+            extglob_patterns: Vec::new(),
+            clause_index: 0,
+            pattern_index: 0,
+            has_glob,
+            has_extglob: false,
+            negated_extglob: false,
+        }
+    }
+
+    #[test]
+    fn static_literal_and_catchall_star_gates() {
+        assert!(is_static_ascii_case_literal(&mk_pat("foo", "foo", false)));
+        assert!(is_static_ascii_case_literal(&mk_pat("bar_123", "", false)));
+        assert!(!is_static_ascii_case_literal(&mk_pat("foo*", "foo*", true)));
+        assert!(!is_static_ascii_case_literal(&mk_pat("$x", "$x", false)));
+        assert!(!is_static_ascii_case_literal(&mk_pat(
+            "foo", "'foo'", false
+        )));
+        assert!(!is_static_ascii_case_literal(&mk_pat(
+            "~root", "~root", false
+        )));
+        assert!(!is_static_ascii_case_literal(&mk_pat(
+            "café", "café", false
+        )));
+
+        assert!(is_catchall_star_case_pattern(&mk_pat("*", "*", true)));
+        assert!(!is_catchall_star_case_pattern(&mk_pat("*", "'*'", false)));
+        assert!(!is_catchall_star_case_pattern(&mk_pat("*a", "*a", true)));
     }
 }

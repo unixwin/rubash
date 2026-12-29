@@ -35,7 +35,7 @@
 #![cfg(windows)]
 
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 /// Writes the sourced fixtures under a unique temp dir and returns it. Each
@@ -48,7 +48,7 @@ fn fixture_dir(tag: &str) -> PathBuf {
     dir
 }
 
-fn write_fixture(dir: &PathBuf, name: &str, body: &str) {
+fn write_fixture(dir: &Path, name: &str, body: &str) {
     std::fs::write(dir.join(name), body).expect("write fixture");
 }
 

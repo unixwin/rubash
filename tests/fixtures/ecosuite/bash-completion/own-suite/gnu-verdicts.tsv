@@ -1,0 +1,2249 @@
+file	test	verdict	failbody
+test_2to3.py	Test2to3::test_1	ok	-
+test_2to3.py	Test2to3::test_2	skipped	Command not found
+test_7z.py	Test7z::test_1	ok	-
+test_7z.py	Test7z::test_2	ok	-
+test_7z.py	Test7z::test_3	ok	-
+test_7z.py	Test7z::test_4	ok	-
+test_7z.py	Test7z::test_5	skipped	Command not found
+test_7z.py	Test7z::test_6	ok	-
+test_7z.py	Test7z::test_7	ok	-
+test_a2ps.py	TestA2ps::test_1	ok	-
+test_a2ps.py	TestA2ps::test_options	skipped	Command not found
+test_a2x.py	TestA2x::test_1	ok	-
+test_a2x.py	TestA2x::test_2	skipped	Command not found
+test_abook.py	TestAbook::test_1	skipped	Command not found
+test_aclocal.py	TestAclocal::test_1	not-ok	failure: >       assert completion | E       assert <CompletionResult []>
+test_aclocal.py	TestAclocal::test_2	skipped	Command not found
+test_acpi.py	TestAcpi::test_1	skipped	Command not found
+test_acroread.py	TestAcroread::test_1	ok	-
+test_adb.py	TestAdb::test_1	ok	-
+test_adb.py	TestAdb::test_2	skipped	Command not found
+test_add_members.py	TestAddMembers::test_1	ok	-
+test_alias.py	TestAlias::test_1	ok	-
+test_alias.py	TestAlias::test_2	ok	-
+test_alias.py	TestAlias::test_alias_at_point	ok	-
+test_alias.py	TestAlias::test_options	ok	-
+test_alias.py	TestAlias::test_p	ok	-
+test_alpine.py	TestAlpine::test_1	skipped	Command not found
+test_animate.py	TestAnimate::test_1	ok	-
+test_ant.py	TestAnt::test_1	skipped	Command not found
+test_ant.py	TestAnt::test_2	ok	-
+test_ant.py	TestAnt::test_3	ok	-
+test_ant.py	TestAnt::test_4	ok	-
+test_ant.py	TestAnt::test_5	ok	-
+test_apache2ctl.py	TestApache2ctl::test_1	ok	-
+test_appdata_validate.py	TestAppdataValidate::test_1	ok	-
+test_appdata_validate.py	TestAppdataValidate::test_2	skipped	Command not found
+test_apt_build.py	TestAptBuild::test_1	ok	-
+test_apt_cache.py	TestAptCache::test_1	ok	-
+test_apt_cache.py	TestAptCache::test_2	ok	-
+test_apt_cache.py	TestAptCache::test_special_at_point	ok	-
+test_apt_get.py	TestAptGet::test_1	ok	-
+test_apt_get.py	TestAptGet::test_2	ok	-
+test_apt_get.py	TestAptGet::test_build_dep_dirs	ok	-
+test_apt_mark.py	TestAptMark::test_1	ok	-
+test_apt_mark.py	TestAptMark::test_2	ok	-
+test_apt_mark.py	TestAptMark::test_3	ok	-
+test_apt_mark.py	TestAptMark::test_4	ok	-
+test_apt_mark.py	TestAptMark::test_5	ok	-
+test_apt_mark.py	TestAptMark::test_unknown_option	ok	-
+test_aptitude.py	TestAptitude::test_1	ok	-
+test_aptitude.py	TestAptitude::test_long_options	skipped	Command not found
+test_aptitude.py	TestAptitude::test_no_i_with_u	ok	-
+test_aptitude.py	TestAptitude::test_no_u_with_i	ok	-
+test_aptitude.py	TestAptitude::test_options	skipped	Command not found
+test_arch.py	TestArch::test_1	skipped	No completion for command arch
+test_arp.py	TestArp::test_1	skipped	Command not found
+test_arp.py	TestArp::test_2	skipped	Command not found
+test_arping.py	TestArping::test_1	ok	-
+test_arping.py	TestArping::test_2	skipped	Command not found
+test_arpspoof.py	TestArpspoof::test_1	skipped	Command not found
+test_asciidoc.py	TestAsciidoc::test_1	ok	-
+test_asciidoc.py	TestAsciidoc::test_2	skipped	Command not found
+test_aspell.py	TestAspell::test_1	ok	-
+test_autoconf.py	TestAutoconf::test_1	ok	-
+test_autoheader.py	TestAutoheader::test_1	ok	-
+test_automake.py	TestAutomake::test_1	ok	-
+test_automake.py	TestAutomake::test_2	skipped	Command not found
+test_autoreconf.py	TestAutoreconf::test_1	ok	-
+test_autorpm.py	TestAutorpm::test_1	ok	-
+test_autoscan.py	TestAutoscan::test_1	ok	-
+test_autoscan.py	TestAutoscan::test_2	skipped	Command not found
+test_autossh.py	TestAutossh::test_1	skipped	Command not found
+test_autoupdate.py	TestAutoupdate::test_1	ok	-
+test_avahi_browse.py	TestAvahiBrowse::test_no_service_type_with_a	ok	-
+test_avahi_browse.py	TestAvahiBrowse::test_options	skipped	Command not found
+test_avahi_browse.py	TestAvahiBrowse::test_service_types	skipped	Command not found
+test_avahi_browse.py	TestAvahiBrowse::test_unknown_option	ok	-
+test_avctrl.py	TestAvctrl::test_1	ok	-
+test_awk.py	TestAwk::test_1	ok	-
+test_awk.py	TestAwk::test_options	ok	-
+test_b2sum.py	TestB2sum::test_1	skipped	No completion for command b2sum
+test_b2sum.py	TestB2sum::test_options	skipped	No completion for command b2sum
+test_badblocks.py	TestBadblocks::test_1	ok	-
+test_badblocks.py	TestBadblocks::test_2	ok	-
+test_base32.py	TestBase32::test_1	ok	-
+test_base32.py	TestBase32::test_options	ok	-
+test_base64.py	TestBase64::test_1	ok	-
+test_base64.py	TestBase64::test_options	ok	-
+test_basenc.py	TestBasenc::test_1	ok	-
+test_basenc.py	TestBasenc::test_options	ok	-
+test_bash.py	TestBash::test_1	ok	-
+test_bc.py	TestBc::test_1	ok	-
+test_bind.py	TestBind::test_1	ok	-
+test_bind.py	TestBind::test_2	ok	-
+test_bison.py	TestBison::test_1	skipped	Command not found
+test_bk.py	TestBk::test_1	ok	-
+test_bmake.py	TestBmake::test_options	skipped	Command not found
+test_brctl.py	TestBrctl::test_1	ok	-
+test_bsdtar.py	TestBsdtar::test_readable_archives	not-ok	failure: >       assert completion == "test.pax test.rar".split() | E       AssertionError: assert <CompletionResult []> == ['test.pax', 'test.rar']
+test_bsdtar.py	TestBsdtar::test_writable_archives	not-ok	failure: >       assert completion == "test.pax test.shar".split() | E       AssertionError: assert <CompletionResult []> == ['test.pax', 'test.shar']
+test_btdownloadcurses_py.py	TestBtdownloadcursesPy::test_1	ok	-
+test_btdownloadgui_py.py	TestBtdownloadguiPy::test_1	ok	-
+test_btdownloadheadless_py.py	TestBtdownloadheadlessPy::test_1	ok	-
+test_bts.py	TestBts::test_1	ok	-
+test_bts.py	TestBts::test_2	ok	-
+test_bzip2.py	TestBzip2::test_1	ok	-
+test_bzip2.py	TestBzip2::test_2	ok	-
+test_bzip2.py	TestBzip2::test_3	ok	-
+test_cal.py	TestCal::test_1	ok	-
+test_cal.py	TestCal::test_2	ok	-
+test_cancel.py	TestCancel::test_1	skipped	Could not add test print job
+test_cardctl.py	TestCardctl::test_1	ok	-
+test_carton.py	TestCarton::test_commands	skipped	Command not found
+test_carton.py	TestCarton::test_install_options	skipped	Command not found
+test_cat.py	TestCat::test_1	ok	-
+test_cat.py	TestCat::test_options	ok	-
+test_cc.py	TestCc::test_1	ok	-
+test_ccache.py	TestCcache::test_1	skipped	Command not found
+test_ccache.py	TestCcache::test_2	skipped	Command not found
+test_ccache.py	TestCcache::test_3	ok	-
+test_ccache.py	TestCcache::test_4	ok	-
+test_ccache.py	TestCcache::test_5	skipped	Command not found
+test_ccache.py	TestCcache::test_6	ok	-
+test_ccze.py	TestCcze::test_1	skipped	Command not found
+test_ccze.py	TestCcze::test_2	ok	-
+test_ccze.py	TestCcze::test_3	ok	-
+test_ccze.py	TestCcze::test_4	skipped	Command not found
+test_cd.py	TestCd::test_1	ok	-
+test_cd.py	TestCd::test_2	ok	-
+test_cd.py	TestCd::test_3	ok	-
+test_cd.py	TestCd::test_4	ok	-
+test_cd.py	TestCd::test_cdable_vars	ok	-
+test_cd.py	TestCd::test_cdable_vars_2	ok	-
+test_cd.py	TestCd::test_cdpath_leading_colon	ok	-
+test_cd.py	TestCd::test_dir_at_point	ok	-
+test_cd.py	TestCd::test_options	ok	-
+test_cdrecord.py	TestCdrecord::test_1	ok	-
+test_cfagent.py	TestCfagent::test_1	skipped	Command not found
+test_cfrun.py	TestCfrun::test_1	ok	-
+test_chage.py	TestChage::test_1	ok	-
+test_chage.py	TestChage::test_2	ok	-
+test_change_pw.py	TestChangePw::test_1	ok	-
+test_check_db.py	TestCheckDb::test_1	ok	-
+test_check_perms.py	TestCheckPerms::test_1	ok	-
+test_checksec.py	TestChecksec::test_1	skipped	Command not found
+test_chflags.py	TestChflags::test_basic	skipped	No completion for command chflags
+test_chflags.py	TestChflags::test_first_word	skipped	No completion for command chflags
+test_chflags.py	TestChflags::test_options	skipped	No completion for command chflags
+test_chflags.py	TestChflags::test_options_after_R	skipped	No completion for command chflags
+test_chfn.py	TestChfn::test_1	ok	-
+test_chgrp.py	TestChgrp::test_1	ok	-
+test_chkconfig.py	TestChkconfig::test_1	ok	-
+test_chkconfig.py	TestChkconfig::test_2	ok	-
+test_chmod.py	TestChmod::test_1	ok	-
+test_chmod.py	TestChmod::test_2	ok	-
+test_chmod.py	TestChmod::test_3	ok	-
+test_chmod.py	TestChmod::test_4	ok	-
+test_chmod.py	TestChmod::test_5	ok	-
+test_chown.py	TestChown::test_1	ok	-
+test_chown.py	TestChown::test_2	ok	-
+test_chown.py	TestChown::test_3	ok	-
+test_chown.py	TestChown::test_4	ok	-
+test_chown.py	TestChown::test_5	ok	-
+test_chown.py	TestChown::test_6	ok	-
+test_chown.py	TestChown::test_7[f\\ o\\ o\\.\\bar:]	ok	-
+test_chown.py	TestChown::test_7[foo\\_b\\ a\\.r\\ :]	ok	-
+test_chown.py	TestChown::test_7[fu\\ nky.user:]	ok	-
+test_chown.py	TestChown::test_7[funky.user:]	ok	-
+test_chown.py	TestChown::test_7[funky\\ user:]	ok	-
+test_chown.py	TestChown::test_7[funky\\.user:]	ok	-
+test_chown.py	TestChown::test_8	ok	-
+test_chown.py	TestChown::test_9	ok	-
+test_chpasswd.py	TestChpasswd::test_1	ok	-
+test_chromium_browser.py	TestChromiumBrowser::test_1	ok	-
+test_chromium_browser.py	TestChromiumBrowser::test_2	xfail	! chromium-browser --help &>/dev/null
+test_chromium_browser.py	TestChromiumBrowser::test_proxy_server_host	ok	-
+test_chromium_browser.py	TestChromiumBrowser::test_proxy_server_scheme	ok	-
+test_chronyc.py	TestChronyc::test_1	skipped	Command not found
+test_chronyc.py	TestChronyc::test_2	skipped	Command not found
+test_chroot.py	TestChroot::test_1	ok	-
+test_chroot.py	TestChroot::test_2	ok	-
+test_chroot.py	TestChroot::test_options	ok	-
+test_chrpath.py	TestChrpath::test_1	ok	-
+test_chrpath.py	TestChrpath::test_2	skipped	Command not found
+test_chsh.py	TestChsh::test_1	ok	-
+test_chsh.py	TestChsh::test_3	ok	-
+test_chsh.py	TestChsh::test_chroot_shells	ok	-
+test_chsh.py	TestChsh::test_shells	ok	-
+test_ci.py	TestCi::test_1	ok	-
+test_ciptool.py	TestCiptool::test_1	ok	-
+test_civclient.py	TestCivclient::test_1	skipped	Command not found
+test_civserver.py	TestCivserver::test_1	skipped	Command not found
+test_cksfv.py	TestCksfv::test_1	skipped	Command not found
+test_cksum.py	TestCksum::test_1	skipped	No completion for command cksum
+test_cksum.py	TestCksum::test_options	skipped	No completion for command cksum
+test_cleanarch.py	TestCleanarch::test_1	ok	-
+test_clisp.py	TestClisp::test_1	ok	-
+test_clone_member.py	TestCloneMember::test_1	ok	-
+test_co.py	TestCo::test_1	ok	-
+test_colordiff.py	TestColordiff::test_basic	ok	-
+test_colordiff.py	TestColordiff::test_options	skipped	Command not found
+test_comm.py	TestComm::test_1	ok	-
+test_comm.py	TestComm::test_options	ok	-
+test_compare.py	TestCompare::test_1	ok	-
+test_compgen.py	TestCompgen::test_1	ok	-
+test_complete.py	TestComplete::test_1	ok	-
+test_complete.py	TestComplete::test_2	ok	-
+test_composite.py	TestComposite::test_1	ok	-
+test_config_list.py	TestConfigList::test_1	ok	-
+test_configure.py	TestConfigure::test_1	skipped	Command not found
+test_configure.py	TestConfigure::test_2	ok	-
+test_configure.py	TestConfigure::test_unknown_filedir_fallback	ok	-
+test_configure.py	TestConfigure::test_unknown_split_filedir_fallback	ok	-
+test_conjure.py	TestConjure::test_1	ok	-
+test_convert.py	TestConvert::test_1	ok	-
+test_convert.py	TestConvert::test_2	skipped	Command not found
+test_convert.py	TestConvert::test_3	skipped	Command not found
+test_cowsay.py	TestCowsay::test_1	ok	-
+test_cp.py	TestCp::test_1	ok	-
+test_cp.py	TestCp::test_options	ok	-
+test_cpan2dist.py	TestCpan2dist::test_1	skipped	Command not found
+test_cpio.py	TestCpio::test_1	ok	-
+test_cpio.py	TestCpio::test_2	ok	-
+test_cplusplus.py	TestCPlusPlus::test_1	ok	-
+test_cppcheck.py	TestCppcheck::test_1	ok	-
+test_cppcheck.py	TestCppcheck::test_2	skipped	Command not found
+test_cppcheck.py	TestCppcheck::test_3	ok	-
+test_cppcheck.py	TestCppcheck::test_4	ok	-
+test_cppcheck.py	TestCppcheck::test_5	ok	-
+test_cppcheck.py	TestCppcheck::test_6	ok	-
+test_cppcheck.py	TestCppcheck::test_7	ok	-
+test_createdb.py	TestCreatedb::test_1	skipped	Command not found
+test_createuser.py	TestCreateuser::test_1	xfail	! createuser --help &>/dev/null
+test_crontab.py	TestCrontab::test_1	ok	-
+test_crontab.py	TestCrontab::test_no_l_with_r	ok	-
+test_crontab.py	TestCrontab::test_only_u_with_l	ok	-
+test_cryptsetup.py	TestCryptsetup::test_1	ok	-
+test_cryptsetup.py	TestCryptsetup::test_2	skipped	Command not found
+test_csplit.py	TestCsplit::test_1	ok	-
+test_csplit.py	TestCsplit::test_options	ok	-
+test_curl.py	TestCurl::test_1	ok	-
+test_curl.py	TestCurl::test_2	ok	-
+test_curl.py	TestCurl::test_3	ok	-
+test_curl.py	TestCurl::test_4	ok	-
+test_curl.py	TestCurl::test_data_atfile	ok	-
+test_curl.py	TestCurl::test_data_atfile_dir	ok	-
+test_curl.py	TestCurl::test_help_all_option	ok	-
+test_curl.py	TestCurl::test_interface_ipv6	ok	-
+test_curl.py	TestCurl::test_proto_default	ok	-
+test_curl.py	TestCurl::test_unknown_option	ok	-
+test_curlie.py	TestCurlie::test_options	skipped	No completion for command curlie
+test_cut.py	TestCut::test_1	ok	-
+test_cut.py	TestCut::test_options	ok	-
+test_cvs.py	TestCvs::test_1	ok	-
+test_cvs.py	TestCvs::test_2	ok	-
+test_cvs.py	TestCvs::test_3	ok	-
+test_cvs.py	TestCvs::test_4	skipped	Command not found
+test_cvs.py	TestCvs::test_5	ok	-
+test_cvs.py	TestCvs::test_6	ok	-
+test_cvs.py	TestCvs::test_7	ok	-
+test_cvs.py	TestCvs::test_8	ok	-
+test_cvs.py	TestCvs::test_9	ok	-
+test_cvsps.py	TestCvsps::test_1	skipped	Command not found
+test_cvsps.py	TestCvsps::test_2	ok	-
+test_date.py	TestDate::test_1	ok	-
+test_date.py	TestDate::test_options	ok	-
+test_dcop.py	TestDcop::test_1	skipped	Command not found
+test_dd.py	TestDd::test_1	ok	-
+test_dd.py	TestDd::test_2	ok	-
+test_declare.py	TestDeclare::test_1	ok	-
+test_declare.py	TestDeclare::test_2	ok	-
+test_declare.py	TestDeclare::test_3	ok	-
+test_declare.py	TestDeclare::test_4	ok	-
+test_declare.py	TestDeclare::test_arrayvar	ok	-
+test_declare.py	TestDeclare::test_no_arrayvar_for_f	ok	-
+test_declare.py	TestDeclare::test_no_arrayvar_for_i	ok	-
+test_deja_dup.py	TestDejaDup::test_1	skipped	Command not found
+test_deja_dup.py	TestDejaDup::test_2	ok	-
+test_desktop_file_validate.py	TestDesktopFileValidate::test_1	ok	-
+test_desktop_file_validate.py	TestDesktopFileValidate::test_2	skipped	Command not found
+test_df.py	TestDf::test_1	ok	-
+test_df.py	TestDf::test_options	ok	-
+test_dfutool.py	TestDfutool::test_1	ok	-
+test_dhclient.py	TestDhclient::test_1	skipped	Command not found
+test_dict.py	TestDict::test_1	skipped	Command not found
+test_dict.py	TestDict::test_database	skipped	Command not found
+test_dict.py	TestDict::test_database_IFS	skipped	Command not found
+test_diff.py	TestDiff::test_1	ok	-
+test_dir.py	TestDir::test_1	ok	-
+test_dir.py	TestDir::test_options	ok	-
+test_display.py	TestDisplay::test_1	ok	-
+test_display.py	TestDisplay::test_2	skipped	Command not found
+test_dmesg.py	TestDmesg::test_1	ok	-
+test_dmypy.py	TestDmypy::test_commands	skipped	Command not found
+test_dmypy.py	TestDmypy::test_options	skipped	Command not found
+test_dnssec_keygen.py	TestDnssecKeygen::test_1	ok	-
+test_dnssec_keygen.py	TestDnssecKeygen::test_10	ok	-
+test_dnssec_keygen.py	TestDnssecKeygen::test_11	ok	-
+test_dnssec_keygen.py	TestDnssecKeygen::test_2	ok	-
+test_dnssec_keygen.py	TestDnssecKeygen::test_3	ok	-
+test_dnssec_keygen.py	TestDnssecKeygen::test_4	ok	-
+test_dnssec_keygen.py	TestDnssecKeygen::test_5	ok	-
+test_dnssec_keygen.py	TestDnssecKeygen::test_6	ok	-
+test_dnssec_keygen.py	TestDnssecKeygen::test_7	ok	-
+test_dnssec_keygen.py	TestDnssecKeygen::test_8	ok	-
+test_dnssec_keygen.py	TestDnssecKeygen::test_9	ok	-
+test_dnsspoof.py	TestDnsspoof::test_1	skipped	Command not found
+test_doas.py	TestDoas::test_1	skipped	Command not found
+test_doas.py	TestDoas::test_2	ok	-
+test_doas.py	TestDoas::test_3	ok	-
+test_dot.py	TestDot::test_1	ok	-
+test_dot.py	TestDot::test_2	ok	-
+test_dot.py	TestDot::test_3	ok	-
+test_dpkg.py	TestDpkg::test_1	ok	-
+test_dpkg.py	TestDpkg::test_2	ok	-
+test_dpkg.py	TestDpkg::test_3	ok	-
+test_dpkg.py	TestDpkg::test_i_deb	ok	-
+test_dpkg.py	TestDpkg::test_no_trailing_dash_options	ok	-
+test_dpkg_deb.py	TestDpkgDeb::test_1	ok	-
+test_dpkg_deb.py	TestDpkgDeb::test_show	ok	-
+test_dpkg_query.py	TestDpkgQuery::test_options	ok	-
+test_dpkg_query.py	TestDpkgQuery::test_show	xfail	! apt-cache show &>/dev/null
+test_dpkg_reconfigure.py	TestDpkgReconfigure::test_1	ok	-
+test_dpkg_source.py	TestDpkgSource::test_1	ok	-
+test_dropdb.py	TestDropdb::test_1	skipped	Command not found
+test_dropuser.py	TestDropuser::test_1	ok	-
+test_dselect.py	TestDselect::test_1	ok	-
+test_dselect.py	TestDselect::test_2	skipped	Command not found
+test_dsniff.py	TestDsniff::test_1	ok	-
+test_du.py	TestDu::test_1	ok	-
+test_du.py	TestDu::test_options	ok	-
+test_dumpdb.py	TestDumpdb::test_1	ok	-
+test_dumpe2fs.py	TestDumpe2fs::test_1	ok	-
+test_dumpe2fs.py	TestDumpe2fs::test_2	ok	-
+test_e2freefrag.py	TestE2freefrag::test_1	ok	-
+test_e2freefrag.py	TestE2freefrag::test_2	ok	-
+test_e2label.py	TestE2label::test_1	ok	-
+test_ebtables.py	TestEbtables::test_1	ok	-
+test_ecryptfs_migrate_home.py	TestEcryptfsMigrateHome::test_1	skipped	Command not found
+test_ecryptfs_migrate_home.py	TestEcryptfsMigrateHome::test_2	skipped	Command not found
+test_eject.py	TestEject::test_1	ok	-
+test_enscript.py	TestEnscript::test_1	skipped	Command not found
+test_env.py	TestEnv::test_1	ok	-
+test_env.py	TestEnv::test_command[- foo=bar]	ok	-
+test_env.py	TestEnv::test_command[--debug foo=bar]	ok	-
+test_env.py	TestEnv::test_command[--debug]	ok	-
+test_env.py	TestEnv::test_command[-]	ok	-
+test_env.py	TestEnv::test_command[]	ok	-
+test_env.py	TestEnv::test_command[foo=bar]	ok	-
+test_env.py	TestEnv::test_lang_envvar	ok	-
+test_env.py	TestEnv::test_option_like_command[- --non-existent]	ok	-
+test_env.py	TestEnv::test_option_like_command[-- --non-existent]	ok	-
+test_env.py	TestEnv::test_option_like_command[foo=bar --non-existent]	ok	-
+test_env.py	TestEnv::test_unknown_variable_falls_back_to_filedir	ok	-
+test_eog.py	TestEog::test_1	ok	-
+test_eog.py	TestEog::test_2	skipped	Command not found
+test_ether_wake.py	TestEtherWake::test_1	ok	-
+test_ether_wake.py	TestEtherWake::test_2	skipped	Command not found
+test_etherwake.py	TestEtherwake::test_1	ok	-
+test_evince.py	TestEvince::test_1	ok	-
+test_evince.py	TestEvince::test_2	skipped	Command not found
+test_expand.py	TestExpand::test_1	ok	-
+test_explodepkg.py	TestExplodepkg::test_1	ok	-
+test_export.py	TestExport::test_1	ok	-
+test_export.py	TestExport::test_2	ok	-
+test_export.py	TestExport::test_3	ok	-
+test_export.py	TestExport::test_4	ok	-
+test_export.py	TestExport::test_5	ok	-
+test_export.py	TestExport::test_6	ok	-
+test_export.py	TestExport::test_7	ok	-
+test_export.py	TestExport::test_8	ok	-
+test_export.py	TestExport::test_custom_IFS	ok	-
+test_export.py	TestExport::test_no_equals_sign_for_function_complete	ok	-
+test_export.py	TestExport::test_no_equals_sign_for_function_incomplete	ok	-
+test_export.py	TestExport::test_no_equals_sign_for_variable_ambiguous	ok	-
+test_export.py	TestExport::test_no_equals_sign_for_variable_complete	ok	-
+test_export.py	TestExport::test_no_equals_sign_for_variable_incomplete	ok	-
+test_export.py	TestExport::test_second_option	ok	-
+test_faillog.py	TestFaillog::test_1	ok	-
+test_fbgs.py	TestFbgs::test_1	ok	-
+test_fbi.py	TestFbi::test_1	ok	-
+test_feh.py	TestFeh::test_1	ok	-
+test_feh.py	TestFeh::test_2	skipped	Command not found
+test_feh.py	TestFeh::test_3	ok	-
+test_feh.py	TestFeh::test_4	ok	-
+test_feh.py	TestFeh::test_5	ok	-
+test_feh.py	TestFeh::test_6	ok	-
+test_file.py	TestFile::test_1	ok	-
+test_file.py	TestFile::test_2	ok	-
+test_file_roller.py	TestFileRoller::test_1	ok	-
+test_filefrag.py	TestFilefrag::test_1	ok	-
+test_filefrag.py	TestFilefrag::test_2	ok	-
+test_filesnarf.py	TestFilesnarf::test_1	skipped	Command not found
+test_find.py	TestFind::test_1	ok	-
+test_find.py	TestFind::test_2	ok	-
+test_find.py	TestFind::test_3	ok	-
+test_find.py	TestFind::test_4	ok	-
+test_find.py	TestFind::test_5	ok	-
+test_find.py	TestFind::test_6	ok	-
+test_find.py	TestFind::test_exec	ok	-
+test_find.py	TestFind::test_exec_args	ok	-
+test_find_member.py	TestFindMember::test_1	ok	-
+test_finger.py	TestFinger::test_1	ok	-
+test_finger.py	TestFinger::test_2	ok	-
+test_finger.py	TestFinger::test_partial_hostname	ok	-
+test_fio.py	TestFio::test_1	ok	-
+test_fio.py	TestFio::test_2	skipped	Command not found
+test_fio.py	TestFio::test_3	skipped	Command not found
+test_fio.py	TestFio::test_cmdhelp_all	skipped	Command not found
+test_fio.py	TestFio::test_cmdhelp_boolean	skipped	Command not found
+test_fio.py	TestFio::test_cmdhelp_nonexistent	skipped	Command not found
+test_fio.py	TestFio::test_cmdhelp_valid_values	skipped	Command not found
+test_fio.py	TestFio::test_crctest	skipped	Command not found
+test_fio.py	TestFio::test_debug	skipped	Command not found
+test_fio.py	TestFio::test_enghelp	skipped	Command not found
+test_firefox.py	TestFirefox::test_1	ok	-
+test_firefox.py	TestFirefox::test_2	skipped	Command not found
+test_flake8.py	TestFlake8::test_1	ok	-
+test_flake8.py	TestFlake8::test_2	skipped	Command not found
+test_flake8.py	TestFlake8::test_3	ok	-
+test_fmt.py	TestFmt::test_1	ok	-
+test_fold.py	TestFold::test_1	ok	-
+test_fprintd_delete.py	TestFprintdDelete::test_basic	ok	-
+test_fprintd_enroll.py	TestFprintdEnroll::test_basic	ok	-
+test_fprintd_enroll.py	TestFprintdEnroll::test_finger	skipped	Probably no fingerprint readers in container
+test_fprintd_enroll.py	TestFprintdEnroll::test_options	skipped	Command not found
+test_fprintd_list.py	TestFprintdList::test_basic	skipped	No completion for command fprintd-list
+test_fprintd_verify.py	TestFprintdVerify::test_basic	skipped	No completion for command fprintd-verify
+test_fprintd_verify.py	TestFprintdVerify::test_options	skipped	No completion for command fprintd-verify
+test_free.py	TestFree::test_basic	ok	-
+test_free.py	TestFree::test_options	ok	-
+test_freebsd_update.py	TestFreebsdUpdate::test_1	skipped	No completion for command freebsd-update
+test_freeciv.py	TestFreeciv::test_1	skipped	Command not found
+test_freeciv_server.py	TestFreecivServer::test_1	skipped	Command not found
+test_function.py	TestFunction::test_1	ok	-
+test_function.py	TestFunction::test_2	ok	-
+test_function.py	TestFunction::test_3	ok	-
+test_fusermount.py	TestFusermount::test_1	ok	-
+test_fusermount.py	TestFusermount::test_2	ok	-
+test_g4.py	TestG4::test_1	ok	-
+test_g77.py	TestG77::test_1	ok	-
+test_gcc.py	TestGcc::test_1	ok	-
+test_gcc.py	TestGcc::test_enum_value	ok	-
+test_gcc.py	TestGcc::test_enum_value_with_eq	ok	-
+test_gcc.py	TestGcc::test_march	ok	-
+test_gcc.py	TestGcc::test_march_amd	ok	-
+test_gcc.py	TestGcc::test_mtune	ok	-
+test_gcc.py	TestGcc::test_negative_option	ok	-
+test_gcc.py	TestGcc::test_no_completion	ok	-
+test_gcc.py	TestGcc::test_param_with_eq	ok	-
+test_gcc.py	TestGcc::test_param_with_space	ok	-
+test_gcj.py	TestGcj::test_1	ok	-
+test_gcl.py	TestGcl::test_1	ok	-
+test_gdb.py	TestGdb::test_1	ok	-
+test_gdb.py	TestGdb::test_2	ok	-
+test_gdb.py	TestGdb::test_3	ok	-
+test_gdb.py	TestGdb::test_4	ok	-
+test_genaliases.py	TestGenaliases::test_1	ok	-
+test_gendiff.py	TestGendiff::test_1	ok	-
+test_genisoimage.py	TestGenisoimage::test_1	ok	-
+test_genisoimage.py	TestGenisoimage::test_2	skipped	Command not found
+test_geoiplookup.py	TestGeoiplookup::test_1	skipped	Command not found
+test_getconf.py	TestGetconf::test_1	ok	-
+test_getconf.py	TestGetconf::test_2	ok	-
+test_getconf.py	TestGetconf::test_3	ok	-
+test_getconf.py	TestGetconf::test_4	ok	-
+test_getconf.py	TestGetconf::test_5	ok	-
+test_getent.py	TestGetent::test_1	ok	-
+test_getent.py	TestGetent::test_2	ok	-
+test_gkrellm.py	TestGkrellm::test_1	skipped	Command not found
+test_gm.py	TestGm::test_1	skipped	Command not found
+test_gm.py	TestGm::test_2	skipped	Command not found
+test_gm.py	TestGm::test_3	skipped	Command not found
+test_gm.py	TestGm::test_4	ok	-
+test_gmplayer.py	TestGmplayer::test_1	ok	-
+test_gnatmake.py	TestGnatmake::test_1	ok	-
+test_gnokii.py	TestGnokii::test_1	skipped	Command not found
+test_gnokii.py	TestGnokii::test_2	skipped	Command not found
+test_gnome_mplayer.py	TestGnomeMplayer::test_1	ok	-
+test_gnome_mplayer.py	TestGnomeMplayer::test_2	skipped	Command not found
+test_gnome_screenshot.py	TestGnomeScreenshot::test_1	skipped	Command not found
+test_gpasswd.py	TestGpasswd::test_1	ok	-
+test_gpasswd.py	TestGpasswd::test_2	ok	-
+test_gpc.py	TestGpc::test_1	ok	-
+test_gperf.py	TestGperf::test_1	skipped	Command not found
+test_gpg.py	TestGpg::test_1	ok	-
+test_gpg2.py	TestGpg2::test_1	skipped	Command not found
+test_gpgv.py	TestGpgv::test_1	ok	-
+test_gpgv.py	TestGpgv::test_2	ok	-
+test_gpgv.py	TestGpgv::test_3	ok	-
+test_gphoto2.py	TestGphoto2::test_1	skipped	Command not found
+test_gplusplus.py	TestGPlusPlus::test_1	ok	-
+test_gprof.py	TestGprof::test_1	ok	-
+test_grep.py	TestGrep::test_1	ok	-
+test_grep.py	TestGrep::test_2	ok	-
+test_grep.py	TestGrep::test_no_variable_assignment_confusion	ok	-
+test_groupadd.py	TestGroupadd::test_1	ok	-
+test_groupadd.py	TestGroupadd::test_2	ok	-
+test_groupdel.py	TestGroupdel::test_1	ok	-
+test_groupdel.py	TestGroupdel::test_2	ok	-
+test_groupmems.py	TestGroupmems::test_1	ok	-
+test_groupmod.py	TestGroupmod::test_1	ok	-
+test_groupmod.py	TestGroupmod::test_2	ok	-
+test_growisofs.py	TestGrowisofs::test_1	ok	-
+test_grpck.py	TestGrpck::test_1	ok	-
+test_grpck.py	TestGrpck::test_2	ok	-
+test_grub.py	TestGrub::test_1	skipped	Command not found
+test_gssdp_device_sniffer.py	TestGssdpDeviceSniffer::test_basic	skipped	No completion for command gssdp-device-sniffer
+test_gssdp_device_sniffer.py	TestGssdpDeviceSniffer::test_options	skipped	No completion for command gssdp-device-sniffer
+test_gssdp_discover.py	TestGssdpDiscover::test_message_type	skipped	! gssdp-discover --help 2>&1 | command grep -qF -- --message-type
+test_gssdp_discover.py	TestGssdpDiscover::test_no_args	ok	-
+test_gssdp_discover.py	TestGssdpDiscover::test_options	skipped	Command not found
+test_gzip.py	TestGzip::test_1	ok	-
+test_gzip.py	TestGzip::test_2	ok	-
+test_gzip.py	TestGzip::test_3	ok	-
+test_hash.py	TestHash::test_basic	not-ok	error: assert_bash_exec(bash, pre_cmd, want_output=None) | E           pexpect.exceptions.TIMEOUT: Timeout exceeded.
+test_hash.py	TestHash::test_options	skipped	Command not found
+test_hciattach.py	TestHciattach::test_1	ok	-
+test_hciconfig.py	TestHciconfig::test_1	ok	-
+test_hcitool.py	TestHcitool::test_1	ok	-
+test_hcitool.py	TestHcitool::test_2	skipped	Command not found
+test_hddtemp.py	TestHddtemp::test_1	ok	-
+test_head.py	TestHead::test_1	ok	-
+test_help.py	TestHelp::test_basic	ok	-
+test_help.py	TestHelp::test_options	ok	-
+test_help.py	TestHelp::test_parens	ok	-
+test_hexdump.py	TestHexdump::test_1	ok	-
+test_hid2hci.py	TestHid2hci::test_1	ok	-
+test_host.py	TestHost::test_1	skipped	Command not found
+test_hostname.py	TestHostname::test_1	ok	-
+test_hping2.py	TestHping2::test_1	ok	-
+test_hping2.py	TestHping2::test_2	skipped	Command not found
+test_hping3.py	TestHping3::test_1	ok	-
+test_htop.py	TestHtop::test_1	skipped	Command not found
+test_htpasswd.py	TestHtpasswd::test_1	ok	-
+test_htpasswd.py	TestHtpasswd::test_2	ok	-
+test_htpasswd.py	TestHtpasswd::test_3	ok	-
+test_htpasswd.py	TestHtpasswd::test_4	ok	-
+test_htpasswd.py	TestHtpasswd::test_5	skipped	Command not found
+test_hunspell.py	TestHunspell::test_1	ok	-
+test_hunspell.py	TestHunspell::test_2	skipped	Command not found
+test_hwclock.py	TestHwclock::test_1	skipped	Command not found
+test_iconv.py	TestIconv::test_1	ok	-
+test_iconv.py	TestIconv::test_2	ok	-
+test_iconv.py	TestIconv::test_3	ok	-
+test_iconv.py	TestIconv::test_4	ok	-
+test_id.py	TestId::test_1	ok	-
+test_identify.py	TestIdentify::test_1	skipped	Command not found
+test_idn.py	TestIdn::test_1	skipped	Command not found
+test_ifdown.py	TestIfdown::test_1	skipped	Probably fails in a container
+test_ifdown.py	TestIfdown::test_2	ok	-
+test_ifstat.py	TestIfstat::test_1	skipped	Command not found
+test_ifstat.py	TestIfstat::test_2	ok	-
+test_ifstat.py	TestIfstat::test_3	skipped	Command not found
+test_iftop.py	TestIftop::test_1	skipped	Command not found
+test_iftop.py	TestIftop::test_2	skipped	Command not found
+test_ifup.py	TestIfup::test_1	skipped	Probably fails in a container
+test_ifup.py	TestIfup::test_2	skipped	Command not found
+test_ifup.py	TestIfup::test_3	ok	-
+test_import.py	TestImport::test_1	ok	-
+test_influx.py	TestInflux::test_format	skipped	Command not found
+test_influx.py	TestInflux::test_nothing	ok	-
+test_influx.py	TestInflux::test_options	skipped	Command not found
+test_info.py	TestInfo::test_1	ok	-
+test_info.py	TestInfo::test_2	ok	-
+test_info.py	TestInfo::test_infopath_code_injection	ok	-
+test_inject.py	TestInject::test_1	ok	-
+test_inotifywait.py	TestInotifywait::test_1	ok	-
+test_inotifywait.py	TestInotifywait::test_2	skipped	Command not found
+test_inotifywait.py	TestInotifywait::test_3	skipped	Command not found
+test_inotifywait.py	TestInotifywait::test_4	ok	-
+test_inotifywait.py	TestInotifywait::test_5	ok	-
+test_inotifywatch.py	TestInotifywatch::test_1	ok	-
+test_inotifywatch.py	TestInotifywatch::test_2	skipped	Command not found
+test_inotifywatch.py	TestInotifywatch::test_3	skipped	Command not found
+test_insmod.py	TestInsmod::test_1	ok	-
+test_installpkg.py	TestInstallpkg::test_1	ok	-
+test_installpkg.py	TestInstallpkg::test_2	ok	-
+test_installpkg.py	TestInstallpkg::test_3	ok	-
+test_installpkg.py	TestInstallpkg::test_4	ok	-
+test_interdiff.py	TestInterdiff::test_1	ok	-
+test_interdiff.py	TestInterdiff::test_2	skipped	Command not found
+test_invoke_rc_d.py	TestInvokeRcD::test_1	ok	-
+test_invoke_rc_d.py	TestInvokeRcD::test_2	ok	-
+test_ionice.py	TestIonice::test_1	ok	-
+test_ip.py	TestIp::test_1	ok	-
+test_ip.py	TestIp::test_2	ok	-
+test_ip.py	TestIp::test_addr_scopes_from_file	ok	-
+test_ip.py	TestIp::test_addr_type	ok	-
+test_ip.py	TestIp::test_link_groups_from_file	ok	-
+test_ip.py	TestIp::test_link_property	ok	-
+test_ip.py	TestIp::test_monitor	ok	-
+test_ip.py	TestIp::test_neigh_one_completion	ok	-
+test_ip.py	TestIp::test_neigh_state	ok	-
+test_ip.py	TestIp::test_netconf	ok	-
+test_ip.py	TestIp::test_options	ok	-
+test_ip.py	TestIp::test_r_r	ok	-
+test_ip.py	TestIp::test_stats	skipped	ip stats help 2>/dev/null; (( $? != 255 ))
+test_ipcalc.py	TestIpcalc::test_options	skipped	Command not found
+test_ipcalc.py	TestIpcalc::test_split_3args_1	ok	-
+test_ipcalc.py	TestIpcalc::test_split_3args_2	ok	-
+test_ipcalc.py	TestIpcalc::test_split_3args_3	ok	-
+test_ipcalc.py	TestIpcalc::test_split_3args_4	skipped	Command not found
+test_iperf.py	TestIperf::test_1	skipped	Command not found
+test_iperf.py	TestIperf::test_2	ok	-
+test_iperf.py	TestIperf::test_3	skipped	Command not found
+test_iperf.py	TestIperf::test_4	skipped	Command not found
+test_iperf.py	TestIperf::test_5	skipped	Command not found
+test_iperf.py	TestIperf::test_format	skipped	Command not found
+test_iperf3.py	TestIperf3::test_1	skipped	Command not found
+test_iperf3.py	TestIperf3::test_2	ok	-
+test_iperf3.py	TestIperf3::test_3	skipped	Command not found
+test_iperf3.py	TestIperf3::test_4	skipped	Command not found
+test_iperf3.py	TestIperf3::test_format	skipped	Command not found
+test_ipmitool.py	TestIpmitool::test_1	ok	-
+test_ipmitool.py	TestIpmitool::test_2	skipped	Command not found
+test_ipsec.py	TestIpsec::test_1	ok	-
+test_iptables.py	TestIptables::test_1	skipped	Command not found
+test_ipv6calc.py	TestIpv6calc::test_1	skipped	Command not found
+test_ipv6calc.py	TestIpv6calc::test_2	skipped	Command not found
+test_irb.py	TestIrb::test_1	ok	-
+test_irb.py	TestIrb::test_options	skipped	Command not found
+test_iscsiadm.py	TestIscsiadm::test_1	ok	-
+test_isort.py	TestIsort::test_1	ok	-
+test_isort.py	TestIsort::test_2	skipped	Command not found
+test_isql.py	TestIsql::test_1	ok	-
+test_iwconfig.py	TestIwconfig::test_1	ok	-
+test_iwlist.py	TestIwlist::test_1	ok	-
+test_iwpriv.py	TestIwpriv::test_1	ok	-
+test_iwspy.py	TestIwspy::test_1	ok	-
+test_jar.py	TestJar::test_1	ok	-
+test_jarsigner.py	TestJarsigner::test_1	ok	-
+test_java.py	TestJava::test_1	skipped	Command not found
+test_java.py	TestJava::test_2	ok	-
+test_java.py	TestJava::test_3	ok	-
+test_java.py	TestJava::test_4	ok	-
+test_java.py	TestJava::test_5	ok	-
+test_java.py	TestJava::test_6	ok	-
+test_java.py	TestJava::test_packages_1	ok	-
+test_java.py	TestJava::test_packages_2	ok	-
+test_java.py	TestJava::test_packages_3	ok	-
+test_java.py	TestJava::test_packages_4	ok	-
+test_java.py	TestJava::test_packages_5	ok	-
+test_java.py	TestJava::test_packages_6	ok	-
+test_java.py	TestJava::test_sourcepath_1	ok	-
+test_java.py	TestJava::test_sourcepath_2	ok	-
+test_javac.py	TestJavac::test_1	ok	-
+test_javac.py	TestJavac::test_2	ok	-
+test_javadoc.py	TestJavadoc::test_1	ok	-
+test_javadoc.py	TestJavadoc::test_2	ok	-
+test_javadoc.py	TestJavadoc::test_3	ok	-
+test_javadoc.py	TestJavadoc::test_4_comp_dequote_incomplete	not-ok	failure: >       assert completion == "efault'" | E       assert <CompletionResult []> == "efault'"
+test_javaws.py	TestJavaws::test_1	ok	-
+test_javaws.py	TestJavaws::test_2	skipped	Command not found
+test_jpegoptim.py	TestJpegoptim::test_1	ok	-
+test_jpegoptim.py	TestJpegoptim::test_2	skipped	Command not found
+test_jps.py	TestJps::test_1	ok	-
+test_jq.py	TestJq::test_1	ok	-
+test_jq.py	TestJq::test_2	ok	-
+test_jq.py	TestJq::test_3	xfail	! (jq --help 2>&1 || :) | command grep -qF 'options include'
+test_jq.py	TestJq::test_4	ok	-
+test_jq.py	TestJq::test_5	ok	-
+test_jq.py	TestJq::test_6	ok	-
+test_jq.py	TestJq::test_no_completion_after_args	ok	-
+test_jq.py	TestJq::test_no_completion_after_jsonargs	ok	-
+test_jshint.py	TestJshint::test_1	ok	-
+test_jshint.py	TestJshint::test_2	skipped	Command not found
+test_json_xs.py	TestJsonXs::test_1	ok	-
+test_json_xs.py	TestJsonXs::test_2	ok	-
+test_jsonschema.py	TestJsonschema::test_1	ok	-
+test_jsonschema.py	TestJsonschema::test_2	ok	-
+test_k3b.py	TestK3b::test_1	ok	-
+test_k3b.py	TestK3b::test_2	skipped	Command not found
+test_kcov.py	TestKcov::test_1	ok	-
+test_kcov.py	TestKcov::test_2	skipped	Command not found
+test_kcov.py	TestKcov::test_3	ok	-
+test_kdvi.py	TestKdvi::test_1	ok	-
+test_kill.py	TestKill::test_1	ok	-
+test_kill.py	TestKill::test_2	ok	-
+test_kill.py	TestKill::test_3	ok	-
+test_kill.py	TestKill::test_jobs	ok	-
+test_killall.py	TestKillall::test_1	ok	-
+test_killall.py	TestKillall::test_2	ok	-
+test_killall.py	TestKillall::test_3	ok	-
+test_killall.py	TestKillall::test_4	ok	-
+test_kldload.py	TestKldload::test_1	skipped	No completion for command kldload
+test_kldunload.py	TestKldunload::test_1	skipped	No completion for command kldunload
+test_koji.py	TestKoji::test_1	skipped	Command not found
+test_koji.py	TestKoji::test_2	skipped	Command not found
+test_kpdf.py	TestKpdf::test_1	ok	-
+test_kplayer.py	TestKplayer::test_1	ok	-
+test_ktutil.py	TestKtutil::test_1	ok	-
+test_ktutil.py	TestKtutil::test_2	ok	-
+test_l2ping.py	TestL2ping::test_1	skipped	Command not found
+test_larch.py	TestLarch::test_1	ok	-
+test_lastlog.py	TestLastlog::test_1	ok	-
+test_ld.py	TestLd::test_1	ok	-
+test_ld.py	TestLd::test_options	ok	-
+test_ldapadd.py	TestLdapadd::test_1	ok	-
+test_ldapcompare.py	TestLdapcompare::test_1	ok	-
+test_ldapdelete.py	TestLdapdelete::test_1	ok	-
+test_ldapmodrdn.py	TestLdapmodrdn::test_1	ok	-
+test_ldappasswd.py	TestLdappasswd::test_1	ok	-
+test_ldapsearch.py	TestLdapsearch::test_1	ok	-
+test_ldapvi.py	TestLdapvi::test_1	skipped	Command not found
+test_ldapwhoami.py	TestLdapwhoami::test_1	ok	-
+test_ldd.py	TestLdd::test_1	ok	-
+test_ldd.py	TestLdd::test_options	ok	-
+test_less.py	TestLess::test_1	ok	-
+test_less.py	TestLess::test_no_dashdashdash	ok	-
+test_lftp.py	TestLftp::test_1	skipped	Command not found
+test_lftp.py	TestLftp::test_2	skipped	Command not found
+test_lftpget.py	TestLftpget::test_1	ok	-
+test_lilo.py	TestLilo::test_1	ok	-
+test_lilo.py	TestLilo::test_labels	ok	-
+test_lilo.py	TestLilo::test_labels_incorrect_command	ok	-
+test_links.py	TestLinks::test_1	ok	-
+test_links.py	TestLinks::test_2	skipped	Command not found
+test_lintian.py	TestLintian::test_1	ok	-
+test_lintian_info.py	TestLintianInfo::test_1	ok	-
+test_lintian_info.py	TestLintianInfo::test_2	skipped	Command not found
+test_lisp.py	TestLisp::test_1	ok	-
+test_list_admins.py	TestListAdmins::test_1	ok	-
+test_list_lists.py	TestListLists::test_1	ok	-
+test_list_members.py	TestListMembers::test_1	ok	-
+test_list_owners.py	TestListOwners::test_1	ok	-
+test_ln.py	TestLn::test_1	ok	-
+test_ln.py	TestLn::test_options	ok	-
+test_locale_gen.py	TestLocaleGen::test_1	ok	-
+test_locale_gen.py	TestLocaleGen::test_2	ok	-
+test_look.py	TestLook::test_1	ok	-
+test_lpq.py	TestLpq::test_1	ok	-
+test_lpr.py	TestLpr::test_1	ok	-
+test_lrzip.py	TestLrzip::test_1	ok	-
+test_lrzip.py	TestLrzip::test_2	ok	-
+test_lrzip.py	TestLrzip::test_3	skipped	Command not found
+test_lrzip.py	TestLrzip::test_longopt	skipped	Command not found
+test_ls.py	TestLs::test_1	ok	-
+test_ls.py	TestLs::test_2	ok	-
+test_ls.py	TestLs::test_3	ok	-
+test_lsof.py	TestLsof::test_1	ok	-
+test_lsof.py	TestLsof::test_2	ok	-
+test_lspci.py	TestLspci::test_1	skipped	No completion for command lspci
+test_lspci.py	TestLspci::test_2	skipped	No completion for command lspci
+test_lsscsi.py	TestLsscsi::test_1	ok	-
+test_lsscsi.py	TestLsscsi::test_2	skipped	Command not found
+test_lsusb.py	TestLsusb::test_1	xfail	! (lsusb --help 2>&1 || :) | command grep -qF -- --help
+test_lua.py	TestLua::test_1	ok	-
+test_lua.py	TestLua::test_2	skipped	Command not found
+test_luac.py	TestLuac::test_1	ok	-
+test_luac.py	TestLuac::test_2	skipped	Command not found
+test_luseradd.py	TestLuseradd::test_1	skipped	Command not found
+test_luserdel.py	TestLuserdel::test_1	ok	-
+test_luserdel.py	TestLuserdel::test_2	skipped	Command not found
+test_lusermod.py	TestLusermod::test_1	ok	-
+test_lvchange.py	TestLvchange::test_1	skipped	Command not found
+test_lvcreate.py	TestLvcreate::test_1	skipped	Command not found
+test_lvdisplay.py	TestLvdisplay::test_1	skipped	Command not found
+test_lvextend.py	TestLvextend::test_1	skipped	Command not found
+test_lvm.py	TestLvm::test_1	ok	-
+test_lvm.py	TestLvm::test_subcommand_options	skipped	Command not found
+test_lvmdiskscan.py	TestLvmdiskscan::test_1	skipped	Command not found
+test_lvreduce.py	TestLvreduce::test_1	skipped	Command not found
+test_lvremove.py	TestLvremove::test_1	skipped	Command not found
+test_lvrename.py	TestLvrename::test_1	skipped	Command not found
+test_lvresize.py	TestLvresize::test_1	skipped	Command not found
+test_lvs.py	TestLvs::test_1	skipped	Command not found
+test_lvscan.py	TestLvscan::test_1	skipped	Command not found
+test_lz4.py	TestLz4::test_1	ok	-
+test_lz4.py	TestLz4::test_2	ok	-
+test_lz4.py	TestLz4::test_3	skipped	Command not found
+test_lzip.py	TestLzip::test_1	ok	-
+test_lzip.py	TestLzip::test_2	skipped	Command not found
+test_lzma.py	TestLzma::test_1	ok	-
+test_lzma.py	TestLzma::test_2	ok	-
+test_lzma.py	TestLzma::test_3	ok	-
+test_lzma.py	TestLzma::test_4	ok	-
+test_lzop.py	TestLzop::test_1	ok	-
+test_lzop.py	TestLzop::test_2	ok	-
+test_m4.py	TestM4::test_1	skipped	Command not found
+test_macof.py	TestMacof::test_1	skipped	Command not found
+test_mailmanctl.py	TestMailmanctl::test_1	ok	-
+test_mailsnarf.py	TestMailsnarf::test_1	skipped	Command not found
+test_make.py	TestMake2::test_github_issue_544_1	ok	-
+test_make.py	TestMake2::test_github_issue_544_2	ok	-
+test_make.py	TestMake2::test_github_issue_544_3	ok	-
+test_make.py	TestMake2::test_github_issue_544_4	ok	-
+test_make.py	TestMake2::test_subdir_1	ok	-
+test_make.py	TestMake2::test_subdir_2	ok	-
+test_make.py	TestMake2::test_subdir_3	ok	-
+test_make.py	TestMake2::test_subdir_4	ok	-
+test_make.py	TestMake::test_1	ok	-
+test_make.py	TestMake::test_2	ok	-
+test_make.py	TestMake::test_3	ok	-
+test_make.py	TestMake::test_4	ok	-
+test_make.py	TestMake::test_5	ok	-
+test_make.py	TestMake::test_6	ok	-
+test_make.py	TestMake::test_7	ok	-
+test_make.py	TestMake::test_8	ok	-
+test_make.py	TestMake::test_8n	ok	-
+test_make.py	TestMake::test_9	ok	-
+test_makepkg.py	TestMakepkg::test_1	xfail	! makepkg --help 2>&1 | command grep -qiF slackware
+test_makepkg.py	TestMakepkg::test_2	xfail	! makepkg --help 2>&1 | command grep -qiF slackware
+test_man.py	TestMan::test_1	ok	-
+test_man.py	TestMan::test_10	ok	-
+test_man.py	TestMan::test_11	ok	-
+test_man.py	TestMan::test_2	ok	-
+test_man.py	TestMan::test_3	ok	-
+test_man.py	TestMan::test_4	ok	-
+test_man.py	TestMan::test_5	ok	-
+test_man.py	TestMan::test_6	ok	-
+test_man.py	TestMan::test_7	ok	-
+test_man.py	TestMan::test_8	ok	-
+test_man.py	TestMan::test_9	ok	-
+test_man.py	TestMan::test_delimited_after_delimiter	ok	-
+test_man.py	TestMan::test_delimited_deduplication	ok	-
+test_man.py	TestMan::test_delimited_first	ok	-
+test_man.py	TestMan::test_delimited_later	ok	-
+test_man.py	TestMan::test_manpath_code_injection	ok	-
+test_man.py	TestMan::test_zstd_arbitrary_sectsuffix	ok	-
+test_mc.py	TestMc::test_1	skipped	Command not found
+test_mcrypt.py	TestMcrypt::test_1	ok	-
+test_mcrypt.py	TestMcrypt::test_2	skipped	Command not found
+test_mcrypt.py	TestMcrypt::test_3	skipped	Command not found
+test_mcrypt.py	TestMcrypt::test_4	skipped	Command not found
+test_md5sum.py	TestMd5sum::test_1	skipped	No completion for command md5sum
+test_md5sum.py	TestMd5sum::test_options	skipped	No completion for command md5sum
+test_mdadm.py	TestMdadm::test_1	ok	-
+test_mdecrypt.py	TestMdecrypt::test_1	ok	-
+test_mdtool.py	TestMdtool::test_1	ok	-
+test_medusa.py	TestMedusa::test_1	skipped	Command not found
+test_mencoder.py	TestMencoder::test_1	ok	-
+test_mencoder.py	TestMencoder::test_2	skipped	Command not found
+test_mfiutil.py	TestMfiUtil::test_global_options	ok	-
+test_mfiutil.py	TestMfiUtil::test_locate_subcommand	ok	-
+test_mfiutil.py	TestMfiUtil::test_options_after_subcommands	ok	-
+test_mfiutil.py	TestMfiUtil::test_show_drives_subcommand_with_global_option	ok	-
+test_mfiutil.py	TestMfiUtil::test_show_subcommand	ok	-
+test_mii_diag.py	TestMiiDiag::test_1	ok	-
+test_mii_diag.py	TestMiiDiag::test_2	skipped	Command not found
+test_mii_tool.py	TestMiiTool::test_1	ok	-
+test_mii_tool.py	TestMiiTool::test_2	skipped	Command not found
+test_minicom.py	TestMinicom::test_1	skipped	Command not found
+test_mkdir.py	TestMkdir::test_1	ok	-
+test_mkdir.py	TestMkdir::test_2	ok	-
+test_mkdir.py	TestMkdir::test_3	ok	-
+test_mkdir.py	TestMkdir::test_options	ok	-
+test_mkfifo.py	TestMkfifo::test_1	ok	-
+test_mkfifo.py	TestMkfifo::test_options	ok	-
+test_mkinitrd.py	TestMkinitrd::test_1	ok	-
+test_mkisofs.py	TestMkisofs::test_1	ok	-
+test_mkisofs.py	TestMkisofs::test_2	ok	-
+test_mkisofs.py	TestMkisofs::test_3	ok	-
+test_mknod.py	TestMknod::test_1	ok	-
+test_mknod.py	TestMknod::test_options	ok	-
+test_mktemp.py	TestMktemp::test_1	ok	-
+test_mmsitepass.py	TestMmsitepass::test_1	ok	-
+test_mock.py	TestMock::test_1	ok	-
+test_mock.py	TestMock::test_2	skipped	Command not found
+test_modinfo.py	TestModinfo::test_1	ok	-
+test_modinfo.py	TestModinfo::test_2	ok	-
+test_modinfo.py	TestModinfo::test_3	ok	-
+test_modinfo.py	TestModinfo::test_4	ok	-
+test_modprobe.py	TestModprobe::test_1	ok	-
+test_modprobe.py	TestModprobe::test_2	ok	-
+test_modprobe.py	TestModprobe::test_3	ok	-
+test_modprobe.py	TestModprobe::test_4	ok	-
+test_modprobe.py	TestModprobe::test_5	ok	-
+test_module.py	TestModule::test_1	skipped	No completion for command module
+test_mogrify.py	TestMogrify::test_1	ok	-
+test_monodevelop.py	TestMonodevelop::test_1	ok	-
+test_monodevelop.py	TestMonodevelop::test_2	skipped	Command not found
+test_montage.py	TestMontage::test_1	ok	-
+test_mount.py	TestMount::test_1	ok	-
+test_mount.py	TestMount::test_2	ok	-
+test_mount.py	TestMount::test_3	ok	-
+test_mount.py	TestMount::test_4	ok	-
+test_mplayer.py	TestMplayer::test_1	ok	-
+test_mplayer.py	TestMplayer::test_2	skipped	Command not found
+test_mr.py	TestMr::test_1	ok	-
+test_mr.py	TestMr::test_2	skipped	Command not found
+test_mr.py	TestMr::test_3	ok	-
+test_mr.py	TestMr::test_4	skipped	Command not found
+test_mr.py	TestMr::test_5	skipped	Command not found
+test_mr.py	TestMr::test_6	skipped	Command not found
+test_mr.py	TestMr::test_7	skipped	Command not found
+test_mr.py	TestMr::test_8	skipped	Command not found
+test_msgsnarf.py	TestMsgsnarf::test_1	skipped	Command not found
+test_msynctool.py	TestMsynctool::test_1	ok	-
+test_mtr.py	TestMtr::test_basic	ok	-
+test_mtx.py	TestMtx::test_1	ok	-
+test_munin_node_configure.py	TestMuninNodeConfigure::test_1	ok	-
+test_munin_node_configure.py	TestMuninNodeConfigure::test_2	skipped	Command not found
+test_munin_run.py	TestMuninRun::test_1	skipped	Command not found
+test_munindoc.py	TestMunindoc::test_1	skipped	Command not found
+test_mussh.py	TestMussh::test_1	skipped	Command not found
+test_mutt.py	TestMutt::test_1	ok	-
+test_mutt.py	TestMutt::test_2	skipped	Command not found
+test_mutt.py	TestMutt::test_3	ok	-
+test_mutt.py	TestMutt::test_4	ok	-
+test_muttng.py	TestMuttng::test_1	ok	-
+test_mv.py	TestMv::test_1	ok	-
+test_mv.py	TestMv::test_options	ok	-
+test_mypy.py	TestMypy::test_1	ok	-
+test_mypy.py	TestMypy::test_2	skipped	Command not found
+test_mypy.py	TestMypy::test_3	ok	-
+test_mysql.py	TestMysql::test_1	ok	-
+test_mysql.py	TestMysql::test_2	ok	-
+test_mysql.py	TestMysql::test_3	ok	-
+test_mysqladmin.py	TestMysqladmin::test_1	skipped	Command not found
+test_nc.py	TestNc::test_1	ok	-
+test_ncftp.py	TestNcftp::test_1	ok	-
+test_ncftp.py	TestNcftp::test_2	skipped	Command not found
+test_neomutt.py	TestNeomutt::test_1	skipped	No completion for command neomutt
+test_nethogs.py	TestNethogs::test_1	ok	-
+test_nethogs.py	TestNethogs::test_2	skipped	Command not found
+test_netstat.py	TestNetstat::test_1	ok	-
+test_netstat.py	TestNetstat::test_options	skipped	Command not found
+test_newgrp.py	TestNewgrp::test_1	ok	-
+test_newlist.py	TestNewlist::test_1	skipped	Command not found
+test_newusers.py	TestNewusers::test_1	ok	-
+test_newusers.py	TestNewusers::test_2	ok	-
+test_ngrep.py	TestNgrep::test_1	skipped	Command not found
+test_ngrep.py	TestNgrep::test_2	ok	-
+test_nl.py	TestNl::test_1	ok	-
+test_nl.py	TestNl::test_options	ok	-
+test_nload.py	TestNload::test_basic	ok	-
+test_nload.py	TestNload::test_options	skipped	Command not found
+test_nm.py	TestNm::test_1	ok	-
+test_nm.py	TestNm::test_options	ok	-
+test_nmap.py	TestNmap::test_hosts	ok	-
+test_nmap.py	TestNmap::test_live_options	skipped	Command not found
+test_nmap.py	TestNmap::test_mock_nospace	ok	-
+test_nmap.py	TestNmap::test_mock_options	ok	-
+test_nmcli.py	TestNmcli::test_1	ok	-
+test_nproc.py	TestNproc::test_1	ok	-
+test_nproc.py	TestNproc::test_2	ok	-
+test_nslookup.py	TestNslookup::test_1	ok	-
+test_nsupdate.py	TestNsupdate::test_1	ok	-
+test_nsupdate.py	TestNsupdate::test_2	skipped	Command not found
+test_ntpdate.py	TestNtpdate::test_1	skipped	Command not found
+test_numfmt.py	TestNumfmt::test_1	ok	-
+test_numfmt.py	TestNumfmt::test_options	ok	-
+test_objcopy.py	TestObjcopy::test_1	ok	-
+test_objcopy.py	TestObjcopy::test_options	ok	-
+test_objdump.py	TestObjdump::test_1	ok	-
+test_od.py	TestOd::test_1	ok	-
+test_od.py	TestOd::test_options	ok	-
+test_oggdec.py	TestOggdec::test_1	ok	-
+test_oggdec.py	TestOggdec::test_2	skipped	Command not found
+test_openssl.py	TestOpenssl::test_1	ok	-
+test_openssl.py	TestOpenssl::test_2	ok	-
+test_openssl.py	TestOpenssl::test_3	ok	-
+test_openssl.py	TestOpenssl::test_4	ok	-
+test_opera.py	TestOpera::test_1	ok	-
+test_opera.py	TestOpera::test_2	skipped	Command not found
+test_optipng.py	TestOptipng::test_1	ok	-
+test_optipng.py	TestOptipng::test_2	skipped	Command not found
+test_p4.py	TestP4::test_1	ok	-
+test_pack200.py	TestPack200::test_1	ok	-
+test_passwd.py	TestPasswd::test_1	ok	-
+test_passwd.py	TestPasswd::test_2	ok	-
+test_paste.py	TestPaste::test_1	ok	-
+test_paste.py	TestPaste::test_options	ok	-
+test_patch.py	TestPatch::test_1	ok	-
+test_patch.py	TestPatch::test_2	ok	-
+test_pdftoppm.py	TestPdftoppm::test_files	ok	-
+test_pdftoppm.py	TestPdftoppm::test_options	skipped	Command not found
+test_pdftotext.py	TestPdftotext::test_1	ok	-
+test_pdftotext.py	TestPdftotext::test_2	skipped	Command not found
+test_perl.py	TestPerl::test_1	ok	-
+test_perl.py	TestPerl::test_10	ok	-
+test_perl.py	TestPerl::test_11	ok	-
+test_perl.py	TestPerl::test_12	ok	-
+test_perl.py	TestPerl::test_13	ok	-
+test_perl.py	TestPerl::test_14	ok	-
+test_perl.py	TestPerl::test_15	ok	-
+test_perl.py	TestPerl::test_16	ok	-
+test_perl.py	TestPerl::test_17	ok	-
+test_perl.py	TestPerl::test_2	ok	-
+test_perl.py	TestPerl::test_3	ok	-
+test_perl.py	TestPerl::test_4	ok	-
+test_perl.py	TestPerl::test_5	ok	-
+test_perl.py	TestPerl::test_6	ok	-
+test_perl.py	TestPerl::test_7	ok	-
+test_perl.py	TestPerl::test_8	ok	-
+test_perl.py	TestPerl::test_9	ok	-
+test_perl.py	TestPerl::test_dash_capital_e	ok	-
+test_perl.py	TestPerl::test_dash_e	ok	-
+test_perlcritic.py	TestPerlcritic::test_1	ok	-
+test_perlcritic.py	TestPerlcritic::test_2	skipped	Command not found
+test_perlcritic.py	TestPerlcritic::test_3	skipped	Command not found
+test_perldoc.py	TestPerldoc::test_1	ok	-
+test_perldoc.py	TestPerldoc::test_2	skipped	! perldoc -V &>/dev/null
+test_perldoc.py	TestPerldoc::test_3	ok	-
+test_perltidy.py	TestPerltidy::test_1	ok	-
+test_perltidy.py	TestPerltidy::test_2	skipped	Command not found
+test_perltidy.py	TestPerltidy::test_3	skipped	Command not found
+test_perltidy.py	TestPerltidy::test_4	skipped	Command not found
+test_pgrep.py	TestPgrep::test_1	ok	-
+test_pgrep.py	TestPgrep::test_2	ok	-
+test_pgrep.py	TestPgrep::test_nslist	ok	-
+test_pgrep.py	TestPgrep::test_nslist_after_comma	ok	-
+test_phing.py	TestPhing::test_1	skipped	Command not found
+test_phing.py	TestPhing::test_2	skipped	Command not found
+test_pidof.py	TestPidof::test_1	ok	-
+test_pidof.py	TestPidof::test_2	xfail	! pidof --help &>/dev/null
+test_pine.py	TestPine::test_1	skipped	Command not found
+test_pinfo.py	TestPinfo::test_1	skipped	Command not found
+test_pinfo.py	TestPinfo::test_2	ok	-
+test_ping.py	TestPing::test_1	ok	-
+test_ping.py	TestPing::test_2	ok	-
+test_pkg_config.py	TestPkgConfig::test_1	ok	-
+test_pkg_config.py	TestPkgConfig::test_2	skipped	Command not found
+test_pkg_config.py	TestPkgConfig::test_variable	skipped	Command not found
+test_pkg_deinstall.py	TestPkgDeinstall::test_1	ok	-
+test_pkg_delete.py	TestPkgDelete::test_1	ok	-
+test_pkg_get.py	TestPkgGet::test_1	ok	-
+test_pkg_info.py	TestPkgInfo::test_1	ok	-
+test_pkgadd.py	TestPkgadd::test_1	skipped	Command not found
+test_pkgconf.py	TestPkgconf::test_1	skipped	No completion for command pkgconf
+test_pkgconf.py	TestPkgconf::test_2	skipped	No completion for command pkgconf
+test_pkgconf.py	TestPkgconf::test_variable	skipped	No completion for command pkgconf
+test_pkgrm.py	TestPkgrm::test_1	skipped	Command not found
+test_pkgtool.py	TestPkgtool::test_1	ok	-
+test_pkgutil.py	TestPkgutil::test_1	ok	-
+test_pkill.py	TestPkill::test_1	ok	-
+test_pkill.py	TestPkill::test_2	ok	-
+test_plague_client.py	TestPlagueClient::test_1	ok	-
+test_pm_hibernate.py	TestPmHibernate::test_1	ok	-
+test_pm_is_supported.py	TestPmIsSupported::test_1	ok	-
+test_pm_powersave.py	TestPmPowersave::test_1	ok	-
+test_pngfix.py	TestPngfix::test_1	ok	-
+test_pngfix.py	TestPngfix::test_2	skipped	Command not found
+test_portinstall.py	TestPortinstall::test_1	ok	-
+test_portsnap.py	TestPortsnap::test_1	skipped	No completion for command portsnap
+test_portupgrade.py	TestPortupgrade::test_1	ok	-
+test_postcat.py	TestPostcat::test_1	ok	-
+test_postcat.py	TestPostcat::test_2	skipped	Command not found
+test_postconf.py	TestPostconf::test_1	skipped	Command not found
+test_postconf.py	TestPostconf::test_2	skipped	Command not found
+test_postfix.py	TestPostfix::test_1	ok	-
+test_postfix.py	TestPostfix::test_options	skipped	Command not found
+test_postmap.py	TestPostmap::test_1	ok	-
+test_postmap.py	TestPostmap::test_2	skipped	Command not found
+test_postsuper.py	TestPostsuper::test_1	ok	-
+test_povray.py	TestPovray::test_1	ok	-
+test_pr.py	TestPr::test_1	ok	-
+test_pr.py	TestPr::test_options	ok	-
+test_prelink.py	TestPrelink::test_1	ok	-
+test_prelink.py	TestPrelink::test_2	skipped	Command not found
+test_printenv.py	TestPrintenv::test_empty	ok	-
+test_printenv.py	TestPrintenv::test_options	ok	-
+test_printenv.py	TestPrintenv::test_path	ok	-
+test_protoc.py	TestProtoc::test_1	ok	-
+test_protoc.py	TestProtoc::test_2	skipped	Command not found
+test_protoc.py	TestProtoc::test_all_out	ok	-
+test_ps.py	TestPs::test_1	ok	-
+test_ps.py	TestPs::test_2	ok	-
+test_ps.py	TestPs::test_3	ok	-
+test_ps.py	TestPs::test_4	ok	-
+test_ps.py	TestPs::test_5	ok	-
+test_ps.py	TestPs::test_6	ok	-
+test_ps.py	TestPs::test_7	ok	-
+test_psql.py	TestPsql::test_1	skipped	Command not found
+test_ptx.py	TestPtx::test_1	ok	-
+test_ptx.py	TestPtx::test_options	ok	-
+test_puppet.py	TestPuppet::test_1	ok	-
+test_puppet.py	TestPuppet::test_2	ok	-
+test_pushd.py	TestPushd::test_1	skipped	No completion for command pushd
+test_pushd.py	TestPushd::test_options	skipped	No completion for command pushd
+test_pv.py	TestPv::test_1	ok	-
+test_pv.py	TestPv::test_2	skipped	Command not found
+test_pv.py	TestPv::test_3	ok	-
+test_pvchange.py	TestPvchange::test_1	skipped	Command not found
+test_pvcreate.py	TestPvcreate::test_1	skipped	Command not found
+test_pvdisplay.py	TestPvdisplay::test_1	skipped	Command not found
+test_pvmove.py	TestPvmove::test_1	skipped	Command not found
+test_pvremove.py	TestPvremove::test_1	skipped	Command not found
+test_pvs.py	TestPvs::test_1	skipped	Command not found
+test_pvscan.py	TestPvscan::test_1	skipped	Command not found
+test_pwck.py	TestPwck::test_1	ok	-
+test_pwck.py	TestPwck::test_2	ok	-
+test_pwd.py	TestPwd::test_1	ok	-
+test_pwdx.py	TestPwdx::test_1	ok	-
+test_pwdx.py	TestPwdx::test_2	ok	-
+test_pwgen.py	TestPwgen::test_1	skipped	Command not found
+test_pycodestyle.py	TestPycodestyle::test_1	ok	-
+test_pycodestyle.py	TestPycodestyle::test_2	skipped	Command not found
+test_pycodestyle.py	TestPycodestyle::test_3	ok	-
+test_pydoc.py	TestPydoc::test_1	skipped	Command not found
+test_pydoc.py	TestPydoc::test_2	skipped	Command not found
+test_pydocstyle.py	TestPydocstyle::test_1	ok	-
+test_pydocstyle.py	TestPydocstyle::test_2	skipped	Command not found
+test_pyflakes.py	TestPyflakes::test_1	ok	-
+test_pyflakes.py	TestPyflakes::test_2	skipped	Command not found
+test_pylint.py	TestPylint::test_1	skipped	Command not found
+test_pylint.py	TestPylint::test_2	ok	-
+test_pylint.py	TestPylint::test_all_message_ids	skipped	Command not found
+test_pylint.py	TestPylint::test_disabled_message_ids	skipped	Command not found
+test_pylint.py	TestPylint::test_enabled_message_ids	skipped	Command not found
+test_pylint_3.py	TestPylint3::test_1	skipped	Command not found
+test_pylint_3.py	TestPylint3::test_2	ok	-
+test_pyston.py	TestPyston::test_basic	skipped	No completion for command pyston
+test_pyston.py	TestPyston::test_bb	skipped	No completion for command pyston
+test_pyston.py	TestPyston::test_options	skipped	No completion for command pyston
+test_pytest.py	TestPytest::test_1	ok	-
+test_pytest.py	TestPytest::test_2	skipped	Command not found
+test_pytest.py	TestPytest::test_async_class_methods	ok	-
+test_pytest.py	TestPytest::test_class_methods	ok	-
+test_pytest.py	TestPytest::test_classes_and_async_functions	ok	-
+test_pytest.py	TestPytest::test_classes_and_functions	ok	-
+test_pytest.py	test_function_canary	ok	-
+test_python.py	TestPython::test_1	ok	-
+test_python.py	TestPython::test_2	skipped	Command not found
+test_python.py	TestPython::test_3	ok	-
+test_python.py	TestPython::test_4	ok	-
+test_python.py	TestPython::test_5	ok	-
+test_python.py	TestPython::test_6	ok	-
+test_python.py	TestPython::test_7	ok	-
+test_python.py	TestPython::test_8	skipped	Command not found
+test_python.py	TestPython::test_9	skipped	Command not found
+test_python.py	TestPython::test_bb	skipped	Command not found
+test_python.py	TestPython::test_module_arg	ok	-
+test_python.py	TestPython::test_module_arg_after_option	ok	-
+test_python.py	TestPython::test_module_arg_after_option_with_connected_m_arg	ok	-
+test_python.py	TestPython::test_script_arg	ok	-
+test_python.py	TestPython::test_script_arg_after_option	ok	-
+test_python.py	TestPython::test_script_arg_after_option_with_double_hyphen	ok	-
+test_python.py	TestPython::test_script_arg_with_double_hyphen	ok	-
+test_python.py	TestPython::test_script_name	ok	-
+test_python.py	TestPython::test_script_name_with_fake_m_arg	ok	-
+test_python3.py	TestPython3::test_1	ok	-
+test_python3.py	TestPython3::test_2	ok	-
+test_python3.py	TestPython3::test_3	ok	-
+test_python3.py	TestPython3::test_4	ok	-
+test_python3.py	TestPython3::test_5	ok	-
+test_python3.py	TestPython3::test_6	ok	-
+test_python3.py	TestPython3::test_7	ok	-
+test_python3.py	TestPython3::test_8	ok	-
+test_python3.py	TestPython3::test_bb	not-ok	failure: >       assert "-bb" in completion | E       AssertionError: assert '-bb' in <CompletionResult []>
+test_pyvenv.py	TestPyvenv::test_1	ok	-
+test_qemu.py	TestQemu::test_1	ok	-
+test_qemu.py	TestQemu::test_2	skipped	Command not found
+test_qemu.py	TestQemu::test_keymaps	skipped	Command not found
+test_qemu_system_x86_64.py	TestQemuSystemX8664::test_basic	ok	-
+test_qemu_system_x86_64.py	TestQemuSystemX8664::test_keymaps	skipped	Command not found
+test_qemu_system_x86_64.py	TestQemuSystemX8664::test_options	skipped	Command not found
+test_qrunner.py	TestQrunner::test_1	ok	-
+test_querybts.py	TestQuerybts::test_1	skipped	Command not found
+test_quota.py	TestQuota::test_1	ok	-
+test_quota.py	TestQuota::test_2	skipped	Command not found
+test_quotacheck.py	TestQuotacheck::test_1	skipped	Command not found
+test_quotaon.py	TestQuotaon::test_1	skipped	Command not found
+test_radvdump.py	TestRadvdump::test_1	skipped	Command not found
+test_radvdump.py	TestRadvdump::test_2	skipped	Command not found
+test_rcs.py	TestRcs::test_1	ok	-
+test_rcsdiff.py	TestRcsdiff::test_1	ok	-
+test_rdesktop.py	TestRdesktop::test_1	skipped	Command not found
+test_rdict.py	TestRdict::test_1	skipped	Command not found
+test_readelf.py	TestReadelf::test_1	ok	-
+test_readlink.py	TestReadlink::test_1	ok	-
+test_readlink.py	TestReadlink::test_options	ok	-
+test_readonly.py	TestReadonly::test_1	ok	-
+test_realpath.py	TestRealpath::test_1	ok	-
+test_realpath.py	TestRealpath::test_options	ok	-
+test_remove_members.py	TestRemoveMembers::test_1	ok	-
+test_removepkg.py	TestRemovepkg::test_1	ok	-
+test_removepkg.py	TestRemovepkg::test_2	ok	-
+test_renice.py	TestRenice::test_1	ok	-
+test_renice.py	TestRenice::test_2	ok	-
+test_repomanage.py	TestRepomanage::test_1	ok	-
+test_repomanage.py	TestRepomanage::test_2	skipped	Command not found
+test_reportbug.py	TestReportbug::test_1	skipped	Command not found
+test_reportbug.py	TestReportbug::test_bts	skipped	Command not found
+test_reptyr.py	TestReptyr::test_1	ok	-
+test_reptyr.py	TestReptyr::test_2	skipped	Command not found
+test_resolvconf.py	TestResolvconf::test_1	ok	-
+test_rfcomm.py	TestRfcomm::test_1	ok	-
+test_rfkill.py	TestRfkill::test_1	ok	-
+test_rfkill.py	TestRfkill::test_2	ok	-
+test_ri.py	TestRi::test_1	skipped	Command not found
+test_ri.py	TestRi::test_2	ok	-
+test_ri.py	TestRi::test_3	skipped	Command not found
+test_rlog.py	TestRlog::test_1	ok	-
+test_rm.py	TestRm::test_1	ok	-
+test_rm.py	TestRm::test_options	ok	-
+test_rmdir.py	TestRmdir::test_1	ok	-
+test_rmdir.py	TestRmdir::test_2	ok	-
+test_rmdir.py	TestRmdir::test_options	ok	-
+test_rmlist.py	TestRmlist::test_1	ok	-
+test_rmmod.py	TestRmmod::test_1	ok	-
+test_route.py	TestRoute::test_1	ok	-
+test_rpcdebug.py	TestRpcdebug::test_1	ok	-
+test_rpm.py	TestRpm::test_1	ok	-
+test_rpm.py	TestRpm::test_2	skipped	test ! "$(rpm -qa 2>/dev/null)"
+test_rpm.py	TestRpm::test_3	skipped	Command not found
+test_rpm2tgz.py	TestRpm2tgz::test_1	ok	-
+test_rpm2tgz.py	TestRpm2tgz::test_2	ok	-
+test_rpmbuild.py	TestRpmbuild::test_1	skipped	Command not found
+test_rrdtool.py	TestRrdtool::test_1	ok	-
+test_rsync.py	TestRsync::test_1	not-ok	error: assert_bash_exec(bash, pre_cmd, want_output=None) | E               AssertionError: Unexpected output: [bash: _comp_xfunc_scp_compgen_local_files: command not found
+test_rsync.py	TestRsync::test_2	ok	-
+test_rsync.py	TestRsync::test_3	ok	-
+test_rsync.py	TestRsync::test_4	ok	-
+test_rsync.py	TestRsync::test_local_path_with_spaces	not-ok	error: assert_bash_exec(bash, pre_cmd, want_output=None) | E               AssertionError: Unexpected output: [bash: _comp_xfunc_scp_compgen_local_files: command not found
+test_rsync.py	TestRsync::test_remote_path_with_spaces	not-ok	failure: assert_bash_exec(bash, "ssh() { echo 'spaces in filename.txt'; }") | E               AssertionError: Unexpected output: [bash: _comp_xfunc_scp_compgen_remote_files: command not found
+test_rsync.py	TestRsync::test_vercomp[1-1-=]	ok	-
+test_rsync.py	TestRsync::test_vercomp[1-1.0-=]	ok	-
+test_rsync.py	TestRsync::test_vercomp[1-2-<]	ok	-
+test_rsync.py	TestRsync::test_vercomp[1..0-1.0-=]	ok	-
+test_rsync.py	TestRsync::test_vercomp[1.0-1-=]	ok	-
+test_rsync.py	TestRsync::test_vercomp[1.0-1..0-=]	ok	-
+test_rsync.py	TestRsync::test_vercomp[1.0.2.0-1.0.2-=]	ok	-
+test_rsync.py	TestRsync::test_vercomp[1.01.1-1.1.1-=]	ok	-
+test_rsync.py	TestRsync::test_vercomp[1.1-1.1.1-<]	ok	-
+test_rsync.py	TestRsync::test_vercomp[1.1-1.2-<]	ok	-
+test_rsync.py	TestRsync::test_vercomp[1.1.1-1.01.1-=]	ok	-
+test_rsync.py	TestRsync::test_vercomp[1.1.1-1.1->]	ok	-
+test_rsync.py	TestRsync::test_vercomp[1.1.1-1.1.1-=]	ok	-
+test_rsync.py	TestRsync::test_vercomp[1.2-1.1->]	ok	-
+test_rsync.py	TestRsync::test_vercomp[1.2-2.1-<]	ok	-
+test_rsync.py	TestRsync::test_vercomp[2-1->]	ok	-
+test_rsync.py	TestRsync::test_vercomp[2.1-1.2->]	ok	-
+test_rsync.py	TestRsync::test_vercomp[2.1-2.2-<]	ok	-
+test_rsync.py	TestRsync::test_vercomp[3.0.4.10-3.0.4.2->]	ok	-
+test_rsync.py	TestRsync::test_vercomp[3.2-3.2.1.9.8144-<]	ok	-
+test_rsync.py	TestRsync::test_vercomp[3.2.1.9.8144-3.2->]	ok	-
+test_rsync.py	TestRsync::test_vercomp[4.08-4.08.01-<]	ok	-
+test_rsync.py	TestRsync::test_vercomp[5.6.7-5.6.7-=]	ok	-
+test_rtcwake.py	TestRtcwake::test_1	ok	-
+test_rtcwake.py	TestRtcwake::test_2	ok	-
+test_runuser.py	TestRunuser::test_1	ok	-
+test_sbcl.py	TestSbcl::test_1	ok	-
+test_sbcl_mt.py	TestSbclMt::test_1	ok	-
+test_sbopkg.py	TestSbopkg::test_1	skipped	Command not found
+test_scp.py	TestScp::test_basic	ok	-
+test_scp.py	TestScp::test_basic_spaced_conf	ok	-
+test_scp.py	TestScp::test_capital_f_without_space	ok	-
+test_scp.py	TestScp::test_capital_f_without_space_2	ok	-
+test_scp.py	TestScp::test_capital_f_without_space_3	ok	-
+test_scp.py	TestScp::test_live	skipped	Live host bash_completion not available
+test_scp.py	TestScp::test_local_path_backslash	not-ok	error: # TODO? codec_errors="replace", | E       AssertionError: Environment should not be modified
+test_scp.py	TestScp::test_local_path_ending_with_backslash	not-ok	failure: completion = assert_complete( | E       AssertionError: assert 'file\\\\\\\\' == 'file\\\\\\\\ '
+test_scp.py	TestScp::test_local_path_mark_1	skipped	The present system does not allow creating a named pipe through 'mkfifo'.
+test_scp.py	TestScp::test_local_path_with_spaces_1	not-ok	failure: >       assert completion == r"ced\\ \\ conf" | E       AssertionError: assert <CompletionResult ['\\x08\\x08\\x08./ \\x08']> == 'ced\\\\ \\\\ conf'
+test_scp.py	TestScp::test_local_path_with_spaces_2	not-ok	failure: >       assert completion == r"\\ conf" | E       AssertionError: assert <CompletionResult []> == '\\\\ conf'
+test_scp.py	TestScp::test_option_arg	not-ok	error: assert_bash_exec(bash, pre_cmd, want_output=None) | E           pexpect.exceptions.TIMEOUT: Timeout exceeded.
+test_scp.py	TestScp::test_remote_path_ending_with_backslash	not-ok	failure: assert_bash_exec(bash, "ssh() { echo 'hypothetical\\\\'; }") | E           pexpect.exceptions.TIMEOUT: Timeout exceeded.
+test_scp.py	TestScp::test_remote_path_with_backslash	not-ok	failure: >       assert_bash_exec( | E       AssertionError: Error running "ssh() { printf '%s\\n' 'abc def.txt' 'abc\\ def.txt'; }": exit status=1, output="
+test_scp.py	TestScp::test_remote_path_with_backslash_2	not-ok	failure: assert_bash_exec( | E           pexpect.exceptions.TIMEOUT: Timeout exceeded.
+test_scp.py	TestScp::test_remote_path_with_failglob	not-ok	error: def assert_complete( | E               AssertionError: Unexpected output: [bash: no match: s/\\\\\\\\\\\\\\([][(){}<>"',:;^&!$=?`\\\\|[:space:]]\\)/\\\\\\1/g
+test_scp.py	TestScp::test_remote_path_with_nullglob	not-ok	error: def assert_complete( | E               AssertionError: Unexpected output: [sed: option requires an argument -- 'e'
+test_scp.py	TestScp::test_remote_path_with_spaces	not-ok	failure: assert_bash_exec(bash, "ssh() { echo 'spaces in filename.txt'; }") | E           pexpect.exceptions.TIMEOUT: Timeout exceeded.
+test_scp.py	TestScp::test_xfunc_remote_files	skipped	Live host bash_completion not available
+test_screen.py	TestScreen::test_1	skipped	Command not found
+test_screen.py	TestScreen::test_2	ok	-
+test_screen.py	TestScreen::test_3	ok	-
+test_screen.py	TestScreen::test_4	ok	-
+test_screen.py	TestScreen::test_5	ok	-
+test_screen.py	TestScreen::test_not_telnet	ok	-
+test_screen.py	TestScreen::test_serial_2nd_arg	ok	-
+test_screen.py	TestScreen::test_serial_3rdplus_arg	ok	-
+test_screen.py	TestScreen::test_telnet	ok	-
+test_screen.py	TestScreen::test_telnet_first_arg	ok	-
+test_screen.py	TestScreen::test_telnet_other_args	ok	-
+test_scrub.py	TestScrub::test_1	ok	-
+test_scrub.py	TestScrub::test_2	skipped	Command not found
+test_scrub.py	TestScrub::test_3	xfail	! (scrub --help 2>&1 || :) | command grep -q ^Available
+test_sdptool.py	TestSdptool::test_1	ok	-
+test_secret_tool.py	TestSecretTool::test_modes	skipped	Command not found
+test_secret_tool.py	TestSecretTool::test_no_complete	ok	-
+test_sed.py	TestSed::test_1	ok	-
+test_seq.py	TestSeq::test_1	ok	-
+test_service.py	TestService::test_1	ok	-
+test_set.py	TestSet::test_basic[--]	ok	-
+test_set.py	TestSet::test_basic[-]	ok	-
+test_set.py	TestSet::test_basic[]	ok	-
+test_set.py	TestSet::test_o_args[+]	ok	-
+test_set.py	TestSet::test_o_args[-]	ok	-
+test_set.py	TestSet::test_options[+]	ok	-
+test_set.py	TestSet::test_options[-]	ok	-
+test_set.py	TestSet::test_options_after_dash_or_dashdash[--+]	ok	-
+test_set.py	TestSet::test_options_after_dash_or_dashdash[----]	ok	-
+test_setquota.py	TestSetquota::test_1	ok	-
+test_setquota.py	TestSetquota::test_2	skipped	Command not found
+test_sftp.py	TestSftp::test_1	ok	-
+test_sftp.py	TestSftp::test_2	ok	-
+test_sftp.py	TestSftp::test_capital_f_without_space	ok	-
+test_sftp.py	TestSftp::test_hosts	ok	-
+test_sftp.py	TestSftp::test_hosts_spaced_conf	ok	-
+test_sh.py	TestSh::test_1	ok	-
+test_sh.py	TestSh::test_2	ok	-
+test_sh.py	TestSh::test_3	ok	-
+test_sh.py	TestSh::test_4	ok	-
+test_sha1sum.py	TestSha1sum::test_1	skipped	No completion for command sha1sum
+test_sha224sum.py	TestSha224sum::test_options	skipped	No completion for command sha224sum
+test_sha256sum.py	TestSha256sum::test_checking	ok	-
+test_sha256sum.py	TestSha256sum::test_options	ok	-
+test_sha256sum.py	TestSha256sum::test_summing	ok	-
+test_sha384sum.py	TestSha384sum::test_options	skipped	No completion for command sha384sum
+test_sha512sum.py	TestSha512sum::test_options	skipped	No completion for command sha512sum
+test_shar.py	TestShar::test_1	skipped	Command not found
+test_shellcheck.py	TestShellcheck::test_1	ok	-
+test_shellcheck.py	TestShellcheck::test_2	skipped	Command not found
+test_shellcheck.py	TestShellcheck::test_3	skipped	Command not found
+test_shellcheck.py	TestShellcheck::test_4	skipped	Command not found
+test_shred.py	TestShred::test_1	ok	-
+test_shred.py	TestShred::test_options	ok	-
+test_shtab.py	TestShtab::test_basic	skipped	No completion for command shtab
+test_shtab.py	TestShtab::test_options	skipped	No completion for command shtab
+test_shuf.py	TestShuf::test_1	ok	-
+test_shuf.py	TestShuf::test_options	ok	-
+test_sitecopy.py	TestSitecopy::test_1	skipped	Command not found
+test_slabtop.py	TestSlabtop::test_basic	ok	-
+test_slabtop.py	TestSlabtop::test_sort_arg	ok	-
+test_slackpkg.py	TestSlackpkg::test_1	ok	-
+test_slapt_get.py	TestSlaptGet::test_1	skipped	Command not found
+test_slapt_get.py	TestSlaptGet::test_2	skipped	Command not found
+test_slapt_get.py	TestSlaptGet::test_3	ok	-
+test_slapt_get.py	TestSlaptGet::test_install	skipped	slapt-get not found
+test_slapt_src.py	TestSlaptSrc::test_1	skipped	Command not found
+test_slapt_src.py	TestSlaptSrc::test_2	skipped	Command not found
+test_slapt_src.py	TestSlaptSrc::test_3	skipped	Command not found
+test_slapt_src.py	TestSlaptSrc::test_install	skipped	slapt-src not found
+test_smartctl.py	TestSmartctl::test_1	skipped	Command not found
+test_smbcacls.py	TestSmbcacls::test_1	skipped	Command not found
+test_smbclient.py	TestSmbclient::test_1	skipped	Command not found
+test_smbcquotas.py	TestSmbcquotas::test_1	skipped	Command not found
+test_smbget.py	TestSmbget::test_1	skipped	Command not found
+test_smbpasswd.py	TestSmbpasswd::test_1	skipped	Command not found
+test_smbtar.py	TestSmbtar::test_1	skipped	Command not found
+test_smbtree.py	TestSmbtree::test_1	skipped	Command not found
+test_snownews.py	TestSnownews::test_1	skipped	Command not found
+test_sort.py	TestSort::test_1	ok	-
+test_split.py	TestSplit::test_1	ok	-
+test_spovray.py	TestSpovray::test_1	ok	-
+test_sqlite3.py	TestSqlite3::test_1	ok	-
+test_sqlite3.py	TestSqlite3::test_2	skipped	Command not found
+test_sqlite3.py	TestSqlite3::test_3	skipped	Command not found
+test_ss.py	TestSs::test_1	ok	-
+test_ss.py	TestSs::test_2	ok	-
+test_ss.py	TestSs::test_3	ok	-
+test_ssh.py	TestSsh::test_1	ok	-
+test_ssh.py	TestSsh::test_2	ok	-
+test_ssh.py	TestSsh::test_3	ok	-
+test_ssh.py	TestSsh::test_4	ok	-
+test_ssh.py	TestSsh::test_5	xfail	-
+test_ssh.py	TestSsh::test_6	ok	-
+test_ssh.py	TestSsh::test_capital_f_nonexistent	ok	-
+test_ssh.py	TestSsh::test_capital_f_without_space	ok	-
+test_ssh.py	TestSsh::test_options_with_args_and_arg_counting	ok	-
+test_ssh.py	TestSsh::test_partial_hostname	ok	-
+test_ssh.py	TestSsh::test_protocol_option_bundling[4]	ok	-
+test_ssh.py	TestSsh::test_protocol_option_bundling[6]	ok	-
+test_ssh.py	TestSsh::test_protocol_option_bundling[9]	ok	-
+test_ssh_add.py	TestSshAdd::test_1	ok	-
+test_ssh_add.py	TestSshAdd::test_2	xfail	ssh-add --help 2>&1 | command grep -qiF 'Could not open a connection'
+test_ssh_add.py	TestSshAdd::test_2_failglob	xfail	ssh-add --help 2>&1 | command grep -qiF 'Could not open a connection'
+test_ssh_add.py	TestSshAdd::test_2_nullglob	xfail	ssh-add --help 2>&1 | command grep -qiF 'Could not open a connection'
+test_ssh_copy_id.py	TestSshCopyId::test_1	ok	-
+test_ssh_keygen.py	TestSshKeygen::test_1	ok	-
+test_ssh_keygen.py	TestSshKeygen::test_1_failglob	ok	-
+test_ssh_keygen.py	TestSshKeygen::test_1_nullglob	ok	-
+test_ssh_keygen.py	TestSshKeygen::test_O_application	ok	-
+test_ssh_keygen.py	TestSshKeygen::test_O_application_nonexistent	ok	-
+test_ssh_keygen.py	TestSshKeygen::test_O_application_s	ok	-
+test_ssh_keygen.py	TestSshKeygen::test_O_application_ssh_colon	ok	-
+test_ssh_keygen.py	TestSshKeygen::test_O_force_command	ok	-
+test_ssh_keygen.py	TestSshKeygen::test_O_unknown	ok	-
+test_ssh_keygen.py	TestSshKeygen::test_Y_O	ok	-
+test_ssh_keygen.py	TestSshKeygen::test_bare_O	ok	-
+test_ssh_keygen.py	TestSshKeygen::test_ecdsa_b	ok	-
+test_ssh_keygen.py	TestSshKeygen::test_ecdsa_sk_b	ok	-
+test_ssh_keygen.py	TestSshKeygen::test_filedir_pub_at_end_of_s	ok	-
+test_ssh_keygen.py	TestSshKeygen::test_host_for_h_n	ok	-
+test_ssh_keygen.py	TestSshKeygen::test_n_with_Y	ok	-
+test_ssh_keygen.py	TestSshKeygen::test_r_O	ok	-
+test_ssh_keygen.py	TestSshKeygen::test_r_with_Y	ok	-
+test_ssh_keygen.py	TestSshKeygen::test_r_without_Y	ok	-
+test_ssh_keygen.py	TestSshKeygen::test_s_O	ok	-
+test_ssh_keygen.py	TestSshKeygen::test_usernames_for_n	ok	-
+test_ssh_keyscan.py	TestSshKeyscan::test_basic	ok	-
+test_ssh_keyscan.py	TestSshKeyscan::test_options	ok	-
+test_ssh_keyscan.py	TestSshKeyscan::test_type_delimited	ok	-
+test_sshfs.py	TestSshfs::test_1	not-ok	error: assert_bash_exec(bash, pre_cmd, want_output=None) | E               AssertionError: Unexpected output: [bash: _comp_xfunc_scp_compgen_local_files: command not found
+test_sshfs.py	TestSshfs::test_local_path_suffix_1	not-ok	failure: >       completion = assert_complete( | E               AssertionError: Unexpected output: [bash: _comp_xfunc_scp_compgen_local_files: command not found
+test_sshfs.py	TestSshfs::test_remote_path_ending_with_backslash	not-ok	error: # TODO? codec_errors="replace", | E       AssertionError: Environment should not be modified
+test_sshmitm.py	TestSshmitm::test_1	skipped	Command not found
+test_sshow.py	TestSshow::test_1	skipped	Command not found
+test_stat.py	TestStat::test_1	ok	-
+test_stat.py	TestStat::test_options	ok	-
+test_strace.py	TestStrace::test_1	skipped	Command not found
+test_stream.py	TestStream::test_1	ok	-
+test_strings.py	TestStrings::test_1	ok	-
+test_strings.py	TestStrings::test_2	ok	-
+test_strip.py	TestStrip::test_1	ok	-
+test_su.py	TestSu::test_1	ok	-
+test_su.py	TestSu::test_2	ok	-
+test_sudo.py	TestSudo::test_1	ok	-
+test_sudo.py	TestSudo::test_10	ok	-
+test_sudo.py	TestSudo::test_11	ok	-
+test_sudo.py	TestSudo::test_12	ok	-
+test_sudo.py	TestSudo::test_2	ok	-
+test_sudo.py	TestSudo::test_3	ok	-
+test_sudo.py	TestSudo::test_4	ok	-
+test_sudo.py	TestSudo::test_5	ok	-
+test_sudo.py	TestSudo::test_6	ok	-
+test_sudo.py	TestSudo::test_7	ok	-
+test_sudo.py	TestSudo::test_8	ok	-
+test_sudo.py	TestSudo::test_9[f\\ o\\ o\\.\\bar:]	ok	-
+test_sudo.py	TestSudo::test_9[foo\\_b\\ a\\.r\\ :]	ok	-
+test_sudo.py	TestSudo::test_9[fu\\ nky.user:]	ok	-
+test_sudo.py	TestSudo::test_9[funky.user:]	ok	-
+test_sudo.py	TestSudo::test_9[funky\\ user:]	ok	-
+test_sudo.py	TestSudo::test_9[funky\\.user:]	ok	-
+test_sum.py	TestSum::test_1	ok	-
+test_sum.py	TestSum::test_options	ok	-
+test_svcadm.py	TestSvcadm::test_1	ok	-
+test_svk.py	TestSvk::test_1	ok	-
+test_svn.py	TestSvn::test_1	ok	-
+test_svnadmin.py	TestSvnadmin::test_1	ok	-
+test_svnlook.py	TestSvnlook::test_1	ok	-
+test_sync.py	TestSync::test_1	ok	-
+test_sync.py	TestSync::test_options	ok	-
+test_sync_members.py	TestSyncMembers::test_1	ok	-
+test_synclient.py	TestSynclient::test_1	skipped	Command not found
+test_synclient.py	TestSynclient::test_2	skipped	Command not found
+test_sysbench.py	TestSysbench::test_1	skipped	Command not found
+test_sysbench.py	TestSysbench::test_2	skipped	Command not found
+test_sysctl.py	TestSysctl::test_1	ok	-
+test_sysctl.py	TestSysctl::test_2	ok	-
+test_tac.py	TestTac::test_1	ok	-
+test_tail.py	TestTail::test_1	ok	-
+test_tar.py	TestTar::test_1	ok	-
+test_tar.py	TestTar::test_10	ok	-
+test_tar.py	TestTar::test_11	ok	-
+test_tar.py	TestTar::test_12	ok	-
+test_tar.py	TestTar::test_13	ok	-
+test_tar.py	TestTar::test_14	ok	-
+test_tar.py	TestTar::test_15	ok	-
+test_tar.py	TestTar::test_16	ok	-
+test_tar.py	TestTar::test_17	ok	-
+test_tar.py	TestTar::test_18	ok	-
+test_tar.py	TestTar::test_19	ok	-
+test_tar.py	TestTar::test_2	ok	-
+test_tar.py	TestTar::test_20	ok	-
+test_tar.py	TestTar::test_21	ok	-
+test_tar.py	TestTar::test_22	ok	-
+test_tar.py	TestTar::test_23	ok	-
+test_tar.py	TestTar::test_24	ok	-
+test_tar.py	TestTar::test_25	ok	-
+test_tar.py	TestTar::test_3	ok	-
+test_tar.py	TestTar::test_4	ok	-
+test_tar.py	TestTar::test_5	ok	-
+test_tar.py	TestTar::test_6	ok	-
+test_tar.py	TestTar::test_7	ok	-
+test_tar.py	TestTar::test_8	ok	-
+test_tar.py	TestTar::test_9	ok	-
+test_tcpdump.py	TestTcpdump::test_1	skipped	Command not found
+test_tcpkill.py	TestTcpkill::test_1	ok	-
+test_tcpnice.py	TestTcpnice::test_1	skipped	Command not found
+test_tee.py	TestTee::test_1	ok	-
+test_tee.py	TestTee::test_options	ok	-
+test_texindex.py	TestTexindex::test_1	skipped	Command not found
+test_tightvncviewer.py	TestTightvncviewer::test_1	ok	-
+test_time.py	TestTime::test_2	ok	-
+test_time.py	TestTime::test_3	ok	-
+test_time.py	TestTime::test_command	ok	-
+test_timeout.py	TestTimeout::test_1	ok	-
+test_timeout.py	TestTimeout::test_2	ok	-
+test_tipc.py	TestTipc::test_1	ok	-
+test_tmux.py	TestTmux::test_nested_arguments_tmux_subcommand	ok	-
+test_tmux.py	TestTmux::test_option_explicit_end	ok	-
+test_tmux.py	TestTmux::test_option_multiple_with_attached_value	ok	-
+test_tmux.py	TestTmux::test_option_multiple_with_value	ok	-
+test_tmux.py	TestTmux::test_option_multiple_without_value	ok	-
+test_tmux.py	TestTmux::test_option_with_attached_value	ok	-
+test_tmux.py	TestTmux::test_option_with_value	ok	-
+test_tmux.py	TestTmux::test_option_with_value_with_dash	ok	-
+test_tmux.py	TestTmux::test_option_without_value	ok	-
+test_tmux.py	TestTmux::test_parse_usage_alternative_options	ok	-
+test_tmux.py	TestTmux::test_subcommand_no_positional_arg_completion	ok	-
+test_tmux.py	TestTmux::test_subcommand_no_positional_args	ok	-
+test_tmux.py	TestTmux::test_subcommand_option_value	ok	-
+test_tmux.py	TestTmux::test_subcommand_options	ok	-
+test_tmux.py	TestTmux::test_subcommand_positional_arg_1	ok	-
+test_tmux.py	TestTmux::test_subcommand_positional_arg_2	ok	-
+test_tmux.py	TestTmux::test_subcommand_repetition	ok	-
+test_tmux.py	TestTmux::test_subcommand_too_many_positional_args	ok	-
+test_tmux.py	TestTmux::test_subcommand_unknown	ok	-
+test_tmux.py	TestTmux::test_tmux_multiple_commands[foo ';']	ok	-
+test_tmux.py	TestTmux::test_tmux_multiple_commands[foo '\\\\;']	ok	-
+test_tmux.py	TestTmux::test_tmux_multiple_commands[foo';']	ok	-
+test_tmux.py	TestTmux::test_tmux_multiple_commands[foo'\\\\;']	ok	-
+test_tmux.py	TestTmux::test_tmux_option_value	ok	-
+test_tmux.py	TestTmux::test_tmux_options	ok	-
+test_tmux.py	TestTmux::test_tmux_semicolon_within_subcommand[foo '\\;']	ok	-
+test_tmux.py	TestTmux::test_tmux_semicolon_within_subcommand[foo '\\\\\\;']	ok	-
+test_tmux.py	TestTmux::test_tmux_semicolon_within_subcommand[foo';'bar]	ok	-
+test_tmux.py	TestTmux::test_tmux_semicolon_within_subcommand[foo'\\;']	ok	-
+test_tmux.py	TestTmux::test_tmux_semicolon_within_subcommand[foo'\\\\\\;']	ok	-
+test_tmux.py	TestTmux::test_tmux_subcommand	ok	-
+test_tmux.py	TestTmux::test_value_command	ok	-
+test_tmux.py	TestTmux::test_value_directory	ok	-
+test_tmux.py	TestTmux::test_value_file	ok	-
+test_totem.py	TestTotem::test_basic	ok	-
+test_touch.py	TestTouch::test_1	ok	-
+test_tox.py	TestTox::test_1	skipped	Command not found
+test_tox.py	TestTox::test_2	ok	-
+test_tox.py	TestTox::test_3	ok	-
+test_tox.py	TestTox::test_default_after_dashdash	ok	-
+test_tr.py	TestTr::test_1	ok	-
+test_tracepath.py	TestTracepath::test_1	ok	-
+test_tracepath.py	TestTracepath::test_2	skipped	Command not found
+test_tree.py	TestTree::test_basic	ok	-
+test_tree.py	TestTree::test_equals_sign_split	skipped	Command not found
+test_tree.py	TestTree::test_fromfile	ok	-
+test_tree.py	TestTree::test_options	skipped	Command not found
+test_truncate.py	TestTruncate::test_basic	ok	-
+test_truncate.py	TestTruncate::test_options	ok	-
+test_tshark.py	TestTshark::test_1	skipped	Command not found
+test_tshark.py	TestTshark::test_2	skipped	Command not found
+test_tshark.py	TestTshark::test_3	skipped	Command not found
+test_tshark.py	TestTshark::test_4	skipped	Command not found
+test_tshark.py	TestTshark::test_5	skipped	Command not found
+test_tshark.py	TestTshark::test_6	ok	-
+test_tshark.py	TestTshark::test_input_files	ok	-
+test_tsig_keygen.py	TestTsigKeygen::test_basic	ok	-
+test_tsig_keygen.py	TestTsigKeygen::test_options	skipped	Command not found
+test_tune2fs.py	TestTune2fs::test_1	ok	-
+test_tune2fs.py	TestTune2fs::test_2	ok	-
+test_udevadm.py	TestUdevadm::test_1	ok	-
+test_udevadm.py	TestUdevadm::test_2	ok	-
+test_ulimit.py	TestUlimit::test_1	ok	-
+test_ulimit.py	TestUlimit::test_2	ok	-
+test_ulimit.py	TestUlimit::test_3	ok	-
+test_ulimit.py	TestUlimit::test_4	ok	-
+test_ulimit.py	TestUlimit::test_5	ok	-
+test_ulimit.py	TestUlimit::test_6	ok	-
+test_ulimit.py	TestUlimit::test_7	ok	-
+test_ulimit.py	TestUlimit::test_no_special_values_after_soft_or_hard[-H]	ok	-
+test_ulimit.py	TestUlimit::test_no_special_values_after_soft_or_hard[-S]	ok	-
+test_ulimit.py	TestUlimit::test_special_not_just_first	ok	-
+test_umount.py	TestUmount::test_1	ok	-
+test_umount.py	TestUmount::test_linux_fstab_unescape	ok	-
+test_umount.py	TestUmount::test_mnt_after_space	ok	-
+test_umount.py	TestUmount::test_mnt_at_dollar	ok	-
+test_umount.py	TestUmount::test_mnt_at_quote	ok	-
+test_umount.py	TestUmount::test_mnt_backslash	ok	-
+test_umount.py	TestUmount::test_mnt_basic	ok	-
+test_umount.py	TestUmount::test_mnt_dollar	ok	-
+test_umount.py	TestUmount::test_mnt_label_quote	ok	-
+test_umount.py	TestUmount::test_mnt_label_space	ok	-
+test_umount.py	TestUmount::test_mnt_other	ok	-
+test_umount.py	TestUmount::test_mnt_space	ok	-
+test_unace.py	TestUnace::test_1	ok	-
+test_uname.py	TestUname::test_1	ok	-
+test_unexpand.py	TestUnexpand::test_1	ok	-
+test_uniq.py	TestUniq::test_1	ok	-
+test_units.py	TestUnits::test_1	skipped	Command not found
+test_unpack200.py	TestUnpack200::test_1	ok	-
+test_unrar.py	TestUnrar::test_1	ok	-
+test_unset.py	TestUnset::test_1	ok	-
+test_unshunt.py	TestUnshunt::test_1	skipped	Command not found
+test_update_alternatives.py	TestUpdateAlternatives::test_1	ok	-
+test_update_alternatives.py	TestUpdateAlternatives::test_2	ok	-
+test_update_rc_d.py	TestUpdateRcD::test_1	ok	-
+test_upgradepkg.py	TestUpgradepkg::test_1	ok	-
+test_upgradepkg.py	TestUpgradepkg::test_2	ok	-
+test_upgradepkg.py	TestUpgradepkg::test_4	ok	-
+test_upgradepkg.py	TestUpgradepkg::test_after_percent	ok	-
+test_urlsnarf.py	TestUrlsnarf::test_1	skipped	Command not found
+test_uscan.py	TestUscan::test_1	skipped	No completion for command uscan
+test_useradd.py	TestUseradd::test_1	ok	-
+test_useradd.py	TestUseradd::test_2	ok	-
+test_useradd.py	TestUseradd::test_chroot_shells	ok	-
+test_userdel.py	TestUserdel::test_1	ok	-
+test_userdel.py	TestUserdel::test_2	ok	-
+test_usermod.py	TestUsermod::test_1	ok	-
+test_usermod.py	TestUsermod::test_2	ok	-
+test_usermod.py	TestUsermod::test_chroot_shells	ok	-
+test_valgrind.py	TestValgrind::test_1	ok	-
+test_valgrind.py	TestValgrind::test_2	skipped	Command not found
+test_valgrind.py	TestValgrind::test_3	skipped	Command not found
+test_valgrind.py	TestValgrind::test_4	skipped	Command not found
+test_valgrind.py	TestValgrind::test_5	ok	-
+test_vdir.py	TestVdir::test_1	ok	-
+test_vdir.py	TestVdir::test_options	ok	-
+test_vgcfgbackup.py	TestVgcfgbackup::test_1	skipped	Command not found
+test_vgcfgrestore.py	TestVgcfgrestore::test_1	skipped	Command not found
+test_vgchange.py	TestVgchange::test_1	skipped	Command not found
+test_vgck.py	TestVgck::test_1	skipped	Command not found
+test_vgconvert.py	TestVgconvert::test_1	skipped	Command not found
+test_vgcreate.py	TestVgcreate::test_1	skipped	Command not found
+test_vgcreate.py	TestVgcreate::test_2	skipped	Command not found
+test_vgdisplay.py	TestVgdisplay::test_1	skipped	Command not found
+test_vgexport.py	TestVgexport::test_1	skipped	Command not found
+test_vgextend.py	TestVgextend::test_1	skipped	Command not found
+test_vgimport.py	TestVgimport::test_1	skipped	Command not found
+test_vgmerge.py	TestVgmerge::test_1	skipped	Command not found
+test_vgmknodes.py	TestVgmknodes::test_1	skipped	Command not found
+test_vgreduce.py	TestVgreduce::test_1	skipped	Command not found
+test_vgremove.py	TestVgremove::test_1	skipped	Command not found
+test_vgrename.py	TestVgrename::test_1	skipped	Command not found
+test_vgs.py	TestVgs::test_1	skipped	Command not found
+test_vgscan.py	TestVgscan::test_1	skipped	Command not found
+test_vgsplit.py	TestVgsplit::test_1	skipped	Command not found
+test_vi.py	TestVi::test_1	ok	-
+test_vi.py	TestVi::test_2	ok	-
+test_vipw.py	TestVipw::test_1	ok	-
+test_vmstat.py	TestVmstat::test_1	ok	-
+test_vncviewer.py	TestVncviewer::test_1	ok	-
+test_vpnc.py	TestVpnc::test_1	skipped	Command not found
+test_watch.py	TestWatch::test_1	ok	-
+test_wc.py	TestWc::test_1	ok	-
+test_webmitm.py	TestWebmitm::test_1	skipped	Command not found
+test_wget.py	TestWget::test_1	ok	-
+test_wget.py	TestWget::test_2	ok	-
+test_wget.py	TestWget::test_3	ok	-
+test_who.py	TestWho::test_1	ok	-
+test_wine.py	TestWine::test_1	ok	-
+test_wine.py	TestWine::test_2	ok	-
+test_wine.py	TestWine::test_no_complete_after_help	ok	-
+test_withlist.py	TestWithlist::test_1	ok	-
+test_wodim.py	TestWodim::test_1	ok	-
+test_wol.py	TestWol::test_1	ok	-
+test_wol.py	TestWol::test_2	ok	-
+test_wol.py	TestWol::test_3	skipped	Command not found
+test_write.py	TestWrite::test_1	ok	-
+test_wsimport.py	TestWsimport::test_1	ok	-
+test_wsimport.py	TestWsimport::test_2	skipped	Command not found
+test_wtf.py	TestWtf::test_1	skipped	Command not found
+test_wvdial.py	TestWvdial::test_1	skipped	Command not found
+test_xdg_mime.py	TestXdgMime::test_1	ok	-
+test_xdg_mime.py	TestXdgMime::test_2	ok	-
+test_xdg_mime.py	TestXdgMime::test_3	ok	-
+test_xdg_mime.py	TestXdgMime::test_4	ok	-
+test_xdg_mime.py	TestXdgMime::test_5	skipped	Command not found
+test_xdg_mime.py	TestXdgMime::test_6	ok	-
+test_xdg_mime.py	TestXdgMime::test_filetype_one_arg	ok	-
+test_xdg_settings.py	TestXdgSettings::test_1	ok	-
+test_xdg_settings.py	TestXdgSettings::test_2	skipped	Command not found
+test_xdg_settings.py	TestXdgSettings::test_3	skipped	Command not found
+test_xev.py	TestXev::test_basic	ok	-
+test_xev.py	TestXev::test_options	skipped	Command not found
+test_xfreerdp.py	TestXfreerdp::test_1	skipped	Not slash syntax
+test_xfreerdp.py	TestXfreerdp::test_2	skipped	Command not found
+test_xfreerdp.py	TestXfreerdp::test_3	skipped	Not slash syntax
+test_xfreerdp.py	TestXfreerdp::test_4	skipped	Not slash syntax
+test_xfreerdp.py	TestXfreerdp::test_5	skipped	Command not found
+test_xfreerdp.py	TestXfreerdp::test_6	skipped	Command not found
+test_xfreerdp.py	TestXfreerdp::test_7	skipped	Command not found
+test_xfreerdp.py	TestXfreerdp::test_rdp_files	ok	-
+test_xgamma.py	TestXgamma::test_1	skipped	Command not found
+test_xgamma.py	TestXgamma::test_2	skipped	Command not found
+test_xhost.py	TestXhost::test_hosts[+]	ok	-
+test_xhost.py	TestXhost::test_hosts[-]	ok	-
+test_xhost.py	TestXhost::test_hosts[]	ok	-
+test_xhost.py	TestXhost::test_partial_hosts[+]	ok	-
+test_xhost.py	TestXhost::test_partial_hosts[-]	ok	-
+test_xhost.py	TestXhost::test_partial_hosts[]	ok	-
+test_xm.py	TestXm::test_1	ok	-
+test_xmllint.py	TestXmllint::test_1	ok	-
+test_xmllint.py	TestXmllint::test_2	skipped	Command not found
+test_xmlwf.py	TestXmlwf::test_1	ok	-
+test_xmlwf.py	TestXmlwf::test_2	skipped	Command not found
+test_xmlwf.py	TestXmlwf::test_no_arg_to_a	ok	-
+test_xmms.py	TestXmms::test_1	skipped	Command not found
+test_xmms.py	TestXmms::test_2	ok	-
+test_xmodmap.py	TestXmodmap::test_1	ok	-
+test_xmodmap.py	TestXmodmap::test_2	skipped	Command not found
+test_xpovray.py	TestXpovray::test_1	ok	-
+test_xrandr.py	TestXrandr::test_addmode_first	ok	-
+test_xrandr.py	TestXrandr::test_addmode_second	ok	-
+test_xrandr.py	TestXrandr::test_delmode_first	ok	-
+test_xrandr.py	TestXrandr::test_delmode_second	ok	-
+test_xrandr.py	TestXrandr::test_delmonitor	ok	-
+test_xrandr.py	TestXrandr::test_dpi	ok	-
+test_xrandr.py	TestXrandr::test_no_args	ok	-
+test_xrandr.py	TestXrandr::test_orientation	ok	-
+test_xrandr.py	TestXrandr::test_output	ok	-
+test_xrandr.py	TestXrandr::test_output_filter	ok	-
+test_xrandr.py	TestXrandr::test_output_left_of	ok	-
+test_xrandr.py	TestXrandr::test_output_mode	ok	-
+test_xrandr.py	TestXrandr::test_output_mode_nooutput	ok	-
+test_xrandr.py	TestXrandr::test_output_reflect	ok	-
+test_xrandr.py	TestXrandr::test_output_reflect_nooutput	ok	-
+test_xrandr.py	TestXrandr::test_output_rotate	ok	-
+test_xrandr.py	TestXrandr::test_output_rotate_nooutput	ok	-
+test_xrandr.py	TestXrandr::test_setmonitor_second	ok	-
+test_xrandr.py	TestXrandr::test_setmonitor_third	ok	-
+test_xrandr.py	TestXrandr::test_setprovideroffloadsink_first	ok	-
+test_xrandr.py	TestXrandr::test_setprovideroffloadsink_second	ok	-
+test_xrandr.py	TestXrandr::test_setprovideroutputsource_first	ok	-
+test_xrandr.py	TestXrandr::test_setprovideroutputsource_second	ok	-
+test_xrandr.py	TestXrandr::test_single_dash	ok	-
+test_xrdb.py	TestXrdb::test_1	ok	-
+test_xrdb.py	TestXrdb::test_2	skipped	Command not found
+test_xsltproc.py	TestXsltproc::test_1	ok	-
+test_xsltproc.py	TestXsltproc::test_2	skipped	Command not found
+test_xvfb_run.py	TestXvfbRun::test_no_args	not-ok	error: assert_bash_exec(bash, pre_cmd, want_output=None) | E           pexpect.exceptions.TIMEOUT: Timeout exceeded.
+test_xvfb_run.py	TestXvfbRun::test_options	skipped	Command not found
+test_xvnc4viewer.py	TestXvnc4viewer::test_1	ok	-
+test_xvnc4viewer.py	TestXvnc4viewer::test_2	ok	-
+test_xvnc4viewer.py	TestXvnc4viewer::test_3	ok	-
+test_xxd.py	TestXxd::test_1	ok	-
+test_xxd.py	TestXxd::test_2	ok	-
+test_xz.py	TestXz::test_1	ok	-
+test_xz.py	TestXz::test_2	ok	-
+test_xz.py	TestXz::test_3	ok	-
+test_xz.py	TestXz::test_4	ok	-
+test_xz.py	TestXz::test_5	ok	-
+test_xzdec.py	TestXzdec::test_1	ok	-
+test_xzdec.py	TestXzdec::test_2	skipped	Command not found
+test_ypcat.py	TestYpcat::test_1	skipped	Command not found
+test_ypmatch.py	TestYpmatch::test_1	skipped	Command not found
+test_yum.py	TestYum::test_1	skipped	Command not found
+test_yum_arch.py	TestYumArch::test_1	ok	-
+test_zopfli.py	TestZopfli::test_1	ok	-
+test_zopfli.py	TestZopfli::test_2	ok	-
+test_zopfli.py	TestZopfli::test_3	skipped	Command not found
+test_zopflipng.py	TestZopflipng::test_1	ok	-
+test_zopflipng.py	TestZopflipng::test_2	skipped	Command not found
+unit/test_unit_abspath.py	TestUnitAbsPath::test_absolute	ok	-
+unit/test_unit_abspath.py	TestUnitAbsPath::test_cwd1	ok	-
+unit/test_unit_abspath.py	TestUnitAbsPath::test_cwd2	ok	-
+unit/test_unit_abspath.py	TestUnitAbsPath::test_cwd3	ok	-
+unit/test_unit_abspath.py	TestUnitAbsPath::test_cwd4	ok	-
+unit/test_unit_abspath.py	TestUnitAbsPath::test_non_pollution	ok	-
+unit/test_unit_abspath.py	TestUnitAbsPath::test_parent1	ok	-
+unit/test_unit_abspath.py	TestUnitAbsPath::test_parent10	ok	-
+unit/test_unit_abspath.py	TestUnitAbsPath::test_parent11	ok	-
+unit/test_unit_abspath.py	TestUnitAbsPath::test_parent12	ok	-
+unit/test_unit_abspath.py	TestUnitAbsPath::test_parent2	ok	-
+unit/test_unit_abspath.py	TestUnitAbsPath::test_parent3	ok	-
+unit/test_unit_abspath.py	TestUnitAbsPath::test_parent4	ok	-
+unit/test_unit_abspath.py	TestUnitAbsPath::test_parent5	ok	-
+unit/test_unit_abspath.py	TestUnitAbsPath::test_parent6	ok	-
+unit/test_unit_abspath.py	TestUnitAbsPath::test_parent7	ok	-
+unit/test_unit_abspath.py	TestUnitAbsPath::test_parent8	ok	-
+unit/test_unit_abspath.py	TestUnitAbsPath::test_parent9	ok	-
+unit/test_unit_abspath.py	TestUnitAbsPath::test_relative	ok	-
+unit/test_unit_command_offset.py	TestUnitCommandOffset::test_1	ok	-
+unit/test_unit_command_offset.py	TestUnitCommandOffset::test_2[cmd2-expected_completion0]	ok	-
+unit/test_unit_command_offset.py	TestUnitCommandOffset::test_2[cmd3-expected_completion1]	ok	-
+unit/test_unit_command_offset.py	TestUnitCommandOffset::test_2[cmd4-expected_completion2]	ok	-
+unit/test_unit_command_offset.py	TestUnitCommandOffset::test_2[cmd5-expected_completion3]	ok	-
+unit/test_unit_command_offset.py	TestUnitCommandOffset::test_3[cmd7 -expected_completion0]	ok	-
+unit/test_unit_command_offset.py	TestUnitCommandOffset::test_3[cmd7 cont1-expected_completion4]	ok	-
+unit/test_unit_command_offset.py	TestUnitCommandOffset::test_3[cmd7 l-expected_completion1]	ok	-
+unit/test_unit_command_offset.py	TestUnitCommandOffset::test_3[cmd7 line-expected_completion3]	ok	-
+unit/test_unit_command_offset.py	TestUnitCommandOffset::test_3[cmd7 lo-expected_completion2]	ok	-
+unit/test_unit_command_offset.py	TestUnitCommandOffset::test_cmd_quoted	ok	-
+unit/test_unit_command_offset.py	TestUnitCommandOffset::test_cmd_specialchar	ok	-
+unit/test_unit_command_offset.py	TestUnitCommandOffset::test_find_original_word_1	ok	-
+unit/test_unit_command_offset.py	TestUnitCommandOffset::test_find_original_word_2	ok	-
+unit/test_unit_command_offset.py	TestUnitCommandOffset::test_space	ok	-
+unit/test_unit_compgen.py	TestUtilCompgen::test_10_option_P_exact_prefix	ok	-
+unit/test_unit_compgen.py	TestUtilCompgen::test_10_option_P_incomplete_prefix	ok	-
+unit/test_unit_compgen.py	TestUtilCompgen::test_10_option_P_no_match	ok	-
+unit/test_unit_compgen.py	TestUtilCompgen::test_10_option_P_starts_with_prefix	ok	-
+unit/test_unit_compgen.py	TestUtilCompgen::test_10_option_P_unmatching_prefix	ok	-
+unit/test_unit_compgen.py	TestUtilCompgen::test_1_basic	ok	-
+unit/test_unit_compgen.py	TestUtilCompgen::test_2_IFS	ok	-
+unit/test_unit_compgen.py	TestUtilCompgen::test_2_space	ok	-
+unit/test_unit_compgen.py	TestUtilCompgen::test_3_failglob	ok	-
+unit/test_unit_compgen.py	TestUtilCompgen::test_3_glob	ok	-
+unit/test_unit_compgen.py	TestUtilCompgen::test_3_nullglob	ok	-
+unit/test_unit_compgen.py	TestUtilCompgen::test_4_empty	ok	-
+unit/test_unit_compgen.py	TestUtilCompgen::test_5_option_F	ok	-
+unit/test_unit_compgen.py	TestUtilCompgen::test_6_option_C_1	ok	-
+unit/test_unit_compgen.py	TestUtilCompgen::test_6_option_C_2	ok	-
+unit/test_unit_compgen.py	TestUtilCompgen::test_6_option_C_3[fc2]	ok	-
+unit/test_unit_compgen.py	TestUtilCompgen::test_6_option_C_3[fc]	ok	-
+unit/test_unit_compgen.py	TestUtilCompgen::test_6_option_C_4	ok	-
+unit/test_unit_compgen.py	TestUtilCompgen::test_6_option_C_5	ok	-
+unit/test_unit_compgen.py	TestUtilCompgen::test_7_icmd	ok	-
+unit/test_unit_compgen.py	TestUtilCompgen::test_7_xcmd	ok	-
+unit/test_unit_compgen.py	TestUtilCompgen::test_8_option_U	ok	-
+unit/test_unit_compgen.py	TestUtilCompgen::test_9_inherit_a	ok	-
+unit/test_unit_compgen_available_interfaces.py	TestUtilCompgenAvailableInterfaces::test_1_trailing_colons[ifconfig]	ok	-
+unit/test_unit_compgen_available_interfaces.py	TestUtilCompgenAvailableInterfaces::test_1_trailing_colons[ip]	ok	-
+unit/test_unit_compgen_available_interfaces.py	TestUtilCompgenAvailableInterfaces::test_2_correct_interfaces[ifconfig]	ok	-
+unit/test_unit_compgen_available_interfaces.py	TestUtilCompgenAvailableInterfaces::test_2_correct_interfaces[ip]	ok	-
+unit/test_unit_compgen_commands.py	TestUtilCompgenCommands::test_basic	ok	-
+unit/test_unit_compgen_commands.py	TestUtilCompgenCommands::test_empty[False-False]	not-ok	failure: >           output = assert_bash_exec( | E           pexpect.exceptions.TIMEOUT: Timeout exceeded.
+unit/test_unit_compgen_commands.py	TestUtilCompgenCommands::test_empty[True-True]	ok	-
+unit/test_unit_compgen_commands.py	TestUtilCompgenCommands::test_spaces	not-ok	failure: completion = assert_complete(bash, "ccc shared/default/bar") | E       AssertionError: assert <CompletionResult ['bar', 'bar bar.d/']> == '\\\\ bar.d/'
+unit/test_unit_compgen_filedir.py	TestUnitCompgenFiledir::test_1	ok	-
+unit/test_unit_compgen_filedir.py	TestUnitCompgenFiledir::test_10[f2]	ok	-
+unit/test_unit_compgen_filedir.py	TestUnitCompgenFiledir::test_10[f]	ok	-
+unit/test_unit_compgen_filedir.py	TestUnitCompgenFiledir::test_11[f2]	ok	-
+unit/test_unit_compgen_filedir.py	TestUnitCompgenFiledir::test_11[f]	ok	-
+unit/test_unit_compgen_filedir.py	TestUnitCompgenFiledir::test_12[f2]	ok	-
+unit/test_unit_compgen_filedir.py	TestUnitCompgenFiledir::test_12[f]	ok	-
+unit/test_unit_compgen_filedir.py	TestUnitCompgenFiledir::test_13[f2]	ok	-
+unit/test_unit_compgen_filedir.py	TestUnitCompgenFiledir::test_13[f]	ok	-
+unit/test_unit_compgen_filedir.py	TestUnitCompgenFiledir::test_14[f2]	ok	-
+unit/test_unit_compgen_filedir.py	TestUnitCompgenFiledir::test_14[f]	ok	-
+unit/test_unit_compgen_filedir.py	TestUnitCompgenFiledir::test_15	ok	-
+unit/test_unit_compgen_filedir.py	TestUnitCompgenFiledir::test_15d	ok	-
+unit/test_unit_compgen_filedir.py	TestUnitCompgenFiledir::test_16	ok	-
+unit/test_unit_compgen_filedir.py	TestUnitCompgenFiledir::test_17[f2]	ok	-
+unit/test_unit_compgen_filedir.py	TestUnitCompgenFiledir::test_17[f]	ok	-
+unit/test_unit_compgen_filedir.py	TestUnitCompgenFiledir::test_18[f2]	ok	-
+unit/test_unit_compgen_filedir.py	TestUnitCompgenFiledir::test_18[f]	ok	-
+unit/test_unit_compgen_filedir.py	TestUnitCompgenFiledir::test_19[f2]	ok	-
+unit/test_unit_compgen_filedir.py	TestUnitCompgenFiledir::test_19[f]	ok	-
+unit/test_unit_compgen_filedir.py	TestUnitCompgenFiledir::test_20[f2]	ok	-
+unit/test_unit_compgen_filedir.py	TestUnitCompgenFiledir::test_20[f]	ok	-
+unit/test_unit_compgen_filedir.py	TestUnitCompgenFiledir::test_21[f2]	ok	-
+unit/test_unit_compgen_filedir.py	TestUnitCompgenFiledir::test_21[f]	ok	-
+unit/test_unit_compgen_filedir.py	TestUnitCompgenFiledir::test_22[f2]	ok	-
+unit/test_unit_compgen_filedir.py	TestUnitCompgenFiledir::test_22[f]	ok	-
+unit/test_unit_compgen_filedir.py	TestUnitCompgenFiledir::test_23[f2]	ok	-
+unit/test_unit_compgen_filedir.py	TestUnitCompgenFiledir::test_23[f]	ok	-
+unit/test_unit_compgen_filedir.py	TestUnitCompgenFiledir::test_24[f2]	ok	-
+unit/test_unit_compgen_filedir.py	TestUnitCompgenFiledir::test_24[f]	ok	-
+unit/test_unit_compgen_filedir.py	TestUnitCompgenFiledir::test_25[f2]	ok	-
+unit/test_unit_compgen_filedir.py	TestUnitCompgenFiledir::test_25[f]	ok	-
+unit/test_unit_compgen_filedir.py	TestUnitCompgenFiledir::test_26[f2]	ok	-
+unit/test_unit_compgen_filedir.py	TestUnitCompgenFiledir::test_26[f]	ok	-
+unit/test_unit_compgen_filedir.py	TestUnitCompgenFiledir::test_27[f2]	skipped	Applicable only in LC_CTYPE=UTF-8 setups
+unit/test_unit_compgen_filedir.py	TestUnitCompgenFiledir::test_27[f]	skipped	Applicable only in LC_CTYPE=UTF-8 setups
+unit/test_unit_compgen_filedir.py	TestUnitCompgenFiledir::test_28_dot_1[f2]	ok	-
+unit/test_unit_compgen_filedir.py	TestUnitCompgenFiledir::test_28_dot_1[f]	ok	-
+unit/test_unit_compgen_filedir.py	TestUnitCompgenFiledir::test_28_dot_2[f2]	ok	-
+unit/test_unit_compgen_filedir.py	TestUnitCompgenFiledir::test_28_dot_2[f]	ok	-
+unit/test_unit_compgen_filedir.py	TestUnitCompgenFiledir::test_28_dot_3[f2]	ok	-
+unit/test_unit_compgen_filedir.py	TestUnitCompgenFiledir::test_28_dot_3[f]	ok	-
+unit/test_unit_compgen_filedir.py	TestUnitCompgenFiledir::test_28_dot_4[f2]	ok	-
+unit/test_unit_compgen_filedir.py	TestUnitCompgenFiledir::test_28_dot_4[f]	ok	-
+unit/test_unit_compgen_filedir.py	TestUnitCompgenFiledir::test_29_dotdot[f2]	ok	-
+unit/test_unit_compgen_filedir.py	TestUnitCompgenFiledir::test_29_dotdot[f]	ok	-
+unit/test_unit_compgen_filedir.py	TestUnitCompgenFiledir::test_2C[fc2]	ok	-
+unit/test_unit_compgen_filedir.py	TestUnitCompgenFiledir::test_2C[fc]	ok	-
+unit/test_unit_compgen_filedir.py	TestUnitCompgenFiledir::test_2[f2]	ok	-
+unit/test_unit_compgen_filedir.py	TestUnitCompgenFiledir::test_2[f]	ok	-
+unit/test_unit_compgen_filedir.py	TestUnitCompgenFiledir::test_3[f2]	ok	-
+unit/test_unit_compgen_filedir.py	TestUnitCompgenFiledir::test_3[f]	ok	-
+unit/test_unit_compgen_filedir.py	TestUnitCompgenFiledir::test_4[f2]	ok	-
+unit/test_unit_compgen_filedir.py	TestUnitCompgenFiledir::test_4[f]	ok	-
+unit/test_unit_compgen_filedir.py	TestUnitCompgenFiledir::test_5[f2]	ok	-
+unit/test_unit_compgen_filedir.py	TestUnitCompgenFiledir::test_5[f]	ok	-
+unit/test_unit_compgen_filedir.py	TestUnitCompgenFiledir::test_6[f2]	ok	-
+unit/test_unit_compgen_filedir.py	TestUnitCompgenFiledir::test_6[f]	ok	-
+unit/test_unit_compgen_filedir.py	TestUnitCompgenFiledir::test_7[f2]	ok	-
+unit/test_unit_compgen_filedir.py	TestUnitCompgenFiledir::test_7[f]	ok	-
+unit/test_unit_compgen_filedir.py	TestUnitCompgenFiledir::test_8[f2]	ok	-
+unit/test_unit_compgen_filedir.py	TestUnitCompgenFiledir::test_8[f]	ok	-
+unit/test_unit_compgen_filedir.py	TestUnitCompgenFiledir::test_9[f2]	ok	-
+unit/test_unit_compgen_filedir.py	TestUnitCompgenFiledir::test_9[f]	ok	-
+unit/test_unit_compgen_filedir.py	TestUnitCompgenFiledir::test_fallback_1	ok	-
+unit/test_unit_compgen_filedir.py	TestUnitCompgenFiledir::test_fallback_2	ok	-
+unit/test_unit_compgen_filedir.py	TestUnitCompgenFiledir::test_option_X_1	ok	-
+unit/test_unit_compgen_filedir_xspec.py	TestUnitFiledirXspec::test_1	ok	-
+unit/test_unit_compgen_filedir_xspec.py	TestUnitFiledirXspec::test_2	ok	-
+unit/test_unit_compgen_filedir_xspec.py	TestUnitFiledirXspec::test_3	ok	-
+unit/test_unit_compgen_filedir_xspec.py	TestUnitFiledirXspec::test_4	ok	-
+unit/test_unit_compgen_ip_addresses.py	TestUnitCompgenIpAddresses::test_1	ok	-
+unit/test_unit_compgen_ip_addresses.py	TestUnitCompgenIpAddresses::test_2	ok	-
+unit/test_unit_compgen_ip_addresses.py	TestUnitCompgenIpAddresses::test_3	ok	-
+unit/test_unit_compgen_ip_addresses.py	TestUnitCompgenIpAddresses::test_4	skipped	Probably fails in a container
+unit/test_unit_compgen_known_hosts.py	TestUnitCompgenKnownHosts::test_basic[--False]	ok	-
+unit/test_unit_compgen_known_hosts.py	TestUnitCompgenKnownHosts::test_basic[--True]	ok	-
+unit/test_unit_compgen_known_hosts.py	TestUnitCompgenKnownHosts::test_basic[user@-c-True]	ok	-
+unit/test_unit_compgen_known_hosts.py	TestUnitCompgenKnownHosts::test_consecutive_spaces	ok	-
+unit/test_unit_compgen_known_hosts.py	TestUnitCompgenKnownHosts::test_files_starting_with_tilde	ok	-
+unit/test_unit_compgen_known_hosts.py	TestUnitCompgenKnownHosts::test_included_configs	ok	-
+unit/test_unit_compgen_known_hosts.py	TestUnitCompgenKnownHosts::test_ip_filtering[4-127.0.0.1 localhost]	ok	-
+unit/test_unit_compgen_known_hosts.py	TestUnitCompgenKnownHosts::test_ip_filtering[46-localhost]	ok	-
+unit/test_unit_compgen_known_hosts.py	TestUnitCompgenKnownHosts::test_ip_filtering[6-::1 localhost]	ok	-
+unit/test_unit_compgen_known_hosts.py	TestUnitCompgenKnownHosts::test_no_globbing	ok	-
+unit/test_unit_compgen_pgids.py	TestUnitCompgenPgids::test_ints	ok	-
+unit/test_unit_compgen_pgids.py	TestUnitCompgenPgids::test_non_pollution	ok	-
+unit/test_unit_compgen_pgids.py	TestUnitCompgenPgids::test_smoke	ok	-
+unit/test_unit_compgen_pids.py	TestUnitCompgenPids::test_ints	ok	-
+unit/test_unit_compgen_pids.py	TestUnitCompgenPids::test_non_pollution	ok	-
+unit/test_unit_compgen_pids.py	TestUnitCompgenPids::test_smoke	ok	-
+unit/test_unit_compgen_pnames.py	TestUnitCompgenPnames::test_non_pollution	ok	-
+unit/test_unit_compgen_pnames.py	TestUnitCompgenPnames::test_smoke	ok	-
+unit/test_unit_compgen_pnames.py	TestUnitCompgenPnames::test_something	ok	-
+unit/test_unit_compgen_split.py	TestUtilCompgenSplit::test_1_basic	ok	-
+unit/test_unit_compgen_split.py	TestUtilCompgenSplit::test_2_attack	ok	-
+unit/test_unit_compgen_split.py	TestUtilCompgenSplit::test_3_sep1	ok	-
+unit/test_unit_compgen_split.py	TestUtilCompgenSplit::test_3_sep2	ok	-
+unit/test_unit_compgen_split.py	TestUtilCompgenSplit::test_4_optionP	ok	-
+unit/test_unit_compgen_split.py	TestUtilCompgenSplit::test_4_optionPS	ok	-
+unit/test_unit_compgen_split.py	TestUtilCompgenSplit::test_4_optionS	ok	-
+unit/test_unit_compgen_split.py	TestUtilCompgenSplit::test_4_optionX	ok	-
+unit/test_unit_compgen_split.py	TestUtilCompgenSplit::test_5_empty	ok	-
+unit/test_unit_compgen_split.py	TestUtilCompgenSplit::test_5_empty2	ok	-
+unit/test_unit_compgen_tilde.py	TestUnitCompgenTilde::test_1	ok	-
+unit/test_unit_compgen_tilde.py	TestUnitCompgenTilde::test_2	ok	-
+unit/test_unit_compgen_tilde.py	TestUnitCompgenTilde::test_3	ok	-
+unit/test_unit_compgen_tilde.py	TestUnitCompgenTilde::test_4	ok	-
+unit/test_unit_compgen_tilde.py	TestUnitCompgenTilde::test_5	ok	-
+unit/test_unit_compgen_variables.py	TestUnitCompgenVariables::test_closing_brackets_after_at	ok	-
+unit/test_unit_compgen_variables.py	TestUnitCompgenVariables::test_closing_curly_after_square	ok	-
+unit/test_unit_compgen_variables.py	TestUnitCompgenVariables::test_hash_prefix	ok	-
+unit/test_unit_compgen_variables.py	TestUnitCompgenVariables::test_multiple_array_indexes	ok	-
+unit/test_unit_compgen_variables.py	TestUnitCompgenVariables::test_multiple_array_indexes_failglob	ok	-
+unit/test_unit_compgen_variables.py	TestUnitCompgenVariables::test_simple_variable_name	ok	-
+unit/test_unit_compgen_variables.py	TestUnitCompgenVariables::test_single_array_index	ok	-
+unit/test_unit_compgen_xinetd_services.py	TestUnitCompgenXinetdServices::test_basic	ok	-
+unit/test_unit_compgen_xinetd_services.py	TestUnitCompgenXinetdServices::test_direct	ok	-
+unit/test_unit_compgen_xinetd_services.py	TestUnitCompgenXinetdServices::test_env_non_pollution	ok	-
+unit/test_unit_complete_longopt.py	TestUnitCompleteLongopt::test_1	ok	-
+unit/test_unit_complete_longopt.py	TestUnitCompleteLongopt::test_2	ok	-
+unit/test_unit_complete_longopt.py	TestUnitCompleteLongopt::test_3	ok	-
+unit/test_unit_complete_longopt.py	TestUnitCompleteLongopt::test_equals	ok	-
+unit/test_unit_complete_longopt.py	TestUnitCompleteLongopt::test_no_dashdashdash	ok	-
+unit/test_unit_complete_longopt.py	TestUnitCompleteLongopt::test_no_trailingdash	ok	-
+unit/test_unit_complete_longopt.py	TestUnitCompleteLongopt::test_underscore	ok	-
+unit/test_unit_count_args.py	TestUnitCountArgs::test_1	ok	-
+unit/test_unit_count_args.py	TestUnitCountArgs::test_10_single_hyphen_1	ok	-
+unit/test_unit_count_args.py	TestUnitCountArgs::test_10_single_hyphen_2	ok	-
+unit/test_unit_count_args.py	TestUnitCountArgs::test_11_double_hyphen_1	ok	-
+unit/test_unit_count_args.py	TestUnitCountArgs::test_11_double_hyphen_2	ok	-
+unit/test_unit_count_args.py	TestUnitCountArgs::test_12_exclude_optarg_1	ok	-
+unit/test_unit_count_args.py	TestUnitCountArgs::test_12_exclude_optarg_2	ok	-
+unit/test_unit_count_args.py	TestUnitCountArgs::test_12_exclude_optarg_3	ok	-
+unit/test_unit_count_args.py	TestUnitCountArgs::test_13_plus_option_optarg	ok	-
+unit/test_unit_count_args.py	TestUnitCountArgs::test_14_no_optarg_chain_1	ok	-
+unit/test_unit_count_args.py	TestUnitCountArgs::test_14_no_optarg_chain_2	ok	-
+unit/test_unit_count_args.py	TestUnitCountArgs::test_15_double_hyphen_optarg	ok	-
+unit/test_unit_count_args.py	TestUnitCountArgs::test_16_empty_word	ok	-
+unit/test_unit_count_args.py	TestUnitCountArgs::test_2	ok	-
+unit/test_unit_count_args.py	TestUnitCountArgs::test_3	ok	-
+unit/test_unit_count_args.py	TestUnitCountArgs::test_4	ok	-
+unit/test_unit_count_args.py	TestUnitCountArgs::test_5	ok	-
+unit/test_unit_count_args.py	TestUnitCountArgs::test_6	ok	-
+unit/test_unit_count_args.py	TestUnitCountArgs::test_7	ok	-
+unit/test_unit_count_args.py	TestUnitCountArgs::test_8	ok	-
+unit/test_unit_count_args.py	TestUnitCountArgs::test_9	ok	-
+unit/test_unit_delimited.py	TestUnitDelimited::test_1	ok	-
+unit/test_unit_delimited.py	TestUnitDelimited::test_2	ok	-
+unit/test_unit_delimited.py	TestUnitDelimited::test_3	ok	-
+unit/test_unit_delimited.py	TestUnitDelimited::test_4	ok	-
+unit/test_unit_delimited.py	TestUnitDelimited::test_5	ok	-
+unit/test_unit_delimited.py	TestUnitDelimited::test_6	ok	-
+unit/test_unit_deprecate_func.py	TestUnitDeprecateFunc::test_1	ok	-
+unit/test_unit_dequote.py	TestDequote::test_10_pparam_1	ok	-
+unit/test_unit_dequote.py	TestDequote::test_10_pparam_2	ok	-
+unit/test_unit_dequote.py	TestDequote::test_1_char	ok	-
+unit/test_unit_dequote.py	TestDequote::test_2_str	ok	-
+unit/test_unit_dequote.py	TestDequote::test_3_null	ok	-
+unit/test_unit_dequote.py	TestDequote::test_4_empty	ok	-
+unit/test_unit_dequote.py	TestDequote::test_5_brace	ok	-
+unit/test_unit_dequote.py	TestDequote::test_6_glob	ok	-
+unit/test_unit_dequote.py	TestDequote::test_7_quote_1	ok	-
+unit/test_unit_dequote.py	TestDequote::test_7_quote_2	ok	-
+unit/test_unit_dequote.py	TestDequote::test_7_quote_3	ok	-
+unit/test_unit_dequote.py	TestDequote::test_7_quote_4	ok	-
+unit/test_unit_dequote.py	TestDequote::test_7_quote_5	ok	-
+unit/test_unit_dequote.py	TestDequote::test_8_param_1	ok	-
+unit/test_unit_dequote.py	TestDequote::test_8_param_2	ok	-
+unit/test_unit_dequote.py	TestDequote::test_8_param_3	ok	-
+unit/test_unit_dequote.py	TestDequote::test_8_param_4	ok	-
+unit/test_unit_dequote.py	TestDequote::test_9_qparam_1	ok	-
+unit/test_unit_dequote.py	TestDequote::test_9_qparam_2	ok	-
+unit/test_unit_dequote.py	TestDequote::test_glob_default	ok	-
+unit/test_unit_dequote.py	TestDequote::test_glob_failglob	ok	-
+unit/test_unit_dequote.py	TestDequote::test_glob_noglob	ok	-
+unit/test_unit_dequote.py	TestDequote::test_glob_nullglob	ok	-
+unit/test_unit_dequote.py	TestDequote::test_unsafe_1	ok	-
+unit/test_unit_dequote.py	TestDequote::test_unsafe_2	ok	-
+unit/test_unit_dequote.py	TestDequote::test_unsafe_3	ok	-
+unit/test_unit_dequote.py	TestDequote::test_unsafe_4	ok	-
+unit/test_unit_dequote_incomplete.py	TestDequoteIncomplete::test_basic_1	ok	-
+unit/test_unit_dequote_incomplete.py	TestDequoteIncomplete::test_basic_2	ok	-
+unit/test_unit_dequote_incomplete.py	TestDequoteIncomplete::test_basic_3_null	ok	-
+unit/test_unit_dequote_incomplete.py	TestDequoteIncomplete::test_basic_4_empty	ok	-
+unit/test_unit_dequote_incomplete.py	TestDequoteIncomplete::test_basic_5_brace	ok	-
+unit/test_unit_dequote_incomplete.py	TestDequoteIncomplete::test_basic_6_glob	ok	-
+unit/test_unit_dequote_incomplete.py	TestDequoteIncomplete::test_incomplete_1	ok	-
+unit/test_unit_dequote_incomplete.py	TestDequoteIncomplete::test_incomplete_2	ok	-
+unit/test_unit_dequote_incomplete.py	TestDequoteIncomplete::test_incomplete_3	ok	-
+unit/test_unit_dequote_incomplete.py	TestDequoteIncomplete::test_quote_1	ok	-
+unit/test_unit_dequote_incomplete.py	TestDequoteIncomplete::test_quote_2	ok	-
+unit/test_unit_dequote_incomplete.py	TestDequoteIncomplete::test_quote_3	ok	-
+unit/test_unit_dequote_incomplete.py	TestDequoteIncomplete::test_quote_4	ok	-
+unit/test_unit_dequote_incomplete.py	TestDequoteIncomplete::test_quote_5	ok	-
+unit/test_unit_expand.py	TestUnitExpand::test_1	ok	-
+unit/test_unit_expand.py	TestUnitExpand::test_2	ok	-
+unit/test_unit_expand.py	TestUnitExpand::test_user_home_compreply	ok	-
+unit/test_unit_expand.py	TestUnitExpand::test_user_home_compreply_failglob	ok	-
+unit/test_unit_expand.py	TestUnitExpand::test_user_home_cur	ok	-
+unit/test_unit_expand_glob.py	TestExpandGlob::test_match_all	ok	-
+unit/test_unit_expand_glob.py	TestExpandGlob::test_match_brace_expansion	ok	-
+unit/test_unit_expand_glob.py	TestExpandGlob::test_match_multiple_words	ok	-
+unit/test_unit_expand_glob.py	TestExpandGlob::test_match_pattern	ok	-
+unit/test_unit_expand_glob.py	TestExpandGlob::test_match_unmatched	ok	-
+unit/test_unit_expand_glob.py	TestExpandGlob::test_protect_from_GLOBIGNORE	ok	-
+unit/test_unit_expand_glob.py	TestExpandGlob::test_protect_from_dotglob	ok	-
+unit/test_unit_expand_glob.py	TestExpandGlob::test_protect_from_failglob	ok	-
+unit/test_unit_expand_glob.py	TestExpandGlob::test_protect_from_noglob	ok	-
+unit/test_unit_expand_glob.py	TestExpandGlob::test_protect_from_nullglob	ok	-
+unit/test_unit_expand_tilde.py	TestUnitExpandTilde::test_1	ok	-
+unit/test_unit_expand_tilde.py	TestUnitExpandTilde::test_2	ok	-
+unit/test_unit_expand_tilde.py	TestUnitExpandTilde::test_expand[suffix_expanded0-False]	ok	-
+unit/test_unit_expand_tilde.py	TestUnitExpandTilde::test_expand[suffix_expanded0-True]	ok	-
+unit/test_unit_expand_tilde.py	TestUnitExpandTilde::test_expand[suffix_expanded1-False]	ok	-
+unit/test_unit_expand_tilde.py	TestUnitExpandTilde::test_expand[suffix_expanded1-True]	ok	-
+unit/test_unit_expand_tilde.py	TestUnitExpandTilde::test_expand[suffix_expanded2-False]	ok	-
+unit/test_unit_expand_tilde.py	TestUnitExpandTilde::test_expand[suffix_expanded2-True]	ok	-
+unit/test_unit_expand_tilde.py	TestUnitExpandTilde::test_expand[suffix_expanded3-False]	ok	-
+unit/test_unit_expand_tilde.py	TestUnitExpandTilde::test_expand[suffix_expanded3-True]	ok	-
+unit/test_unit_expand_tilde.py	TestUnitExpandTilde::test_expand[suffix_expanded4-False]	ok	-
+unit/test_unit_expand_tilde.py	TestUnitExpandTilde::test_expand[suffix_expanded4-True]	ok	-
+unit/test_unit_expand_tilde.py	TestUnitExpandTilde::test_expand[suffix_expanded5-False]	ok	-
+unit/test_unit_expand_tilde.py	TestUnitExpandTilde::test_expand[suffix_expanded5-True]	ok	-
+unit/test_unit_expand_tilde.py	TestUnitExpandTilde::test_expand[suffix_expanded6-False]	ok	-
+unit/test_unit_expand_tilde.py	TestUnitExpandTilde::test_expand[suffix_expanded6-True]	ok	-
+unit/test_unit_find_unique_completion_pair.py	TestUnitFindUniqueCompletionPair::test_1	ok	-
+unit/test_unit_find_unique_completion_pair.py	TestUnitFindUniqueCompletionPair::test_10	ok	-
+unit/test_unit_find_unique_completion_pair.py	TestUnitFindUniqueCompletionPair::test_11	ok	-
+unit/test_unit_find_unique_completion_pair.py	TestUnitFindUniqueCompletionPair::test_12	ok	-
+unit/test_unit_find_unique_completion_pair.py	TestUnitFindUniqueCompletionPair::test_2	ok	-
+unit/test_unit_find_unique_completion_pair.py	TestUnitFindUniqueCompletionPair::test_3	ok	-
+unit/test_unit_find_unique_completion_pair.py	TestUnitFindUniqueCompletionPair::test_4	ok	-
+unit/test_unit_find_unique_completion_pair.py	TestUnitFindUniqueCompletionPair::test_5	ok	-
+unit/test_unit_find_unique_completion_pair.py	TestUnitFindUniqueCompletionPair::test_6	ok	-
+unit/test_unit_find_unique_completion_pair.py	TestUnitFindUniqueCompletionPair::test_7	ok	-
+unit/test_unit_find_unique_completion_pair.py	TestUnitFindUniqueCompletionPair::test_8	ok	-
+unit/test_unit_find_unique_completion_pair.py	TestUnitFindUniqueCompletionPair::test_9	ok	-
+unit/test_unit_get_cword.py	TestUnitGetCword::test_1	ok	-
+unit/test_unit_get_cword.py	TestUnitGetCword::test_10	ok	-
+unit/test_unit_get_cword.py	TestUnitGetCword::test_11	ok	-
+unit/test_unit_get_cword.py	TestUnitGetCword::test_12	ok	-
+unit/test_unit_get_cword.py	TestUnitGetCword::test_13	ok	-
+unit/test_unit_get_cword.py	TestUnitGetCword::test_14	ok	-
+unit/test_unit_get_cword.py	TestUnitGetCword::test_15	ok	-
+unit/test_unit_get_cword.py	TestUnitGetCword::test_16	ok	-
+unit/test_unit_get_cword.py	TestUnitGetCword::test_17	ok	-
+unit/test_unit_get_cword.py	TestUnitGetCword::test_18	ok	-
+unit/test_unit_get_cword.py	TestUnitGetCword::test_19	ok	-
+unit/test_unit_get_cword.py	TestUnitGetCword::test_2	ok	-
+unit/test_unit_get_cword.py	TestUnitGetCword::test_20	ok	-
+unit/test_unit_get_cword.py	TestUnitGetCword::test_21	ok	-
+unit/test_unit_get_cword.py	TestUnitGetCword::test_22	ok	-
+unit/test_unit_get_cword.py	TestUnitGetCword::test_23	ok	-
+unit/test_unit_get_cword.py	TestUnitGetCword::test_24	ok	-
+unit/test_unit_get_cword.py	TestUnitGetCword::test_25	not-ok	error: # TODO? codec_errors="replace", | E       AssertionError: Environment should not be modified
+unit/test_unit_get_cword.py	TestUnitGetCword::test_3	ok	-
+unit/test_unit_get_cword.py	TestUnitGetCword::test_4	ok	-
+unit/test_unit_get_cword.py	TestUnitGetCword::test_5	ok	-
+unit/test_unit_get_cword.py	TestUnitGetCword::test_6	ok	-
+unit/test_unit_get_cword.py	TestUnitGetCword::test_7	ok	-
+unit/test_unit_get_cword.py	TestUnitGetCword::test_8	ok	-
+unit/test_unit_get_cword.py	TestUnitGetCword::test_9	ok	-
+unit/test_unit_get_first_arg.py	TestUnitGetFirstArg::test_1	ok	-
+unit/test_unit_get_first_arg.py	TestUnitGetFirstArg::test_2	ok	-
+unit/test_unit_get_first_arg.py	TestUnitGetFirstArg::test_3	ok	-
+unit/test_unit_get_first_arg.py	TestUnitGetFirstArg::test_4	ok	-
+unit/test_unit_get_first_arg.py	TestUnitGetFirstArg::test_5	ok	-
+unit/test_unit_get_first_arg.py	TestUnitGetFirstArg::test_6	ok	-
+unit/test_unit_get_first_arg.py	TestUnitGetFirstArg::test_7_single_hyphen	ok	-
+unit/test_unit_get_first_arg.py	TestUnitGetFirstArg::test_8_double_hyphen_1	ok	-
+unit/test_unit_get_first_arg.py	TestUnitGetFirstArg::test_8_double_hyphen_2	ok	-
+unit/test_unit_get_first_arg.py	TestUnitGetFirstArg::test_9_skip_optarg_1	ok	-
+unit/test_unit_get_first_arg.py	TestUnitGetFirstArg::test_9_skip_optarg_2	ok	-
+unit/test_unit_get_first_arg.py	TestUnitGetFirstArg::test_9_skip_optarg_3	ok	-
+unit/test_unit_get_first_arg.py	TestUnitGetFirstArg::test_9_skip_optarg_4	ok	-
+unit/test_unit_get_first_arg.py	TestUnitGetFirstArg::test_9_skip_optarg_5	ok	-
+unit/test_unit_get_first_arg.py	TestUnitGetFirstArg::test_9_skip_optarg_6	ok	-
+unit/test_unit_get_first_arg.py	TestUnitGetFirstArg::test_9_skip_optarg_7	ok	-
+unit/test_unit_get_words.py	TestUnitGetCompWords::test_1	ok	-
+unit/test_unit_get_words.py	TestUnitGetCompWords::test_10	ok	-
+unit/test_unit_get_words.py	TestUnitGetCompWords::test_11	ok	-
+unit/test_unit_get_words.py	TestUnitGetCompWords::test_12	ok	-
+unit/test_unit_get_words.py	TestUnitGetCompWords::test_13	ok	-
+unit/test_unit_get_words.py	TestUnitGetCompWords::test_14	ok	-
+unit/test_unit_get_words.py	TestUnitGetCompWords::test_15	ok	-
+unit/test_unit_get_words.py	TestUnitGetCompWords::test_16	ok	-
+unit/test_unit_get_words.py	TestUnitGetCompWords::test_17	ok	-
+unit/test_unit_get_words.py	TestUnitGetCompWords::test_18	ok	-
+unit/test_unit_get_words.py	TestUnitGetCompWords::test_19	ok	-
+unit/test_unit_get_words.py	TestUnitGetCompWords::test_2	ok	-
+unit/test_unit_get_words.py	TestUnitGetCompWords::test_20	ok	-
+unit/test_unit_get_words.py	TestUnitGetCompWords::test_21	ok	-
+unit/test_unit_get_words.py	TestUnitGetCompWords::test_22	ok	-
+unit/test_unit_get_words.py	TestUnitGetCompWords::test_23	ok	-
+unit/test_unit_get_words.py	TestUnitGetCompWords::test_24	ok	-
+unit/test_unit_get_words.py	TestUnitGetCompWords::test_25	ok	-
+unit/test_unit_get_words.py	TestUnitGetCompWords::test_26	ok	-
+unit/test_unit_get_words.py	TestUnitGetCompWords::test_27	ok	-
+unit/test_unit_get_words.py	TestUnitGetCompWords::test_28	ok	-
+unit/test_unit_get_words.py	TestUnitGetCompWords::test_29	ok	-
+unit/test_unit_get_words.py	TestUnitGetCompWords::test_3	ok	-
+unit/test_unit_get_words.py	TestUnitGetCompWords::test_30	ok	-
+unit/test_unit_get_words.py	TestUnitGetCompWords::test_31	ok	-
+unit/test_unit_get_words.py	TestUnitGetCompWords::test_32	ok	-
+unit/test_unit_get_words.py	TestUnitGetCompWords::test_33	ok	-
+unit/test_unit_get_words.py	TestUnitGetCompWords::test_34	ok	-
+unit/test_unit_get_words.py	TestUnitGetCompWords::test_35	ok	-
+unit/test_unit_get_words.py	TestUnitGetCompWords::test_4	ok	-
+unit/test_unit_get_words.py	TestUnitGetCompWords::test_5	ok	-
+unit/test_unit_get_words.py	TestUnitGetCompWords::test_6	ok	-
+unit/test_unit_get_words.py	TestUnitGetCompWords::test_7	ok	-
+unit/test_unit_get_words.py	TestUnitGetCompWords::test_8	ok	-
+unit/test_unit_get_words.py	TestUnitGetCompWords::test_9	ok	-
+unit/test_unit_get_words.py	TestUnitGetCompWords::test_unknown_arg_error	ok	-
+unit/test_unit_init_collect_startup_configs.py	TestUnitInitCollectStartupConfigs::test_count	ok	-
+unit/test_unit_init_collect_startup_configs.py	TestUnitInitCollectStartupConfigs::test_masking	ok	-
+unit/test_unit_init_collect_startup_configs.py	TestUnitInitCollectStartupConfigs::test_order[bar-user:3]	ok	-
+unit/test_unit_init_collect_startup_configs.py	TestUnitInitCollectStartupConfigs::test_order[baz-user:4]	ok	-
+unit/test_unit_init_collect_startup_configs.py	TestUnitInitCollectStartupConfigs::test_order[foo-user:2]	ok	-
+unit/test_unit_init_collect_startup_configs.py	TestUnitInitCollectStartupConfigs::test_order[quux-host:1]	ok	-
+unit/test_unit_init_collect_startup_configs.py	TestUnitInitCollectStartupConfigs::test_order[qux-user:5]	ok	-
+unit/test_unit_initialize.py	TestUnitInitialize::test_1	ok	-
+unit/test_unit_initialize.py	TestUnitInitialize::test_2	ok	-
+unit/test_unit_initialize.py	TestUnitInitialize::test_redirect[&>]	ok	-
+unit/test_unit_initialize.py	TestUnitInitialize::test_redirect[2>]	ok	-
+unit/test_unit_initialize.py	TestUnitInitialize::test_redirect[<]	ok	-
+unit/test_unit_initialize.py	TestUnitInitialize::test_redirect[>>]	ok	-
+unit/test_unit_initialize.py	TestUnitInitialize::test_redirect[>]	ok	-
+unit/test_unit_initialize.py	TestUnitInitialize::test_redirect_2[&>>]	ok	-
+unit/test_unit_initialize.py	TestUnitInitialize::test_redirect_2[&>]	ok	-
+unit/test_unit_initialize.py	TestUnitInitialize::test_redirect_2[2>]	ok	-
+unit/test_unit_initialize.py	TestUnitInitialize::test_redirect_2[<]	ok	-
+unit/test_unit_initialize.py	TestUnitInitialize::test_redirect_2[>>]	ok	-
+unit/test_unit_initialize.py	TestUnitInitialize::test_redirect_2[>]	ok	-
+unit/test_unit_initialize.py	TestUnitInitialize::test_redirect_2[>|]	ok	-
+unit/test_unit_initialize.py	TestUnitInitialize::test_redirect_2[{fd1}>]	ok	-
+unit/test_unit_initialize.py	TestUnitInitialize::test_redirect_3[&>]	ok	-
+unit/test_unit_initialize.py	TestUnitInitialize::test_redirect_3[2>]	ok	-
+unit/test_unit_initialize.py	TestUnitInitialize::test_redirect_3[<]	ok	-
+unit/test_unit_initialize.py	TestUnitInitialize::test_redirect_3[>>]	ok	-
+unit/test_unit_initialize.py	TestUnitInitialize::test_redirect_3[>]	ok	-
+unit/test_unit_load.py	TestCompLoad::test_PATH_1	ok	-
+unit/test_unit_load.py	TestCompLoad::test_cmd_intree_precedence	ok	-
+unit/test_unit_load.py	TestCompLoad::test_cmd_path_1	ok	-
+unit/test_unit_load.py	TestCompLoad::test_cmd_path_2	ok	-
+unit/test_unit_load.py	TestCompLoad::test_option_like_cmd_name	ok	-
+unit/test_unit_load.py	TestCompLoad::test_userdir_1	ok	-
+unit/test_unit_looks_like_path.py	TestUnitLooksLikePath::test_1[thing_looks_like0]	ok	-
+unit/test_unit_looks_like_path.py	TestUnitLooksLikePath::test_1[thing_looks_like1]	ok	-
+unit/test_unit_looks_like_path.py	TestUnitLooksLikePath::test_1[thing_looks_like2]	ok	-
+unit/test_unit_looks_like_path.py	TestUnitLooksLikePath::test_1[thing_looks_like3]	ok	-
+unit/test_unit_looks_like_path.py	TestUnitLooksLikePath::test_1[thing_looks_like4]	ok	-
+unit/test_unit_looks_like_path.py	TestUnitLooksLikePath::test_1[thing_looks_like5]	ok	-
+unit/test_unit_looks_like_path.py	TestUnitLooksLikePath::test_1[thing_looks_like6]	ok	-
+unit/test_unit_looks_like_path.py	TestUnitLooksLikePath::test_1[thing_looks_like7]	ok	-
+unit/test_unit_looks_like_path.py	TestUnitLooksLikePath::test_1[thing_looks_like8]	ok	-
+unit/test_unit_parse_help.py	TestUnitParseHelp::test_1	ok	-
+unit/test_unit_parse_help.py	TestUnitParseHelp::test_10	ok	-
+unit/test_unit_parse_help.py	TestUnitParseHelp::test_11	ok	-
+unit/test_unit_parse_help.py	TestUnitParseHelp::test_12	ok	-
+unit/test_unit_parse_help.py	TestUnitParseHelp::test_13	ok	-
+unit/test_unit_parse_help.py	TestUnitParseHelp::test_14	ok	-
+unit/test_unit_parse_help.py	TestUnitParseHelp::test_15	ok	-
+unit/test_unit_parse_help.py	TestUnitParseHelp::test_16	ok	-
+unit/test_unit_parse_help.py	TestUnitParseHelp::test_17	ok	-
+unit/test_unit_parse_help.py	TestUnitParseHelp::test_17_failglob	ok	-
+unit/test_unit_parse_help.py	TestUnitParseHelp::test_17_nullglob	ok	-
+unit/test_unit_parse_help.py	TestUnitParseHelp::test_18	ok	-
+unit/test_unit_parse_help.py	TestUnitParseHelp::test_19	ok	-
+unit/test_unit_parse_help.py	TestUnitParseHelp::test_2	ok	-
+unit/test_unit_parse_help.py	TestUnitParseHelp::test_20	ok	-
+unit/test_unit_parse_help.py	TestUnitParseHelp::test_21	ok	-
+unit/test_unit_parse_help.py	TestUnitParseHelp::test_22	ok	-
+unit/test_unit_parse_help.py	TestUnitParseHelp::test_23	ok	-
+unit/test_unit_parse_help.py	TestUnitParseHelp::test_24	ok	-
+unit/test_unit_parse_help.py	TestUnitParseHelp::test_25	ok	-
+unit/test_unit_parse_help.py	TestUnitParseHelp::test_26	ok	-
+unit/test_unit_parse_help.py	TestUnitParseHelp::test_27	ok	-
+unit/test_unit_parse_help.py	TestUnitParseHelp::test_27_middle_dot	ok	-
+unit/test_unit_parse_help.py	TestUnitParseHelp::test_28	ok	-
+unit/test_unit_parse_help.py	TestUnitParseHelp::test_29	ok	-
+unit/test_unit_parse_help.py	TestUnitParseHelp::test_3	ok	-
+unit/test_unit_parse_help.py	TestUnitParseHelp::test_30	ok	-
+unit/test_unit_parse_help.py	TestUnitParseHelp::test_31	ok	-
+unit/test_unit_parse_help.py	TestUnitParseHelp::test_32	ok	-
+unit/test_unit_parse_help.py	TestUnitParseHelp::test_33	ok	-
+unit/test_unit_parse_help.py	TestUnitParseHelp::test_34	ok	-
+unit/test_unit_parse_help.py	TestUnitParseHelp::test_4	ok	-
+unit/test_unit_parse_help.py	TestUnitParseHelp::test_5	ok	-
+unit/test_unit_parse_help.py	TestUnitParseHelp::test_6	ok	-
+unit/test_unit_parse_help.py	TestUnitParseHelp::test_7	ok	-
+unit/test_unit_parse_help.py	TestUnitParseHelp::test_8	ok	-
+unit/test_unit_parse_help.py	TestUnitParseHelp::test_9	ok	-
+unit/test_unit_parse_help.py	TestUnitParseHelp::test_custom_helpopt1	ok	-
+unit/test_unit_parse_help.py	TestUnitParseHelp::test_custom_helpopt2	ok	-
+unit/test_unit_parse_help.py	TestUnitParseHelp::test_custom_helpopt2_failglob	ok	-
+unit/test_unit_parse_help.py	TestUnitParseHelp::test_custom_helpopt2_nullglob	ok	-
+unit/test_unit_parse_usage.py	TestUnitParseUsage::test_1	ok	-
+unit/test_unit_parse_usage.py	TestUnitParseUsage::test_10	ok	-
+unit/test_unit_parse_usage.py	TestUnitParseUsage::test_11	ok	-
+unit/test_unit_parse_usage.py	TestUnitParseUsage::test_12	ok	-
+unit/test_unit_parse_usage.py	TestUnitParseUsage::test_2	ok	-
+unit/test_unit_parse_usage.py	TestUnitParseUsage::test_3	ok	-
+unit/test_unit_parse_usage.py	TestUnitParseUsage::test_4	ok	-
+unit/test_unit_parse_usage.py	TestUnitParseUsage::test_5	ok	-
+unit/test_unit_parse_usage.py	TestUnitParseUsage::test_6	ok	-
+unit/test_unit_parse_usage.py	TestUnitParseUsage::test_7	ok	-
+unit/test_unit_parse_usage.py	TestUnitParseUsage::test_8	ok	-
+unit/test_unit_parse_usage.py	TestUnitParseUsage::test_9	ok	-
+unit/test_unit_parse_usage.py	TestUnitParseUsage::test_custom_helpopt1	ok	-
+unit/test_unit_parse_usage.py	TestUnitParseUsage::test_custom_helpopt2	ok	-
+unit/test_unit_parse_usage.py	TestUnitParseUsage::test_custom_helpopt2_failglob	ok	-
+unit/test_unit_parse_usage.py	TestUnitParseUsage::test_custom_helpopt2_nullglob	ok	-
+unit/test_unit_quote.py	TestUnitQuote::test_1	ok	-
+unit/test_unit_quote.py	TestUnitQuote::test_2	ok	-
+unit/test_unit_quote.py	TestUnitQuote::test_3	ok	-
+unit/test_unit_quote.py	TestUnitQuote::test_4	ok	-
+unit/test_unit_quote.py	TestUnitQuote::test_5	ok	-
+unit/test_unit_quote_compgen.py	TestUnitQuoteCompgen::test_1[_comp__test_quote_compgen]	ok	-
+unit/test_unit_quote_compgen.py	TestUnitQuoteCompgen::test_1[quote_readline]	ok	-
+unit/test_unit_quote_compgen.py	TestUnitQuoteCompgen::test_2[_comp__test_quote_compgen]	ok	-
+unit/test_unit_quote_compgen.py	TestUnitQuoteCompgen::test_2[quote_readline]	ok	-
+unit/test_unit_quote_compgen.py	TestUnitQuoteCompgen::test_3[_comp__test_quote_compgen]	ok	-
+unit/test_unit_quote_compgen.py	TestUnitQuoteCompgen::test_3[quote_readline]	ok	-
+unit/test_unit_quote_compgen.py	TestUnitQuoteCompgen::test_4[_comp__test_quote_compgen]	ok	-
+unit/test_unit_quote_compgen.py	TestUnitQuoteCompgen::test_4[quote_readline]	ok	-
+unit/test_unit_quote_compgen.py	TestUnitQuoteCompgen::test_env_non_pollution[_comp__test_quote_compgen]	ok	-
+unit/test_unit_quote_compgen.py	TestUnitQuoteCompgen::test_env_non_pollution[quote_readline]	ok	-
+unit/test_unit_quote_compgen.py	TestUnitQuoteCompgen::test_exec[_comp__test_quote_compgen]	ok	-
+unit/test_unit_quote_compgen.py	TestUnitQuoteCompgen::test_exec[quote_readline]	ok	-
+unit/test_unit_quote_compgen.py	TestUnitQuoteCompgen::test_github_issue_189_1	ok	-
+unit/test_unit_quote_compgen.py	TestUnitQuoteCompgen::test_github_issue_492_1	ok	-
+unit/test_unit_quote_compgen.py	TestUnitQuoteCompgen::test_github_issue_492_2	ok	-
+unit/test_unit_quote_compgen.py	TestUnitQuoteCompgen::test_github_issue_492_3	ok	-
+unit/test_unit_quote_compgen.py	TestUnitQuoteCompgen::test_github_issue_492_4	ok	-
+unit/test_unit_quote_compgen.py	TestUnitQuoteCompgen::test_github_issue_526_1	ok	-
+unit/test_unit_realcommand.py	TestUnitRealCommand::test_absolute	ok	-
+unit/test_unit_realcommand.py	TestUnitRealCommand::test_absolute_nonexistent	ok	-
+unit/test_unit_realcommand.py	TestUnitRealCommand::test_basename	ok	-
+unit/test_unit_realcommand.py	TestUnitRealCommand::test_basename_nonexistent	ok	-
+unit/test_unit_realcommand.py	TestUnitRealCommand::test_non_pollution	ok	-
+unit/test_unit_realcommand.py	TestUnitRealCommand::test_option_like_cmd_name	ok	-
+unit/test_unit_realcommand.py	TestUnitRealCommand::test_relative	ok	-
+unit/test_unit_realcommand.py	TestUnitRealCommand::test_relative_nonexistent	ok	-
+unit/test_unit_split.py	TestUtilSplit::test_1	ok	-
+unit/test_unit_split.py	TestUtilSplit::test_2	ok	-
+unit/test_unit_split.py	TestUtilSplit::test_3	ok	-
+unit/test_unit_split.py	TestUtilSplit::test_option_F_1	ok	-
+unit/test_unit_split.py	TestUtilSplit::test_option_F_2	ok	-
+unit/test_unit_split.py	TestUtilSplit::test_option_a_1	ok	-
+unit/test_unit_split.py	TestUtilSplit::test_option_l_1	ok	-
+unit/test_unit_split.py	TestUtilSplit::test_option_l_2	ok	-
+unit/test_unit_split.py	TestUtilSplit::test_protect_from_IFS	ok	-
+unit/test_unit_split.py	TestUtilSplit::test_protect_from_failglob	ok	-
+unit/test_unit_split.py	TestUtilSplit::test_protect_from_nullglob	ok	-
+unit/test_unit_unlocal.py	TestUnlocal::test_1	ok	-
+unit/test_unit_xfunc.py	TestUnitXfunc::test_1	ok	-
+unit/test_unit_xfunc.py	TestUnitXfunc::test_2	ok	-

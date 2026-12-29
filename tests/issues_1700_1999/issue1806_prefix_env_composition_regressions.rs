@@ -203,3 +203,64 @@ fn issue1806_env_ignore_environment_prints_and_passes_nothing() {
     assert_eq!(code, Some(0));
     assert_eq!(stdout, "A=1\n");
 }
+
+#[test]
+fn issue1806_env_i_child_env_stays_carrier_free_with_ambient_fds() {
+    if !env_binary() {
+        return;
+    }
+    // rubash#4629 pin (the #4422 exclusion verdict): the fd-carrier
+    // delivery stamps every fd-table entry >= 3 into the child env as
+    // __RUBASH_FD_* keys, and #4350's one-pass construction leaked
+    // them through `env -i` — but only where the RUNNER happened to
+    // hold ambient fds >= 3 (the census saw 142/145), so a local green
+    // of the exact-output pin above proved nothing. Open one
+    // deterministically: an `exec 3>` ambient write endpoint is
+    // exactly what the delivery stamps. GNU semantics govern the
+    // ENVIRONMENT: `env -i` execve's with exactly what the command
+    // line adds (coreutils env.c), so no rubash-internal transport
+    // key may surface — the child env is exactly A=1, ambient fd or
+    // not. The descriptor itself still crosses (see the companion
+    // fd-passing pin below); only the env channel is silenced.
+    let file = std::env::temp_dir().join("rubash-4629-envi-ambient-fd");
+    let _ = std::fs::remove_file(&file);
+    let script = format!("exec 3>'{}'; env -i A=1 /usr/bin/env", file.display());
+    let (stdout, stderr, code) = rubash(&script, &[]);
+    let _ = std::fs::remove_file(&file);
+    assert_eq!(code, Some(0), "stderr: {stderr}");
+    assert_eq!(stdout, "A=1\n", "stderr: {stderr}");
+    assert_eq!(stderr, "");
+}
+
+#[cfg(unix)]
+#[test]
+fn issue1806_env_i_child_still_receives_genuinely_passed_fds() {
+    // rubash#4629 companion ruling: `env -i` clears the ENVIRONMENT,
+    // not the descriptor table — GNU's fork keeps descriptors >= 3
+    // crossing under -i (coreutils env only swaps the env block). In
+    // rubash the carrier keys WERE how bindings crossed, so the
+    // ruling silences the env channel and fd passing falls back to
+    // the pin plan: the real fork-exec dup2 channel, which never
+    // touches the environment. A rubash child spawned under `env -i`
+    // therefore still finds fd 3 open and adopts it into its table
+    // (the unclaimed-inherited-fd rule) — `echo hi >&3` writes the
+    // file. Windows documents the opposite face of the same ruling:
+    // with no non-env channel there, an `env -i` child keeps the
+    // clean environment and no fd bindings at all — the cleared-env
+    // contract wins over the emulated ambient table, exactly as the
+    // ruling states.
+    let file = std::env::temp_dir().join("rubash-4629-envi-passed-fd");
+    let _ = std::fs::remove_file(&file);
+    let script = format!(
+        "exec 3>'{}'; env -i {} -c 'echo hi >&3'",
+        file.display(),
+        env!("CARGO_BIN_EXE_rubash")
+    );
+    let (stdout, stderr, code) = rubash(&script, &[]);
+    assert_eq!(code, Some(0), "stderr: {stderr}");
+    assert_eq!(stdout, "", "stderr: {stderr}");
+    assert_eq!(stderr, "");
+    let body = std::fs::read_to_string(&file).unwrap_or_default();
+    let _ = std::fs::remove_file(&file);
+    assert_eq!(body, "hi\n", "fd 3 must still reach the env -i child");
+}

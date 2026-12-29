@@ -68,13 +68,10 @@ impl Executor {
             mode: invocation.mode,
         };
 
-        let result = {
-            let handler = self
-                .elevation_handler
-                .as_mut()
-                .expect("checked elevation handler");
-            (handler.0)(request)
+        let Some(handler) = self.elevation_handler.as_mut() else {
+            return Ok(1);
         };
+        let result = (handler.0)(request);
         match result {
             Ok(output) => {
                 self.write_buffered_builtin_output(cmd, &output.stdout, &output.stderr)?;

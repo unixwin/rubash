@@ -11,7 +11,7 @@
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use super::driver::{SessionDriver, StopLoop, StopLoopOutcome};
@@ -371,7 +371,7 @@ fn temp_dir(name: &str) -> PathBuf {
     dir
 }
 
-fn read(dir: &PathBuf, name: &str) -> String {
+fn read(dir: &Path, name: &str) -> String {
     std::fs::read_to_string(dir.join(name)).expect("output file written by the script")
 }
 

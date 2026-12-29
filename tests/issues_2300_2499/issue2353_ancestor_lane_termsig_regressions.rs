@@ -19,6 +19,7 @@
 //!     normally by construction, so the delivery is absorbed.
 //!   * trapped / ignored / EXIT-trap-armed cells are the older
 //!     verdicts (controls below; the EXIT-trap cell is #2346's).
+//!
 //! Death form is asserted via ExitStatusExt::signal() — shell $?
 //! reads 128+n under both forms and cannot judge this face.
 

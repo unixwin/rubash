@@ -71,6 +71,36 @@ fn run_file(script: &str) -> (i32, String, String) {
     )
 }
 
+/// The shell-domain spelling of a canonicalized path. On Windows the
+/// shell displays paths in the POSIX `/<drive>/...` form (the
+/// shell_pwd_display_path domain $PWD and BASH_SOURCE live in), while
+/// std::fs::canonicalize returns the native verbatim form
+/// (`\\?\C:\...`); mirrors tests/issue659's posix_display_form.
+/// On other platforms the canonical path is already the display form.
+#[cfg(windows)]
+fn shell_domain_form(path: &std::path::Path) -> String {
+    let value = path.to_string_lossy().replace('\\', "/");
+    let value = if let Some(rest) = value.strip_prefix("//?/UNC/") {
+        format!("//{rest}")
+    } else if let Some(rest) = value.strip_prefix("//?/") {
+        rest.to_string()
+    } else {
+        value
+    };
+    let bytes = value.as_bytes();
+    if bytes.len() >= 3 && bytes[1] == b':' && bytes[2] == b'/' && bytes[0].is_ascii_alphabetic() {
+        let drive = (bytes[0] as char).to_ascii_lowercase();
+        format!("/{}/{}", drive, &value[3..])
+    } else {
+        value
+    }
+}
+
+#[cfg(not(windows))]
+fn shell_domain_form(path: &std::path::Path) -> String {
+    path.to_string_lossy().into_owned()
+}
+
 fn tempfile_dir(tag: &str) -> std::path::PathBuf {
     let dir = std::env::temp_dir().join(format!("rubash-audit-b4-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -89,10 +119,7 @@ fn audit_b4_f01_bash_source_fullpath() {
     std::fs::write(dir.join("sub/s.sh"), "echo \"src=[${BASH_SOURCE[0]}]\"\n")
         .expect("write sourced");
     let main = dir.join("main.sh");
-    let canon = std::fs::canonicalize(dir.join("sub/s.sh"))
-        .expect("canon")
-        .to_string_lossy()
-        .into_owned();
+    let canon = shell_domain_form(&std::fs::canonicalize(dir.join("sub/s.sh")).expect("canon"));
 
     std::fs::write(&main, "shopt -s bash_source_fullpath\n. sub/s.sh\n").expect("write main");
     let output = Command::new(shell_bin())
@@ -114,10 +141,8 @@ fn audit_b4_f01_bash_source_fullpath() {
     // launch-directory shape above and fails this one.
     std::fs::write(&main, "shopt -s bash_source_fullpath\ncd sub\n. s.sh\n")
         .expect("write main cd");
-    let cd_canon = std::fs::canonicalize(dir.join("sub/s.sh"))
-        .expect("canon cd")
-        .to_string_lossy()
-        .into_owned();
+    let cd_canon =
+        shell_domain_form(&std::fs::canonicalize(dir.join("sub/s.sh")).expect("canon cd"));
     let output = Command::new(shell_bin())
         .args(["--noprofile", "--norc"])
         .arg(&main)

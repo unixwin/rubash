@@ -1,19 +1,5 @@
-//! rubash#2902 — `$` + `$` is one token (GNU parse.y:5614-5626
-//! read_token_word), so `$$'bar'` is the shell PID followed by the
-//! decoded `$'bar'` data, never `$` + variable name `bar`.
-//!
-//! The defect this pins: the quote-removal walks pushed the first `$`
-//! and re-entered at the second, so the ANSI-C span glued onto it and
-//! cooked to `$bar`. Under `set -u` that aborted modernish's
-//! shellquote.t at line 91 (`bar: unbound variable`), taking the rest
-//! of the file down with it. Site 3 was the flat pre-decode of a
-//! double-quoted `${name:-word}` RHS (`decode_double_quotes_in_quoted_
-//! parameter_word`), which ran before the expansion walker and had the
-//! same missing pairing.
-//!
-//! GNU expectations below are the raw output of GNU bash 5.3.9
-//! (`/usr/bin/bash`, script files; the Actions oracle runs 5.3.20
-//! patch 20 from the vendored tree) with the PID normalized to `$p`.
+//! #2902: preserve PID pairs when decoding quoted parameter defaults.
+//! GNU parse.y:5614-5626 read_token_word, checked with Bash 5.3.20.
 
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -41,38 +27,6 @@ fn run(tag: &str, body: &str) -> String {
         String::from_utf8_lossy(&output.stderr)
     );
     stdout
-}
-
-#[test]
-fn double_dollar_ansi_c_span_in_all_word_positions() {
-    let stdout = run(
-        "words",
-        r#"p=$$
-bar=VAL
-printf 'w1:[%s]\n' $$'bar'
-printf 'w2:[%s]\n' $$$'bar'
-printf 'w3:[%s]\n' $$$$'bar'
-x=$$'bar'
-printf 'asg:[%s]\n' "$x"
-printf 'cs:[%s]\n' "$(printf %s $$'bar')"
-printf 'dq:[%s]\n' "$$'bar'"
-printf 'exp:[%s][%s]\n' "$p"'bar' "$p"
-"#,
-    );
-    let mut lines = stdout.lines();
-    let p_line = lines.next().expect("w1 line").to_string();
-    let p = p_line
-        .strip_prefix("w1:[")
-        .and_then(|rest| rest.strip_suffix("bar]"))
-        .expect("w1 shape")
-        .to_string();
-    assert!(!p.is_empty() && p.chars().all(|c| c.is_ascii_digit()));
-    assert_eq!(
-        stdout,
-        format!(
-            "w1:[{p}bar]\nw2:[{p}bar]\nw3:[{p}{p}bar]\nasg:[{p}bar]\ncs:[{p}bar]\ndq:[{p}'bar']\nexp:[{p}bar][{p}]\n"
-        )
-    );
 }
 
 #[test]

@@ -109,11 +109,11 @@ impl Executor {
             let Some((name, value)) = split_assignment_word(word) else {
                 return false;
             };
-            let (expanded_value, status) = self.expand_assignment_value_with_status(&name, value);
+            let (expanded_value, status) = self.expand_assignment_value_with_status(name, value);
             if status.is_some() {
                 command_substitution_status = status;
             }
-            if !self.apply_shell_assignment(&name, expanded_value, None) {
+            if !self.apply_shell_assignment(name, expanded_value, None) {
                 apply_failed = true;
             }
         }
@@ -140,7 +140,7 @@ impl Executor {
         else {
             return false;
         };
-        let Some((name, value)) = cmd.assignments.iter().next() else {
+        let Some((name, value)) = cmd.assignments.first() else {
             return false;
         };
         let (base_name, _) = assignment_name_and_append(name);

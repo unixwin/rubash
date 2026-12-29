@@ -14,15 +14,15 @@ mod float;
 mod identifier;
 mod longdouble;
 mod number;
+mod program;
 mod spec;
 pub(crate) mod time;
 mod value;
 
 use crate::executor::markers::STORAGE_WORD_PREFIX;
 use crate::executor::markers::STORAGE_WORD_PREFIX_STR;
-use escape::expand_format_escape;
 use identifier::valid_identifier;
-use spec::{parse_format_spec, resolve_dynamic_format_args, valid_format_specifier};
+use spec::resolve_dynamic_format_args;
 use time::format_time_value;
 use value::format_value;
 
@@ -57,11 +57,14 @@ struct FormatSpec {
     precision_digits: Option<String>,
 }
 
-/// One production-ordered unit of a printf rendering: converted text
-/// for stdout, or a diagnostic for stderr.
+/// One production-ordered unit of a printf rendering: one write(2)'s
+/// worth of final stdout bytes (the modelled stdio flush unit), or a
+/// diagnostic for stderr.
 #[derive(Debug, Clone)]
 enum PrintfSegment {
-    Text(String),
+    /// Final bytes handed to fd 1 in one write — exactly where GNU's
+    /// line-buffered stdout would flush (see PrintfOutput::settle).
+    Bytes(Vec<u8>),
     Error(String),
     /// GNU printf.def:819 checks `ferror (stdout)` once per rendering
     /// pass, so a failed fd-1 write aborts the builtin at a PASS
@@ -74,65 +77,32 @@ enum PrintfSegment {
 
 #[derive(Debug, Clone)]
 struct RenderedPrintf {
-    /// The rendering in production order: converted text and
+    /// The rendering in production order: stdout flush units and
     /// diagnostics interleaved exactly as GNU emits them. GNU
     /// line-buffers stdout (shell.c:1921-1922 sh_setlinebuf), so a
-    /// diagnostic for one conversion lands between the values of
-    /// the conversions around it in a merged stream
-    /// (`printf '%d\n' 5 bad 7` -> 5, diagnostic, 0, 7 —
-    /// rubash#3324), not before all the output the way the old
-    /// separate output/errors pair implied.
+    /// diagnostic lands after the last FLUSHED byte, not after the last
+    /// converted byte: `printf '%d\n' 5 bad 7` -> 5, diagnostic, 0, 7
+    /// (rubash#3324), but `printf '%d,' 5 bad 7` -> diagnostic, 5,0,7,
+    /// because nothing reached write(2) before the diagnostic.
     segments: Vec<PrintfSegment>,
+    /// `-v` mode: the converted text (shell-text transport). Stream mode
+    /// leaves it empty; the bytes live in the Bytes segments.
+    var_text: String,
+    /// Exit status: EXECUTION_FAILURE when GNU printf.def's global
+    /// `conversion_error' was set (printf.def:826-827) or an error-class
+    /// stop fired; a %b \c stop alone keeps EXECUTION_SUCCESS.
     status: i32,
-    stop_output: bool,
-    /// GNU printf.def's global `conversion_error': any printf_erange /
-    /// sh_invalidnum / EOVERFLOW diagnostic makes the builtin exit status 1
-    /// even though processing continues (printf.def:826-827). Warnings
-    /// (invalid time format, tescape missing-digit) never set it.
-    conversion_error: bool,
 }
 
 impl RenderedPrintf {
-    /// The converted text alone (all Text segments concatenated),
-    /// for the `-v` assignment: the variable gets the output, the
-    /// diagnostics still go to stderr.
-    fn output_text(&self) -> String {
-        let mut output = String::new();
-        for segment in &self.segments {
-            if let PrintfSegment::Text(text) = segment {
-                output.push_str(text);
-            }
-        }
-        output
+    /// The diagnostics alone, in production order (the `-v` route: the
+    /// variable gets the output, the diagnostics still go to stderr).
+    fn errors(&self) -> impl Iterator<Item = &str> {
+        self.segments.iter().filter_map(|segment| match segment {
+            PrintfSegment::Error(body) => Some(body.as_str()),
+            PrintfSegment::Bytes(_) | PrintfSegment::PassBoundary => None,
+        })
     }
-
-    /// The diagnostics alone, in production order.
-    fn errors(&self) -> Vec<String> {
-        self.segments
-            .iter()
-            .filter_map(|segment| match segment {
-                PrintfSegment::Error(body) => Some(body.clone()),
-                PrintfSegment::Text(_) | PrintfSegment::PassBoundary => None,
-            })
-            .collect()
-    }
-}
-
-/// Append converted text to the ordered segments, coalescing with a
-/// trailing Text segment so the log stays one chunk per write.
-fn push_printf_text(segments: &mut Vec<PrintfSegment>, text: &str) {
-    if text.is_empty() {
-        return;
-    }
-    if let Some(PrintfSegment::Text(last)) = segments.last_mut() {
-        last.push_str(text);
-    } else {
-        segments.push(PrintfSegment::Text(text.to_string()));
-    }
-}
-
-fn push_printf_error(segments: &mut Vec<PrintfSegment>, body: String) {
-    segments.push(PrintfSegment::Error(body));
 }
 
 enum ParsedFormat {
@@ -184,10 +154,93 @@ where
     execute_with_io_and_store(args, env_vars, None, stdout, stderr, None)
 }
 
+/// Returns `false` when `format`, `value_args`, and `output_var` are provably
+/// locale-independent (pure ASCII, no `\u`/`\U`/`\x`/octal escapes, no float,
+/// time, `%b`, wide `%S`/`%C`, or `'` grouping specifiers, and no active
+/// case-conversion variable attributes).
+fn printf_needs_locale_guard(
+    format: &str,
+    value_args: &[&str],
+    output_var: Option<&str>,
+    env_vars: &crate::shell::var_table::VarTable,
+) -> bool {
+    if !format.is_ascii()
+        || !value_args.iter().all(|arg| arg.is_ascii())
+        || output_var.is_some_and(|v| !v.is_ascii())
+    {
+        return true;
+    }
+    if output_var.is_some()
+        && (env_vars.contains_key("__RUBASH_UPPERCASE_VARS")
+            || env_vars.contains_key("__RUBASH_LOWERCASE_VARS")
+            || env_vars.contains_key("__RUBASH_CAPCASE_VARS"))
+    {
+        return true;
+    }
+    // Single-pass scan over ASCII format bytes for escapes and `%` directives.
+    let bytes = format.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' => {
+                i += 1;
+                if i < bytes.len() {
+                    // Only well-known ASCII single-char escapes are guaranteed
+                    // not to emit bytes >= 0x80 or consult locale (`\u`/`\U`).
+                    if !matches!(
+                        bytes[i],
+                        b'a' | b'b'
+                            | b'c'
+                            | b'e'
+                            | b'E'
+                            | b'f'
+                            | b'n'
+                            | b'r'
+                            | b't'
+                            | b'v'
+                            | b'\\'
+                            | b'\''
+                            | b'"'
+                    ) {
+                        return true;
+                    }
+                }
+            }
+            b'%' => {
+                i += 1;
+                if i < bytes.len() && bytes[i] == b'%' {
+                    i += 1;
+                    continue;
+                }
+                // Skip flags, width, precision; bail to locale guard on `'` or `(`.
+                while i < bytes.len() {
+                    match bytes[i] {
+                        b'-' | b'+' | b' ' | b'#' | b'0'..=b'9' | b'.' | b'*' => i += 1,
+                        _ => break,
+                    }
+                }
+                if i >= bytes.len() {
+                    return true;
+                }
+                // Only simple ASCII-locale-independent specifiers skip the guard.
+                if !matches!(
+                    bytes[i],
+                    b's' | b'q' | b'Q' | b'c' | b'd' | b'i' | b'u' | b'x' | b'X' | b'o'
+                ) {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    false
+}
+
 pub(crate) fn execute_with_io_and_store<'a, I, W, E>(
     args: I,
     env_vars: &mut crate::shell::var_table::VarTable,
-    mut variables: Option<&mut VariableStore>,
+    variables: Option<&mut VariableStore>,
     stdout: &mut W,
     stderr: &mut E,
     pass_boundary: Option<&mut dyn Write>,
@@ -206,19 +259,15 @@ where
     // override here for the builtin's duration — the rubash#1488
     // ShellLocaleGuard mechanism the echo paths already use
     // (rubash#2965). On drop it restores any outer guard's value.
-    let _locale_guard = crate::locale::ShellLocaleGuard::new(&*env_vars);
     // W_ARRAYREF (in-band ARRAYREF_FLAG) is consumed by the executor's
     // SET_VFLAGS pre-pass (printf.def:305); strip any surviving prefix off
     // the operand text so it never leaks into format/arguments.
-    let stripped_args: Vec<String> = args
+    // take_arrayref_flag only strips a prefix, so borrow the operand
+    // tails instead of copying every argument string.
+    let args: Vec<&str> = args
         .into_iter()
-        .map(|arg| {
-            crate::builtins::arrayref::take_arrayref_flag(arg)
-                .1
-                .to_string()
-        })
+        .map(|arg| crate::builtins::arrayref::take_arrayref_flag(arg).1)
         .collect();
-    let args: Vec<&str> = stripped_args.iter().map(String::as_str).collect();
     let mut output_var = None;
     let mut index = 0;
 
@@ -246,7 +295,9 @@ where
             break;
         }
         let rest = &word[1..];
-        let option = rest.chars().next().expect("len > 1 dash-word");
+        let Some(option) = rest.chars().next() else {
+            break;
+        };
         if option != 'v' {
             writeln!(
                 stderr,
@@ -304,7 +355,12 @@ where
         return Ok(EX_USAGE);
     };
 
-    let rendered = render(format, &args[index + 1..], env_vars);
+    // Install ShellLocaleGuard lazily: skip when format & arguments are pure
+    // ASCII with only locale-independent escapes/specifiers and no case-attr
+    // variable is active.
+    let _locale_guard = printf_needs_locale_guard(format, &args[index + 1..], output_var, env_vars)
+        .then(|| crate::locale::ShellLocaleGuard::new(&*env_vars));
+    let rendered = render(format, &args[index + 1..], env_vars, output_var.is_some());
     // GNU line-buffers stdout (shell.c:1921-1922 sh_setlinebuf), so
     // the diagnostics interleave with the output in production
     // order in a merged stream — the segments ARE that order
@@ -312,41 +368,40 @@ where
     // was only right for a single conversion: `printf '%d\n' abc`
     // prints the diagnostic, then `0`, either way — rubash#1134).
     // With separate streams the relative order is unobservable.
-    let mut assign_status = None;
     if let Some(name) = output_var {
         for error in rendered.errors() {
             writeln!(stderr, "{error}")?;
         }
-        assign_status = assign_printf_output(
-            env_vars,
-            name,
-            rendered.output_text(),
-            variables.as_deref_mut(),
-            stderr,
-        )?;
-    } else {
-        let mut pass_boundary = pass_boundary;
-        for segment in &rendered.segments {
-            match segment {
-                PrintfSegment::Text(text) => {
-                    stdout.write_all(&escape::raw_bytes(text))?;
-                }
-                PrintfSegment::Error(body) => {
-                    writeln!(stderr, "{body}")?;
-                }
-                PrintfSegment::PassBoundary => {
-                    // A one-byte marker on the boundary channel becomes
-                    // a pass-boundary chunk in the ordered log
-                    // (rubash#3453); no boundary sink means no markers.
-                    if let Some(boundary) = pass_boundary.as_mut() {
-                        let _ = boundary.write_all(&[0]);
-                    }
+        let status = rendered.status;
+        let assign_status =
+            assign_printf_output(env_vars, name, rendered.var_text, variables, stderr)?;
+        return Ok(assign_status.unwrap_or(status));
+    }
+
+    // Each Bytes segment is one modelled stdio flush, so each reaches
+    // the sink as one write — where GNU's line-buffered stdout would
+    // call write(2) — and a diagnostic that GNU prints while bytes sit
+    // unflushed in its buffer precedes them here too.
+    let mut pass_boundary = pass_boundary;
+    for segment in &rendered.segments {
+        match segment {
+            PrintfSegment::Bytes(bytes) => {
+                stdout.write_all(bytes)?;
+            }
+            PrintfSegment::Error(body) => {
+                writeln!(stderr, "{body}")?;
+            }
+            PrintfSegment::PassBoundary => {
+                // A one-byte marker on the boundary channel becomes a
+                // pass-boundary chunk in the ordered log (rubash#3453);
+                // no boundary sink means no markers.
+                if let Some(boundary) = pass_boundary.as_mut() {
+                    let _ = boundary.write_all(&[0]);
                 }
             }
         }
     }
-
-    Ok(assign_status.unwrap_or(rendered.status))
+    Ok(rendered.status)
 }
 
 /// GNU printf.c diagnostics go through builtin_error -> error_prolog, which
@@ -536,7 +591,7 @@ fn assign_printf_output(
     // identifier `` and fails (nameref11.sub lines 34/39).
     if valid_identifier(name)
         && is_marked(env_vars, "__RUBASH_NAMEREF_VARS", name)
-        && env_vars.get(name).map_or(true, |cell| cell.is_empty())
+        && env_vars.get(name).is_none_or(|cell| cell.is_empty())
     {
         if !valid_identifier(&output) && parse_printf_array_target(&output).is_none() {
             writeln!(
@@ -651,7 +706,7 @@ fn assign_printf_output(
     // printf_output_to_storage) applies after the attribute transform,
     // at the last step before storage.
     let output = printf_output_to_storage(&printf_attribute_value(env_vars, name, output));
-    if let Some(store) = variables.as_deref_mut() {
+    if let Some(store) = variables {
         let _ = store.set_scalar(name, output.clone());
     }
     env_vars.insert(name.to_string(), output);
@@ -722,6 +777,10 @@ fn assign_printf_indexed_element(
     // printf.def:112 binds via builtin_bind_variable, the same
     // variables.c path as a plain `x[0]=...` assignment).
     env_vars.mark_name(crate::executor::types::ARRAY_VARS, name);
+    // rubash#4418: `local w; printf -v "w[0]" %s ab` binds an element on a
+    // declared-unset variable; clear DECLARED_UNSET_VARS so `${#w[0]}` under
+    // `set -u` sees the bound array instead of reporting `unbound variable`.
+    env_vars.unmark_name(crate::executor::types::DECLARED_UNSET_VARS, name);
 }
 
 fn assign_printf_assoc_element(
@@ -744,6 +803,7 @@ fn assign_printf_assoc_element(
         entries.push((key.to_string(), output));
     }
     env_vars.insert(name.to_string(), format_assoc_storage(entries));
+    env_vars.unmark_name(crate::executor::types::DECLARED_UNSET_VARS, name);
 }
 
 fn indexed_entries(value: &str) -> BTreeMap<usize, String> {
@@ -954,341 +1014,328 @@ fn is_marked(env_vars: &crate::shell::var_table::VarTable, marker: &str, name: &
     env_vars.is_marked(marker, name)
 }
 
+/// GNU's stdout is a line-buffered stdio stream (shell.c:1921-1922
+/// sh_setlinebuf). lib/sh/setlinebuf.c hands setvbuf a private
+/// LBUF_BUFSIZE buffer of 2016 bytes when bash is built with its own
+/// malloc (the upstream configure default); a `--without-bash-malloc`
+/// build (most distribution packages) leaves the buffer to glibc, which
+/// sizes it from st_blksize (4096 on pipes, regular files and
+/// /dev/null). Decision (GNU-compatible option): model the upstream
+/// default. The model reproduces where that stream hands bytes to
+/// write(2): after every newline, when a byte arrives at a full buffer,
+/// and at PRETURN's fflush.
+const STDIO_BUFSIZ: usize = 2016;
+
+/// The lazily rendered shell diagnostic prefix. GNU builtin_error calls
+/// error_prolog only when a diagnostic is actually printed; the old
+/// per-pass `diagnostic_prefix(env_vars)` paid several table lookups and
+/// allocations on every pass of every printf, error or not.
+struct LazyPrefix(Option<String>);
+
+impl LazyPrefix {
+    fn with<S: BuildHasher>(
+        &mut self,
+        env_vars: &HashMap<String, String, S>,
+        body: &str,
+    ) -> String {
+        let prefix = self.0.get_or_insert_with(|| diagnostic_prefix(env_vars));
+        let mut line = String::with_capacity(prefix.len() + body.len());
+        line.push_str(prefix);
+        line.push_str(body);
+        line
+    }
+}
+
+/// The printf output sink: either the `-v` variable buffer (GNU vbadd —
+/// no stdio involved) or the modelled stdout stream.
+struct PrintfOutput {
+    segments: Vec<PrintfSegment>,
+    /// `-v`: the accumulated value, shell-text transport.
+    var: Option<String>,
+    /// Stream mode: bytes accepted by the modelled stdio buffer but not
+    /// yet handed to write(2).
+    pending: Vec<u8>,
+    /// GNU `tw`: bytes produced in the current pass (printf.def:368 resets
+    /// it per pass; PC adds 1 per byte, PF adds printf's byte count).
+    pass_bytes: usize,
+    conversion_error: bool,
+}
+
+impl PrintfOutput {
+    fn new(to_var: bool) -> Self {
+        PrintfOutput {
+            segments: Vec::new(),
+            var: to_var.then(String::new),
+            pending: Vec::new(),
+            pass_bytes: 0,
+            conversion_error: false,
+        }
+    }
+
+    fn begin_pass(&mut self) {
+        self.pass_bytes = 0;
+        self.segments.push(PrintfSegment::PassBoundary);
+    }
+
+    /// Emit converted or literal text (shell-text transport).
+    fn text(&mut self, text: &str) {
+        if text.is_empty() {
+            return;
+        }
+        if let Some(var) = self.var.as_mut() {
+            self.pass_bytes += escape::raw_text_len(text);
+            var.push_str(text);
+            return;
+        }
+        let start = self.pending.len();
+        escape::append_raw_bytes(&mut self.pending, text);
+        self.pass_bytes += self.pending.len() - start;
+        self.settle(start);
+    }
+
+    /// Hand the buffer to write(2) wherever glibc's line-buffered putc
+    /// would: a newline flushes through itself, and a byte arriving at a
+    /// full buffer flushes the full buffer first. `start` is where the
+    /// newly appended bytes begin; everything before it is a pending
+    /// partial line shorter than the buffer.
+    fn settle(&mut self, start: usize) {
+        let len = self.pending.len();
+        let mut cut = 0;
+        let mut index = start;
+        while index < len {
+            let limit = cut + STDIO_BUFSIZ;
+            let scan_end = len.min(limit);
+            if let Some(offset) = self.pending[index..scan_end]
+                .iter()
+                .position(|&byte| byte == b'\n')
+            {
+                let newline = index + offset;
+                self.segments
+                    .push(PrintfSegment::Bytes(self.pending[cut..=newline].to_vec()));
+                cut = newline + 1;
+                index = cut;
+                continue;
+            }
+            if len > limit {
+                self.segments
+                    .push(PrintfSegment::Bytes(self.pending[cut..limit].to_vec()));
+                cut = limit;
+                index = limit;
+                continue;
+            }
+            break;
+        }
+        if cut > 0 {
+            self.pending.drain(..cut);
+        }
+    }
+
+    /// PRETURN's fflush (printf.def:127-128).
+    fn finish(&mut self) {
+        if !self.pending.is_empty() {
+            let rest = std::mem::take(&mut self.pending);
+            self.segments.push(PrintfSegment::Bytes(rest));
+        }
+    }
+
+    fn error(&mut self, line: String) {
+        self.segments.push(PrintfSegment::Error(line));
+    }
+}
+
 fn render(
     format: &str,
     args: &[&str],
     env_vars: &mut crate::shell::var_table::VarTable,
+    to_var: bool,
 ) -> RenderedPrintf {
-    let mut segments = Vec::new();
+    let ops = program::compile(format);
+    let mut out = PrintfOutput::new(to_var);
+    let mut prefix = LazyPrefix(None);
     let mut arg_index = 0;
-    let mut conversion_error = false;
+    let mut stopped = None;
 
+    // printf.def:825: at least one pass; repeat while arguments remain and
+    // the pass consumed some (a format with no conversions runs once).
     // printf.def:819's ferror abort is pass-granular — one PassBoundary
     // segment per pass so the ordered-output route can both locate the
     // failing pass and tell a printf log from an unmarked builtin's
-    // (rubash#3453). The marker precedes each pass's own segments, so
-    // even a single-pass render carries it.
-    if args.is_empty() {
-        segments.push(PrintfSegment::PassBoundary);
-        return render_one_pass(format, args, &mut arg_index, segments, env_vars);
-    }
-
-    while arg_index < args.len() {
+    // (rubash#3453).
+    loop {
         let before_arg = arg_index;
-        segments.push(PrintfSegment::PassBoundary);
-        let rendered = render_one_pass(format, args, &mut arg_index, segments, env_vars);
-        segments = rendered.segments;
-        conversion_error |= rendered.conversion_error;
-        if rendered.stop_output {
-            return RenderedPrintf {
-                segments,
-                // GNU printf.def: a stop is not itself an error — the %b
-                // \c stop (printstr -> PRETURN) ends output with the status
-                // the conversions earned, which is SUCCESS unless a
-                // conversion error occurred (rubash#1200). The error-class
-                // stops inside render_one_pass already carry FAILURE.
-                status: if conversion_error {
-                    EXECUTION_FAILURE
-                } else {
-                    rendered.status
-                },
-                stop_output: true,
-                conversion_error,
-            };
+        out.begin_pass();
+        if let Some(status) = run_pass(&ops, args, &mut arg_index, &mut out, &mut prefix, env_vars)
+        {
+            stopped = Some(status);
+            break;
         }
-
-        if arg_index == before_arg {
+        if arg_index >= args.len() || arg_index == before_arg {
             break;
         }
     }
+    out.finish();
 
+    // A stop is not itself an error: the %b \c stop ends output with the
+    // status the conversions earned (rubash#1200); error-class stops carry
+    // EXECUTION_FAILURE themselves.
+    let status = if out.conversion_error {
+        EXECUTION_FAILURE
+    } else {
+        stopped.unwrap_or(EXECUTION_SUCCESS)
+    };
     RenderedPrintf {
-        segments,
-        status: if conversion_error {
-            EXECUTION_FAILURE
-        } else {
-            EXECUTION_SUCCESS
-        },
-        stop_output: false,
-        conversion_error,
+        segments: out.segments,
+        var_text: out.var.unwrap_or_default(),
+        status,
     }
 }
 
-fn render_one_pass(
-    format: &str,
+/// One pass over the compiled format. `Some(status)` stops the builtin
+/// (PRETURN), `None` finishes the pass normally.
+fn run_pass(
+    ops: &[program::Op],
     args: &[&str],
     arg_index: &mut usize,
-    mut segments: Vec<PrintfSegment>,
+    out: &mut PrintfOutput,
+    prefix: &mut LazyPrefix,
     env_vars: &mut crate::shell::var_table::VarTable,
-) -> RenderedPrintf {
-    let mut chars = format.chars().peekable();
-    let mut conversion_error = false;
-    let prefix = diagnostic_prefix(env_vars);
-
-    while let Some(ch) = chars.next() {
-        match ch {
-            '\\' => {
-                let (expanded, diagnostic) = expand_format_escape(&mut chars);
-                push_printf_text(&mut segments, &expanded);
-                if let Some(body) = diagnostic {
-                    push_printf_error(&mut segments, format!("{prefix}{body}"));
-                }
+) -> Option<i32> {
+    for op in ops {
+        let template = match op {
+            program::Op::Text(text) => {
+                out.text(text);
+                continue;
             }
-            '%' => {
-                if chars.peek() == Some(&'%') {
-                    chars.next();
-                    push_printf_text(&mut segments, "%");
-                    continue;
-                }
+            program::Op::Warn(body) => {
+                let line = prefix.with(env_vars, body);
+                out.error(line);
+                continue;
+            }
+            program::Op::Fatal(body) => {
+                let line = prefix.with(env_vars, body);
+                out.error(line);
+                return Some(EXECUTION_FAILURE);
+            }
+            program::Op::Conv(spec) => spec,
+        };
 
-                let mut spec = match parse_format_spec(&mut chars) {
-                    ParsedFormat::Spec(spec) => spec,
-                    ParsedFormat::Missing(format) => {
-                        push_printf_error(
-                            &mut segments,
-                            format!("{prefix}printf: `{format}': missing format character"),
-                        );
-                        return RenderedPrintf {
-                            segments,
-                            status: EXECUTION_FAILURE,
-                            stop_output: true,
-                            conversion_error: false,
-                        };
-                    }
-                    ParsedFormat::InvalidTime { rescan } => {
-                        // GNU printf.def:609-614: warning naming the NUL
-                        // terminator, `%` printed literally, then the scan
-                        // restarts just after the `%` — the directive text
-                        // is reprocessed as ordinary format (escapes and
-                        // any later directives still apply), rc unaffected
-                        // (rubash#1490).
-                        push_printf_error(
-                            &mut segments,
-                            format!(
-                                "{prefix}printf: warning: `\0': invalid time format specification"
-                            ),
-                        );
-                        push_printf_text(&mut segments, "%");
-                        let inner = render_one_pass(&rescan, args, arg_index, Vec::new(), env_vars);
-                        segments.extend(inner.segments);
-                        conversion_error |= inner.conversion_error;
-                        if inner.stop_output || inner.status != EXECUTION_SUCCESS {
-                            return RenderedPrintf {
-                                segments,
-                                status: inner.status,
-                                stop_output: true,
-                                conversion_error,
-                            };
-                        }
-                        continue;
-                    }
-                };
+        // Only a `*` width/precision mutates the spec; every other
+        // conversion borrows the compiled one (the old path cloned the
+        // whole spec, strings included, per conversion).
+        let dynamic_spec;
+        let spec: &FormatSpec = if template.width_from_arg || template.precision_from_arg {
+            let mut owned = template.clone();
+            let dynamic = resolve_dynamic_format_args(&mut owned, args, arg_index);
+            // GNU getint/chk_converror: every diagnostic from a `*'
+            // width/precision argument is a conversion error (rc 1),
+            // but processing continues with the clamped fallback.
+            if !dynamic.is_empty() {
+                out.conversion_error = true;
+            }
+            for body in dynamic {
+                let line = prefix.with(env_vars, &body);
+                out.error(line);
+            }
+            dynamic_spec = owned;
+            &dynamic_spec
+        } else {
+            template
+        };
 
-                if spec.time_format.is_some() && spec.specifier != 'T' {
-                    // GNU printf.def:609-614: the char after `)` is not
-                    // `T` — warning naming THAT char, `%` printed, and the
-                    // directive rescanned as ordinary format text (the
-                    // old arm printed the raw spec verbatim, which skipped
-                    // escape/directive processing inside the parens).
-                    push_printf_error(
-                        &mut segments,
-                        format!(
-                            "{prefix}printf: warning: `{}': invalid time format specification",
-                            spec.specifier
-                        ),
-                    );
-                    push_printf_text(&mut segments, "%");
-                    let inner =
-                        render_one_pass(&spec.raw[1..], args, arg_index, Vec::new(), env_vars);
-                    segments.extend(inner.segments);
-                    conversion_error |= inner.conversion_error;
-                    if inner.stop_output || inner.status != EXECUTION_SUCCESS {
-                        return RenderedPrintf {
-                            segments,
-                            status: inner.status,
-                            stop_output: true,
-                            conversion_error,
-                        };
-                    }
-                    continue;
-                }
+        // Inline (non-`*') width/precision overflow splits along GNU's
+        // two output engines:
+        //   * the PF macro hands the directive to the C library, whose
+        //     printf fails with EOVERFLOW: builtin_error prints
+        //     strerror(errno), the directive's output is lost, and
+        //     PRETURN stops the whole builtin (rc 1);
+        //   * printstr/printwidestr re-parse the digit run with
+        //     decodeint(diagnose=1): report_erange names the digits,
+        //     conversion_error is set (rc 1), and the remaining format
+        //     keeps processing.
+        let wide_form = spec.wide || matches!(spec.specifier, 'S' | 'C');
+        let printstr_form = wide_form || matches!(spec.specifier, 'b' | 'q' | 'Q' | 'T');
+        if spec.specifier != 'n' && (spec.inline_width_overflow || spec.inline_precision_overflow) {
+            if printstr_form {
+                let digits = spec
+                    .precision_digits
+                    .as_deref()
+                    .or(spec.width_digits.as_deref())
+                    .unwrap_or_default();
+                let line = prefix.with(
+                    env_vars,
+                    &format!("printf: {digits}: Numerical result out of range"),
+                );
+                out.error(line);
+                out.conversion_error = true;
+            } else {
+                let line = prefix.with(env_vars, "printf: Value too large for defined data type");
+                out.error(line);
+                out.conversion_error = true;
+                return Some(EXECUTION_FAILURE);
+            }
+        }
 
-                if !valid_format_specifier(spec.specifier) {
-                    push_printf_error(
-                        &mut segments,
-                        format!(
-                            "{prefix}printf: `{}': invalid format character",
-                            spec.specifier
-                        ),
-                    );
-                    return RenderedPrintf {
-                        segments,
-                        status: EXECUTION_FAILURE,
-                        stop_output: true,
-                        conversion_error: false,
-                    };
-                };
-
-                // GNU printf.def: the time conversion is the `(' case
-                // (printf.def:586) — only %(...)T is a conversion at all.
-                // A bare %T reaches the default arm (printf.def:811) and
-                // dies with "`T': invalid format character" + PRETURN
-                // (rc 1, no output for the directive), instead of printing
-                // the current time (rubash#1116).
-                if spec.specifier == 'T' && spec.time_format.is_none() {
-                    push_printf_error(
-                        &mut segments,
-                        format!("{prefix}printf: `T': invalid format character"),
-                    );
-                    return RenderedPrintf {
-                        segments,
-                        status: EXECUTION_FAILURE,
-                        stop_output: true,
-                        conversion_error: false,
-                    };
-                }
-                let dynamic = resolve_dynamic_format_args(&mut spec, args, arg_index);
-                // GNU getint/chk_converror: every diagnostic from a `*'
-                // width/precision argument is a conversion error (rc 1),
-                // but processing continues with the clamped fallback.
-                conversion_error |= !dynamic.is_empty();
-                for body in dynamic {
-                    push_printf_error(&mut segments, format!("{prefix}{body}"));
-                }
-
-                // Inline (non-`*') width/precision overflow splits along
-                // GNU's two output engines:
-                //   * the PF macro hands the directive to the C library,
-                //     whose printf fails with EOVERFLOW: builtin_error
-                //     prints strerror(errno), the directive's output is
-                //     lost, and PRETURN stops the whole builtin (rc 1);
-                //   * printstr/printwidestr re-parse the digit run with
-                //     decodeint(diagnose=1): report_erange names the
-                //     digits, conversion_error is set (rc 1), and the
-                //     remaining format keeps processing.
-                let wide_form = spec.wide || matches!(spec.specifier, 'S' | 'C');
-                let printstr_form = wide_form || matches!(spec.specifier, 'b' | 'q' | 'Q' | 'T');
-                if spec.specifier != 'n'
-                    && (spec.inline_width_overflow || spec.inline_precision_overflow)
-                {
-                    if printstr_form {
-                        let digits = spec
-                            .precision_digits
-                            .clone()
-                            .or_else(|| spec.width_digits.clone())
-                            .unwrap_or_default();
-                        push_printf_error(
-                            &mut segments,
-                            format!("{prefix}printf: {digits}: Numerical result out of range"),
-                        );
-                        conversion_error = true;
-                    } else {
-                        push_printf_error(
-                            &mut segments,
-                            format!("{prefix}printf: Value too large for defined data type"),
-                        );
-                        return RenderedPrintf {
-                            segments,
-                            status: EXECUTION_FAILURE,
-                            stop_output: true,
-                            conversion_error: true,
-                        };
-                    }
-                }
-
-                if spec.specifier == 'n' {
-                    // GNU printf.def:654-671: %n binds the character count
-                    // written so far; an operand that is not a valid
-                    // identifier is sh_invalidid + PRETURN(EXECUTION_FAILURE).
-                    let name = next_arg(args, arg_index);
-                    if name.is_empty() {
-                        // `if (var && *var)': an empty operand binds nothing.
-                    } else if valid_identifier(name) {
-                        let written: usize = segments
-                            .iter()
-                            .filter_map(|segment| match segment {
-                                PrintfSegment::Text(text) => Some(text.chars().count()),
-                                PrintfSegment::Error(_) | PrintfSegment::PassBoundary => None,
-                            })
-                            .sum();
-                        env_vars.insert(name.to_string(), written.to_string());
-                    } else {
-                        push_printf_error(
-                            &mut segments,
-                            format!("{prefix}printf: `{name}': not a valid identifier"),
-                        );
-                        return RenderedPrintf {
-                            segments,
-                            status: EXECUTION_FAILURE,
-                            stop_output: true,
-                            conversion_error: true,
-                        };
-                    }
-                } else if spec.specifier == 'T' {
-                    let value = if *arg_index < args.len() {
-                        next_arg(args, arg_index)
-                    } else {
-                        "-1"
-                    };
-                    let (rendered, error) = format_time_value(value, &spec, env_vars);
-                    if let Some(error) = error {
-                        // GNU printf.def getintmax + chk_converror: an
-                        // invalid time argument is a conversion error —
-                        // the formatted value (0 for garbage) still prints
-                        // but the builtin's status is EXECUTION_FAILURE
-                        // (rubash#1116).
-                        conversion_error = true;
-                        push_printf_error(&mut segments, format!("{prefix}{error}"));
-                    }
-                    push_printf_text(&mut segments, &rendered);
+        match spec.specifier {
+            'n' => {
+                // GNU printf.def:654-671: %n binds `tw`, the BYTE count
+                // written in the CURRENT pass (tw is reset at the top of
+                // every pass, printf.def:368); an operand that is not a
+                // valid identifier is sh_invalidid + PRETURN.
+                let name = next_arg(args, arg_index);
+                if name.is_empty() {
+                    // `if (var && *var)': an empty operand binds nothing.
+                } else if valid_identifier(name) {
+                    env_vars.insert(name.to_string(), out.pass_bytes.to_string());
                 } else {
-                    // GNU getstr/getintmax distinguish a MISSING argument
-                    // (treated as ""/0 without complaint) from a PRESENT
-                    // empty-string argument (strtoimax leaves ep==s ->
-                    // chk_converror -> sh_invalidnum: `printf: : invalid
-                    // number', value 0). printf.tests line 388.
-                    let arg_present = args.get(*arg_index).is_some();
-                    let value = next_arg(args, arg_index);
-                    let (rendered, stop_output, diagnostics) =
-                        format_value(value, &spec, arg_present);
-                    for (body, fatal) in diagnostics {
-                        if fatal {
-                            conversion_error = true;
-                        }
-                        push_printf_error(&mut segments, format!("{prefix}{body}"));
-                    }
-                    push_printf_text(&mut segments, &rendered);
-                    if stop_output {
-                        return RenderedPrintf {
-                            segments,
-                            // %b \c (printf.def printstr: the \c ends the
-                            // string AND all further output via PRETURN)
-                            // stops without failing: status follows the
-                            // conversion-error flag only (rubash#1200).
-                            status: if conversion_error {
-                                EXECUTION_FAILURE
-                            } else {
-                                EXECUTION_SUCCESS
-                            },
-                            stop_output: true,
-                            conversion_error,
-                        };
-                    }
+                    let line = prefix.with(
+                        env_vars,
+                        &format!("printf: `{name}': not a valid identifier"),
+                    );
+                    out.error(line);
+                    out.conversion_error = true;
+                    return Some(EXECUTION_FAILURE);
                 }
             }
-            other => push_printf_text(&mut segments, &other.to_string()),
+            'T' => {
+                let value = if *arg_index < args.len() {
+                    next_arg(args, arg_index)
+                } else {
+                    "-1"
+                };
+                let (rendered, error) = format_time_value(value, spec, env_vars);
+                if let Some(error) = error {
+                    // GNU getintmax + chk_converror: an invalid time
+                    // argument is a conversion error; the value still
+                    // prints (rubash#1116).
+                    out.conversion_error = true;
+                    let line = prefix.with(env_vars, &error);
+                    out.error(line);
+                }
+                out.text(&rendered);
+            }
+            _ => {
+                // GNU getstr/getintmax distinguish a MISSING argument
+                // (""/0 without complaint) from a PRESENT empty one
+                // (sh_invalidnum, value 0). printf.tests line 388.
+                let arg_present = *arg_index < args.len();
+                let value = next_arg(args, arg_index);
+                let (rendered, stop_output, diagnostics) = format_value(value, spec, arg_present);
+                for (body, fatal) in diagnostics {
+                    if fatal {
+                        out.conversion_error = true;
+                    }
+                    let line = prefix.with(env_vars, &body);
+                    out.error(line);
+                }
+                out.text(&rendered);
+                if stop_output {
+                    // %b \c (printstr -> PRETURN) stops without failing.
+                    return Some(EXECUTION_SUCCESS);
+                }
+            }
         }
     }
-    RenderedPrintf {
-        segments,
-        status: if conversion_error {
-            EXECUTION_FAILURE
-        } else {
-            EXECUTION_SUCCESS
-        },
-        stop_output: false,
-        conversion_error,
-    }
+    None
 }
 
 fn next_arg<'a>(args: &'a [&str], arg_index: &mut usize) -> &'a str {
@@ -1300,3 +1347,121 @@ fn next_arg<'a>(args: &'a [&str], arg_index: &mut usize) -> &'a str {
 #[cfg(test)]
 #[path = "printf_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod printf_fastpath_tests {
+    use super::*;
+    use crate::lexer::tokenize;
+    use crate::parser::parse;
+
+    #[test]
+    fn locale_guard_predicate_classifies_ascii_vs_locale_sensitive() {
+        let mut env =
+            crate::shell::var_table::VarTable::from_values(std::collections::HashMap::new());
+        assert!(!printf_needs_locale_guard(
+            "%s-%d\n",
+            &["foo", "42"],
+            None,
+            &env
+        ));
+        assert!(!printf_needs_locale_guard(
+            "%q",
+            &["hello world"],
+            None,
+            &env
+        ));
+        assert!(!printf_needs_locale_guard(
+            "%04x %o %u",
+            &["255", "8", "9"],
+            Some("out"),
+            &env
+        ));
+        // Must require locale guard for floats, time, %b, \u, octal/hex escapes, non-ASCII, case attrs.
+        assert!(printf_needs_locale_guard("%.2f", &["3.14"], None, &env));
+        assert!(printf_needs_locale_guard("%(%Y)T", &["0"], None, &env));
+        assert!(printf_needs_locale_guard("%b", &["hi"], None, &env));
+        assert!(printf_needs_locale_guard("\\u0041", &[], None, &env));
+        assert!(printf_needs_locale_guard("\\x80", &[], None, &env));
+        assert!(printf_needs_locale_guard("%s", &["café"], None, &env));
+        assert!(printf_needs_locale_guard("%s", &["hi"], Some("a[é]"), &env));
+        env.insert("__RUBASH_UPPERCASE_VARS".to_string(), "out".to_string());
+        assert!(printf_needs_locale_guard("%s", &["hi"], Some("out"), &env));
+    }
+
+    #[test]
+    fn printf_v_and_stdout_match_legacy_always_guarded_path() {
+        let cases: &[&[&str]] = &[
+            &["-v", "out", "%s-%04d", "item", "7"],
+            &["-vout", "%q", "a b'c"],
+            &["%s %d %x\n", "hi", "42", "255"],
+            &["%q\n", "hello world"],
+            &["%d\n", "not_a_number"],
+            &["%.2f\n", "3.5"],
+        ];
+        for args in cases {
+            let mut env_fast =
+                crate::shell::var_table::VarTable::from_values(std::collections::HashMap::new());
+            let mut vars_fast = VariableStore::from_var_table(&env_fast);
+            let mut out_fast = Vec::new();
+            let mut err_fast = Vec::new();
+            let status_fast = execute_with_io_and_store(
+                args.iter().copied(),
+                &mut env_fast,
+                Some(&mut vars_fast),
+                &mut out_fast,
+                &mut err_fast,
+                None,
+            )
+            .unwrap();
+
+            // Legacy reference: always install ShellLocaleGuard and clone args.
+            let mut env_ref =
+                crate::shell::var_table::VarTable::from_values(std::collections::HashMap::new());
+            let mut vars_ref = VariableStore::from_var_table(&env_ref);
+            let mut out_ref = Vec::new();
+            let mut err_ref = Vec::new();
+            let status_ref = {
+                let _guard = crate::locale::ShellLocaleGuard::new(&env_ref);
+                let cloned: Vec<String> = args.iter().map(|s| (*s).to_string()).collect();
+                execute_with_io_and_store(
+                    cloned.iter().map(String::as_str),
+                    &mut env_ref,
+                    Some(&mut vars_ref),
+                    &mut out_ref,
+                    &mut err_ref,
+                    None,
+                )
+                .unwrap()
+            };
+
+            assert_eq!(status_fast, status_ref, "status mismatch for {args:?}");
+            assert_eq!(out_fast, out_ref, "stdout mismatch for {args:?}");
+            assert_eq!(err_fast, err_ref, "stderr mismatch for {args:?}");
+            assert_eq!(
+                env_fast.get("out"),
+                env_ref.get("out"),
+                "var mismatch for {args:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn executor_printf_v_array_and_posixly_correct_parity() {
+        let mut exec = crate::executor::Executor::new();
+        let script = r#"
+            a=(x y z)
+            printf -v 'a[1]' '%s-%d' mid 2
+            printf -v plain '%q' 'hello world'
+            printf -v POSIXLY_CORRECT '%s' 1
+        "#;
+        let tokens = tokenize(script);
+        let ast = parse(&tokens);
+        exec.execute_ast(&ast).unwrap();
+        assert_eq!(exec.last_exit_code(), 0);
+        assert_eq!(
+            exec.shell_state.env_vars.get("plain").map(String::as_str),
+            Some(r"hello\ world")
+        );
+        assert!(exec.shell_state.env_vars.shell_option_enabled("posix"));
+    }
+}

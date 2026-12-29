@@ -159,7 +159,6 @@ fn accept_time_stamp_lands_in_the_dispatch_window() {
     // Line shape `%5d  <stamp><entry>`: the stamp is the second
     // whitespace token (builtins/history.def:409 `%5d%c %s%s`).
     let epoch: i64 = out
-        .trim_start()
         .split_whitespace()
         .nth(1)
         .and_then(|token| token.parse().ok())
@@ -199,7 +198,6 @@ fn delete_keeps_survivor_stamps_attached() {
     // window is gone with it.
     for (line, (before, after)) in lines.iter().zip([(windows[0]), (windows[2])]) {
         let epoch: i64 = line
-            .trim_start()
             .split_whitespace()
             .nth(1)
             .and_then(|token| token.parse().ok())
@@ -273,7 +271,6 @@ fn save_push_takes_an_add_time_stamp() {
     assert_eq!(lines.len(), 2, "{out}");
     assert!(lines[1].ends_with("echo pushed"), "{out}");
     let epoch: i64 = lines[1]
-        .trim_start()
         .split_whitespace()
         .nth(1)
         .and_then(|token| token.parse().ok())

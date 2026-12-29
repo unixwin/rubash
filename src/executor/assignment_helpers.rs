@@ -371,10 +371,8 @@ fn assoc_token_scan_state(token: &str) -> (usize, bool, bool) {
             '\\' if !in_single => escaped = true,
             '\'' if !in_double => in_single = !in_single,
             '"' if !in_single => in_double = !in_double,
-            ']' if !in_single && !in_double => {
-                if subscript_open || i > 0 {
-                    subscript_open = false;
-                }
+            ']' if !in_single && !in_double && (subscript_open || i > 0) => {
+                subscript_open = false;
             }
             // A `[` only opens a subscript at word start
             // (arrayfunc.c assign_compound_array_list): a bare `[` inside a
@@ -656,9 +654,7 @@ pub(in crate::executor) fn assoc_entries(value: &str) -> Vec<(String, String)> {
 /// array hits the previous write's render instead of re-scanning it
 /// (perf: assoc parse was ~244us/call; an OMB-style 256-entry fill paid it
 /// per write, O(n^2) overall, 192x slower than GNU assoc.c hash inserts).
-pub(in crate::executor) fn assoc_entries_cached(
-    value: &str,
-) -> std::sync::Arc<Vec<(String, String)>> {
+pub(crate) fn assoc_entries_cached(value: &str) -> std::sync::Arc<Vec<(String, String)>> {
     let cache = assoc_parse_cache()
         .lock()
         .unwrap_or_else(|e| e.into_inner());
@@ -681,16 +677,36 @@ pub(in crate::executor) fn assoc_entries_cached(
     parsed
 }
 
+// nested aggregate named by its use sites; an alias would only restate it
+#[allow(clippy::type_complexity)]
 fn assoc_parse_cache() -> &'static std::sync::Mutex<
     std::collections::HashMap<String, std::sync::Arc<Vec<(String, String)>>>,
 > {
+    // nested aggregate named by its use sites; an alias would only restate it
+    #[allow(clippy::type_complexity)]
     static CACHE: std::sync::OnceLock<
         std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<Vec<(String, String)>>>>,
     > = std::sync::OnceLock::new();
     CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
 }
 
-fn assoc_entries_uncached(value: &str) -> Vec<(String, String)> {
+/// Decode one assoc storage segment. A whole-token ansic segment is
+/// the storage quoter form (quote_array_value -> ansic_quote), so it
+/// takes the transport-preserving rendered-value decode the indexed
+/// side uses, not the stored-element decode: that decode runs the
+/// lexer ANSI-C decoder, whose octal escapes come back as lone
+/// chars, and a lone registry-zone char is folded a second time by
+/// every transport reader downstream (niubash#1312: an assoc value
+/// of U+E000 U+E001 read back as a single NUL). Other shapes keep
+/// the stored-element decode.
+fn unquote_assoc_stored_segment(value: &str) -> String {
+    if value.len() > 3 && value.starts_with("$'") && value.ends_with('\'') {
+        return crate::executor::decode_rendered_array_value(value);
+    }
+    unquote_stored_element_value(value)
+}
+
+pub(crate) fn assoc_entries_uncached(value: &str) -> Vec<(String, String)> {
     let Some(inner) = value
         .strip_prefix('(')
         .and_then(|value| value.strip_suffix(')'))
@@ -707,14 +723,14 @@ fn assoc_entries_uncached(value: &str) -> Vec<(String, String)> {
                 // the key (assoc.tests assoc4: ["a]=test1;#a"]="123").
                 if let Some((key, value, _)) = assoc_assignment_token(&part) {
                     return Some((
-                        unquote_stored_element_value(key),
-                        unquote_stored_element_value(value),
+                        unquote_assoc_stored_segment(key),
+                        unquote_assoc_stored_segment(value),
                     ));
                 }
                 let (key, value) = part.split_once('=')?;
                 Some((
-                    unquote_stored_element_value(key.trim_start_matches('[').trim_end_matches(']')),
-                    unquote_stored_element_value(value),
+                    unquote_assoc_stored_segment(key.trim_start_matches('[').trim_end_matches(']')),
+                    unquote_assoc_stored_segment(value),
                 ))
             })
             .collect();
@@ -804,8 +820,7 @@ pub(crate) fn bash_assoc_order(
 
     let mut nbuckets: usize = nbuckets.max(1);
     let mut buckets: Vec<Vec<usize>> = vec![Vec::new(); nbuckets];
-    let mut count = 0usize;
-    for &entry_index in &unique {
+    for (count, &entry_index) in unique.iter().enumerate() {
         if count >= nbuckets * 2 {
             let mut grown = vec![Vec::new(); nbuckets * 4];
             for old_bucket in &buckets {
@@ -819,7 +834,6 @@ pub(crate) fn bash_assoc_order(
         }
         let bucket = bash_hash_string(&entries[entry_index].0) as usize & (nbuckets - 1);
         buckets[bucket].insert(0, entry_index);
-        count += 1;
     }
 
     buckets
@@ -1417,11 +1431,13 @@ pub(in crate::executor) fn unquote_storage_value(value: &str) -> String {
                 // The \x1c expansion-whitespace tag (embedded_mutations
                 // expansion_ws_marked) marks the whitespace itself as
                 // data; strip the tag and keep the character it protected.
-                .replace(crate::executor::markers::IFS_GLUE, "")
-                // PARAM_NAME_END_MARKER is transport-only (a quote boundary
-                // terminating an unbraced `$name`); a stored value never
-                // keeps it.
-                .replace(crate::executor::markers::PARAM_NAME_END_MARKER, ""),
+                .replace(
+                    [
+                        crate::executor::markers::IFS_GLUE,
+                        crate::executor::markers::PARAM_NAME_END_MARKER,
+                    ],
+                    "",
+                ),
             // Expansion-result protection carriers (GNU subst.c:11862
             // add_quoted_string port of the preserve walker) decode after
             // the quote removal so no earlier pass read their
@@ -1526,9 +1542,13 @@ pub(in crate::executor) fn unquote_storage_value(value: &str) -> String {
         // typed `$'\uE3xx'` riding an E400 pair survives as user data —
         // only BARE carriers decode (rubash#840).
         return crate::executor::markers::restore_bare_sentinels(
-            &decoded
-                .replace(crate::executor::markers::IFS_GLUE, "")
-                .replace(crate::executor::markers::PARAM_NAME_END_MARKER, ""),
+            &decoded.replace(
+                [
+                    crate::executor::markers::IFS_GLUE,
+                    crate::executor::markers::PARAM_NAME_END_MARKER,
+                ],
+                "",
+            ),
             &[
                 (crate::executor::markers::COMPOUND_EXPANSION_WS_TAG, ""),
                 (crate::executor::markers::ASSIGN_EXPANSION_BACKSLASH, "\\"),

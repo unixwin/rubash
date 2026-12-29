@@ -1,15 +1,45 @@
 use super::*;
 
 impl Executor {
+    fn shift_positional_window(&mut self, amount: usize) {
+        self.shell_state.positional_offset += amount;
+        let offset = self.shell_state.positional_offset;
+        let len = self.shell_state.positional_params.len();
+        if offset >= len {
+            self.shell_state.positional_params.clear();
+            self.shell_state.positional_offset = 0;
+        } else if offset > 1024 && offset >= len / 2 {
+            self.shell_state.positional_params.drain(..offset);
+            self.shell_state.positional_offset = 0;
+        }
+    }
+
     pub(in crate::executor) fn execute_shift_command(
         &mut self,
         cmd: &CommandNode,
     ) -> Result<(), ExecuteError> {
+        // Fast path for redirect-free `shift` / `shift N` (pure ASCII digits,
+        // in-range count): skips builtin_table_row lookup, Diag/Vec staging,
+        // builtins::shift::execute_with_io, and empty output flush.
+        if !super::compound_command_has_redirects(cmd) {
+            let fast_amount = match cmd.words.as_slice() {
+                [_] => Some(1usize),
+                [_, arg] if !arg.is_empty() && arg.as_bytes().iter().all(u8::is_ascii_digit) => {
+                    arg.parse::<usize>().ok()
+                }
+                _ => None,
+            };
+            if let Some(amount) = fast_amount {
+                if amount <= self.shell_state.positional_len() {
+                    self.shift_positional_window(amount);
+                    self.exit_code = 0;
+                    return Ok(());
+                }
+            }
+        }
         let mut stdout = Vec::new();
         let mut stderr = Vec::new();
-        let action = {
-            let row = super::builtin_table::builtin_table_row("shift")
-                .expect("shift row in BUILTIN_TABLE");
+        let action = if let Some(row) = super::builtin_table::builtin_table_row("shift") {
             let mut diag = super::builtin_diag::Diag::new(row, &mut stderr);
             let action = crate::builtins::shift::execute_with_io(
                 row,
@@ -19,6 +49,8 @@ impl Executor {
             );
             diag.flush_with(|| self.diagnostic_prolog());
             action?
+        } else {
+            crate::builtins::shift::ShiftAction::Complete(1)
         };
         self.apply_shift_action_with_stderr(action, &mut stderr)?;
         self.write_buffered_builtin_output(cmd, &stdout, &stderr)
@@ -79,14 +111,14 @@ impl Executor {
                         "shift_verbose",
                     ) || self.posix_mode_enabled()
                     {
-                        let row = super::builtin_table::builtin_table_row("shift")
-                            .expect("shift row in BUILTIN_TABLE");
-                        let mut diag = super::builtin_diag::Diag::new(row, &mut *stderr);
-                        diag.error(super::builtin_diag::DiagKind::Erange(
-                            word,
-                            "shift count".to_string(),
-                        ));
-                        diag.flush_with(|| self.diagnostic_prolog());
+                        if let Some(row) = super::builtin_table::builtin_table_row("shift") {
+                            let mut diag = super::builtin_diag::Diag::new(row, &mut *stderr);
+                            diag.error(super::builtin_diag::DiagKind::Erange(
+                                word,
+                                "shift count".to_string(),
+                            ));
+                            diag.flush_with(|| self.diagnostic_prolog());
+                        }
                     }
                     self.exit_code = 1;
                     return Ok(());
@@ -96,22 +128,7 @@ impl Executor {
                 // param and no drain memmove. The shifted prefix stays in
                 // the backing storage, invisible behind the window, until
                 // the next reset/compaction reclaims it.
-                self.shell_state.positional_offset += amount;
-                let offset = self.shell_state.positional_offset;
-                let len = self.shell_state.positional_params.len();
-                if offset >= len {
-                    // Empty window: drop the dead prefix outright so a
-                    // shift-to-empty never retains memory (`set --`
-                    // likewise starts from a clean storage).
-                    self.shell_state.positional_params.clear();
-                    self.shell_state.positional_offset = 0;
-                } else if offset > 1024 && offset >= len / 2 {
-                    // Long shift run without a reset: fold the dead prefix
-                    // so the backing storage stays O(live) (amortized O(1)
-                    // per shift; GNU frees the shifted list cells likewise).
-                    self.shell_state.positional_params.drain(..offset);
-                    self.shell_state.positional_offset = 0;
-                }
+                self.shift_positional_window(amount);
                 self.exit_code = 0;
             }
         }
@@ -246,122 +263,47 @@ impl Executor {
         }
         result
     }
+}
 
-    pub(in crate::executor) fn execute_echo(
-        &mut self,
-        cmd: &CommandNode,
-    ) -> Result<(), ExecuteError> {
-        // rubash#1488: echo's \u/\U locale gate must observe this shell's
-        // variable-table locale (a plain `LC_ALL=C` assignment counts, per
-        // GNU's sv_lc* watchers), not just the process environment.
-        let _locale_guard = crate::locale::ShellLocaleGuard::new(&self.shell_state.env_vars);
-        self.exit_code = 0;
-        // TODO(redir.c/execute_cmd.c/builtins/echo.def): Generalize builtin
-        // redirection. This covers upstream source tests that create sourced
-        // files with `echo ... > file`.
-        let echo_args = echo_args_without_background_marker(&cmd.words[1..]);
-        let mut output = Vec::new();
-        crate::builtins::echo::write_echo_decoded(
-            echo_args.iter().map(String::as_str),
-            &mut output,
-        )?;
-        if self.route_builtin_buffered_output(cmd, &output, &[])? {
-            return Ok(());
+mod echo;
+
+#[cfg(test)]
+mod shift_fastpath_tests {
+    use super::*;
+
+    #[test]
+    fn shift_fastpath_matches_slow_path() {
+        // Compare redirect-free fast path against redirect-bearing slow path
+        // (>/dev/null disables the fast path without changing positional state).
+        let pairs = [
+            (
+                "set -- a b c d e; shift; shift 2; shift 0; printf '%s:%s' \"$#\" \"$*\"",
+                "set -- a b c d e; shift >/dev/null; shift 2 >/dev/null; shift 0 >/dev/null; printf '%s:%s' \"$#\" \"$*\"",
+            ),
+            (
+                "set -- a b; shift 2; printf '%s' \"$#\"",
+                "set -- a b; shift 2 >/dev/null; printf '%s' \"$#\"",
+            ),
+            (
+                "set -- a; shift 3; printf 'rc=%d len=%s' \"$?\" \"$#\"",
+                "set -- a; shift 3 >/dev/null; printf 'rc=%d len=%s' \"$?\" \"$#\"",
+            ),
+            (
+                "set -- a b; shift -- 1; printf '%s:%s' \"$#\" \"$1\"",
+                "set -- a b; shift -- 1 >/dev/null; printf '%s:%s' \"$#\" \"$1\"",
+            ),
+        ];
+        for (fast_src, slow_src) in pairs {
+            let mut e_fast = Executor::new();
+            let (out_fast, rc_fast) = crate::executor::shell_options::capture_stdout(|| {
+                crate::script_driver::run_source(&mut e_fast, fast_src, false)
+            });
+            let mut e_slow = Executor::new();
+            let (out_slow, rc_slow) = crate::executor::shell_options::capture_stdout(|| {
+                crate::script_driver::run_source(&mut e_slow, slow_src, false)
+            });
+            assert_eq!(rc_fast, rc_slow, "rc mismatch for {fast_src}");
+            assert_eq!(out_fast, out_slow, "stdout mismatch for {fast_src}");
         }
-
-        if let Some(redirect) = &cmd.redirect_out {
-            let target = self.expand_redirect_target(redirect);
-            if self.has_output_fd_target(&target) {
-                self.write_output_fd_redirect(&target, &output)?;
-                return Ok(());
-            }
-            if target == "&2" {
-                crate::builtins::echo::write_echo_decoded(
-                    echo_args.iter().map(String::as_str),
-                    &mut std::io::stderr().lock(),
-                )?;
-                return Ok(());
-            }
-            if is_closed_redirect_target(&target) || is_null_device(&target) {
-                crate::builtins::echo::write_echo_decoded(
-                    echo_args.iter().map(String::as_str),
-                    &mut std::io::sink(),
-                )?;
-                return Ok(());
-            }
-            let mut file =
-                self.create_redirect_output_for(Some(redirect), &target, redirect.clobber)?;
-            // rubash#1496: sh_chkwrite (builtins/common.c:320) — a failed
-            // write is `echo: write error: <strerror>` from the builtin,
-            // not a bare io error at the command boundary.
-            if let Err(error) = crate::builtins::echo::write_echo_decoded(
-                echo_args.iter().map(String::as_str),
-                &mut file,
-            ) {
-                let message = format!(
-                    "{}echo: write error: {}\n",
-                    self.diagnostic_prefix(),
-                    crate::posix_errors::message(&error)
-                );
-                self.write_default_stderr(message.as_bytes())?;
-                self.exit_code = 1;
-            }
-            return Ok(());
-        }
-
-        if let Some(redirect) = &cmd.append {
-            let target = self.expand_redirect_target(redirect);
-            if self.has_output_fd_target(&target) {
-                let mut output = Vec::new();
-                crate::builtins::echo::write_echo_decoded(
-                    echo_args.iter().map(String::as_str),
-                    &mut output,
-                )?;
-                self.write_output_fd_redirect(&target, &output)?;
-                return Ok(());
-            }
-            if target == "&2" {
-                crate::builtins::echo::write_echo_decoded(
-                    echo_args.iter().map(String::as_str),
-                    &mut std::io::stderr().lock(),
-                )?;
-                return Ok(());
-            }
-            if target == "&1" {
-                crate::builtins::echo::write_echo_decoded(
-                    echo_args.iter().map(String::as_str),
-                    &mut std::io::stdout().lock(),
-                )?;
-                return Ok(());
-            }
-            if is_closed_redirect_target(&target) {
-                crate::builtins::echo::write_echo_decoded(
-                    echo_args.iter().map(String::as_str),
-                    &mut std::io::sink(),
-                )?;
-                return Ok(());
-            }
-            let mut file = open_redirect_append(
-                &self.session_path(self.redirect_target_filesystem_path_for_write(&target)),
-            )?;
-            // rubash#1496: sh_chkwrite arm, as in the truncate path above.
-            if let Err(error) = crate::builtins::echo::write_echo_decoded(
-                echo_args.iter().map(String::as_str),
-                &mut file,
-            ) {
-                let message = format!(
-                    "{}echo: write error: {}\n",
-                    self.diagnostic_prefix(),
-                    crate::posix_errors::message(&error)
-                );
-                self.write_default_stderr(message.as_bytes())?;
-                self.exit_code = 1;
-            }
-            return Ok(());
-        }
-
-        self.write_default_stdout(&output)?;
-        self.exit_code = 0;
-        Ok(())
     }
 }

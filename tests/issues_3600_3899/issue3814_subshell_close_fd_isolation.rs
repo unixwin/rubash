@@ -15,9 +15,12 @@
 //! 5.3.20 under WSL, script-file mode (inline `-c` takes a different
 //! materialization path and does not reproduce).
 
+#[cfg(unix)]
 use std::io::Write;
+#[cfg(unix)]
 use std::process::{Command, Stdio};
 
+#[cfg(unix)]
 fn run_driver(tag: &str, driver: &str) -> (String, String, Option<i32>) {
     let dir = std::env::temp_dir().join(format!("rubash-3814-{}-{tag}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);

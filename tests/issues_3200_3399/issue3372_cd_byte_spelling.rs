@@ -31,6 +31,10 @@
 #![cfg(unix)]
 
 use std::ffi::OsStr;
+
+/// One scratch subdir per fixture name and the byte-spelled rows the
+/// listing probe asserts on — factored out for clippy::type_complexity.
+type DirListing = Vec<(Vec<u8>, Vec<(Vec<u8>, String)>)>;
 use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
 use std::process::Command;
@@ -49,12 +53,7 @@ fn scratch(tag: &str) -> PathBuf {
 /// `dirs` are the byte-named directories the case needs, created here
 /// because an external `mkdir "$a"` would receive the folded argv
 /// (external process spellings are a separate face, not this pin's).
-fn dir_listing(
-    tag: &str,
-    body: &str,
-    prelude: &str,
-    dirs: &[&[u8]],
-) -> Vec<(Vec<u8>, Vec<(Vec<u8>, String)>)> {
+fn dir_listing(tag: &str, body: &str, prelude: &str, dirs: &[&[u8]]) -> DirListing {
     let dir = scratch(tag);
     let work = dir.join("work");
     std::fs::create_dir_all(&work).expect("work dir");
@@ -81,7 +80,7 @@ fn dir_listing(
         "script rc={} for {body:?}",
         output.status
     );
-    let mut entries: Vec<(Vec<u8>, Vec<(Vec<u8>, String)>)> = std::fs::read_dir(&work)
+    let mut entries: DirListing = std::fs::read_dir(&work)
         .expect("read dir")
         .map(|entry| {
             let entry = entry.expect("entry");

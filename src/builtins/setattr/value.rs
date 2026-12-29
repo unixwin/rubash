@@ -41,13 +41,27 @@ pub(super) fn array_attribute_assignment_value(
     let compound_shape = is_array_value(compound);
     if compound_shape && (tagged || array || assoc) {
         let current = if append {
-            // GNU arrayfunc.c:710-743: an append continues the live ARRAY
-            // object. A declared-but-unset array is empty; an existing scalar
-            // (even "") keeps element 0. See append_baseline_mirror.
-            append_baseline_mirror(
-                env_vars.get(name).map(String::as_str),
-                env_vars.is_marked(crate::builtins::set::DECLARED_UNSET_VARS, name),
-            )
+            let is_existing_array = env_vars.is_marked(ARRAY_VARS, name)
+                || env_vars.is_marked(ASSOC_VARS, name)
+                || env_vars.is_marked(crate::executor::types::ASSOC_128_VARS, name)
+                || env_vars
+                    .get(name)
+                    .is_some_and(|cur| cur.starts_with(STORAGE_WORD_PREFIX));
+            if !is_existing_array
+                && !assoc
+                && env_vars.contains_key(name)
+                && !env_vars.is_marked(crate::builtins::set::DECLARED_UNSET_VARS, name)
+            {
+                format_indexed_array_storage(std::collections::BTreeMap::from([(
+                    0,
+                    env_vars.get(name).cloned().unwrap_or_default(),
+                )]))
+            } else {
+                append_baseline_mirror(
+                    env_vars.get(name).map(String::as_str),
+                    env_vars.is_marked(crate::builtins::set::DECLARED_UNSET_VARS, name),
+                )
+            }
         } else {
             "()".to_string()
         };
@@ -89,10 +103,9 @@ pub(super) fn array_attribute_assignment_value(
         || env_vars.is_marked(crate::executor::types::ASSOC_128_VARS, name);
     let array_target = array
         || env_vars.is_marked(ARRAY_VARS, name)
-        || env_vars.get(name).is_some_and(|current| {
-            current.starts_with(STORAGE_WORD_PREFIX)
-                || (current.starts_with('(') && current.ends_with(')'))
-        });
+        || env_vars
+            .get(name)
+            .is_some_and(|current| current.starts_with(STORAGE_WORD_PREFIX));
     if assoc_target {
         let current = env_vars.get(name).cloned().unwrap_or_default();
         let mut entries = parse_assoc_words(&current);

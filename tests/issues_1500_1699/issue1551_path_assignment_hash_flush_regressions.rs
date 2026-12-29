@@ -51,12 +51,13 @@ impl Fixture {
         fs::create_dir_all(&pa).expect("create pa");
         fs::create_dir_all(&pb).expect("create pb");
         for (base, marker) in [(&pa, "from-a"), (&pb, "from-b")] {
-            let foo = base.join("foo");
-            fs::write(&foo, format!("#!/bin/sh\necho {marker}\n")).expect("write foo");
+            let foo_script = base.join("foo");
+            fs::write(&foo_script, format!("#!/bin/sh\necho {marker}\n")).expect("write foo");
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt;
-                fs::set_permissions(&foo, fs::Permissions::from_mode(0o755)).expect("chmod foo");
+                fs::set_permissions(&foo_script, fs::Permissions::from_mode(0o755))
+                    .expect("chmod foo");
             }
         }
         Fixture {

@@ -22,8 +22,8 @@
 //! - `read -u 3 x 3</dev/tcp/...` (the funnel's numbered-fd arm);
 //! - `read x < /dev/null` (the device arm in read_io.rs, which binds
 //!   a non-regular input transiently as fd 0).
-//! The Windows-only fifo arm (read_io.rs, winuxcmd fifo) has no Linux
-//! pin; it is fixed by the identical mechanism.
+//!   The Windows-only fifo arm (read_io.rs, winuxcmd fifo) has no Linux
+//!   pin; it is fixed by the identical mechanism.
 //!
 //! Every cell is fail-first on the unfixed base: after the transient
 //! read, the following read from the restored fd fails instead of

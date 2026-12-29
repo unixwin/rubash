@@ -46,7 +46,7 @@
 
 use std::fs;
 use std::io::{Read, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -65,7 +65,7 @@ fn sandbox(tag: &str) -> PathBuf {
 /// comment for why the wrapping is the calibrated trigger shape),
 /// followed by the top-level registration tail real init scripts
 /// end with. Returns the path.
-fn write_workload(home: &PathBuf) -> PathBuf {
+fn write_workload(home: &Path) -> PathBuf {
     let path = home.join("workload2023.sh");
     let mut s = String::new();
     s.push_str("# nvm.sh-shaped workload for rubash#2023 (synthetic)\n");
@@ -180,7 +180,7 @@ fn run_pipe_session(home: &PathBuf, lines: &[String], timeout_s: u64) -> (String
     )
 }
 
-fn session_lines(workload: &PathBuf) -> Vec<String> {
+fn session_lines(workload: &Path) -> Vec<String> {
     vec![
         // The trigger condition for the historical spin: an alias is
         // live in an interactive (expand_aliases-on) session while a

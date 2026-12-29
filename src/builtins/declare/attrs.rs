@@ -33,6 +33,8 @@ pub(super) struct DeclareOptions {
     pub(super) unset_trace: bool,
 }
 
+// wide flat parameter list mirrors the upstream bash call shape
+#[allow(clippy::too_many_arguments)]
 pub(super) fn apply_declare_attrs(
     _command_name: &str,
     names: &[&str],
@@ -41,7 +43,10 @@ pub(super) fn apply_declare_attrs(
     mut attr_status: i32,
     deleted_names: &std::collections::HashSet<String>,
     preexisting_vars: &std::collections::HashSet<String>,
+    preexisting_assocs: &std::collections::HashSet<String>,
+    inherited_scalars: &std::collections::HashSet<String>,
     in_function: bool,
+    force_global: bool,
     diag: &mut crate::executor::builtin_diag::Diag<'_>,
     _prolog: &crate::executor::builtin_diag::PrologParts,
 ) -> io::Result<i32> {
@@ -142,7 +147,7 @@ pub(super) fn apply_declare_attrs(
                     .trim_end_matches('+');
                 !(variables.is_marked(NAMEREF_VARS, base)
                     && !variables.is_marked(super::DECLARED_UNSET_VARS, base)
-                    && variables.get(base).map_or(true, |cell| cell.is_empty()))
+                    && variables.get(base).is_none_or(|cell| cell.is_empty()))
             })
             .collect()
     };
@@ -209,7 +214,7 @@ pub(super) fn apply_declare_attrs(
                 // attribute from a readonly nameref that still carries a
                 // cell is refused; a readonly valueless nameref may drop it.
                 if variables.is_marked(READONLY_VARS, name)
-                    && variables.get(name).map_or(false, |cell| !cell.is_empty())
+                    && variables.get(name).is_some_and(|cell| !cell.is_empty())
                 {
                     diag.error(DiagKind::Readonly(name.to_string()));
                     attr_status = EXECUTION_FAILURE;
@@ -253,8 +258,15 @@ pub(super) fn apply_declare_attrs(
             // variable it goes through convert_var_to_assoc (arrayfunc.c:111),
             // whose assoc_create(0) yields the 128-bucket default. The bucket
             // count decides iteration order, so record which path ran.
-            if !variables.is_marked(ASSOC_VARS, name) {
-                if preexisting_vars.contains(name) {
+            // Check `preexisting_assocs` (snapshotted before `assign_declare_names`
+            // pre-marks `ASSOC_VARS` on compound/element operands) and gate the
+            // 128-bucket `convert_var_to_assoc` path to global scope (`!in_function`),
+            // matching GNU `make_local_assoc_variable` (1024 buckets) vs global
+            // `convert_var_to_assoc` (128 buckets) (rubash#4681).
+            if !preexisting_assocs.contains(name) {
+                if ((!in_function || force_global) && preexisting_vars.contains(name))
+                    || inherited_scalars.contains(name)
+                {
                     mark_typed(variables, ASSOC_128_VARS, name);
                 } else {
                     unmark_typed(variables, ASSOC_128_VARS, name);

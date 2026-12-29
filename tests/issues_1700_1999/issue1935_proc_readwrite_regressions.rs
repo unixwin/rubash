@@ -13,12 +13,12 @@
 //!   - 0644 class (per-pid status/cmdline): the open SUCCEEDS, reads
 //!     serve the generated content, writes fail at write time with
 //!     EINVAL (`echo: write error: Invalid argument`).
-//! The fix routes every ReadWrite/output face through the registry's
-//! write class (proc_vfs::proc_content_write_allowed): 0444 refuses
-//! with the EACCES shape; 0644 binds — reads serve the snapshot,
-//! writes are absorbed by a sink (the per-write EINVAL text is the
-//! documented residual of this face: no Windows handle reproduces
-//! it, and the absorbed shape keeps the open/read contract exact).
+//!     The fix routes every ReadWrite/output face through the registry's
+//!     write class (proc_vfs::proc_content_write_allowed): 0444 refuses
+//!     with the EACCES shape; 0644 binds — reads serve the snapshot,
+//!     writes are absorbed by a sink (the per-write EINVAL text is the
+//!     documented residual of this face: no Windows handle reproduces
+//!     it, and the absorbed shape keeps the open/read contract exact).
 //!
 //! Windows-gated: off Windows the real procfs serves these opens.
 

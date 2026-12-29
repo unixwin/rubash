@@ -136,6 +136,8 @@ mod issue1464_nonascii_quoting_regressions;
 mod issue1465_ansic_unicode_signbit_regressions;
 #[path = "issues_1300_1499/issue1466_globstar_partial_component_regressions.rs"]
 mod issue1466_globstar_partial_component_regressions;
+#[path = "issues_1300_1499/issue1467_test_procsub_path_regressions.rs"]
+mod issue1467_test_procsub_path_regressions;
 #[path = "issues_1300_1499/issue1468_arith_error_comsub_quote_regressions.rs"]
 mod issue1468_arith_error_comsub_quote_regressions;
 #[path = "issues_1300_1499/issue1469_failglob_diag_redirect_regressions.rs"]

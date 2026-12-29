@@ -50,8 +50,8 @@ fn run_driver(tag: &str, driver: &str) -> (String, String, Option<i32>) {
 
 /// The #3731 compound driver shape with a group body: `exec 3>
 /// >({ echo a; echo b; })` must bind fd 3 onto the substitution and
-/// print both body lines at the close, with the outer fd 0 reads
-/// undisturbed.
+/// > print both body lines at the close, with the outer fd 0 reads
+/// > undisturbed.
 #[test]
 fn group_body_output_procsub_on_fd3() {
     let (stdout, stderr, rc) = run_driver(

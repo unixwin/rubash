@@ -30,6 +30,18 @@ mod unit_tests {
         assert_eq!(executor.last_exit_code(), 0);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn null_device_redirect_opens_once_per_command() {
+        use crate::executor::shell_options::NULL_DEVICE_OPENS;
+        let ast = parse(&tokenize("echo x >/dev/null"));
+        let mut executor = Executor::new();
+        NULL_DEVICE_OPENS.with(|c| c.set(0));
+        executor.execute_ast(&ast).ok();
+        assert_eq!(NULL_DEVICE_OPENS.with(|c| c.get()), 1);
+        assert_eq!(executor.last_exit_code(), 0);
+    }
+
     #[test]
     fn test_colon_command() {
         let tokens = tokenize(":");

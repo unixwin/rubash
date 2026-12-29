@@ -144,6 +144,8 @@ mod issue804_restricted_redirect_command_regressions;
 mod issue813_prompt_transform_status_regressions;
 #[path = "issues_0600_0999/issue817_alias_read_generation_regressions.rs"]
 mod issue817_alias_read_generation_regressions;
+#[path = "issues_0600_0999/issue824_marker_decode_boundary_regressions.rs"]
+mod issue824_marker_decode_boundary_regressions;
 #[path = "issues_0600_0999/issue825_comsub_debug_functrace_regressions.rs"]
 mod issue825_comsub_debug_functrace_regressions;
 #[path = "issues_0600_0999/issue826_compound_redirect_diag_route_regressions.rs"]

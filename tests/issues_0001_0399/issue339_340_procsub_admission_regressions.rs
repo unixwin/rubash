@@ -155,7 +155,7 @@ fn stdout_dup_word_procsub_err_and_out_runs() {
     assert!(!stderr.contains("syntax error"), "stderr: {stderr}");
     // Residual (#355 class): rubash's temp-file procsub leaks the body
     // output to the child's stdout; GNU writes it to the substitution pipe.
-    assert!(stdout == "" || stdout == "x\n");
+    assert!(stdout.is_empty() || stdout == "x\n");
 }
 
 /// #340 guard: the ordinary dup forms keep working.

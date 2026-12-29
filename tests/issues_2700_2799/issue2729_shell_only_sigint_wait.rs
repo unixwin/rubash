@@ -80,7 +80,17 @@ fn spawn_rig(body: &str) -> Rig {
         );
         std::thread::sleep(Duration::from_millis(25));
     }
-    std::thread::sleep(Duration::from_millis(400));
+    // rubash#4630: wait until the foreground `sleep` child is actually visible
+    // in /proc with ppid == shell_pid before delivering SIGINT, instead of a
+    // blind 400ms sleep that races under saturated CI load.
+    while child_pid_of(pid).is_none() {
+        assert!(
+            start.elapsed() < Duration::from_secs(15),
+            "foreground child never appeared under shell {pid}"
+        );
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    std::thread::sleep(Duration::from_millis(100));
     Rig { child, dir, pid }
 }
 

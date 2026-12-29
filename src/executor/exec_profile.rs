@@ -24,10 +24,10 @@ pub static P_TOTAL: AtomicU64 = AtomicU64::new(0); // whole execute_command
 pub static P_COUNT: AtomicU64 = AtomicU64::new(0);
 
 pub fn ensure_init() {
-    if !P_INIT.swap(true, Ordering::Relaxed) {
-        if std::env::var("RUBASH_EXEC_PROFILE").as_deref() == Ok("1") {
-            P_ENABLED.store(true, Ordering::Relaxed);
-        }
+    if !P_INIT.swap(true, Ordering::Relaxed)
+        && std::env::var("RUBASH_EXEC_PROFILE").as_deref() == Ok("1")
+    {
+        P_ENABLED.store(true, Ordering::Relaxed);
     }
 }
 

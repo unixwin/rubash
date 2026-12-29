@@ -11,13 +11,13 @@
 //! a double-quoted string — subst.c:7982-7993
 //! `parameter_brace_expand_rhs` runs `string_extract_double_quoted`
 //! + `expand_string_for_rhs` with the quoted flag — so `'` characters
-//! inside `:-`/`:=`/`:+`/... words stay literal data and a `}` inside
-//! `'...'` never closes the `${...}` span
-//! (parse.y:3877 `parse_matched_pair`, subst.c:1954-1960
-//! `extract_dollar_brace_string`). redir.c:298-345
-//! `redirection_expand` runs the target through the ordinary
-//! word-expansion pipeline, so the quoted bit applies to redirect
-//! targets exactly as it does to arguments.
+//!   inside `:-`/`:=`/`:+`/... words stay literal data and a `}` inside
+//!   `'...'` never closes the `${...}` span
+//!   (parse.y:3877 `parse_matched_pair`, subst.c:1954-1960
+//!   `extract_dollar_brace_string`). redir.c:298-345
+//!   `redirection_expand` runs the target through the ordinary
+//!   word-expansion pipeline, so the quoted bit applies to redirect
+//!   targets exactly as it does to arguments.
 //!
 //! rubash root cause: the lexer strips the outer `"` delimiters of a
 //! fully-quoted word and marks it STORAGE_WORD_PREFIX

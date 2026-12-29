@@ -22,7 +22,7 @@
 //! (`Session::begin_finish` -> `Finish::run_exit_trap`) is the session's
 //! exit funnel — the same run_exit_trap_action the CLI exit takes.
 use rubash::api::{RunOptions, Session};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 fn scratch(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
@@ -37,15 +37,15 @@ fn scratch(tag: &str) -> PathBuf {
     dir
 }
 
-fn posix_path(path: &PathBuf) -> String {
+fn posix_path(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
 }
 
 /// A Session rooted at `dir` with the child script and output paths
 /// exported, so the probe text never embeds a platform path spelling.
-fn session_in(dir: &PathBuf, child: &PathBuf) -> Session {
+fn session_in(dir: &Path, child: &Path) -> Session {
     Session::builder()
-        .working_directory(dir.clone())
+        .working_directory(dir.to_path_buf())
         .env("I3605_CHILD", posix_path(child))
         .env("I3605_DIR", posix_path(dir))
         .build()
@@ -73,7 +73,7 @@ fn issue3605_this_sh_child_exit_trap_does_not_latch_parent() {
         .expect("arm parent trap");
     let mut finish = session.begin_finish(0);
     finish.run_exit_trap();
-    drop(finish);
+
     drop(session);
     assert_eq!(
         std::fs::read_to_string(dir.join("parent-exit.txt"))
@@ -109,7 +109,7 @@ fn issue3605_parent_exit_trap_after_multiple_children() {
         .expect("marker run");
     let mut finish = session.begin_finish(0);
     finish.run_exit_trap();
-    drop(finish);
+
     drop(session);
     assert_eq!(
         std::fs::read_to_string(dir.join("parent-exit.txt"))

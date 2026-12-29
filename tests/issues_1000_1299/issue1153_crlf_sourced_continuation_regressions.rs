@@ -29,7 +29,7 @@
 
 use std::fs;
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use rubash::lexer::stdin_line_ends_with_continuation;
@@ -43,7 +43,7 @@ fn scratch(tag: &str) -> PathBuf {
     dir
 }
 
-fn write_script(dir: &PathBuf, name: &str, body_lf: &str, crlf: bool) -> PathBuf {
+fn write_script(dir: &Path, name: &str, body_lf: &str, crlf: bool) -> PathBuf {
     let path = dir.join(name);
     let bytes = if crlf {
         body_lf.replace('\n', "\r\n")
@@ -54,11 +54,11 @@ fn write_script(dir: &PathBuf, name: &str, body_lf: &str, crlf: bool) -> PathBuf
     path
 }
 
-fn source_arg(path: &PathBuf) -> String {
+fn source_arg(path: &Path) -> String {
     format!(". '{}'", path.to_string_lossy().replace('\\', "/"))
 }
 
-fn run_source(path: &PathBuf) -> (String, String, Option<i32>) {
+fn run_source(path: &Path) -> (String, String, Option<i32>) {
     let output = Command::new(RUBASH)
         .args(["-c", &source_arg(path)])
         .output()
@@ -85,7 +85,7 @@ fn run_direct(path: &PathBuf) -> (String, String, Option<i32>) {
 /// The platform contract for a sourced CRLF continuation, shared by the
 /// reporter cases: Windows joins (rc 0, joined stdout); Unix keeps the
 /// GNU split (the continuation line runs as its own command, rc 127).
-fn assert_sourced_crlf_contract(tag: &str, path: &PathBuf, joined_stdout: &str) {
+fn assert_sourced_crlf_contract(tag: &str, path: &Path, joined_stdout: &str) {
     let (stdout, stderr, code) = run_source(path);
     if cfg!(windows) {
         assert_eq!(code, Some(0), "{tag}: rc, stderr={stderr}");

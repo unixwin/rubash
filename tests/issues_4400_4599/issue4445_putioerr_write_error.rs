@@ -345,3 +345,234 @@ fn dev_full_diagnostic_arm_unchanged() {
         "diagnostic regressed: {stderr:?}"
     );
 }
+
+// rubash#4445 follow-up: the inline echo/printf slot arms render their
+// payload in memory and hand the driver the whole stage output, so the
+// consumer-boundary reconstruction rewrote a past-capacity producer to
+// the SIGPIPE shape (141) without consulting the disposition — while the
+// compound, subshell, and function funnels above already fold the
+// failure per command. The simple-command element is the issue's own
+// standalone reduction ("write more than a pipe buffer to a reader-less
+// pipe via a builtin (echo/printf)"). GNU oracle transcripts (bash
+// 5.3.20, Git Bash host, 140000 bytes — past both the Linux 64 KiB pipe
+// model and the local MSYS buffer):
+//
+// ```text
+// trap '' PIPE; printf '%140000s' x | true; echo "P0=${PIPESTATUS[0]}"
+//   probe.sh: line N: printf: write error: Broken pipe
+//   P0=1
+// trap 'echo CAUGHT >&2' PIPE; printf '%140000s' x | true; echo "P0=…"
+//   P0=141            (parent trap does NOT dispatch, no diagnostic)
+// printf '%140000s' x | true | cat; echo "${PIPESTATUS[*]}"
+//   probe.sh: line N: printf: write error: Broken pipe
+//   1 0 0
+// trap '' PIPE; set -o pipefail; printf '%140000s' x | true; echo "PF=$?"
+//   probe.sh: line N: printf: write error: Broken pipe
+//   PF=1
+// ```
+
+/// Ignored SIGPIPE on a simple `printf` element — the issue's standalone
+/// reduction: the write error surfaces with the GNU diagnostic and
+/// PIPESTATUS 1 (this was a silent 141 before the fix).
+#[test]
+fn ignored_sigpipe_simple_printf_stage_surfaces_write_error() {
+    let (code, stdout, stderr) = run_stdin(
+        "trap '' PIPE\n\
+         printf '%140000s' x | true\n\
+         echo \"P0=${PIPESTATUS[0]}\"\n",
+    );
+    assert_eq!(
+        code,
+        Some(0),
+        "script itself completes: {stdout:?} {stderr:?}"
+    );
+    assert!(
+        stdout.contains("P0=1"),
+        "element must fold to status 1: {stdout:?} {stderr:?}"
+    );
+    assert!(
+        stderr.contains("printf: write error: Broken pipe"),
+        "missing write-error diagnostic: {stderr:?}"
+    );
+}
+
+/// Same ignored-disposition verdict for a simple `echo` element.
+#[test]
+fn ignored_sigpipe_simple_echo_stage_surfaces_write_error() {
+    let (code, stdout, stderr) = run_stdin(
+        "trap '' PIPE\n\
+         big=$(printf '%140000s' x)\n\
+         echo \"$big\" | true\n\
+         echo \"P0=${PIPESTATUS[0]}\"\n",
+    );
+    assert_eq!(
+        code,
+        Some(0),
+        "script itself completes: {stdout:?} {stderr:?}"
+    );
+    assert!(
+        stdout.contains("P0=1"),
+        "element must fold to status 1: {stdout:?} {stderr:?}"
+    );
+    assert!(
+        stderr.contains("echo: write error: Broken pipe"),
+        "missing write-error diagnostic: {stderr:?}"
+    );
+}
+
+/// An inherited CAUGHT trap resets in the element's fork: the simple
+/// element dies silently at 141 and the parent's trap does NOT dispatch
+/// (GNU oracle: P0=141, stderr empty).
+#[test]
+fn inherited_trapped_sigpipe_simple_stage_still_dies_141() {
+    let (code, stdout, stderr) = run_stdin(
+        "trap 'echo CAUGHT >&2' PIPE\n\
+         printf '%140000s' x | true\n\
+         echo \"P0=${PIPESTATUS[0]}\"\n",
+    );
+    assert_eq!(
+        code,
+        Some(0),
+        "script itself completes: {stdout:?} {stderr:?}"
+    );
+    assert!(
+        stdout.contains("P0=141"),
+        "element must die 141: {stdout:?} {stderr:?}"
+    );
+    assert!(
+        !stderr.contains("CAUGHT"),
+        "parent trap must not dispatch in the element: {stderr:?}"
+    );
+    assert!(
+        !stderr.contains("write error"),
+        "default-disposition death stays silent: {stderr:?}"
+    );
+}
+
+/// Default SIGPIPE on a simple element stays the silent 141 death —
+/// the reconstruction's verdict is unchanged for the untrapped face.
+#[test]
+fn default_sigpipe_simple_stage_dies_141_silently() {
+    let (code, stdout, stderr) = run_stdin(
+        "printf '%140000s' x | true\n\
+         echo \"P0=${PIPESTATUS[0]}\"\n",
+    );
+    assert_eq!(
+        code,
+        Some(0),
+        "script itself completes: {stdout:?} {stderr:?}"
+    );
+    assert!(
+        stdout.contains("P0=141"),
+        "element must die 141: {stdout:?} {stderr:?}"
+    );
+    assert!(
+        !stderr.contains("write error"),
+        "default disposition dies without a diagnostic: {stderr:?}"
+    );
+}
+
+/// The folded status propagates through a middle never-reading member:
+/// GNU reports PIPESTATUS `1 0 0` with the diagnostic.
+#[test]
+fn ignored_sigpipe_simple_stage_propagates_through_middle_member() {
+    let (code, stdout, stderr) = run_stdin(
+        "trap '' PIPE\n\
+         printf '%140000s' x | true | cat\n\
+         echo \"PS=${PIPESTATUS[*]}\"\n",
+    );
+    assert_eq!(
+        code,
+        Some(0),
+        "script itself completes: {stdout:?} {stderr:?}"
+    );
+    assert!(
+        stdout.contains("PS=1 0 0"),
+        "element status must propagate: {stdout:?} {stderr:?}"
+    );
+    assert!(
+        stderr.contains("printf: write error: Broken pipe"),
+        "missing write-error diagnostic: {stderr:?}"
+    );
+}
+
+/// Under `set -o pipefail` the folded element status is the pipeline's
+/// status: GNU reports PF=1 (was 141 before the fix).
+#[test]
+fn ignored_sigpipe_simple_stage_folds_under_pipefail() {
+    let (code, stdout, stderr) = run_stdin(
+        "trap '' PIPE\n\
+         set -o pipefail\n\
+         printf '%140000s' x | true\n\
+         echo \"PF=$?\"\n",
+    );
+    assert_eq!(
+        code,
+        Some(0),
+        "script itself completes: {stdout:?} {stderr:?}"
+    );
+    assert!(
+        stdout.contains("PF=1"),
+        "pipefail must see the folded status 1: {stdout:?} {stderr:?}"
+    );
+    assert!(
+        stderr.contains("printf: write error: Broken pipe"),
+        "missing write-error diagnostic: {stderr:?}"
+    );
+}
+
+/// At exactly the pipe capacity the whole write completes and the
+/// element succeeds — the verdict only applies past the capacity
+/// (GNU Linux oracle: `printf '%65536s' x | true` → PIPESTATUS 0).
+#[test]
+fn at_capacity_write_still_succeeds() {
+    let (code, stdout, stderr) = run_stdin(
+        "trap '' PIPE\n\
+         printf '%65536s' x | true\n\
+         echo \"P0=${PIPESTATUS[0]}\"\n",
+    );
+    assert_eq!(
+        code,
+        Some(0),
+        "script itself completes: {stdout:?} {stderr:?}"
+    );
+    assert!(
+        stdout.contains("P0=0"),
+        "capacity-exact write must succeed: {stdout:?} {stderr:?}"
+    );
+    assert!(
+        !stderr.contains("write error"),
+        "spurious diagnostic: {stderr:?}"
+    );
+}
+
+/// The folded diagnostic rides the element's own fd-2 binding: a
+/// `2>err` stage routes it into the file (GNU transcript verified:
+/// err.txt carries the diagnostic, P0=1).
+#[test]
+fn ignored_sigpipe_simple_stage_diagnostic_follows_fd2_redirect() {
+    let (code, stdout, stderr) = run_stdin(
+        "trap '' PIPE\n\
+         rm -f issue4445_err.txt\n\
+         printf '%140000s' x 2>issue4445_err.txt | true\n\
+         echo \"P0=${PIPESTATUS[0]}\"\n\
+         echo \"ERR=[$(cat issue4445_err.txt)]\"\n",
+    );
+    assert_eq!(
+        code,
+        Some(0),
+        "script itself completes: {stdout:?} {stderr:?}"
+    );
+    assert!(
+        stdout.contains("P0=1"),
+        "element must fold to status 1: {stdout:?} {stderr:?}"
+    );
+    assert!(
+        stdout.contains("ERR=[") && stdout.contains("printf: write error: Broken pipe"),
+        "diagnostic must land in the stage's fd-2 file: {stdout:?} {stderr:?}"
+    );
+    assert!(
+        !stderr.contains("write error"),
+        "diagnostic must not leak to the ambient stderr: {stdout:?} {stderr:?}"
+    );
+}

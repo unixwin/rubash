@@ -8,9 +8,9 @@
 //!   `((i=0; i<3))` with the source's own spacing (parse.y:6813-6826
 //!   print_offending_line echoes shell_input_line as read; the arith-for
 //!   error path echoes the between-parens text unnormalized).
-//! Rubash normalized the echo (`(( i=0; i<3 ))` — synthesized `(( {} ))`
-//! wrapper + trimmed inner text) and dropped the line segment (the error
-//! node had no line, so the prefix fell back to the bare `bash: ` form).
+//!   Rubash normalized the echo (`(( i=0; i<3 ))` — synthesized `(( {} ))`
+//!   wrapper + trimmed inner text) and dropped the line segment (the error
+//!   node had no line, so the prefix fell back to the bare `bash: ` form).
 //!
 //! Expected outputs are byte-verified against WSL GNU Bash 5.3.0
 //! (script-file probes, 2026-10-12; the program-name segment is

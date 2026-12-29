@@ -30,7 +30,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: master
+          ref: main
 
       - uses: actions/setup-python@v5
         with:
@@ -70,4 +70,4 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add docs/code-size.md docs/code-size-badge.json
           git commit -m "docs: refresh code-size table + badge for release"
-          git push origin master
+          git push origin main

@@ -32,9 +32,8 @@ pub(crate) const ANSI_C_DQUOTE_MARKER: char = crate::executor::markers::ANSI_C_D
 
 /// `&str` forms for the `.replace(...)` restore sites, whose receivers are
 /// already `String` and therefore require `&str` arguments.
-pub(crate) const ANSI_C_QUOTE_MARKER_STR: &'static str =
-    crate::executor::markers::ANSI_C_QUOTE_MARKER_STR;
-pub(crate) const ANSI_C_DQUOTE_MARKER_STR: &'static str =
+pub(crate) const ANSI_C_QUOTE_MARKER_STR: &str = crate::executor::markers::ANSI_C_QUOTE_MARKER_STR;
+pub(crate) const ANSI_C_DQUOTE_MARKER_STR: &str =
     crate::executor::markers::ANSI_C_DQUOTE_MARKER_STR;
 
 pub(crate) fn remove_shell_quotes(raw: &str) -> String {
@@ -207,7 +206,11 @@ pub(crate) fn cook_double_quoted_segment(body: &str) -> String {
         if chars[index] == '\'' {
             out.push(crate::executor::markers::DATA_SQUOTE);
         } else {
-            out.push(chars[index]);
+            // The body is raw source text handed to a pattern builder: a
+            // literal byte colliding with a transport carrier is data and
+            // rides owner-tagged (rubash#3816; GNU parse.y:5695-5700
+            // got_character, reached from the double-quote scanner too).
+            super::ansi::push_tagged_source_char(&mut out, chars[index]);
         }
         index += 1;
     }
@@ -350,6 +353,25 @@ fn q22_name_start_byte(b: u8) -> bool {
     b == b'_' || b.is_ascii_alphabetic()
 }
 
+/// True when `s` is exactly an assignment prefix (`name=` or `name+=`):
+/// the text before an escape is then the start of the RHS, which counts
+/// as a word start for the rubash#2919 UNC rule.
+#[inline]
+fn q22_assignment_prefix(s: &str) -> bool {
+    let b = s.as_bytes();
+    let Some(eq) = b.iter().position(|&c| c == b'=') else {
+        return false;
+    };
+    if eq != b.len() - 1 {
+        return false;
+    }
+    let mut name = &b[..eq];
+    if name.last() == Some(&b'+') {
+        name = &name[..name.len() - 1];
+    }
+    !name.is_empty() && q22_name_start_byte(name[0]) && name.iter().all(|&c| q22_name_byte(c))
+}
+
 /// The raw->value dequote walk (GNU read_token_word quote removal,
 /// parse.y:5305+): `rest` walks the raw word byte-by-byte and runs of
 /// non-trigger bytes are pushed as one `&str` span.
@@ -401,6 +423,14 @@ fn remove_shell_quotes_inner_cursor(raw: &str, posix: bool) -> String {
                 }
                 pending_name = false;
                 match rest.as_bytes().get(1) {
+                    Some(&b'$') => {
+                        // rubash#4634: `$$` is the 2-char PID special
+                        // parameter; consume both `$` together so the second
+                        // `$` never forms `$'...'` / `$"..."` with a
+                        // following quote (`$$'hi'` -> `<pid>hi`).
+                        out.push_str("$$");
+                        rest = &rest[2..];
+                    }
                     Some(&b'(') => {
                         rest = copy_dollar_paren_substitution_cursor(&mut out, rest);
                     }
@@ -441,24 +471,8 @@ fn remove_shell_quotes_inner_cursor(raw: &str, posix: bool) -> String {
                         // evaluated.
                         rest = copy_dollar_bracket_verbatim_cursor(&mut out, rest);
                     }
-                    Some(&b @ (b'?' | b'$' | b'!' | b'#' | b'-' | b'@' | b'*' | b'0'..=b'9')) => {
-                        // GNU parse.y:5614-5626 read_token_word: `$` plus a
-                        // single-character special parameter — `$$`
-                        // included — is consumed as ONE token. Without this
-                        // arm the walk pushed the first `$` and re-entered
-                        // at the second, so `$$'bar'` cooked to `$bar`: the
-                        // `'bar'` ANSI-C span (handled as a fresh unit below)
-                        // glued onto the surviving `$` and the expander read
-                        // the variable `bar` (`set -u` in modernish
-                        // shellquote.t:91 aborted the suite with
-                        // `bar: unbound variable`).
-                        pending_name = false;
-                        out.push('$');
-                        out.push(char::from(b));
-                        rest = &rest[2..];
-                    }
                     next => {
-                        // `$` with none of the special followers: the
+                        // `$` with none of the four special followers: the
                         // original falls to the `_` arm, which arms
                         // pending_name iff the next char is a name start.
                         pending_name = next.is_some_and(|&b| q22_name_start_byte(b));
@@ -563,7 +577,22 @@ fn remove_shell_quotes_inner_cursor(raw: &str, posix: bool) -> String {
                         rest = &rest[2..];
                     }
                     b'\\' => {
+                        // rubash#2919: a leading `\\` pair is the UNC
+                        // prefix, not an escaped backslash, when a path
+                        // segment byte follows the pair — both backslashes
+                        // stay literal so `\\server\share` survives
+                        // verbatim. "Leading" is the start of the word or
+                        // the start of an assignment RHS (`P=\\srv\share`).
+                        let pos = raw.len() - rest.len();
+                        let unc_leading = (pos == 0 || q22_assignment_prefix(&raw[..pos]))
+                            && rest
+                                .as_bytes()
+                                .get(2)
+                                .is_some_and(|&b| q22_name_byte(b) || b == b'.');
                         out.push(crate::executor::markers::DATA_BACKSLASH);
+                        if unc_leading {
+                            out.push(crate::executor::markers::DATA_BACKSLASH);
+                        }
                         rest = &rest[2..];
                     }
                     // rubash#742: escaped IFS whitespace is quoted data. GNU's
@@ -581,8 +610,28 @@ fn remove_shell_quotes_inner_cursor(raw: &str, posix: bool) -> String {
                         out.push(char::from(escaped));
                         rest = &rest[2..];
                     }
+                    b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'.' | b'_' => {
+                        // rubash#2919 (owner-ruled deviation from GNU
+                        // parse.y:5366 read_token_word): a backslash before
+                        // a Windows path-segment byte (letter, digit, `.`,
+                        // `_`) is a literal path separator, not an escape.
+                        // Unquoted UNC (`\\server\share`), drive
+                        // (`C:\Users`) and relative (`..\..\foo`,
+                        // `.venv\Scripts\activate`) paths therefore survive
+                        // verbatim instead of silently collapsing to a
+                        // different path. The backslash travels as the
+                        // DATA_BACKSLASH carrier (the same literal the `\\`
+                        // arm emits), the follower as plain data. Escapes
+                        // before shell-meaningful bytes ($ ` " ' \ blank,
+                        // glob and operator punctuation) keep GNU semantics
+                        // in the sibling arms; the accepted cost is that a
+                        // non-path `\b` also stays literal (`a\b` -> `a\b`).
+                        out.push(crate::executor::markers::DATA_BACKSLASH);
+                        out.push(char::from(escaped));
+                        rest = &rest[2..];
+                    }
                     b'*' | b'?' | b'[' | b']' | b'@' | b'+' | b'!' | b'(' | b')' | b'|' | b'/'
-                    | b'-' | b'^' | b'.' | b'=' | b':' => {
+                    | b'-' | b'^' | b'=' | b':' => {
                         // GNU parse.y:5694-5706 got_escaped_character marks
                         // pattern-significant escaped chars with CTLESC.
                         out.push(crate::executor::markers::CTLESC);
@@ -1343,6 +1392,12 @@ fn copy_dollar_paren_body_raw_cursor<'a>(out: &mut String, rest: &'a str) -> &'a
             prev_sig = Some(ch);
         }
         match ch {
+            '$' if rest.as_bytes().get(idx) == Some(&b'$') => {
+                idx += 1;
+                out.push('$');
+                word.push('$');
+                word_boundary = false;
+            }
             '$' if rest.as_bytes().get(idx) == Some(&b'{')
                 && rest
                     .as_bytes()
@@ -1450,9 +1505,7 @@ fn copy_dollar_paren_body_raw_cursor<'a>(out: &mut String, rest: &'a str) -> &'a
                 // underflows/wraps identically (never observed on real
                 // scripts; the case_depth tracker owns pattern parens).
                 depth -= 1;
-                if nested_case_subst > 0 {
-                    nested_case_subst -= 1;
-                }
+                nested_case_subst = nested_case_subst.saturating_sub(1);
                 if depth == 0 {
                     return &rest[idx..];
                 }
@@ -2181,7 +2234,16 @@ fn copy_braced_parameter_inner_cursor<'a>(
         // Original counts consumed CHARS of `wrapped[..scan.end]` minus the
         // synthetic '$' and re-pushes them; the same bytes are `rest[..take]`.
         let take = scan.end.saturating_sub(1).min(rest.len());
-        out.push_str(&rest[..take]);
+        // The body is SOURCE text handed to the expansion stage as
+        // transport without passing through the dequote walk, so the
+        // walk's entry contract applies here (rubash#3816): a literal
+        // byte that collides with a transport carrier is owner-tagged as
+        // a raw-byte marker pair instead of riding bare. GNU read_token_word
+        // routes every character of the body through got_character
+        // (parse.y:5695-5700), which puts a CTLESC in front of a raw
+        // CTLESC/CTLNUL byte for the same reason: the byte is data and
+        // must never be read as the quoting it collides with.
+        super::ansi::push_tagged_source_span(out, &rest[..take]);
         return &rest[take..];
     }
     // Fallback: byte walk with nested `${` tracking, pushing verbatim.
@@ -2190,7 +2252,7 @@ fn copy_braced_parameter_inner_cursor<'a>(
     let mut idx = 1usize; // past '{'
     let mut depth = 1usize;
     while let Some(ch) = rest[idx..].chars().next() {
-        out.push(ch);
+        super::ansi::push_tagged_source_char(out, ch);
         idx += ch.len_utf8();
         if ch == '$' && bytes.get(idx) == Some(&b'{') {
             out.push('{');
@@ -2218,15 +2280,22 @@ fn copy_braced_parameter_with_ansi_c_cursor<'a>(out: &mut String, rest: &'a str)
     let mut single = false;
     let mut double = false;
     while let Some(ch) = rest[idx..].chars().next() {
-        out.push(ch);
+        // Same verbatim-source entry contract as the scan path above
+        // (rubash#3816 owner-tagging of literal carrier bytes).
+        super::ansi::push_tagged_source_char(out, ch);
         idx += ch.len_utf8();
+        if ch == '$' && bytes.get(idx) == Some(&b'$') && !single && !double {
+            out.push('$');
+            idx += 1;
+            continue;
+        }
         // $'...' ANSI-C quoting: consume to the closing ' (honoring \').
         if ch == '$' && bytes.get(idx) == Some(&b'\'') && !single && !double {
             out.push('\'');
             idx += 1;
             let mut escaped = false;
             while let Some(sub) = rest[idx..].chars().next() {
-                out.push(sub);
+                super::ansi::push_tagged_source_char(out, sub);
                 idx += sub.len_utf8();
                 if escaped {
                     escaped = false;
@@ -2245,7 +2314,7 @@ fn copy_braced_parameter_with_ansi_c_cursor<'a>(out: &mut String, rest: &'a str)
         // Backslash escaping (not in single quotes)
         if ch == '\\' && !single {
             if let Some(escaped) = rest[idx..].chars().next() {
-                out.push(escaped);
+                super::ansi::push_tagged_source_char(out, escaped);
                 idx += escaped.len_utf8();
             }
             continue;
@@ -2449,27 +2518,20 @@ pub(super) fn remove_shell_quotes_outside_backticks(raw: &str) -> String {
                 out.push(ch);
                 copy_backtick_body_preserving_syntax(&mut out, &mut chars);
             }
+            '$' if chars.peek() == Some(&'$') => {
+                if pending_name {
+                    out.push(PARAM_NAME_END_MARKER);
+                }
+                pending_name = false;
+                chars.next();
+                out.push_str("$$");
+            }
             '$' if chars.peek() == Some(&'"') => {
                 pending_name = false;
                 chars.next();
                 let seg_out_start = out.chars().count();
                 if remove_double_quoted_into(&mut out, &mut chars, true, false) {
                     reopen_doomed_segment(&mut out, seg_out_start);
-                }
-            }
-            '$' if matches!(
-                chars.peek().copied(),
-                Some('?' | '$' | '!' | '#' | '-' | '@' | '*' | '0'..='9')
-            ) =>
-            {
-                // Same GNU arm as the unquoted walk (parse.y:5614-5626):
-                // `$$` is one special-parameter token, never a literal `$`
-                // followed by a fresh `$'...'` unit — the latter cooked
-                // `x=$$'bar'` to `$bar` and stored the variable's value.
-                pending_name = false;
-                out.push('$');
-                if let Some(param) = chars.next() {
-                    out.push(param);
                 }
             }
             '$' if chars.peek() == Some(&'{') => {
@@ -3073,7 +3135,7 @@ fn copy_dollar_paren_body_raw(
             continue;
         }
         if ch == '#' && token_boundary {
-            while let Some(comment) = chars.next() {
+            for comment in chars.by_ref() {
                 out.push(comment);
                 if comment == '\n' {
                     break;
@@ -3219,9 +3281,7 @@ fn copy_dollar_paren_body_raw(
             }
             ')' if case_depth == 0 || nested_case_subst > 0 => {
                 depth = depth.saturating_sub(1);
-                if nested_case_subst > 0 {
-                    nested_case_subst -= 1;
-                }
+                nested_case_subst = nested_case_subst.saturating_sub(1);
                 if depth == 0 {
                     break;
                 }
@@ -3392,7 +3452,9 @@ fn copy_braced_parameter_inner(
         let consumed = wrapped[..scan.end].chars().count().saturating_sub(1);
         for _ in 0..consumed {
             if let Some(ch) = chars.next() {
-                out.push(ch);
+                // Verbatim source copy: rubash#3816 owner-tagging (see the
+                // cursor form).
+                super::ansi::push_tagged_source_char(out, ch);
             }
         }
         return;
@@ -3404,7 +3466,7 @@ fn copy_braced_parameter_inner(
     out.push(open);
     let mut depth = 1usize;
     while let Some(ch) = chars.next() {
-        out.push(ch);
+        super::ansi::push_tagged_source_char(out, ch);
         if ch == '$' && chars.peek() == Some(&'{') {
             chars.next();
             out.push('{');
@@ -3489,14 +3551,16 @@ fn copy_braced_parameter_with_ansi_c(
     let mut single = false;
     let mut double = false;
     while let Some(ch) = chars.next() {
-        out.push(ch);
+        // Verbatim source copy: rubash#3816 owner-tagging (see the cursor
+        // form).
+        super::ansi::push_tagged_source_char(out, ch);
         // $'...' ANSI-C quoting: consume to the closing ' (handling \' escapes)
         if ch == '$' && chars.peek() == Some(&'\'') && !single && !double {
             chars.next();
             out.push('\'');
             let mut escaped = false;
             for quoted_ch in chars.by_ref() {
-                out.push(quoted_ch);
+                super::ansi::push_tagged_source_char(out, quoted_ch);
                 if escaped {
                     escaped = false;
                     continue;
@@ -3514,7 +3578,7 @@ fn copy_braced_parameter_with_ansi_c(
         // Backslash escaping (not in single quotes)
         if ch == '\\' && !single {
             if let Some(escaped) = chars.next() {
-                out.push(escaped);
+                super::ansi::push_tagged_source_char(out, escaped);
             }
             continue;
         }
@@ -3600,6 +3664,9 @@ pub(crate) fn raw_word_has_unquoted_glob_char(raw: &str) -> bool {
                     }
                 }
                 index = scan + 1;
+            }
+            '$' if matches!(chars.get(index + 1), Some('$')) => {
+                index += 2;
             }
             '$' if matches!(chars.get(index + 1), Some('\'')) => {
                 // ANSI-C `$'...'`: escape-aware, no glob semantics.

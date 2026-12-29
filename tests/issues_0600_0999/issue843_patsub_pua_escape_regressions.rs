@@ -48,7 +48,7 @@ fn ansi_c_e312_replacement_is_literal_data() {
     let out = rubash_stdout("v=abc\nprintf '%s' \"${v/b/$'\\uE312x'}\"");
     assert_eq!(
         out,
-        format!("a\u{E312}xc").into_bytes(),
+        "a\u{E312}xc".to_string().into_bytes(),
         "E312 replacement must ride as the literal glyph"
     );
 }
@@ -77,14 +77,14 @@ fn ansi_c_e310_e311_e313_replacements_are_literal_data() {
 #[test]
 fn ampersand_reference_with_pua_glyph() {
     let out = rubash_stdout("v=abc\nprintf '%s' \"${v/b/&$'\\uE312'}\"");
-    assert_eq!(out, format!("ab\u{E312}c").into_bytes());
+    assert_eq!(out, "ab\u{E312}c".to_string().into_bytes());
 }
 
 /// The `\&` literal-ampersand form next to a PUA glyph.
 #[test]
 fn escaped_ampersand_with_pua_glyph() {
     let out = rubash_stdout("v=abc\nprintf '%s' \"${v/b/\\&$'\\uE312'}\"");
-    assert_eq!(out, format!("a&\u{E312}c").into_bytes());
+    assert_eq!(out, "a&\u{E312}c".to_string().into_bytes());
 }
 
 /// Global `//` substitution: every match gets the glyph-bearing
@@ -92,9 +92,12 @@ fn escaped_ampersand_with_pua_glyph() {
 #[test]
 fn global_substitution_with_pua_glyph() {
     let out = rubash_stdout("w=aAbAbA\nprintf '%s' \"${w//b/$'\\uE312x'}\"");
-    assert_eq!(out, format!("aA\u{E312}xA\u{E312}xA").into_bytes());
+    assert_eq!(out, "aA\u{E312}xA\u{E312}xA".to_string().into_bytes());
     let out = rubash_stdout("w=aAbAbA\nprintf '%s' \"${w//A/&$'\\uE310'}\"");
-    assert_eq!(out, format!("aA\u{E310}bA\u{E310}bA\u{E310}").into_bytes());
+    assert_eq!(
+        out,
+        "aA\u{E310}bA\u{E310}bA\u{E310}".to_string().into_bytes()
+    );
 }
 
 /// The replacement arrives from a stored variable: storage text carries
@@ -102,9 +105,9 @@ fn global_substitution_with_pua_glyph() {
 #[test]
 fn variable_expanded_replacement_with_pua_glyph() {
     let out = rubash_stdout("rep=$'\\uE312x'\nv=abc\nprintf '%s' \"${v/b/$rep}\"");
-    assert_eq!(out, format!("a\u{E312}xc").into_bytes());
+    assert_eq!(out, "a\u{E312}xc".to_string().into_bytes());
     let out = rubash_stdout("rep=$'\\uE310x'\nv=abc\nprintf '%s' \"${v/b/$rep}\"");
-    assert_eq!(out, format!("a\u{E310}xc").into_bytes());
+    assert_eq!(out, "a\u{E310}xc".to_string().into_bytes());
 }
 
 /// A raw-byte marker pair whose payload lands in E310..=E313 (bytes
@@ -128,7 +131,10 @@ fn raw_byte_payload_rides_verbatim() {
 #[test]
 fn declare_p_shows_the_glyph() {
     let out = rubash_stdout("v=abc\nr=\"${v/b/$'\\uE312x'}\"\ndeclare -p r");
-    assert_eq!(out, format!("declare -- r=\"a\u{E312}xc\"\n").into_bytes());
+    assert_eq!(
+        out,
+        "declare -- r=\"a\u{E312}xc\"\n".to_string().into_bytes()
+    );
 }
 
 /// A literal PUA glyph typed directly into the replacement body (raw
@@ -137,10 +143,10 @@ fn declare_p_shows_the_glyph() {
 fn literal_typed_glyph_in_replacement_body() {
     let script = "v=abc\nprintf '%s' \"${v/b/\u{E312}x}\"";
     let out = rubash_stdout(script);
-    assert_eq!(out, format!("a\u{E312}xc").into_bytes());
+    assert_eq!(out, "a\u{E312}xc".to_string().into_bytes());
     let script = "v=abc\nprintf '%s' \"${v/b/'\u{E312}x'}\"";
     let out = rubash_stdout(script);
-    assert_eq!(out, format!("a\u{E312}xc").into_bytes());
+    assert_eq!(out, "a\u{E312}xc".to_string().into_bytes());
 }
 
 /// Zone edges: the E400 introducer itself and the ANSI_C_IFS_GUARD
@@ -150,11 +156,11 @@ fn literal_typed_glyph_in_replacement_body() {
 #[test]
 fn zone_edge_glyphs_roundtrip() {
     let out = rubash_stdout("v=abc\nprintf '%s' \"${v/b/$'\\uE400x'}\"");
-    assert_eq!(out, format!("a\u{E400}xc").into_bytes());
+    assert_eq!(out, "a\u{E400}xc".to_string().into_bytes());
     let out = rubash_stdout("v=abc\nprintf '%s' \"${v/b/$'\\uE401x'}\"");
-    assert_eq!(out, format!("a\u{E401}xc").into_bytes());
+    assert_eq!(out, "a\u{E401}xc".to_string().into_bytes());
     let out = rubash_stdout("v=abc\nprintf '%s' \"${v/b/$'\\uE400\\&'}\"");
-    assert_eq!(out, format!("a\u{E400}\\&c").into_bytes());
+    assert_eq!(out, "a\u{E400}\\&c".to_string().into_bytes());
 }
 
 /// shopt patsub_replacement off: quote removal only — the glyph still
@@ -164,7 +170,7 @@ fn zone_edge_glyphs_roundtrip() {
 fn shopt_off_keeps_glyph_and_literal_ampersand() {
     let script = "shopt -u patsub_replacement\nv=abc\nprintf '%s' \"${v/b/$'\\uE312x'}\"\nprintf '\\n'\nprintf '%s' \"${v/b/X&Y}\"\n";
     let out = rubash_stdout(script);
-    assert_eq!(out, format!("a\u{E312}xc\naX&Yc").into_bytes());
+    assert_eq!(out, "a\u{E312}xc\naX&Yc".to_string().into_bytes());
 }
 
 /// No transport residue: the patsub output must not carry a stray E400

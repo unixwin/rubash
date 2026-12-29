@@ -46,7 +46,6 @@ fn tempdir(tag: &str) -> PathBuf {
 /// The bounded wait itself is the shared helper in tests/common
 /// (rubash#2197): this binary's private copy carried the pre-#2056
 /// orphan-pipe hang shape and was deleted in favor of it.
-
 fn run_interactive(input: &str, tag: &str) -> String {
     let dir = tempdir(tag);
     let home = dir.join("home");

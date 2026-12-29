@@ -17,7 +17,7 @@
 //!     same error line, with no parser diagnostics;
 //!   - either failure leaves `$?` = 1 (EXECUTION_FAILURE) for the
 //!     first command; silent skips leave it 0.
-//! Expectations verified byte-for-byte against GNU bash 5.3.20.
+//!     Expectations verified byte-for-byte against GNU bash 5.3.20.
 
 use std::process::Command;
 

@@ -191,11 +191,11 @@ fn debug_trap_sees_user_lastarg_not_pc_internals() {
         "the DEBUG trap must see the user's last arg: {lines:?}"
     );
     assert!(
-        !lines.iter().any(|l| *l == "BP-EXEC:bp_install"),
+        !lines.contains(&"BP-EXEC:bp_install"),
         "PC-internal command words must not leak into $_: {lines:?}"
     );
     assert!(
-        !lines.iter().any(|l| *l == "BP-EXEC:bp_precmd_invoke"),
+        !lines.contains(&"BP-EXEC:bp_precmd_invoke"),
         "PC-internal dispatch words must not leak into $_: {lines:?}"
     );
     assert!(
@@ -220,7 +220,7 @@ fn debug_trap_does_not_recurse_into_its_own_commands() {
     .unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_rubash"))
         .arg("-c")
-        .arg(format!("source ./norec.sh"))
+        .arg("source ./norec.sh")
         .current_dir(&dir)
         .env_remove("PS1")
         .output()

@@ -263,7 +263,7 @@ fn script_name_dollar0_keeps_carrier_byte() {
     let script_path = dir.join("scr\u{1c}ipt.sh");
     std::fs::write(&script_path, "printf %s \"$0\"\n").expect("write script");
     let path_text = script_path.to_string_lossy().into_owned();
-    let out = run_rubash(&[path_text.clone()], None, &[]);
+    let out = run_rubash(std::slice::from_ref(&path_text), None, &[]);
     assert_eq!(out, path_text.as_bytes());
 }
 

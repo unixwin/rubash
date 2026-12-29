@@ -16,16 +16,29 @@
 //! These legs need a real console (conhost); headless runs cannot open
 //! CON at all, so each test skips — the same console gating as
 //! issue282_stty_console_regressions' ConPTY legs.
+//!
+//! rubash#4470: an open of /dev/tty additionally requires the shell to
+//! HAVE a controlling terminal (a console standard handle — the same
+//! judgment `test -t` makes); with piped stdio the open fails ENXIO
+//! like GNU's open("/dev/tty") in a no-tty session. The harness hands
+//! the child the console input handle as stdin so the legs keep
+//! exercising the niubash#519 CON open-mode machinery on console hosts.
 
 use std::fs::OpenOptions;
 use std::process::Command;
 
 fn rubash(script: &str) -> (String, String, Option<i32>) {
-    let output = Command::new(env!("CARGO_BIN_EXE_rubash"))
-        .arg("-c")
-        .arg(script)
-        .output()
-        .expect("run rubash");
+    let mut command = Command::new(env!("CARGO_BIN_EXE_rubash"));
+    command.arg("-c").arg(script);
+    // rubash#4470: a console stdin IS a controlling terminal — the
+    // /dev/tty gate passes and the device-mode legs below run as before.
+    // Headless hosts cannot open CONIN$ either; the piped default keeps
+    // them on the ENXIO path the #4470 tests pin.
+    if let Ok(console_in) = OpenOptions::new().read(true).open("CONIN$") {
+        use std::process::Stdio;
+        command.stdin(Stdio::from(console_in));
+    }
+    let output = command.output().expect("run rubash");
     (
         String::from_utf8_lossy(&output.stdout).into_owned(),
         String::from_utf8_lossy(&output.stderr).into_owned(),

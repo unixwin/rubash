@@ -1,9 +1,9 @@
 //! rubash#2117 — a POSIX special builtin's USAGE error (the
 //! > EX_SHERRBASE class: EX_USAGE, and the trap reset-by-name raw
-//! EX_USAGE face) must exit a non-interactive POSIX-mode shell;
-//! rubash reported the error and kept executing for the names whose
-//! wrappers never marked `special_builtin_failed` (export, readonly,
-//! trap, exec, eval, `.`/`source`).
+//! > EX_USAGE face) must exit a non-interactive POSIX-mode shell;
+//! > rubash reported the error and kept executing for the names whose
+//! > wrappers never marked `special_builtin_failed` (export, readonly,
+//! > trap, exec, eval, `.`/`source`).
 //!
 //! GNU: the builtin returns EX_USAGE (258 > EX_SHERRBASE, shell.h:71);
 //! execute_simple_command converts it with builtin_status

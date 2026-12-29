@@ -87,10 +87,7 @@ pub(crate) fn marker_access_error(path: &Path, write: bool) -> Option<io::Error>
     if write {
         // A write-access verdict without create/truncate side effects
         // (mirrors W_OK): the open itself changes nothing on disk.
-        match std::fs::OpenOptions::new().write(true).open(path) {
-            Ok(_) => None,
-            Err(error) => Some(error),
-        }
+        std::fs::OpenOptions::new().write(true).open(path).err()
     } else {
         None
     }
@@ -157,24 +154,35 @@ pub(crate) fn fifo_wait_interrupted<S: BuildHasher>(env_vars: &HashMap<String, S
         return false;
     }
     let mut interrupted = false;
-    for &signal in &signals {
+    let mut requeue = Vec::with_capacity(signals.len());
+    for signal in signals {
         // The trap_exec name composition (signal_trap_name), spelled
         // through the public kill path: that module is executor-private,
         // and its whole body is this one translate + SIG prefix.
         let Some(name) =
             crate::signals::translate_signal(&signal.to_string()).map(|n| format!("SIG{n}"))
         else {
+            requeue.push(signal);
             continue;
         };
         match crate::builtins::trap::get_trap_action(env_vars, &name) {
-            Some(action) if !action.is_empty() => interrupted = true,
-            Some(_) => {}
-            None if signal == crate::signals::SIGCHLD_NUMBER => {}
-            None if signal == crate::signals::SIGQUIT_NUMBER => {}
-            None => interrupted = true,
+            Some(action) if !action.is_empty() => {
+                interrupted = true;
+                requeue.push(signal);
+            }
+            Some(_) => requeue.push(signal),
+            None if signal == crate::signals::SIGCHLD_NUMBER => requeue.push(signal),
+            // Untrapped SIGCONT is non-fatal and consumed here so it cannot
+            // fire a `trap ... CONT` installed later (rubash#4725).
+            None if signal == crate::signals::SIGCONT_NUMBER => {}
+            None if signal == crate::signals::SIGQUIT_NUMBER => requeue.push(signal),
+            None => {
+                interrupted = true;
+                requeue.push(signal);
+            }
         }
     }
-    crate::signals::requeue_pending_signals(signals);
+    crate::signals::requeue_pending_signals(requeue);
     interrupted
 }
 
@@ -305,7 +313,7 @@ mod imp {
             return false;
         };
         let mut buffer = [0u8; 7];
-        matches!(file.read_exact(&mut buffer), Ok(())) && &buffer == FIFO_MARKER
+        matches!(file.read_exact(&mut buffer), Ok(())) && buffer == FIFO_MARKER
     }
 
     pub(super) fn create_winuxcmd_fifo(path: &Path, readonly: bool) -> io::Result<()> {
@@ -406,10 +414,7 @@ mod imp {
             Ok(ConnectMsg::Created(handle)) => handle,
             Ok(ConnectMsg::CreateFailed(error)) => return Err(error),
             Ok(ConnectMsg::Connected(_)) | Err(_) => {
-                return Err(io::Error::new(
-                    io::ErrorKind::Other,
-                    "fifo create thread exited",
-                ));
+                return Err(io::Error::other("fifo create thread exited"));
             }
         };
         loop {
@@ -423,10 +428,7 @@ mod imp {
                     return Err(error);
                 }
                 Ok(ConnectMsg::Created(_)) | Ok(ConnectMsg::CreateFailed(_)) => {
-                    return Err(io::Error::new(
-                        io::ErrorKind::Other,
-                        "fifo connect thread protocol error",
-                    ));
+                    return Err(io::Error::other("fifo connect thread protocol error"));
                 }
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
                     if interrupted() {
@@ -440,10 +442,7 @@ mod imp {
                 }
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
                     unsafe { CloseHandle(sys_handle(handle)) };
-                    return Err(io::Error::new(
-                        io::ErrorKind::Other,
-                        "fifo connect thread exited",
-                    ));
+                    return Err(io::Error::other("fifo connect thread exited"));
                 }
             }
         }

@@ -78,7 +78,7 @@ pub(in crate::builtins) fn append_array_value(
         // keeps its quote characters, but [subscript]=value detection must
         // see through outer quotes (array19.sub: "0)]=1" is a bare element,
         // not a [0)]= assignment; "[2]=2]" IS a [2]= assignment).
-        let unquoted_token = unquote_storage_value(&token);
+        let unquoted_token = unquote_storage_value(token);
         // GNU arrayfunc.c:557 expand_compound_array_assignment runs the real
         // pathname expansion on every element word that is not an
         // assignment word (W_NOGLOB): nullglob removes unmatched words,
@@ -270,7 +270,7 @@ fn rendered_array_entries(rendered: &str) -> BTreeMap<usize, String> {
         .unwrap_or(rendered);
     let mut default_index = 0;
     split_storage_words(inner)
-        .filter_map(|part| {
+        .map(|part| {
             if let Some((left, right)) = part.split_once('=') {
                 if let Some(index) = left
                     .strip_prefix('[')
@@ -278,12 +278,12 @@ fn rendered_array_entries(rendered: &str) -> BTreeMap<usize, String> {
                     .and_then(|value| value.parse::<usize>().ok())
                 {
                     default_index = index + 1;
-                    return Some((index, super::decode_ansic_storage_value(right)));
+                    return (index, super::decode_ansic_storage_value(right));
                 }
             }
             let index = default_index;
             default_index += 1;
-            Some((index, super::decode_ansic_storage_value(&part)))
+            (index, super::decode_ansic_storage_value(&part))
         })
         .collect()
 }
@@ -351,7 +351,18 @@ pub(in crate::builtins) fn fold_indexed_storage_dupes(value: &str, rendered: &st
         }
         prev = Some(index);
     }
-    if split_storage_words(inner).count() > entries.len() || !ascending {
+    // niubash#1312 storage round 3: an element holding a registry-zone
+    // char is serialized in the storage ansic form, an internal
+    // representation that must not print verbatim; the display face
+    // re-renders such mirrors through the display quoter, which decodes
+    // the element back to the GNU form. Mirrors without zone chars keep
+    // the byte-identical verbatim print.
+    let holds_zone_char = entries.values().any(|value| {
+        value
+            .chars()
+            .any(crate::executor::markers::is_marker_zone_char)
+    });
+    if split_storage_words(inner).count() > entries.len() || !ascending || holds_zone_char {
         // The re-render carries the storage prefix for store-shape
         // consistency, but print output never shows it (the verbatim path
         // above strips it) — GNU prints `([i]="v" ...)`.

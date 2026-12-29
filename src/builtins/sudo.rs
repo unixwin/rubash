@@ -94,7 +94,7 @@ where
         stdout,
         "    Run a command through the host elevation provider."
     )?;
-    writeln!(stdout, "")?;
+    writeln!(stdout)?;
     writeln!(stdout, "    Options:")?;
     writeln!(
         stdout,
@@ -108,7 +108,7 @@ where
         stdout,
         "          --new-window      request execution in a new elevated window"
     )?;
-    writeln!(stdout, "")?;
+    writeln!(stdout)?;
     writeln!(
         stdout,
         "    The shell parses sudo as a builtin, but elevation is supplied by the"

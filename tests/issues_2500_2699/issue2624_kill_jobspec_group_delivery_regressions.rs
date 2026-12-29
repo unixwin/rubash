@@ -159,7 +159,7 @@ fn process_state(pid: u32) -> Option<char> {
         // The state field follows the LAST ')' (comm may contain
         // spaces and parens).
         let after = stat.rsplit(')').next()?;
-        return after.trim_start().chars().next();
+        after.trim_start().chars().next()
     }
     #[cfg(not(target_os = "linux"))]
     {

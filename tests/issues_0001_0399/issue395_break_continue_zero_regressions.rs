@@ -19,7 +19,7 @@
 //! - builtins/common.c:488-515 get_numeric_arg(list, interactive ? 2 : 1):
 //!   a non-numeric count is sh_neednumarg + set_exit_status(EX_BADUSAGE)
 //!   + jump_to_top_level(EXITPROG) in a non-interactive script: the whole
-//!   shell exits 2.
+//!     shell exits 2.
 //!
 //! Verified byte-for-byte against WSL GNU Bash 5.3.0 script-file probes
 //! (target/issue395/{matrix,fatal,fatal_fn}.sh — stdout, stderr and rc all

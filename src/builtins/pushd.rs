@@ -6,19 +6,24 @@
 mod parse;
 mod stack;
 
+mod chdir_and_index;
 pub(crate) use stack::{
     load_stack, load_stack_carrier, save_stack, set_stack_value, stack_value, stack_words,
 };
 
 use crate::executor::builtin_diag::Diag;
 use crate::executor::builtin_table::BuiltinRow;
-use crate::executor::types::READONLY_VARS;
-use crate::shell::var_table::VarTable;
+use chdir_and_index::{
+    bindpwd_write, dirs_display_index, physical_cwd_for, popd_chdir, probe_stack_dir, pushd_error,
+    DirsIndex, PopdChdir,
+};
 use parse::{parse_popd_operand, parse_pushd_operand, ParseOutcome, PopdOperand, PushdOperand};
-use stack::{dir_operand_error_text, logical_dir_exists, normalize_stack_dir};
+use stack::{
+    dir_operand_error_text, logical_dir_exists, normalize_stack_dir, validated_stack_top, SEP,
+};
 use std::hash::BuildHasher;
 use std::io::{self, Write};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 const EXECUTION_SUCCESS: i32 = 0;
 const EXECUTION_FAILURE: i32 = 1;
@@ -28,31 +33,36 @@ const EXECUTION_FAILURE: i32 = 1;
 /// (builtins/pushd.def:493 DIRSTACK_FORMAT, :514 DIRSTACK_ENTRY) apply it
 /// unless -l (LONGFORM) is set; the DIRSTACK array itself stays raw
 /// (pushd.def:669 get_directory_stack(0) via variables.c get_dirstack).
-fn polite_directory_format<S: BuildHasher>(
-    name: &str,
-    env_vars: &std::collections::HashMap<String, String, S>,
-) -> String {
-    if let Some(home) = env_vars.get("HOME") {
-        if home.len() > 1 && (name == home.as_str() || name.starts_with(&format!("{home}/"))) {
-            return format!("~{}", &name[home.len()..]);
+fn write_polite_dir<W: Write>(stdout: &mut W, name: &str, home: Option<&str>) -> io::Result<()> {
+    if let Some(home) = home {
+        if home.len() > 1 && name.starts_with(home) {
+            let rest = &name[home.len()..];
+            if rest.is_empty() || rest.starts_with('/') {
+                stdout.write_all(b"~")?;
+                return stdout.write_all(rest.as_bytes());
+            }
         }
     }
-    name.to_string()
+    stdout.write_all(name.as_bytes())
 }
 
-/// Join the stack the way the default `dirs` display does: every entry
-/// through [`polite_directory_format`] (GNU pushd.def calls
+/// Write the stack the way the default `dirs` display does: every entry
+/// through [`write_polite_dir`] (GNU pushd.def calls
 /// `dirs_builtin(NULL)` after pushd/popd, so those trailing listings are
 /// polite too).
-fn join_for_display<S: BuildHasher>(
+fn write_display_stack<W: Write, S: BuildHasher>(
+    stdout: &mut W,
     stack: &[String],
     env_vars: &std::collections::HashMap<String, String, S>,
-) -> String {
-    stack
-        .iter()
-        .map(|entry| polite_directory_format(entry, env_vars))
-        .collect::<Vec<_>>()
-        .join(" ")
+) -> io::Result<()> {
+    let home = env_vars.get("HOME").map(String::as_str);
+    for (i, entry) in stack.iter().enumerate() {
+        if i > 0 {
+            stdout.write_all(b" ")?;
+        }
+        write_polite_dir(stdout, entry, home)?;
+    }
+    stdout.write_all(b"\n")
 }
 /// GNU error.h EX_USAGE: a builtin's invalid number / usage error exits 2
 /// (builtins/common.c get_numeric_arg -> builtin_error("%s: invalid number")
@@ -91,8 +101,6 @@ where
         crate::builtins::help::print_builtin_help(row.name, stdout)?;
         return Ok(EX_USAGE);
     }
-    let mut stack = load_stack(env_vars, cwd);
-
     match builtin {
         StackBuiltin::Dirs => {
             // GNU pushd.def:424-464 dirs_builtin: the ISOPTION loop
@@ -107,8 +115,7 @@ where
             let mut clear = false;
             let mut numbered = false;
             let mut printable = false;
-            let mut desired: Option<DirsIndex> = None;
-            let mut w = "";
+            let mut desired_raw: Option<(i64, bool, &str)> = None;
             let mut index = 0;
             while let Some(word) = args.get(index).copied() {
                 match word {
@@ -133,12 +140,7 @@ where
                             diag.usage();
                             return Ok(EX_USAGE);
                         };
-                        w = &word[1..];
-                        desired = Some(dirs_display_index(
-                            digits,
-                            word.starts_with('+'),
-                            stack.len(),
-                        ));
+                        desired_raw = Some((digits, word.starts_with('+'), &word[1..]));
                     }
                     _ => {
                         diag.free(format_args!("{word}: invalid option"));
@@ -152,69 +154,72 @@ where
                 save_stack(env_vars, &[]);
                 return Ok(EXECUTION_SUCCESS);
             }
-            if let Some(desired) = desired {
-                let shown = |dir: &str| {
-                    if long_form {
-                        dir.to_string()
-                    } else {
-                        polite_directory_format(dir, env_vars)
-                    }
-                };
+            let home = if long_form {
+                None
+            } else {
+                env_vars.get("HOME").map(String::as_str)
+            };
+            let carrier = env_vars
+                .get(DIR_STACK)
+                .map(String::as_str)
+                .filter(|v| !v.is_empty());
+            let fallback_top;
+            let entries: Vec<&str> = match carrier {
+                Some(raw) => raw.split(SEP).collect(),
+                None => {
+                    fallback_top = validated_stack_top(env_vars, cwd);
+                    vec![fallback_top.as_str()]
+                }
+            };
+            if let Some((digits, plus, w)) = desired_raw {
+                let desired = dirs_display_index(digits, plus, entries.len());
                 return match desired {
                     DirsIndex::OutOfRange => {
-                        pushd_error(stack.len() - 1, w, diag);
+                        pushd_error(entries.len() - 1, w, diag);
                         Ok(EXECUTION_FAILURE)
                     }
                     DirsIndex::Cwd => {
                         if numbered {
-                            writeln!(stdout, "{:2}  {}", 0, shown(&stack[0]))?;
-                        } else {
-                            writeln!(stdout, "{}", shown(&stack[0]))?;
+                            write!(stdout, "{:2}  ", 0)?;
                         }
+                        write_polite_dir(stdout, entries[0], home)?;
+                        stdout.write_all(b"\n")?;
                         Ok(EXECUTION_SUCCESS)
                     }
                     DirsIndex::Entry(display_index) => {
-                        let shown = shown(&stack[display_index]);
                         if numbered {
-                            writeln!(stdout, "{display_index:2}  {shown}")?;
-                        } else {
-                            writeln!(stdout, "{shown}")?;
+                            write!(stdout, "{display_index:2}  ")?;
                         }
+                        write_polite_dir(stdout, entries[display_index], home)?;
+                        stdout.write_all(b"\n")?;
                         Ok(EXECUTION_SUCCESS)
                     }
                 };
             }
             if numbered {
-                for (index, dir) in stack.iter().enumerate() {
-                    let shown = if long_form {
-                        dir.clone()
-                    } else {
-                        polite_directory_format(dir, env_vars)
-                    };
-                    writeln!(stdout, "{index:2}  {shown}")?;
+                for (index, dir) in entries.iter().enumerate() {
+                    write!(stdout, "{index:2}  ")?;
+                    write_polite_dir(stdout, dir, home)?;
+                    stdout.write_all(b"\n")?;
                 }
             } else if printable {
-                for dir in &stack {
-                    let shown = if long_form {
-                        dir.clone()
-                    } else {
-                        polite_directory_format(dir, env_vars)
-                    };
-                    writeln!(stdout, "{shown}")?;
+                for dir in &entries {
+                    write_polite_dir(stdout, dir, home)?;
+                    stdout.write_all(b"\n")?;
                 }
             } else {
-                // load_stack always exposes the cwd as element 0, so the
-                // plain (and -l) listing joins the stack; the old dead
-                // empty-stack arm only ever echoed $PWD.
-                if long_form {
-                    writeln!(stdout, "{}", stack.join(" "))?;
-                } else {
-                    writeln!(stdout, "{}", join_for_display(&stack, env_vars))?;
+                for (i, dir) in entries.iter().enumerate() {
+                    if i > 0 {
+                        stdout.write_all(b" ")?;
+                    }
+                    write_polite_dir(stdout, dir, home)?;
                 }
+                stdout.write_all(b"\n")?;
             }
             Ok(EXECUTION_SUCCESS)
         }
         StackBuiltin::Pushd => {
+            let mut stack = load_stack(env_vars, cwd);
             // The walk already printed any usage/range diagnostic; the
             // outcome only carries the status it implies (EX_USAGE for a
             // usage diagnostic, EXECUTION_FAILURE for pushd_error).
@@ -492,10 +497,11 @@ where
             }
 
             save_stack(env_vars, &stack);
-            writeln!(stdout, "{}", join_for_display(&stack, env_vars))?;
+            write_display_stack(stdout, &stack, env_vars)?;
             Ok(EXECUTION_SUCCESS)
         }
         StackBuiltin::Popd => {
+            let mut stack = load_stack(env_vars, cwd);
             // The walk already printed any usage/range diagnostic; the
             // outcome only carries the status it implies.
             let operand = match parse_popd_operand(&args, stack.len() - 1, diag) {
@@ -530,7 +536,7 @@ where
                 if no_cd {
                     stack.remove(1);
                     save_stack(env_vars, &stack);
-                    writeln!(stdout, "{}", join_for_display(&stack, env_vars))?;
+                    write_display_stack(stdout, &stack, env_vars)?;
                     return Ok(EXECUTION_SUCCESS);
                 }
                 // pushd.def:394-403: cd_to_string(new top) runs BEFORE the
@@ -581,7 +587,7 @@ where
                 // same net stack the GNU free() of the popped word leaves.
                 stack.remove(0);
                 save_stack(env_vars, &stack);
-                writeln!(stdout, "{}", join_for_display(&stack, env_vars))?;
+                write_display_stack(stdout, &stack, env_vars)?;
                 return Ok(EXECUTION_SUCCESS);
             }
 
@@ -590,244 +596,8 @@ where
             // was (GNU 5.3.0 probe: `popd +1` leaves pwd -P and $PWD alone).
             stack.remove(index);
             save_stack(env_vars, &stack);
-            writeln!(stdout, "{}", join_for_display(&stack, env_vars))?;
+            write_display_stack(stdout, &stack, env_vars)?;
             Ok(EXECUTION_SUCCESS)
         }
     }
-}
-
-/// Which display slot a `dirs ±N` word names, after GNU's
-/// `get_dirstack_index` (pushd.def:600-627) — expressed in rubash's
-/// display terms, where slot 0 is the cwd and the list holds the
-/// display tail oldest-first, without the cwd.
-enum DirsIndex {
-    /// `+0`, or `-offset`: the cwd itself (index_flag 1, desired 0).
-    Cwd,
-    /// A display slot (`+N` is N, `-N` is `len - 1 - N`, `+offset`
-    /// and `-0` are the oldest entry, `len - 1`).
-    Entry(usize),
-    /// `N > offset`: `pushd_error` names the digits part `w`.
-    OutOfRange,
-}
-
-/// GNU pushd.def:600-627 `get_dirstack_index (i, sign, &index_flag)`:
-/// `+0` returns 0 with index_flag 1 (cwd); `-0` returns 0 with
-/// index_flag 2 (list[0], the oldest); `ind == offset` returns 0
-/// with the flag flipped (`+offset` is list[0], `-offset` is the
-/// cwd); `0 <= ind <= offset` returns `offset - ind` for `+` and
-/// `ind` for `-`; anything else returns -1 (out of range). `len` is
-/// the display length (`offset + 1`).
-fn dirs_display_index(digits: i64, plus: bool, len: usize) -> DirsIndex {
-    let offset = len as i64 - 1;
-    if digits == 0 && plus {
-        return DirsIndex::Cwd;
-    }
-    if digits == offset {
-        return if plus {
-            DirsIndex::Entry(len - 1)
-        } else {
-            DirsIndex::Cwd
-        };
-    }
-    if digits >= 0 && digits <= offset {
-        if plus {
-            DirsIndex::Entry(digits as usize)
-        } else {
-            DirsIndex::Entry((offset - digits) as usize)
-        }
-    } else {
-        DirsIndex::OutOfRange
-    }
-}
-
-/// GNU pushd_error (pushd.def:540-546): an out-of-range operand names
-/// "directory stack empty" while the offset is 0 — rubash's stack
-/// models the cwd as slot 0, so `len <= 1` — and sh_erange's
-/// "<word>: directory stack index out of range" (builtins/common.c:252)
-/// otherwise, echoing the offending ±N word itself: the option walks
-/// hand the word to pushd_error (pushd.def:242 inline for pushd,
-/// pushd.def:382/:414 via which_word for popd), never a trailing
-/// option word. `dirs` hands the digits part `w` instead (the loop
-/// assigns `w = word + 1` before calling it).
-/// GNU pushd.def:540-546 `pushd_error`: "directory stack empty" when the
-/// offset is 0, "`{word}`: directory stack index out of range" otherwise.
-/// The builtin name is NOT in the body: `Diag::free` already renders
-/// `{prolog}{row.name}: {body}` (D3), so repeating it here doubled the
-/// name (`dirs: dirs: 4: ...` — caught by the E1 after-run, 2026-11-07).
-pub(super) fn pushd_error(offset: usize, word: &str, diag: &mut Diag<'_>) {
-    if offset == 0 {
-        diag.free(format_args!("directory stack empty"));
-    } else {
-        diag.free(format_args!("{word}: directory stack index out of range"));
-    }
-}
-
-/// GNU cd.def:136-175 bindpwd: cd_builtin's post-chdir refresh binds OLDPWD
-/// to the pre-cd $PWD and PWD to the new directory; a readonly variable fails
-/// its bind with err_readonly's "VAR: readonly variable" (error.c:453-456,
-/// reached from bind_variable, variables.c:3131-3136 — one diagnostic per
-/// variable, OLDPWD first) and the failure surfaces as cd_builtin's
-/// EXECUTION_FAILURE. pushd.def routes every cd through cd_builtin —
-/// cd_to_string (pushd.def:562-574), change_to_temp (pushd.def:577-586) and
-/// the Dir branch's direct call (pushd.def:301) — so popd/pushd inherit the
-/// verdict: the chdir stands, the diagnostic names the readonly variable
-/// under the invoking builtin's prolog, and the caller skips its stack
-/// mutation. Returns true when any bind failed.
-///
-/// Stage-2 ④ Phase 2: the readonly diagnostics write through the
-/// `Diag` sink (`Diag::sink`), NOT through `Diag::free` — they are
-/// `err_readonly` lines (`{prefix}VAR: readonly variable`, error.c:453)
-/// with no builtin name and a gnu_errfmt-aware prefix of their own.
-fn bindpwd_write(
-    env_vars: &mut crate::shell::var_table::VarTable,
-    old_pwd: &str,
-    new_pwd: &str,
-    diag: &mut Diag<'_>,
-) -> bool {
-    // GNU error.c:453 err_readonly (report_error family): the bare
-    // `VAR: readonly variable` bind diagnostic honors gnu_errfmt
-    // (rubash#1038), unlike the builtin_error lines sharing this file.
-    // Every arm derives from the single argv[0] carrier chain
-    // (builtins::prefix, rubash#2791): the old no-pair arm's literal
-    // "bash: " discarded a present script/line arm and named every
-    // renamed shell "bash".
-    let error_prefix = crate::builtins::prefix::readonly_error_prefix(
-        &|key: &str| env_vars.get(key).cloned(),
-        crate::builtins::shopt::option_enabled(env_vars, "gnu_errfmt"),
-    );
-    let mut failed = false;
-    if var_is_readonly(env_vars, "OLDPWD") {
-        diag.sink()
-            .write_str(&format!("{error_prefix}OLDPWD: readonly variable\n"));
-        failed = true;
-    } else {
-        env_vars.insert("OLDPWD".to_string(), old_pwd.to_string());
-    }
-    if var_is_readonly(env_vars, "PWD") {
-        diag.sink()
-            .write_str(&format!("{error_prefix}PWD: readonly variable\n"));
-        failed = true;
-    } else {
-        env_vars.insert("PWD".to_string(), new_pwd.to_string());
-    }
-    failed
-}
-
-/// The same readonly-marker membership cd.rs reads for its own bindpwd mirror
-/// (`__RUBASH_READONLY_VARS`, DATA_DOLLAR-separated names).
-fn var_is_readonly(env_vars: &crate::shell::var_table::VarTable, name: &str) -> bool {
-    env_vars.is_marked(READONLY_VARS, name)
-}
-
-/// How the top-of-stack popd's inner cd (GNU cd_to_string) resolved.
-enum PopdChdir {
-    /// The session cwd field moved to the target.
-    Real,
-    /// cd's Windows-host bridge (cd.rs logical_posix_test_dir): with no
-    /// configured logical root, `/bin`-class POSIX names are not physical
-    /// directories, so cd rewrites PWD and pins __RUBASH_PHYSICAL_PWD
-    /// without a chdir — popd's inner cd inherits the same verdict.
-    Bridged,
-}
-
-/// Probe a stack word the way the swap/rotation chdir would (GNU
-/// pushd.def change_to_temp -> cd_to_string -> cd_builtin): map to
-/// the native form, join the session cwd for relative words, and run
-/// cd's probe (canonicalize + directory + search permission).
-/// rubash#3788: the swap/rotation arms moved the session cwd field
-/// unconditionally through physical_cwd_for — a stack entry that had
-/// lost its search bit since being pushed still "moved" with rc 0,
-/// while GNU's cd_to_string refuses it with EACCES.
-fn probe_stack_dir<S: BuildHasher>(
-    word: &str,
-    env_vars: &std::collections::HashMap<String, String, S>,
-    cwd: &Path,
-) -> io::Result<PathBuf> {
-    // cd.rs's Windows-host bridge, same predicate and match list as
-    // logical_dir_exists / popd_chdir: on an unconfigured host the
-    // POSIX system names have no physical directory, so the move
-    // stands on the logical spelling without a probe.
-    if cfg!(windows)
-        && !crate::executor::path::shell_root_configured(env_vars)
-        && matches!(word, "/" | "/bin" | "/etc" | "/tmp" | "/usr")
-    {
-        return Ok(physical_cwd_for(word, env_vars, cwd));
-    }
-    let native = crate::executor::path::shell_path_to_windows(word, env_vars);
-    let joined = if native.is_absolute() {
-        native
-    } else {
-        cwd.join(native)
-    };
-    crate::executor::path::probe_directory_for_chdir(&joined)
-}
-
-/// G-02: the physical session-cwd value for a stack directory word
-/// (the logical display form the stack and $PWD carry): map to the
-/// native form, join the session cwd for relative words, canonicalize
-/// — the same physical resolution cd's move probe performs.
-fn physical_cwd_for<S: BuildHasher>(
-    word: &str,
-    env_vars: &std::collections::HashMap<String, String, S>,
-    cwd: &Path,
-) -> PathBuf {
-    let native = crate::executor::path::shell_path_to_windows(word, env_vars);
-    let joined = if native.is_absolute() {
-        native
-    } else {
-        cwd.join(native)
-    };
-    crate::executor::path::canonicalize_native(&joined).unwrap_or(joined)
-}
-
-/// The top-of-stack popd chdir, GNU cd_to_string (pushd.def:559-572): a
-/// cd_builtin call with the raw stack word. Returns None when the chdir
-/// failed (diagnostic already printed).
-fn popd_chdir(
-    target: &str,
-    env_vars: &mut VarTable,
-    cwd: &mut PathBuf,
-    diag: &mut Diag<'_>,
-) -> io::Result<Option<PopdChdir>> {
-    if target.is_empty() {
-        // cd.def:331-336 judges an operand that expanded to "" before any
-        // path work; through cd_to_string the prolog names popd.
-        diag.free(format_args!("null directory"));
-        return Ok(None);
-    }
-    // cd.rs's Windows-host bridge, same predicate and same match list: on an
-    // unconfigured host the POSIX system names have no physical directory,
-    // and cd reports success by rewriting the logical state only.
-    if cfg!(windows)
-        && !crate::executor::path::shell_root_configured(env_vars)
-        && matches!(target, "/" | "/bin" | "/etc" | "/tmp" | "/usr")
-    {
-        return Ok(Some(PopdChdir::Bridged));
-    }
-    let native = crate::executor::path::shell_path_to_windows(target, env_vars);
-    // G-02: the chdir is a session cwd field move, probed the way cd
-    // probes (canonicalize carries chdir's error codes; a plain file
-    // canonicalizes fine but is ENOTDIR to chdir). Raw stack words can
-    // be relative (`pushd -n ./sub` stores them verbatim) — they anchor
-    // at the session cwd.
-    let joined = if native.is_absolute() {
-        native
-    } else {
-        cwd.join(&native)
-    };
-    // rubash#3788: the probe is the chdir verdict itself — see
-    // executor::path::probe_directory_for_chdir. A stack word without
-    // the search bit fails GNU's cd_to_string with EACCES.
-    let probed = crate::executor::path::probe_directory_for_chdir(&joined);
-    if let Err(error) = probed {
-        // cd.def:427: builtin_error("%s: %s", dirname, strerror(e)) reports
-        // the stored word, not the Windows-mapped path.
-        diag.free(format_args!(
-            "{target}: {}",
-            crate::posix_errors::message(&error)
-        ));
-        return Ok(None);
-    }
-    *cwd = probed.unwrap();
-    Ok(Some(PopdChdir::Real))
 }

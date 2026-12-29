@@ -5,11 +5,14 @@
 //! - test.c
 //! - test.h
 
+mod fast_eval;
 #[cfg(test)]
 #[path = "test_tests.rs"]
 mod tests;
 mod variable;
 
+use fast_eval::apply_arith_op;
+pub(crate) use fast_eval::{fast_decimal, fast_test_eval};
 pub(crate) use variable::variable_is_set;
 
 use crate::builtins::diagnostic::diagnostic_prefix;
@@ -73,7 +76,7 @@ where
         return Ok(EXECUTION_FAILURE);
     }
 
-    match eval_expr_with_bracket(&args, bracket, env_vars, positional_count) {
+    match eval_expr_with_bracket(args, bracket, env_vars, positional_count) {
         Ok(true) => Ok(EXECUTION_SUCCESS),
         Ok(false) => Ok(EXECUTION_FAILURE),
         Err(message) => {
@@ -436,10 +439,8 @@ fn eval_expr_with_bracket(
     // could overflow i64 — returns `None` and falls through to the parser,
     // so the full GNU `strtoimax`-base-10 semantics (general.c:248-281)
     // stay exact, including `integer expected` diagnostics.
-    if args.len() == 3 {
-        if let Some(value) = fast_arith_three(args[0], args[1], args[2]) {
-            return Ok(value);
-        }
+    if let Some(value) = fast_test_eval(args, env_vars) {
+        return Ok(value);
     }
     let mut parser = TestParser {
         args,
@@ -498,6 +499,22 @@ fn eval_unary(
     env_vars: &crate::shell::var_table::VarTable,
     positional_count: usize,
 ) -> Result<bool, String> {
+    // Non-path unary operators never consult device/fd/proc virtual tables;
+    // dispatch them first so `[ -n ... ]`/`[ -z ... ]`/`[ -v ... ]` skip the
+    // five virtual-path checks below.
+    match op {
+        "-z" => return Ok(operand.is_empty()),
+        "-n" => return Ok(!operand.is_empty()),
+        "-o" => {
+            return Ok(crate::builtins::set::is_shell_option(operand)
+                && crate::builtins::set::shell_option_enabled(env_vars, operand))
+        }
+        "-v" => return Ok(variable_is_set(operand, env_vars, positional_count)),
+        "-R" => return Ok(env_vars.is_marked(NAMEREF_VARS, operand)),
+        "-t" => return Ok(fd_is_terminal(operand, env_vars)),
+        _ => {}
+    }
+
     // rubash#1902: the executor mirrors the fd table before this runs, so
     // an fd-alias operand answers the bound fd's facts here.
     if let Some(result) = fd_alias_fact_test(op, operand, env_vars, positional_count) {
@@ -517,15 +534,6 @@ fn eval_unary(
     }
 
     match op {
-        "-z" => Ok(operand.is_empty()),
-        "-n" => Ok(!operand.is_empty()),
-        "-o" => Ok(crate::builtins::set::is_shell_option(operand)
-            && crate::builtins::set::shell_option_enabled(env_vars, operand)),
-        "-v" => Ok(variable_is_set(operand, env_vars, positional_count)),
-        "-R" => {
-            let namerefs = marked_vars(env_vars, NAMEREF_VARS);
-            Ok(namerefs.iter().any(|name| name == operand))
-        }
         "-a" | "-e" => Ok(test_path(operand, env_vars).exists()),
         "-d" => Ok(test_path(operand, env_vars).is_dir()),
         "-f" => Ok(test_path(operand, env_vars).is_file()),
@@ -581,9 +589,18 @@ fn eval_unary(
         "-u" => Ok(file_mode_has_bit(operand, env_vars, 0o4000)),
         "-g" => Ok(file_mode_has_bit(operand, env_vars, 0o2000)),
         "-k" => Ok(file_mode_has_bit(operand, env_vars, 0o1000)),
-        "-t" => Ok(fd_is_terminal(operand, env_vars)),
         _ => Err(format!("{}: unary operator expected", op)),
     }
+}
+
+fn virtual_dev_dir_test(op: &str, operand: &str) -> Option<bool> {
+    crate::special_paths::synthetic_dev_dir_entries_for_target(operand)?;
+    Some(match op {
+        "-a" | "-e" | "-d" | "-r" | "-x" => true,
+        "-w" | "-f" | "-s" | "-b" | "-c" | "-p" | "-S" | "-u" | "-g" | "-k" | "-h" | "-L"
+        | "-O" | "-G" | "-N" => false,
+        _ => return None,
+    })
 }
 
 fn virtual_device_test(op: &str, operand: &str) -> Option<bool> {
@@ -597,6 +614,12 @@ fn virtual_device_test(op: &str, operand: &str) -> Option<bool> {
     // names have no stat-able filesystem node (Windows).
     if cfg!(unix) && matches!(op, "-O" | "-G") {
         return None;
+    }
+    // rubash#4744: virtual /dev directory body on Windows; Unix uses real /dev.
+    if !cfg!(unix) {
+        if let Some(result) = virtual_dev_dir_test(op, operand) {
+            return Some(result);
+        }
     }
     // rubash#1898: /dev/zero and /dev/full carry the null device's
     // exact truth table in GNU (measured against the 5.3.20 oracle:
@@ -913,12 +936,6 @@ fn test_path(operand: &str, env_vars: &crate::shell::var_table::VarTable) -> std
     }
 }
 
-fn marked_vars(env_vars: &crate::shell::var_table::VarTable, key: &str) -> Vec<String> {
-    // Rendered from the structured flags, not the serialized string
-    // (writers no longer maintain it per mark; #916).
-    env_vars.marked_names(key)
-}
-
 fn is_binary_operator(op: &str) -> bool {
     matches!(
         op,
@@ -973,81 +990,6 @@ fn parse_int(value: &str) -> Result<i64, String> {
     valid_number(value).ok_or_else(|| format!("{}: integer expected", value))
 }
 
-/// Whitelist fast path for pure-decimal integer operands (GNU test.c
-/// `arithcomp`, test.c:340-396, via `valid_number`, general.c:248-281).
-///
-/// Accepts only the canonical form: an optional `-` followed by 1..=18
-/// ASCII digits with no leading zero (a lone `0`/`-0` is allowed).
-/// Everything else — empty, whitespace, `+`, leading zeros (`007`),
-/// non-digits, or >=19-digit strings that could overflow i64 — returns
-/// `None` so the caller falls back to `valid_number`, which implements
-/// the full GNU `strtoimax`-base-10 semantics. Allocation-free single
-/// byte pass: skips the `trim` + `String` collect + generic-radix
-/// `from_str_radix` that `valid_number` pays twice per comparison.
-/// All `Some` results agree with `valid_number` (<=18 digits always fit
-/// i64: max 999999999999999999 < 9223372036854775807), and `-0` maps to
-/// `0`, equal under every comparison.
-///
-/// `pub(crate)` so the `[ $VAR -op N ]` expansion fast path
-/// (`command_prepare.rs`) can gate on the same canonical shape instead
-/// of a second copy (a `$VAR` operand that is not canonical keeps the
-/// slow pipeline, where `valid_number` owns the diagnostics).
-pub(crate) fn fast_decimal(s: &str) -> Option<i64> {
-    let bytes = s.as_bytes();
-    if bytes.is_empty() {
-        return None;
-    }
-    let (negative, digits) = match bytes[0] {
-        b'-' => (true, &bytes[1..]),
-        b'0'..=b'9' => (false, &bytes[..]),
-        _ => return None,
-    };
-    if digits.is_empty() || digits.len() > 18 {
-        return None;
-    }
-    if digits.len() > 1 && digits[0] == b'0' {
-        return None;
-    }
-    let mut value: i64 = 0;
-    for &b in digits {
-        if !b.is_ascii_digit() {
-            return None;
-        }
-        value = value * 10 + i64::from(b - b'0');
-    }
-    Some(if negative { -value } else { value })
-}
-
-/// Integer comparison for the six arithmetic test operators (GNU test.c
-/// `arithcomp` switch, test.c:384-393).
-fn apply_arith_op(op: &str, left: i64, right: i64) -> bool {
-    match op {
-        "-eq" => left == right,
-        "-ne" => left != right,
-        "-lt" => left < right,
-        "-le" => left <= right,
-        "-gt" => left > right,
-        // Callers only pass the six whitelisted operators; the remainder
-        // is `-ge`.
-        _ => left >= right,
-    }
-}
-
-/// Three-argument arithmetic fast path used by `eval_expr_with_bracket`:
-/// `Some` only when `op` is an integer comparison and both sides are
-/// canonical pure decimals; `None` (unknown op or non-canonical side)
-/// falls through to the full parser with identical semantics.
-pub(crate) fn fast_arith_three(left: &str, op: &str, right: &str) -> Option<bool> {
-    if !matches!(op, "-eq" | "-ne" | "-lt" | "-le" | "-gt" | "-ge") {
-        return None;
-    }
-    Some(apply_arith_op(
-        op,
-        fast_decimal(left)?,
-        fast_decimal(right)?,
-    ))
-}
-
 /// GNU `valid_number()` (general.c:248-281): base-10 `strtoimax` with
 /// leading whitespace skipped by strtoimax, trailing whitespace skipped
 /// manually, and the entire input must be consumed.  Rejects overflow,
@@ -1057,24 +999,17 @@ pub(crate) fn valid_number(s: &str) -> Option<i64> {
     if trimmed.is_empty() {
         return None;
     }
-    // strtoimax base 10: optional sign, then digits only.
-    let mut chars = trimmed.chars().peekable();
-    match chars.peek() {
-        Some('+') => {
-            chars.next();
-        }
-        Some('-') => {
-            chars.next();
-        }
-        _ => {}
-    }
-    let digits: String = chars.collect();
-    if digits.is_empty() || !digits.chars().all(|c| c.is_ascii_digit()) {
+    // strtoimax base 10: optional sign, then ASCII digits only (zero-alloc).
+    let digits = trimmed
+        .strip_prefix('+')
+        .or_else(|| trimmed.strip_prefix('-'))
+        .unwrap_or(trimmed);
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
     // Rust's i64::from_str_radix matches strtoimax base 10 for valid digit
     // strings; it rejects overflow the same way.
-    i64::from_str_radix(trimmed, 10).ok()
+    trimmed.parse::<i64>().ok()
 }
 
 /// GNU `ANDOR(s)` (test.c:75): true when `s` is `-a` or `-o`.
@@ -1313,6 +1248,11 @@ fn test_unix_eaccess(
     mode: std::os::raw::c_int,
 ) -> bool {
     let path = test_path(operand, env_vars);
+    test_unix_eaccess_path(&path, mode)
+}
+
+#[cfg(unix)]
+fn test_unix_eaccess_path(path: &std::path::Path, mode: std::os::raw::c_int) -> bool {
     let Ok(cpath) = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()) else {
         return false;
     };
@@ -1502,4 +1442,21 @@ pub(crate) fn emulated_file_mode(
         }
     }
     None
+}
+
+#[test]
+fn issue4744_virtual_dev_dir_truth_table() {
+    for spelling in ["/dev", "/dev/", "///dev", "////dev/"] {
+        assert_eq!(virtual_dev_dir_test("-d", spelling), Some(true));
+        assert_eq!(virtual_dev_dir_test("-e", spelling), Some(true));
+        assert_eq!(virtual_dev_dir_test("-a", spelling), Some(true));
+        assert_eq!(virtual_dev_dir_test("-r", spelling), Some(true));
+        assert_eq!(virtual_dev_dir_test("-x", spelling), Some(true));
+        assert_eq!(virtual_dev_dir_test("-f", spelling), Some(false));
+        assert_eq!(virtual_dev_dir_test("-w", spelling), Some(false));
+        assert_eq!(virtual_dev_dir_test("-c", spelling), Some(false));
+    }
+    // Exact double-slash UNC spelling stays outside virtual /dev.
+    assert_eq!(virtual_dev_dir_test("-d", "//dev"), None);
+    assert_eq!(virtual_dev_dir_test("-d", "/dev/null"), None);
 }

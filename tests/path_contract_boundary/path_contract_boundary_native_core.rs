@@ -54,6 +54,8 @@ fn is_windows_system_import(name: &str) -> bool {
                 | "sechost.dll"
                 | "comdlg32.dll"
                 | "wintrust.dll"
+                // Pulled in by `Win32_NetworkManagement_IpHelper` in `src/proc_vfs.rs` (/proc/net/*); inbox Windows System32 DLL.
+                | "iphlpapi.dll"
         )
 }
 

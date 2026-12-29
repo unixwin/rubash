@@ -158,8 +158,8 @@ fn term_trap_runs_when_killer_resolves_raw_msys_mailbox() {
     let mut victim = WatchedChild::spawn(
         Command::new(env!("CARGO_BIN_EXE_rubash"))
             .arg(&script)
-            .env("TMP", &native_temp())
-            .env("TEMP", &native_temp())
+            .env("TMP", native_temp())
+            .env("TEMP", native_temp())
             .current_dir("C:\\")
             .env_remove("RUBASH_SIG_TRACE"),
     );

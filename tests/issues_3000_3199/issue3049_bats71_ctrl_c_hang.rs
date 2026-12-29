@@ -59,7 +59,8 @@ fn bats_tree() -> Option<PathBuf> {
         }
     }
     let home = std::env::var("HOME").ok()?;
-    for cand in ["workspace/eco-rerun-2901-release/work/tree"] {
+    {
+        let cand = "workspace/eco-rerun-2901-release/work/tree";
         let p = Path::new(&home).join(cand);
         if p.join("libexec/bats-core/bats-exec-test").is_file() {
             return Some(p);

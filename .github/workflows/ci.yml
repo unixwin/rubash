@@ -4,7 +4,7 @@ on:
   pull_request:
   push:
     branches:
-      - master
+      - main
 
 permissions:
   contents: read
@@ -46,6 +46,21 @@ jobs:
 
       - name: Check workspace against MSRV (1.91)
         run: cargo check --workspace --all-targets --locked
+
+  clippy:
+    name: Clippy check
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Run cargo clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
   rust:
     name: Rust tests
@@ -118,7 +133,10 @@ jobs:
       # gate (unlike the cli_tests lane, which runs in the separate
       # visible-but-not-yet-gating cli-tests job below).
       - name: Run marker leak golden tests
-        run: cargo nextest run --test marker_leak_golden --test issue824_marker_decode_boundary_regressions --profile ci
+        run: >-
+          cargo nextest run --test compat_expand --test issues_0600_0999
+          -E 'test(/^marker_leak_golden::/) or test(/^issue824_marker_decode_boundary_regressions::/)'
+          --profile ci
 
       # rubash#2036 S5: the three-way sync corpus for the 34
       # builtin/WinuxCmd conflict names (tests/difftest/cases-2036).
@@ -129,40 +147,46 @@ jobs:
       # battery, pkg10 H cell).
       - name: Run 2036 sync corpus tests
         run: >-
-          cargo nextest run --test issue2036_s5_sync_corpus
-          --test issue2043_sync_a_class_regressions
-          --test issue2046_sync_b_class_regressions --profile ci
+          cargo nextest run --test issues_2000_2299
+          issue2036_s5_sync_corpus issue2043_sync_a_class_regressions
+          issue2046_sync_b_class_regressions --profile ci
 
       # rubash#2250: the PIPESTATUS wait-race pins
-      # (tests/issue2250_pipestatus_wait_race_regressions.rs) assert a
-      # pipeline member in exit transit keeps its real status instead of
-      # being killed by the wait path and reported as a SIGPIPE death.
-      # The target is #![cfg(unix)] (explicit fd closing, coreutils
-      # yes/head), so this ubuntu lane is its execution home; no other
-      # CI job runs the target.
+      # (tests/issues_2000_2299/issue2250_pipestatus_wait_race_regressions.rs,
+      # rubash#4202 fold) assert a pipeline member in exit transit keeps
+      # its real status instead of being killed by the wait path and
+      # reported as a SIGPIPE death. The module is #![cfg(unix)]
+      # (explicit fd closing, coreutils yes/head), so this ubuntu lane is
+      # its execution home; no other CI job runs it.
       - name: Run issue2250 PIPESTATUS wait-race pins
-        run: cargo nextest run --test issue2250_pipestatus_wait_race_regressions --profile ci
+        run: >-
+          cargo nextest run --test issues_2000_2299
+          issue2250_pipestatus_wait_race_regressions --profile ci
 
       # rubash#2770: the FUNCNAME listing pins
-      # (tests/issue2770_funcname_listing_regressions.rs) assert the
-      # dynamic-array listing views (declare -p/-a, bare declare/set)
-      # render the live call stack. The stem sits outside every CI
-      # lane otherwise (rubash#3430), so it runs as a named target
-      # here.
+      # (tests/issues_2700_2799/issue2770_funcname_listing_regressions.rs,
+      # rubash#4202 fold) assert the dynamic-array listing views
+      # (declare -p/-a, bare declare/set) render the live call stack. The
+      # module sits outside every CI lane otherwise (rubash#3430), so it
+      # runs as a named filter inside the range-crate target here.
       - name: Run FUNCNAME listing regressions
-        run: cargo nextest run --test issue2770_funcname_listing_regressions --profile ci
+        run: >-
+          cargo nextest run --test issues_2700_2799
+          issue2770_funcname_listing_regressions --profile ci
 
       # rubash#2237: the test-builtin word-expansion pins. The
       # issue1467 target sat outside every CI lane from 2026-10-25 on,
       # which is exactly how its red stayed invisible until the #2172
-      # triage found it by hand; both targets spawn the built shell
-      # and assert GNU word-expansion behavior for `test`/`[ ]`
-      # (process-substitution paths, pathname expansion), so they
-      # belong with the other named-target regression lanes here.
+      # triage found it by hand; both modules (rubash#4202 fold:
+      # tests/issues_1300_1499/ and tests/issues_2000_2299/) spawn the
+      # built shell and assert GNU word-expansion behavior for
+      # `test`/`[ ]` (process-substitution paths, pathname expansion),
+      # so they belong with the other named regression lanes here.
       - name: Run test-builtin word expansion regressions
         run: >-
-          cargo nextest run --test issue1467_test_procsub_path_regressions
-          --test issue2237_bracket_word_expansion --profile ci
+          cargo nextest run --test issues_1300_1499
+          --test issues_2000_2299 issue1467_test_procsub_path_regressions
+          issue2237_bracket_word_expansion --profile ci
 
   # rubash#3656: the dynamic pin-stem census used to run as the last step
   # of the `rust` job above, after `cargo nextest run --lib`. A lib-step
@@ -222,6 +246,14 @@ jobs:
       # build.
       - name: Build the rubash binary for lib tests
         run: cargo build --locked
+
+      # rubash#2905: the bash-completion battery stem (vendored 2.18.0
+      # pytest+pexpect suite) probes python3 for the pytest+pexpect+xdist
+      # stack and skips cleanly without it (the marker-leak-golden-pty
+      # convention). Provision the stack here so the stem has real
+      # coverage on the census lane instead of a permanent skip.
+      - name: Install python test stack for the bash-completion battery
+        run: python3 -m pip install --user --break-system-packages pytest pexpect pytest-xdist
 
       # rubash#3430 + unixwin/niubash#955: the dynamic test-stem census.
       # The named lanes in the `rust` job are a hand-curated list, so
@@ -351,11 +383,13 @@ jobs:
 
       # rubash#1026 hard gate (RC audit item 6, ruled 2026-10-28): the live
       # /dev/tcp loopback pin (exec 3<> + read -u 3) lives in
-      # tests/issue1025_1026_1068_1103_1359_redirect_fd_regressions.rs,
-      # which no CI job executes — its Windows face was never CI-proven.
-      # Run it as its own step so a red here fails this job on its own.
+      # tests/issues_1000_1299/issue1025_1026_1068_1103_1359_redirect_fd_regressions.rs
+      # (rubash#4202 fold; the stem was a top-level target when the gate was
+      # ruled), which no other CI job executes — its Windows face was never
+      # CI-proven. Run it as its own step so a red here fails this job on
+      # its own.
       - name: Run issue1026 dev/tcp loopback pin (hard gate)
-        run: cargo test --test issue1025_1026_1068_1103_1359_redirect_fd_regressions issue_1026_dev_tcp_live_endpoint_round_trips -- --exact
+        run: cargo test --test issues_1000_1299 issue1025_1026_1068_1103_1359_redirect_fd_regressions::issue_1026_dev_tcp_live_endpoint_round_trips -- --exact
 
       # Re-record protocol runner leg (see tests/regression.rs module
       # header): record the suite snapshots with THIS runner's engine and

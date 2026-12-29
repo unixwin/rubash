@@ -1,5 +1,4 @@
 use super::*;
-use std::hash::BuildHasher;
 
 impl Executor {
     pub(in crate::executor) fn execute_printf(
@@ -12,49 +11,149 @@ impl Executor {
         // without it (SET_VFLAGS, builtins/common.h:277-289). A failed
         // indexed subscript is an expr.c evalerror: diagnostic already
         // printed, rest of the command list discarded, status 1.
-        let mut words = cmd.words[1..].to_vec();
-        let mut scan = 0usize;
-        while scan < words.len() {
-            let arg = &words[scan];
-            if arg == "--" || !arg.starts_with('-') || arg == "-" {
-                break;
-            }
-            if arg == "-v" {
-                if let Some(operand) = words.get(scan + 1).cloned() {
-                    // GNU printf.def:305 SET_VFLAGS reads W_ARRAYREF off the
-                    // operand word (`list_optflags`): with array_expand_once
-                    // it adds VA_ONEWORD, so `printf -v "A[]]"` keys on the
-                    // LAST `]`. `words` is cmd.words[1..], so the operand
-                    // sits at cmd index scan+2.
-                    let oneword = self.word_is_arrayref(cmd, scan + 2);
-                    match self.rewrite_operand_array_subscript_flags(&operand, oneword) {
-                        Ok(rewritten) => words[scan + 1] = rewritten,
-                        Err(()) => return Ok(1),
-                    }
+        //
+        // Borrow `&cmd.words[1..]` directly on the common path, cloning only
+        // when a `-v` operand actually carries an array subscript (`[`).
+        let mut owned_words: Option<Vec<String>> = None;
+        let mut saw_v_option = false;
+        let mut saw_help_option = false;
+        let mut sync_posix = false;
+        {
+            let slice = &cmd.words[1..];
+            let mut scan = 0usize;
+            while scan < slice.len() {
+                let arg = &slice[scan];
+                if arg == "--help" {
+                    saw_help_option = true;
+                    break;
                 }
-                break;
-            }
-            if let Some(fused) = arg.strip_prefix("-v") {
-                if !fused.is_empty() {
-                    match self.rewrite_operand_array_subscript(fused) {
-                        Ok(rewritten) => words[scan] = format!("-v{rewritten}"),
-                        Err(()) => return Ok(1),
+                if arg == "--" || !arg.starts_with('-') || arg == "-" {
+                    break;
+                }
+                if arg == "-v" {
+                    saw_v_option = true;
+                    if let Some(operand) = slice.get(scan + 1) {
+                        let stripped = crate::builtins::arrayref::take_arrayref_flag(operand).1;
+                        if stripped == "POSIXLY_CORRECT" {
+                            sync_posix = true;
+                        }
+                        if operand.contains('[') {
+                            let oneword = self.word_is_arrayref(cmd, scan + 2);
+                            let operand_owned = operand.clone();
+                            match self
+                                .rewrite_operand_array_subscript_flags(&operand_owned, oneword)
+                            {
+                                Ok(rewritten) => {
+                                    let mut words = slice.to_vec();
+                                    words[scan + 1] = rewritten;
+                                    owned_words = Some(words);
+                                }
+                                Err(()) => return Ok(1),
+                            }
+                        }
                     }
                     break;
                 }
+                if let Some(fused) = arg.strip_prefix("-v") {
+                    if !fused.is_empty() {
+                        saw_v_option = true;
+                        let stripped = crate::builtins::arrayref::take_arrayref_flag(fused).1;
+                        if stripped == "POSIXLY_CORRECT" {
+                            sync_posix = true;
+                        }
+                        if fused.contains('[') {
+                            let fused_owned = fused.to_string();
+                            match self.rewrite_operand_array_subscript(&fused_owned) {
+                                Ok(rewritten) => {
+                                    let mut words = slice.to_vec();
+                                    words[scan] = format!("-v{rewritten}");
+                                    owned_words = Some(words);
+                                }
+                                Err(()) => return Ok(1),
+                            }
+                        }
+                        break;
+                    }
+                }
+                scan += 1;
             }
-            scan += 1;
+            // Keep the full-argv POSIXLY_CORRECT scan for edge cases where
+            // multiple `-v` options appear in one command (e.g. `printf -v a -v POSIXLY_CORRECT`).
+            if saw_v_option && !sync_posix && slice.len() > scan + 2 {
+                let mut index = scan + 1;
+                while index < slice.len() {
+                    let word = &slice[index];
+                    let operand = if word == "-v" {
+                        index += 1;
+                        slice.get(index).map(String::as_str)
+                    } else if let Some(fused) = word.strip_prefix("-v") {
+                        (!fused.is_empty()).then_some(fused)
+                    } else {
+                        None
+                    };
+                    if let Some(operand) = operand {
+                        if crate::builtins::arrayref::take_arrayref_flag(operand).1
+                            == "POSIXLY_CORRECT"
+                        {
+                            sync_posix = true;
+                            break;
+                        }
+                    }
+                    index += 1;
+                }
+            }
         }
+        let words: &[String] = owned_words.as_deref().unwrap_or(&cmd.words[1..]);
+
+        // Fast path for redirect-free `printf -v ...`: stdout is guaranteed
+        // empty (unless `--help` appears in the option prefix), so skip
+        // `OrderedOutputLog`, `pass_boundary`, and chunk routing when stderr
+        // stays empty.
+        let no_redirects = cmd.redirects.is_empty()
+            && cmd.redirect_in.is_none()
+            && cmd.redirect_out.is_none()
+            && cmd.append.is_none()
+            && cmd.redirect_err.is_none()
+            && cmd.redirect_err_append.is_none()
+            && cmd.heredoc.is_none()
+            && cmd.heredoc_body.is_none()
+            && cmd.here_string.is_none()
+            && cmd.here_string_carrier.is_none()
+            && cmd.heredoc_redirects.is_empty();
+        let has_later_help = saw_v_option
+            && words
+                .iter()
+                .take_while(|w| w.as_str() != "--")
+                .any(|w| w.as_str() == "--help");
+        if saw_v_option && !saw_help_option && !has_later_help && no_redirects {
+            let mut stderr = Vec::new();
+            let status = crate::builtins::printf::execute_with_io_and_store(
+                words.iter().map(String::as_str),
+                &mut self.shell_state.env_vars,
+                Some(&mut self.shell_state.variables),
+                &mut std::io::sink(),
+                &mut stderr,
+                None,
+            )?;
+            if sync_posix {
+                self.sync_posix_mode_from_variable();
+            }
+            if stderr.is_empty() {
+                self.last_builtin_write_failed.set(false);
+            } else {
+                self.write_buffered_builtin_output(cmd, &[], &stderr)?;
+            }
+            if self.take_builtin_write_failed() {
+                return Ok(1);
+            }
+            return Ok(status);
+        }
+
         // rubash#3324: run against the ordered log (#2699) and route
         // the chunks in production order — GNU line-buffers stdout
         // (shell.c:1921-1922 sh_setlinebuf), so a conversion
         // diagnostic lands between the values around it in a merged
         // stream (`printf '%d\n' 5 bad 7` -> 5, diagnostic, 0, 7).
-        // The old pair route emitted all of stderr first (the #1134
-        // model, built on full stdio buffering — wrong for multi-arg
-        // shapes; the single-arg case it pinned still holds, since
-        // the diagnostic for a conversion precedes that conversion's
-        // own value).
         let mut log = super::trap_stack_builtins::OrderedOutputLog::new();
         // rubash#3921 (D1): printf's Text segments are final bytes
         // (raw_bytes inside the builtin), so the direct flush must not
@@ -79,27 +178,8 @@ impl Executor {
         // operand re-derives the mode; an element operand's text
         // carries the subscript and matches no special variable
         // (rubash#3661).
-        {
-            let mut index = 0;
-            while index < words.len() {
-                let word = &words[index];
-                let operand = if word == "-v" {
-                    index += 1;
-                    words.get(index).map(String::as_str)
-                } else if let Some(fused) = word.strip_prefix("-v") {
-                    (!fused.is_empty()).then_some(fused)
-                } else {
-                    None
-                };
-                if let Some(operand) = operand {
-                    let operand = crate::builtins::arrayref::take_arrayref_flag(operand).1;
-                    if operand == "POSIXLY_CORRECT" {
-                        self.sync_posix_mode_from_variable();
-                        break;
-                    }
-                }
-                index += 1;
-            }
+        if sync_posix {
+            self.sync_posix_mode_from_variable();
         }
         self.write_buffered_builtin_output_chunks(cmd, &log)?;
         // GNU builtins/printf.def printf_builtin returns
@@ -107,11 +187,7 @@ impl Executor {
         // stdout fd) folds the write failure into the builtin's status —
         // `exec >&-; printf "end\n"` reports
         // `printf: write error: Bad file descriptor` AND exits 1 (issue
-        // #510; builtins/common.c:320-334). The routing already printed
-        // the diagnostic and set the flag; merge it here so the dispatch
-        // site's `self.exit_code = self.execute_printf(cmd)?` keeps the
-        // failure instead of overwriting it with the nominal zero (the
-        // same merge execute_pwd already applies).
+        // #510; builtins/common.c:320-334).
         if self.take_builtin_write_failed() {
             return Ok(1);
         }
@@ -184,9 +260,7 @@ impl Executor {
         } else {
             self.exit_code
         };
-        let action = {
-            let row =
-                super::builtin_table::builtin_table_row("exit").expect("exit row in BUILTIN_TABLE");
+        let action = if let Some(row) = super::builtin_table::builtin_table_row("exit") {
             let mut diag = super::builtin_diag::Diag::new(row, &mut stderr);
             let action = crate::builtins::exit::execute_with_io(
                 row,
@@ -197,6 +271,8 @@ impl Executor {
             );
             diag.flush_with(|| self.diagnostic_prolog());
             action?
+        } else {
+            crate::builtins::exit::ExitAction::Exit(last_status)
         };
         self.write_buffered_builtin_output(cmd, &stdout, &stderr)?;
         // GNU exit.def:147 (exit_or_logout -> bash_logout): once the
@@ -235,8 +311,10 @@ impl Executor {
                 .is_ok()
             {
                 self.bash_logout_sourced = true;
-                let mut node = CommandNode::default();
-                node.words = vec![".".to_string(), logout_file];
+                let node = CommandNode {
+                    words: vec![".".to_string(), logout_file],
+                    ..Default::default()
+                };
                 self.execute_source_command(&node)?;
             }
         }
@@ -476,360 +554,9 @@ impl Executor {
         }
         output.status
     }
-
-    pub(in crate::executor) fn execute_cd(
-        &mut self,
-        cmd: &CommandNode,
-    ) -> Result<i32, ExecuteError> {
-        // GNU execute_cmd.c:4400+ executes a builtin's redirections in the
-        // current shell (do_redirections/undo_redirection around the builtin,
-        // no fork), so builtins/cd.def:136-175 bindpwd() updates PWD/OLDPWD
-        // in the live shell for every redirect shape (`cd dir > f`, `>>f`,
-        // `2>f`, ...), exactly as for the unredirected form. Every branch
-        // must therefore funnel through the one sync point below.
-        let outcome = self.execute_cd_redirect_bound(cmd)?;
-        self.sync_cd_variables();
-        // rubash#3198: warm the cwd inode anchor at the moment the
-        // directory is entered, so a later unlink of the directory
-        // cannot strand every spawn on a path that no longer resolves
-        // (see stamp_spawn_cwd in external_inner.rs).
-        //
-        // rubash#3421 / rubash#4089: the gate is whether the effective
-        // `chdir` adopted a namespace path (`builtins/cd.def:522`
-        // `change_to_directory`), not `cwd != cwd_before`, the exit
-        // status, or chdir success alone:
-        // - a readonly-bind failure still leaves the chdir standing
-        //   (cd.def bindpwd runs after chdir);
-        // - logical `cd` by path — including bare logical `cd .` whose
-        //   make_absolute base is the stored logical cwd — can re-enter a
-        //   directory recreated at the same string and MUST refresh;
-        // - a relative dot-only effective operand (`cd -P .`, or the
-        //   logical verbatim/poisoned-entry form) re-selects the current
-        //   cwd inode itself. It does not enter the recreated ghost even
-        //   though chdir succeeds, so refreshing by path would cross over.
-        if outcome.path_adopting_move {
-            self.refresh_cwd_anchor();
-        }
-        Ok(outcome.status)
-    }
-
-    fn execute_cd_redirect_bound(
-        &mut self,
-        cmd: &CommandNode,
-    ) -> Result<crate::builtins::cd::CdOutcome, ExecuteError> {
-        use std::io::Write as _;
-        // GNU redir.c do_redirections applies EVERY redirect of the simple
-        // command in the current shell before the builtin runs and undoes
-        // them afterwards (execute_cmd.c execute_simple_command builtin
-        // path — no fork). The old first-match-wins binding dropped every
-        // redirect after the first: `cd nosuch >f 2>g` wrote the diagnostic
-        // to real stderr and never created g, and `cd - >&2` created a junk
-        // file named "&2". Both channels are resolved here (fd 1 from
-        // redirect_out/append, fd 2 from redirect_err/redirect_err_append)
-        // and fd-dup targets are dispatched after the builtin returns.
-        let out_target = cmd
-            .redirect_out
-            .as_deref()
-            .filter(|redirect| redirect.fd_var.is_none())
-            .map(|redirect| self.expand_redirect_target(redirect));
-        let append_target = cmd
-            .append
-            .as_deref()
-            .filter(|redirect| redirect.fd_var.is_none())
-            .map(|redirect| self.expand_redirect_target(redirect));
-        let err_target = cmd
-            .redirect_err
-            .as_deref()
-            .filter(|redirect| redirect.fd_var.is_none())
-            .map(|redirect| self.expand_redirect_target(redirect));
-        let err_append_target = cmd
-            .redirect_err_append
-            .as_deref()
-            .filter(|redirect| redirect.fd_var.is_none())
-            .map(|redirect| self.expand_redirect_target(redirect));
-
-        // ---- fd 1 (stdout): `>`, `>>`, `>&N`, `>&word`, `>/dev/null` ----
-        let mut stdout_file: Option<File> = None;
-        let mut stdout_dup: Option<String> = None;
-        let mut stdout_null = false;
-        let stdout_target = out_target.clone().or(append_target.clone());
-        if let Some(target) = stdout_target.as_deref() {
-            if is_null_device(target) || is_closed_redirect_target(target) {
-                stdout_null = true;
-            } else if redirect_target_fd(target).is_some() {
-                stdout_dup = Some(target.to_string());
-            } else {
-                let append_mode = append_target.is_some();
-                let file = open_cd_redirect_file(
-                    target.strip_prefix('&').unwrap_or(target),
-                    append_mode,
-                    &self.shell_state.env_vars,
-                    &self.shell_state.cwd,
-                )?;
-                stdout_file = Some(file);
-            }
-        }
-
-        // ---- fd 2 (stderr): `2>`, `2>>`, `2>&N`, `2>/dev/null` ----
-        // GNU redir.c:832-838: `>&word` with a non-numeric word on
-        // redirector 1 is r_err_and_out — fd 2 also binds to word unless
-        // an explicit fd 2 redirect came with the command.
-        let mut stderr_file: Option<File> = None;
-        let mut stderr_dup: Option<String> = None;
-        let mut stderr_null = false;
-        let stderr_target = err_target.clone().or(err_append_target.clone());
-        let err_and_out_peer = stderr_target.is_none()
-            && out_target
-                .as_deref()
-                .is_some_and(|target| target.starts_with('&'));
-        if let Some(target) = stderr_target.clone() {
-            let append_mode = err_append_target.is_some();
-            if is_null_device(&target) || is_closed_redirect_target(&target) {
-                stderr_null = true;
-            } else if redirect_target_fd(&target).is_some() {
-                stderr_dup = Some(target);
-            } else {
-                let file = open_cd_redirect_file(
-                    &target,
-                    append_mode,
-                    &self.shell_state.env_vars,
-                    &self.shell_state.cwd,
-                )?;
-                stderr_file = Some(file);
-            }
-        } else if err_and_out_peer {
-            if let Some(file) = stdout_file.as_ref() {
-                stderr_file = Some(file.try_clone()?);
-            }
-        }
-
-        let (outcome, stdout_buffer, stderr_buffer) = {
-            let mut stdout_default: Vec<u8> = Vec::new();
-            let mut stderr_default: Vec<u8> = Vec::new();
-            let mut stdout_sink = match (&mut stdout_file, &stdout_dup, stdout_null) {
-                (Some(file), _, _) => CdOutSink::File(file),
-                (None, Some(_), _) => CdOutSink::Dup(Vec::new()),
-                (None, None, true) => CdOutSink::Null,
-                (None, None, false) => CdOutSink::Default(&mut stdout_default),
-            };
-            let mut stderr_sink = match (&mut stderr_file, &stderr_dup, stderr_null) {
-                (Some(file), _, _) => CdErrSink::File(file),
-                (None, Some(_), _) => CdErrSink::Dup(Vec::new()),
-                (None, None, true) => CdErrSink::Null,
-                (None, None, false) => CdErrSink::Default(&mut stderr_default),
-            };
-            // rubash#3268: lend the cd builtin the cwd anchor for
-            // its verbatim fallback (change_to_directory's tail).
-            // The closure borrows only the anchor cell plus a cwd
-            // snapshot — disjoint from the &mut borrows of the env
-            // table and the cwd slot passed alongside it.
-            let anchor_cwd = self.shell_state.cwd.clone();
-            let anchor_cell = &self.shell_state.cwd_anchor;
-            let anchor_resolver = |operand: &std::path::Path| {
-                #[cfg(unix)]
-                {
-                    super::external_inner::cd_target_via_cwd_anchor(
-                        anchor_cell,
-                        &anchor_cwd,
-                        operand,
-                    )
-                }
-                #[cfg(not(unix))]
-                {
-                    let _ = (operand, anchor_cell, &anchor_cwd);
-                    None
-                }
-            };
-            let outcome = crate::builtins::cd::execute_with_io_outcome(
-                cmd.words[1..].iter().map(String::as_str),
-                &mut self.shell_state.env_vars,
-                &mut self.shell_state.cwd,
-                Some(&anchor_resolver),
-                &mut self.shell_state.logical_cwd,
-                &mut stdout_sink,
-                &mut stderr_sink,
-            )?;
-            let stdout_buffer = match stdout_sink {
-                CdOutSink::Dup(buffer) => Some(buffer),
-                _ => None,
-            };
-            let stderr_buffer = match stderr_sink {
-                CdErrSink::Dup(buffer) => Some(buffer),
-                _ => None,
-            };
-            // A channel with no command-level redirect (Default) still must
-            // honour an ENCLOSING compound's binding — `( cd /no_such ) 2>&1`
-            // / `if ...; then cd ...; fi 2>&1` route fd 2 through the group's
-            // dup2. When the group's fd 2 is the LIVE fd-1 alias (`2>&1`),
-            // the bytes belong at the same live destination fd 1 writes —
-            // the pipeline stage capture, or the real stdout — exactly like
-            // OutputTarget::Stdout in the ordered walk. Routing the frozen
-            // dup2-generation snapshot instead sent them to the wrong capture
-            // (rubash#699 R1.4). File/Stderr/other bindings go through the
-            // same ordered machinery every other buffered builtin uses.
-            if !stdout_default.is_empty() {
-                if self.route_builtin_buffered_output(cmd, &stdout_default, &[])? {
-                    // Routed through the command's ordered redirect state.
-                } else {
-                    // The walk declines only when the command carries no
-                    // output redirect (external_redirects'
-                    // write_external_captured_streams runs the same
-                    // fallback). write_default_stdout resolves the fd
-                    // table — Stdout, an `exec >file` File binding, a
-                    // `2>&1` fd-1 alias, or Closed — exactly where the
-                    // ordered walk would have put the bytes. The old
-                    // endpoint==Stdout shortcut covered only that one
-                    // shape and let an `exec >file` binding drop the
-                    // output on the floor.
-                    self.write_default_stdout(&stdout_default)?;
-                }
-            }
-            if !stderr_default.is_empty() {
-                if self.route_builtin_buffered_output(cmd, &[], &stderr_default)? {
-                    // Routed through the command's ordered redirect state.
-                } else {
-                    // Same contract as the stdout arm above. Without the
-                    // fallback an unredirected `cd a b` / `cd nosuch` lost
-                    // its diagnostic entirely: the walk declines (no
-                    // output redirect on the command), the old
-                    // `let _ =` swallowed the false return, and the bytes
-                    // never reached fd 2 (rubash#705 R7.4's branding probe
-                    // found `cd` printing nothing at all, rc 2).
-                    self.write_default_stderr(&stderr_default)?;
-                }
-            }
-            (outcome, stdout_buffer, stderr_buffer)
-        };
-
-        // Dispatch fd-dup buffers. GNU dup2 shares the open file
-        // description, so a dup of a channel this command rebound follows
-        // the rebound destination: `>f 2>&1` puts stderr in f, and `2>g
-        // >&2` puts stdout in g (redir.c do_redirections order).
-        if let (Some(buffer), Some(target)) = (stdout_buffer, stdout_dup.as_deref()) {
-            if redirect_target_fd(target) == Some(2) {
-                if let Some(file) = stderr_file.as_mut() {
-                    file.write_all(&buffer)?;
-                } else if let Some(peer) = stderr_dup.as_deref() {
-                    self.write_output_fd_redirect(peer, &buffer)?;
-                } else {
-                    self.write_output_fd_redirect(target, &buffer)?;
-                }
-            } else {
-                self.write_output_fd_redirect(target, &buffer)?;
-            }
-        }
-        if let (Some(buffer), Some(target)) = (stderr_buffer, stderr_dup.as_deref()) {
-            if redirect_target_fd(target) == Some(1) {
-                if let Some(file) = stdout_file.as_mut() {
-                    file.write_all(&buffer)?;
-                } else if let Some(peer) = stdout_dup.as_deref() {
-                    self.write_output_fd_redirect(peer, &buffer)?;
-                } else {
-                    self.write_output_fd_redirect(target, &buffer)?;
-                }
-            } else {
-                self.write_output_fd_redirect(target, &buffer)?;
-            }
-        }
-
-        Ok(outcome)
-    }
-
-    pub(in crate::executor) fn sync_cd_variables(&mut self) {
-        for name in ["PWD", "OLDPWD"] {
-            let Some(value) = self.shell_state.env_vars.get(name).cloned() else {
-                continue;
-            };
-            if let Some(variable) = self.shell_state.variables.get_mut(name) {
-                variable.value = crate::shell::ShellValue::Scalar(value);
-            }
-        }
-    }
 }
 
-/// One bound output channel for the `cd` builtin's composed redirection
-/// (see `execute_cd_redirect_bound`). `Dup` buffers the writes of an
-/// fd-dup target (`>&N` / `2>&N`) so they can be dispatched to the
-/// channel's rebound destination after the builtin returns.
-enum CdOutSink<'a> {
-    Default(&'a mut Vec<u8>),
-    Null,
-    File(&'a mut File),
-    Dup(Vec<u8>),
-}
-
-impl std::io::Write for CdOutSink<'_> {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        match self {
-            CdOutSink::Default(buffer) => {
-                buffer.extend_from_slice(buf);
-                Ok(buf.len())
-            }
-            CdOutSink::Null => Ok(buf.len()),
-            CdOutSink::File(file) => file.write(buf),
-            CdOutSink::Dup(buffer) => {
-                buffer.extend_from_slice(buf);
-                Ok(buf.len())
-            }
-        }
-    }
-    fn flush(&mut self) -> std::io::Result<()> {
-        match self {
-            CdOutSink::File(file) => file.flush(),
-            _ => Ok(()),
-        }
-    }
-}
-
-enum CdErrSink<'a> {
-    Default(&'a mut Vec<u8>),
-    Null,
-    File(&'a mut File),
-    Dup(Vec<u8>),
-}
-
-impl std::io::Write for CdErrSink<'_> {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        match self {
-            CdErrSink::Default(buffer) => {
-                buffer.extend_from_slice(buf);
-                Ok(buf.len())
-            }
-            CdErrSink::Null => Ok(buf.len()),
-            CdErrSink::File(file) => file.write(buf),
-            CdErrSink::Dup(buffer) => {
-                buffer.extend_from_slice(buf);
-                Ok(buf.len())
-            }
-        }
-    }
-    fn flush(&mut self) -> std::io::Result<()> {
-        match self {
-            CdErrSink::File(file) => file.flush(),
-            _ => Ok(()),
-        }
-    }
-}
-
-fn open_cd_redirect_file<S: BuildHasher>(
-    target: &str,
-    append: bool,
-    env_vars: &std::collections::HashMap<String, String, S>,
-    cwd: &std::path::Path,
-) -> std::io::Result<File> {
-    // G-02: relative targets anchor at the session cwd.
-    let path = shell_path_to_windows(target, env_vars);
-    let path = if path.is_absolute() {
-        path
-    } else {
-        cwd.join(path)
-    };
-    if append {
-        open_redirect_append(&path)
-    } else {
-        File::create(path)
-    }
-}
+mod cd_builtin;
 
 pub(in crate::executor) fn simple_path_tool_operands(args: &[String]) -> Option<Vec<&str>> {
     let mut operands = Vec::new();

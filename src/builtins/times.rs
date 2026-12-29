@@ -31,20 +31,17 @@ pub fn execute_with_io<'a>(
     let help = {
         let mut opt = BuiltinOpt::new(row, args, diag, false);
         let mut help = false;
-        loop {
-            match opt.next() {
-                OptEvent::Help => {
-                    help = true;
-                    break;
-                }
-                OptEvent::End => break,
-                // The row's spec is empty: no option character is ever
-                // valid, so an `Opt`/`OptArg` event is unreachable by
-                // construction (an option word ends the scan with an
-                // `InvalidOpt` report instead).
-                OptEvent::Opt(_) | OptEvent::OptArg(_, _) => {
-                    unreachable!("times has an empty getopt spec")
-                }
+        match opt.next() {
+            OptEvent::Help => {
+                help = true;
+            }
+            OptEvent::End => {}
+            // The row's spec is empty: no option character is ever
+            // valid, so an `Opt`/`OptArg` event is unreachable by
+            // construction (an option word ends the scan with an
+            // `InvalidOpt` report instead).
+            OptEvent::Opt(_) | OptEvent::OptArg(_, _) => {
+                unreachable!("times has an empty getopt spec")
             }
         }
         help

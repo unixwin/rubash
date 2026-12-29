@@ -25,7 +25,7 @@
 //! `[1]+  Done                       sleep 0.2`. Assertions use the status
 //! word + command text, not the column padding.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn rubash(script: &str) -> (String, String, Option<i32>) {
@@ -61,7 +61,7 @@ fn rubash_in_dir(script: &str, tag: &str) -> (PathBuf, String, String, Option<i3
     )
 }
 
-fn read(dir: &PathBuf, name: &str) -> String {
+fn read(dir: &Path, name: &str) -> String {
     std::fs::read_to_string(dir.join(name)).unwrap_or_default()
 }
 

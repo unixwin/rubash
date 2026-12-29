@@ -19,7 +19,7 @@
 //! only when a deferral happens with checkjobs set.
 //!
 //! rubash has no waitchld/WUNTRACED poller: a stop sent by its
-//! own `kill` is recorded as a DEFERRED mark (src/jobs/table.rs)
+//! own `kill` is recorded as a DEFERRED mark (src/jobs/table/lifecycle.rs)
 //! and published by apply_deferred_state_marks only after an
 //! observation event (the shell blocked on a foreground wait) or
 //! after the mark has aged 5ms past a command boundary. In the
@@ -242,7 +242,7 @@ fn b4_session_exit_says_stopped_jobs() {
     let stdout = &transcript;
     let stderr = &transcript;
     assert_eq!(
-        count(&stderr, "There are stopped jobs."),
+        count(stderr, "There are stopped jobs."),
         2,
         "both typed exits defer for the stopped job:\ntranscript={transcript}"
     );
@@ -259,7 +259,7 @@ fn b4_session_exit_says_stopped_jobs() {
     // failed to list, more means listings beyond the two
     // deferrals.
     assert!(
-        (2..=3).contains(&count(&stdout, "Stopped")),
+        (2..=3).contains(&count(stdout, "Stopped")),
         "checkjobs on: each deferral lists the stopped job:\ntranscript={transcript}"
     );
     assert!(

@@ -24,6 +24,7 @@
 //!    conversion eating the line; ~1% of cycles, load-dependent).
 //!  - `/usr/bin/sleep`: plain group delivery, the child and the
 //!    shell are signaled together.
+//!
 //! Each shape cycles several times in one session: the leak needs
 //! the shell's own delivery to still be unconsumed when the wait
 //! returns, a timing conjunction, so a single cycle can pass on a

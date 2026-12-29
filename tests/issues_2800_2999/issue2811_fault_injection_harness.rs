@@ -134,10 +134,12 @@ fn arm1_spawn_failure_kinds_and_nth_targeting() {
             126,
         ),
     ] {
-        let mut plan = FaultPlan::default();
-        plan.spawn_fail_on = Some(2);
-        plan.spawn_fail_kind = kind;
-        plan.spawn_fail_message = msg;
+        let plan = FaultPlan {
+            spawn_fail_on: Some(2),
+            spawn_fail_kind: kind,
+            spawn_fail_message: msg,
+            ..Default::default()
+        };
 
         let snap = run_with_plan("arm1-kind", plan, |_| {
             format!("{cmd}; echo first=$?; {cmd}; echo second=$?; {cmd}; echo third=$?")
@@ -186,8 +188,10 @@ fn arm1_spawn_failure_seeded_corpus_is_deterministic() {
 #[test]
 fn arm2_fd_watermark_saturation_and_recovery() {
     // Soft limit below SHELL_FD_BASE (10) -> EINVAL, variable stays unset.
-    let mut plan_low = FaultPlan::default();
-    plan_low.fd_watermark = Some(6);
+    let plan_low = FaultPlan {
+        fd_watermark: Some(6),
+        ..Default::default()
+    };
     let snap_low = run_with_plan("arm2-low", plan_low, |_| {
         "exec {v}>/dev/null; echo rc=$? v=${v:-unset}".to_string()
     });
@@ -203,8 +207,10 @@ fn arm2_fd_watermark_saturation_and_recovery() {
     // Soft limit = 14 (outer `{ ... } > out 2> err` holds saved fds 10 and 11)
     // allows fds 12 and 13, saturates on 3rd allocation (EMFILE), and closing
     // `a` allows a subsequent allocation to reuse 12.
-    let mut plan_sat = FaultPlan::default();
-    plan_sat.fd_watermark = Some(14);
+    let plan_sat = FaultPlan {
+        fd_watermark: Some(14),
+        ..Default::default()
+    };
     let snap_sat = run_with_plan("arm2-sat", plan_sat, |_| {
         "exec {a}>/dev/null; r1=$?; \
          exec {b}>/dev/null; r2=$?; \
@@ -256,9 +262,11 @@ fn arm2_fd_watermark_seeded_corpus_is_deterministic() {
 
 #[test]
 fn arm3_eintr_storm_read_and_wait_survive_intact() {
-    let mut plan = FaultPlan::default();
-    plan.eintr_burst_per_op = 5;
-    plan.eintr_max_total = 40;
+    let plan = FaultPlan {
+        eintr_burst_per_op: 5,
+        eintr_max_total: 40,
+        ..Default::default()
+    };
 
     let cmd = external_noop_cmd();
     let snap = run_with_plan("arm3-storm", plan, |dir| {
@@ -352,10 +360,12 @@ fn arm4_write_failure_variants_report_cleanly() {
         (WriteFaultKind::Enospc, "No space left on device"),
         (WriteFaultKind::Eio, "Input/output error"),
     ] {
-        let mut plan = FaultPlan::default();
-        plan.write_fail_on = Some(1);
-        plan.write_fail_kind = kind;
-        plan.write_only_fd = Some(1);
+        let plan = FaultPlan {
+            write_fail_on: Some(1),
+            write_fail_kind: kind,
+            write_only_fd: Some(1),
+            ..Default::default()
+        };
 
         let snap = run_with_plan("arm4-kind", plan, |_| {
             "echo payload > \"$OUT/sink.txt\"; rc=$?; echo \"after=$rc\"".to_string()
@@ -402,10 +412,12 @@ fn gnu_oracle_fault_parity_for_enospc_and_eintr_survival() {
     // 1. GNU Bash 5.3.x oracle for ENOSPC on `echo` (`builtins/common.c:319`
     //    sh_chkwrite): `echo payload > /dev/full` exits 1 and prints
     //    `echo: write error: No space left on device`.
-    let mut enospc_plan = FaultPlan::default();
-    enospc_plan.write_fail_on = Some(1);
-    enospc_plan.write_fail_kind = WriteFaultKind::Enospc;
-    enospc_plan.write_only_fd = Some(1);
+    let enospc_plan = FaultPlan {
+        write_fail_on: Some(1),
+        write_fail_kind: WriteFaultKind::Enospc,
+        write_only_fd: Some(1),
+        ..Default::default()
+    };
 
     let rubash_enospc = run_with_plan("oracle-enospc", enospc_plan, |_| {
         "echo payload > \"$OUT/sink.txt\"; rc=$?; echo \"after=$rc\"".to_string()
@@ -422,9 +434,11 @@ fn gnu_oracle_fault_parity_for_enospc_and_eintr_survival() {
 
     // 2. GNU Bash 5.3.x oracle for EINTR-storm survival: reading lines and
     //    waiting on an external command produces identical stdout/status.
-    let mut eintr_plan = FaultPlan::default();
-    eintr_plan.eintr_burst_per_op = 4;
-    eintr_plan.eintr_max_total = 32;
+    let eintr_plan = FaultPlan {
+        eintr_burst_per_op: 4,
+        eintr_max_total: 32,
+        ..Default::default()
+    };
     let cmd = external_noop_cmd();
     let rubash_eintr = run_with_plan("oracle-eintr", eintr_plan, |dir| {
         std::fs::write(dir.join("input.txt"), "alpha\nbeta\ngamma\n").expect("write input");

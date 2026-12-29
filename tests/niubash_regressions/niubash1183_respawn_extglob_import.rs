@@ -26,6 +26,10 @@
 
 use std::process::Command;
 
+// Every consumer below is a windows-gated transport pin (the procsub
+// birth is windows-only), so the helpers gate with it to stay live in
+// step with their callers.
+#[cfg(windows)]
 fn run_rubash(script: &str) -> (String, String, Option<i32>) {
     let output = Command::new(env!("CARGO_BIN_EXE_rubash"))
         .arg("-c")
@@ -44,6 +48,7 @@ fn run_rubash(script: &str) -> (String, String, Option<i32>) {
 // One definition per line: each line is its own read unit, so the
 // `shopt` on line 1 has flipped the parent's gate before line 2 is
 // parsed (the read-execute cadence) — the plugin-loader contract.
+#[cfg(windows)]
 const DEFINE: &str =
     "shopt -s extglob\n_comp_x() { case $1 in ?(a)) echo hit;; *) echo miss;; esac; }\n";
 
@@ -114,6 +119,22 @@ fn foreign_env_extglob_function_is_rejected() {
     assert_eq!(stdout, "");
     assert!(
         stderr.contains("error importing function definition for `_comp_x'"),
+        "stderr: {stderr}"
+    );
+}
+
+/// rubash#4935: a function parsed while `extglob` is enabled must still
+/// survive transport into an internal process-substitution child after
+/// `shopt -u extglob` disables the option, while the child executes with
+/// `extglob` off (matching GNU bash).
+#[cfg(windows)]
+#[test]
+fn input_procsub_inherits_extglob_function_after_disable() {
+    let (stdout, stderr, code) = run_rubash(&format!("{DEFINE}shopt -u extglob\ncat <(_comp_x a)"));
+    assert_eq!(code, Some(0), "stderr: {stderr}");
+    assert_eq!(stdout, "miss\n");
+    assert!(
+        !stderr.contains("error importing function definition"),
         "stderr: {stderr}"
     );
 }

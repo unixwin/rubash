@@ -21,11 +21,11 @@ pub(super) fn heredoc_delimiters(
             // instead of searching for the first `<<` in the source:
             // arithmetic shifts like `$((x << 2))` or here-strings (`<<<`)
             // would otherwise be mistaken for heredoc operators.
-            // `value` has already undergone quote removal.  Use the token's
-            // raw spelling for the quoted-delimiter decision: with a
-            // partially quoted delimiter such as `E"OF"`, the normalized
-            // value is just `EOF`, so searching the source for that value can
-            // accidentally find the closing delimiter in the body instead.
+            // Use the token's raw spelling both for the quoted-delimiter
+            // decision and for the delimiter text itself: with a partially
+            // quoted delimiter such as `E"OF"`, the normalized value is just
+            // `EOF`, so searching the source for that value can accidentally
+            // find the closing delimiter in the body instead.
             let context = heredoc_operator_context(source, &pair[1].raw);
             // GNU parse.y:643-661: `<<-` is the LESS_LESS_MINUS operator
             // and yields r_deblank_reading_until in ALL THREE grammar
@@ -40,61 +40,24 @@ pub(super) fn heredoc_delimiters(
             // body tabs nor matched a tab-indented terminator line, and
             // the body ran to end-of-input (rubash#2265).
             let strip_tabs = pair[0].value.ends_with("<<-");
-            let value = if strip_tabs {
-                pair[1].value.trim_start_matches('\t').to_string()
-            } else {
-                pair[1].value.clone()
-            };
             // GNU make_cmd.c make_here_document compares body lines with
             // STREQN against `redir_word` — the DEQUOTED delimiter (the `\`
-            // in `<<\)` only quotes it). The token value keeps CTLESC pairs
-            // for the quoted-delimiter flag; collapse them here so `)` can
-            // match a delimiter spelled `\)`.
-            let value = {
-                let mut dequoted = String::with_capacity(value.len());
-                let mut chars = value.chars();
-                while let Some(ch) = chars.next() {
-                    if ch == crate::executor::markers::CTLESC {
-                        if let Some(next) = chars.next() {
-                            dequoted.push(next);
-                        }
-                    } else {
-                        dequoted.push(ch);
-                    }
-                }
-                dequoted
-            };
-            // rubash#738: an escaped quote travels through the word walker as
-            // its DATA_* carrier (`<<E\'OF` reaches here as `E`+DATA_SQUOTE+
-            // `OF`), so the literal text has to be decoded before the body
-            // compares against it — otherwise the terminator `E'OF` never
-            // matched and the heredoc swallowed the rest of the script.
-            let value = crate::executor::markers::decode_word_position_carriers(&value)
-                // An escaped backslash (`<<a\\b` names `a\b`) travels as
-                // DATA_BACKSLASH; the shared decoder leaves it in place for
-                // the expansion walkers, so restore the literal here.
-                .replace(crate::executor::markers::DATA_BACKSLASH, "\\");
-            // An escaped blank in the delimiter word (`<<E\ OF`) travels
-            // as ANSI_C_IFS_GUARD + the blank: the guard is an
-            // expansion-time field-splitting marker, not delimiter text —
-            // GNU's delimiter is the dequoted bytes (`E OF`), and with the
-            // guard left in place the terminator line never compares
-            // equal, so the heredoc swallows the rest of the script
-            // (audit A1 F13). Strip live guards only: an E400-escaped
-            // pair is user data and keeps its E401.
-            let value = {
-                let mut stripped = String::with_capacity(value.len());
-                let mut prev_escape = false;
-                for ch in value.chars() {
-                    if ch == crate::executor::markers::ANSI_C_IFS_GUARD && !prev_escape {
-                        prev_escape = false;
-                        continue;
-                    }
-                    prev_escape = ch == crate::executor::markers::LITERAL_CHAR_ESCAPE;
-                    stripped.push(ch);
-                }
-                stripped
-            };
+            // in `<<\)` only quotes it). The dequote runs on the RAW word:
+            // the transport VALUE cannot answer the escape-or-literal
+            // question for a backslash any more (the #2919 path-escape
+            // collapses `\X` and `\\X` to the same carrier run, so the
+            // blanket DATA_BACKSLASH restore this block used to run turned
+            // `<<\EOF` into the delimiter `\EOF`, the terminator `EOF`
+            // never matched, and the heredoc swallowed the rest of the
+            // script). The shared raw helper subsumes the whole value-side
+            // decode chain (the CTLESC collapse for `<<\)`, the #738
+            // DATA_* quote carriers for `<<E\'OF`, the audit A1 F13
+            // ANSI_C_IFS_GUARD strip for `<<E\ OF`) and decodes ANSI-C
+            // members (`<<E$'\t'F` names `E<TAB>F`).
+            let mut value = super::dequote_heredoc_delimiter(&pair[1].raw);
+            if strip_tabs {
+                value = value.trim_start_matches('\t').to_string();
+            }
             HereDocDelimiter {
                 value,
                 quoted: context.quoted,

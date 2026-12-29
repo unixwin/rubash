@@ -16,9 +16,10 @@
 //!   const) — never write a raw `'\x1f'` / `'\u{E302}'` literal.
 //! - A new marker = a new const + encode/decode pair + a boundary entry in
 //!   `MARKERS`, plus golden coverage: the registry-driven typed-data
-//!   test in `tests/marker_registry_roundtrips.rs` iterates `MARKERS`
+//!   test in `tests/compat_expand/marker_registry_roundtrips.rs` iterates `MARKERS`
 //!   through the core shapes (a new marker gets cells automatically), and
-//!   `tests/marker_leak_golden.rs` (+ its PTY sibling) asserts one cell
+//!   `tests/compat_expand/marker_leak_golden.rs` (rubash#4202 fold; + its PTY
+//!   sibling) asserts one cell
 //!   per output channel that
 //!   sentinel never appears in stdout / `declare -p` / xtrace output on
 //!   marker-free input (the #824 audit moved leak detection out of the
@@ -42,7 +43,8 @@
 //!
 //! Golden rule (amended by the #824 audit): on marker-FREE input no
 //! `MARKERS` codepoint may appear in stdout, `declare -p`, or xtrace output
-//! — asserted by `tests/marker_leak_golden.rs` at the integration boundary.
+//! — asserted by `tests/compat_expand/marker_leak_golden.rs` (rubash#4202
+//!   fold) at the integration boundary.
 //! Input that legitimately carries registry codepoints (user-literal
 //! named-marker ASCII, `$'\uE3xx'` data, raw C0 bytes) decodes to those
 //! codepoints verbatim: the shared decoder's output carries no "leaked
@@ -156,6 +158,14 @@ pub(crate) const PATTERN_LITERAL_BACKSLASH_STR: &str = "\u{18}";
 /// the SUBSCRIPT_CARRIER codepoint — disjoint channel (env-string
 /// payloads, never word text).
 pub(crate) const PARSE_ERROR_FIELD_SEP: char = '\u{1e}';
+
+/// Field separator inside a `__RUBASH_PARSE_ERROR_COND__` follow-on
+/// diagnostic field (`{line}\u{1}{message}`; parser/conditional_command.rs
+/// producer; command_execute.rs, public_accessors/parse_diagnostics.rs,
+/// command_substitution/body_scan.rs and parser/parse_error_view.rs
+/// consumers). A domain-local 0x01 record separator: it never enters word
+/// text (the COND payload is an assignment value on the error node only).
+pub(crate) const PARSE_ERROR_DIAG_SEP: char = '\u{1}';
 
 /// Prefix on a HereDocBody token whose delimiter was found but emitted a
 /// warning (lexer/mod.rs producer; execution_misc.rs and
@@ -567,7 +577,7 @@ pub(crate) fn decode_word_position_carriers(value: &str) -> String {
 /// - CASE_PATTERN_* (NUL prefix): parser reader-state sentinels; NUL
 ///   cannot appear in transport text.
 // `pub(crate)` (not `pub(in crate::executor)`): the registry file is
-// also compiled into the `tests/marker_registry_roundtrips.rs` crate via
+// also compiled into the `tests/compat_expand/marker_registry_roundtrips.rs` crate via
 // `#[path]`, where no `crate::executor` module exists. Still
 // crate-internal — no public surface.
 pub(crate) fn contains_word_marker_bytes(value: &str) -> bool {
@@ -742,6 +752,7 @@ pub(crate) const HASH_ENV_FIELD_SEP: char = SUBSCRIPT_CARRIER;
 // EXACT __RUBASH_SIGNAL_TRAP_STATUS - state key (signal trap status) - serialized across the respawn/subshell boundary; see the owning subsystem
 // EXACT __RUBASH_SOURCED_RC - state key (sourced rc) - serialized across the respawn/subshell boundary; see the owning subsystem
 // EXACT __RUBASH_SPAWNER_PID - state key (spawner pid) - serialized across the respawn/subshell boundary; see the owning subsystem
+// EXACT __RUBASH_SPAWN_PPID - spawn key (emulated ppid) - stamped by a fabricated fork level into a directly spawned child's environment; see the owning subsystem
 // EXACT __RUBASH_STARTUP_FILES_DONE - state key (startup files done) - serialized across the respawn/subshell boundary; see the owning subsystem
 // EXACT __RUBASH_STATE_FILE - state key (state file) - serialized across the respawn/subshell boundary; see the owning subsystem
 // EXACT __RUBASH_SUBSHELL_DEPTH - state key (subshell depth) - serialized across the respawn/subshell boundary; see the owning subsystem
@@ -920,7 +931,7 @@ pub(crate) const MARKERS: &[MarkerInfo] = &[
     },
     MarkerInfo {
         name: "RAW_BYTE_MARKER_ESCAPE",
-        code: RAW_BYTE_MARKER_ESCAPE as u32,
+        code: RAW_BYTE_MARKER_ESCAPE,
         boundaries: &[Boundary::Output, Boundary::Storage],
         user_reachable: false,
     },
@@ -1080,6 +1091,12 @@ pub(crate) const MARKERS: &[MarkerInfo] = &[
     MarkerInfo {
         name: "PARSE_ERROR_FIELD_SEP",
         code: PARSE_ERROR_FIELD_SEP as u32,
+        boundaries: &[Boundary::Storage],
+        user_reachable: true,
+    },
+    MarkerInfo {
+        name: "PARSE_ERROR_DIAG_SEP",
+        code: PARSE_ERROR_DIAG_SEP as u32,
         boundaries: &[Boundary::Storage],
         user_reachable: true,
     },
@@ -1373,7 +1390,9 @@ pub(crate) fn fold_literal_char_escapes(text: &str) -> String {
     while let Some(ch) = chars.next() {
         if ch == LITERAL_CHAR_ESCAPE && chars.peek().is_some_and(|next| is_marker_zone_char(*next))
         {
-            out.push(chars.next().expect("peeked char exists"));
+            if let Some(next) = chars.next() {
+                out.push(next);
+            }
         } else {
             out.push(ch);
         }
@@ -1390,7 +1409,7 @@ pub(crate) fn fold_literal_char_escapes(text: &str) -> String {
 /// family alone leaves E400 pairs unfolded whenever no unrelated
 /// raw-byte pair is present in the same text (rubash#3038).
 pub(crate) fn contains_decodable_transport(text: &str) -> bool {
-    text.contains(char::from_u32(RAW_BYTE_MARKER_ESCAPE).expect("raw-byte escape is a valid char"))
+    char::from_u32(RAW_BYTE_MARKER_ESCAPE).is_some_and(|escape| text.contains(escape))
         || text.contains(LITERAL_CHAR_ESCAPE)
 }
 
@@ -1441,23 +1460,6 @@ pub(crate) fn strip_split_on_spaces_sentinel(value: &str) -> String {
 
 pub(crate) fn strip_ansi_c_ifs_guard(value: &str) -> String {
     replace_ansi_c_ifs_guard(value, "")
-}
-
-/// Decode transport word text to the literal characters a re-LEXER must
-/// see — the source-text boundary used by respawn rendering
-/// (`redirect_target_source_text`) and the here-document delimiter
-/// (`heredoc_delimiter_text`, rubash#1151): CTLESC pairs reduce to their
-/// data character, the DATA_*/ANSI-C quote carriers become what they
-/// denote, the `$name` terminator PARAM_NAME_END_MARKER is dropped (the
-/// re-lex regenerates it from the quoting), and the ANSI_C_IFS_GUARD
-/// field-split transport is stripped. Engine carriers are pre-expansion
-/// artifacts; transporting them into a child that re-parses the text
-/// made the child tag a protocol byte as literal data (rubash#3816).
-pub(crate) fn decode_transport_word_text(value: &str) -> String {
-    let decoded = decode_word_position_carriers(value);
-    let decoded = dequote_ctlesc_pairs(&decoded);
-    let decoded = decoded.replace(PARAM_NAME_END_MARKER, "");
-    strip_ansi_c_ifs_guard(&decoded)
 }
 
 /// Borrowing form of [`strip_ansi_c_ifs_guard`] for hot paths: a value with
@@ -1653,7 +1655,7 @@ pub(crate) fn decode_bare_sentinels_keep_raw_byte_pairs(
 /// and strips it, leaving a dangling E400 introducer where GNU keeps the
 /// user char (rubash#840). A leading pair can never collide (the head
 /// char is E400, not the sentinel), so `trim_start_matches` stays safe.
-pub(crate) fn trim_bare_sentinel_suffix<'a>(value: &'a str, sentinel: char) -> &'a str {
+pub(crate) fn trim_bare_sentinel_suffix(value: &str, sentinel: char) -> &str {
     if !value.ends_with(sentinel) {
         return value;
     }
@@ -1941,10 +1943,13 @@ mod tests {
     /// A new marker below U+0100 that fits neither fails here.
     #[test]
     fn word_marker_byte_predicate_scope_is_enforced() {
-        const OUT_OF_SCOPE_DOMAINS: [&str; 9] = [
+        const OUT_OF_SCOPE_DOMAINS: [&str; 10] = [
             // readline prompt-ignore layer
             "PROMPT_IGNORE_START",
             "PROMPT_IGNORE_END",
+            // parse-error COND follow-on field separator: assignment values
+            // on the error node only, never word text
+            "PARSE_ERROR_DIAG_SEP",
             // compound-assignment / heredoc / array-element transport
             "DEFERRED_COMPOUND_BODY",
             "PREEXPANDED_STDIN_BODY",

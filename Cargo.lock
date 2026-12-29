@@ -188,13 +188,14 @@ checksum = "d6f6ff9a378485b298a5286656da665ba74413d36db0979633275d2e708145d4"
 
 [[package]]
 name = "rubash"
-version = "1.5.7"
+version = "1.5.9"
 dependencies = [
  "libc",
  "os_pipe",
  "pretty_assertions",
  "regex",
  "rubash-build-info",
+ "rubash-token-str",
  "rustc-hash",
  "sha2",
  "signal-hook",
@@ -204,10 +205,14 @@ dependencies = [
 
 [[package]]
 name = "rubash-build-info"
-version = "1.5.7"
+version = "1.5.9"
 dependencies = [
  "sha2",
 ]
+
+[[package]]
+name = "rubash-token-str"
+version = "1.5.7"
 
 [[package]]
 name = "rustc-hash"

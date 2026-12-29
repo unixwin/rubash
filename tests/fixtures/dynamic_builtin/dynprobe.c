@@ -1,5 +1,6 @@
 /*
- * Loadable-builtin fixture for tests/enable_dynamic_loading.rs.
+ * Loadable-builtin fixture for tests/compat_builtins/enable_dynamic_loading.rs
+ * (rubash#4202 fold).
  *
  * This is a real bash-ABI plugin: it exports `rubash_dynprobe_struct`
  * whose layout is exactly `struct builtin` from bash 5.3 builtins.h:53

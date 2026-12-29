@@ -8,15 +8,14 @@ impl Executor {
         initial_depth: usize,
     ) -> Option<usize> {
         let mut nested_loop_depth = initial_depth;
-        for index in start..commands.len() {
-            let command = &commands[index];
+        for (offset, command) in commands[start..].iter().enumerate() {
             if self.command_starts_alias_loop(command) {
                 nested_loop_depth += 1;
                 continue;
             }
             if control_word(command) == Some("done") {
                 if nested_loop_depth == 0 {
-                    return Some(index);
+                    return Some(start + offset);
                 }
                 nested_loop_depth -= 1;
             }

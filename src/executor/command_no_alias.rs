@@ -9,6 +9,29 @@ impl Executor {
         // TODO(builtins/command.def/execute_cmd.c): Bash `command` skips shell
         // functions and aliases while still resolving builtins and PATH. This
         // narrow path is enough for alias.tests cases like `command true`.
+        // rubash#4755 rule (b): the word behind a `command` prefix gets
+        // the same literal-first dequote fallback as a plain command
+        // word (functions are suppressed on this path, so the literal
+        // lookup that gates the fallback is builtin -> PATH only).
+        let mut fallback_cmd;
+        let cmd = if let Some(word) = cmd.words.first() {
+            match super::command_prepare::midword_backslash_fallback_no_function_word(
+                self,
+                word,
+                cmd.word_metadata
+                    .first()
+                    .map(|metadata| metadata.raw.as_str()),
+            ) {
+                Some(dequoted) => {
+                    fallback_cmd = cmd.clone();
+                    fallback_cmd.words[0] = dequoted;
+                    &fallback_cmd
+                }
+                None => cmd,
+            }
+        } else {
+            cmd
+        };
         let Some(word) = cmd.words.first() else {
             self.exit_code = 0;
             return Ok(());
@@ -211,9 +234,7 @@ impl Executor {
         // stdio, bypassing every enclosing redirect).
         let mut stdout = Vec::new();
         let mut stderr = Vec::new();
-        let action = {
-            let row = super::builtin_table::builtin_table_row("command")
-                .expect("command row in BUILTIN_TABLE");
+        let action = if let Some(row) = super::builtin_table::builtin_table_row("command") {
             let mut diag = super::builtin_diag::Diag::new(row, &mut stderr);
             let action = crate::builtins::command::execute_with_io(
                 row,
@@ -223,6 +244,8 @@ impl Executor {
             );
             diag.flush_with(|| self.diagnostic_prolog());
             action?
+        } else {
+            crate::builtins::command::CommandAction::Complete(1)
         };
         self.write_buffered_builtin_output(cmd, &stdout, &stderr)?;
         match action {
@@ -235,6 +258,12 @@ impl Executor {
                 use_standard_path,
             } => {
                 let mut command = cmd.clone();
+                let consumed = cmd.words.len().saturating_sub(words.len());
+                if command.word_metadata.len() == cmd.words.len() {
+                    command.word_metadata.drain(..consumed);
+                } else {
+                    command.word_metadata.clear();
+                }
                 command.words = words;
                 self.execute_command_without_aliases_with_path(&command, use_standard_path)
             }

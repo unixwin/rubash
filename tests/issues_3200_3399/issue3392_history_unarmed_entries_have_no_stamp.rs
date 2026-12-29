@@ -9,7 +9,7 @@
 //!
 //! Expectations measured with GNU bash 5.2.21 (script file, same shapes).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 fn tempdir(tag: &str) -> PathBuf {
@@ -36,7 +36,7 @@ fn run_rubash(tag: &str, script: &str) -> (String, String, PathBuf) {
     )
 }
 
-fn read_hist(dir: &PathBuf, name: &str) -> String {
+fn read_hist(dir: &Path, name: &str) -> String {
     std::fs::read_to_string(dir.join(name)).unwrap_or_default()
 }
 

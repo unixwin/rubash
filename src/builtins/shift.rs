@@ -39,8 +39,12 @@ const EXECUTION_FAILURE: i32 = 1;
 pub fn execute(args: &[String]) -> io::Result<ShiftAction> {
     let mut stdout = io::stdout().lock();
     let mut stderr = io::stderr().lock();
-    let row = crate::executor::builtin_table::builtin_table_row("shift")
-        .expect("shift row in BUILTIN_TABLE");
+    let Some(row) = crate::executor::builtin_table::builtin_table_row("shift") else {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            "shift row missing from BUILTIN_TABLE",
+        ));
+    };
     let mut diag = Diag::new(row, &mut stderr);
     let action = execute_with_io(row, args, &mut diag, &mut stdout)?;
     diag.flush_with(|| {

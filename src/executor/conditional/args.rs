@@ -1,6 +1,7 @@
 use super::super::pattern_contains_glob;
 use super::pattern::{
-    case_pattern_matches, case_pattern_matches_nocase, sides_need_byte_char_matching,
+    case_pattern_matches, case_pattern_matches_nocase, eq_ignore_case_locale,
+    sides_need_byte_char_matching,
 };
 
 pub(in crate::executor) fn is_conditional_file_unary(op: &str) -> bool {
@@ -97,9 +98,7 @@ pub(in crate::executor) fn conditional_regex_operands(args: &[String]) -> Option
 /// evaluation).
 pub(in crate::executor) fn needs_extglob_reassembly(args: &[String]) -> bool {
     args.windows(2).any(|pair| {
-        pair[1] == "("
-            && pair[0] != "!"
-            && pair[0].ends_with(|c: char| matches!(c, '*' | '?' | '+' | '@' | '!'))
+        pair[1] == "(" && pair[0] != "!" && pair[0].ends_with(['*', '?', '+', '@', '!'])
     })
 }
 
@@ -112,22 +111,19 @@ pub(in crate::executor) fn reassemble_extglob_args(args: &[String]) -> Vec<Strin
         // Detect extglob: word ending with *?+@! followed by "("
         if i + 1 < args.len()
             && args[i + 1] == "("
-            && !(args[i] == "!" || args[i] == "!")
-            && args[i].ends_with(|c: char| matches!(c, '*' | '?' | '+' | '@' | '!'))
+            && args[i] != "!"
+            && args[i].ends_with(['*', '?', '+', '@', '!'])
         {
             // Merge everything before the extglob with adjacent non-operator words
             // If the previous result entry is a non-operator word, merge with it
-            let mut merged = if let Some(prev) = result.last() {
-                if !is_conditional_operator(prev)
+            let mut merged = if result.last().is_some_and(|prev| {
+                !is_conditional_operator(prev)
                     && prev != "[["
                     && prev != "]]"
                     && prev != "("
                     && prev != ")"
-                {
-                    result.pop().unwrap()
-                } else {
-                    String::new()
-                }
+            }) {
+                result.pop().unwrap_or_default()
             } else {
                 String::new()
             };
@@ -247,7 +243,7 @@ pub(in crate::executor) fn conditional_pattern_or_string_matches(
             case_pattern_matches(right, left)
         }
     } else if nocase {
-        left.eq_ignore_ascii_case(right)
+        eq_ignore_case_locale(left, right)
     } else {
         left == right
     }

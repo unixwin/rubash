@@ -15,7 +15,7 @@
 //!    pipeline_command`: BANG may only prefix a whole pipeline_command,
 //!    never follow `|` inside a pipe_sequence. `true && ! true`,
 //!    `true; ! true`, `if ! true`, `true | { ! true; }` stay legal.
-//! 3./4. `var=( (1 2) (3 4) )`, `var=(1 [2]=(3 4))` —
+//!    3./4. `var=( (1 2) (3 4) )`, `var=(1 [2]=(3 4))` —
 //!    parse.y:7104-7160 parse_compound_assignment's element loop accepts
 //!    only WORD and ASSIGNMENT_WORD tokens; a `(` token (element position,
 //!    mid-word, or after `[i]=`) hits the yyerror:
@@ -41,7 +41,7 @@ fn rubash_n(script: &str) -> (String, Option<i32>) {
         .output()
         .expect("run rubash -n");
     (
-        String::from_utf8_lossy(&output.stderr).into_owned(),
+        String::from_utf8_lossy(&output.stderr).replace(env!("CARGO_BIN_EXE_rubash"), "bash"),
         output.status.code(),
     )
 }

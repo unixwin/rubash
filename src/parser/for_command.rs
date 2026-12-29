@@ -376,8 +376,8 @@ pub(super) fn parse_for_command(
     let (body_open_delimiter_metadata, body_close_delimiter_metadata) =
         command_body_delimiter_metadata(
             body_kind,
-            do_keyword_metadata.as_ref(),
-            end_keyword_metadata.as_ref(),
+            do_keyword_metadata.as_deref(),
+            end_keyword_metadata.as_deref(),
             body_open_delimiter.as_deref(),
             body_close_delimiter.as_deref(),
         );
@@ -427,13 +427,16 @@ pub(super) fn command_body_delimiters(
 
 pub(super) fn command_body_delimiter_metadata(
     body_kind: CommandBodyKind,
-    do_keyword_metadata: Option<&Box<WordMetadata>>,
-    end_keyword_metadata: Option<&Box<WordMetadata>>,
+    do_keyword_metadata: Option<&WordMetadata>,
+    end_keyword_metadata: Option<&WordMetadata>,
     body_open_delimiter: Option<&str>,
     body_close_delimiter: Option<&str>,
 ) -> (Option<Box<WordMetadata>>, Option<Box<WordMetadata>>) {
     match body_kind {
-        CommandBodyKind::DoDone => (do_keyword_metadata.cloned(), end_keyword_metadata.cloned()),
+        CommandBodyKind::DoDone => (
+            do_keyword_metadata.cloned().map(Box::new),
+            end_keyword_metadata.cloned().map(Box::new),
+        ),
         CommandBodyKind::BraceGroup => (
             body_open_delimiter.map(synthetic_delimiter_metadata),
             body_close_delimiter.map(synthetic_delimiter_metadata),

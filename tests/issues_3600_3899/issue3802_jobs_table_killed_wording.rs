@@ -33,7 +33,7 @@
 //! platforms. Windows verification runs on X299 (rubash.exe) via
 //! native `cargo test`; `scrubbed_cargo` does not apply there.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn rubash_in_dir(script: &str, tag: &str) -> (PathBuf, String, String, Option<i32>) {
@@ -54,7 +54,7 @@ fn rubash_in_dir(script: &str, tag: &str) -> (PathBuf, String, String, Option<i3
     )
 }
 
-fn read(dir: &PathBuf, name: &str) -> String {
+fn read(dir: &Path, name: &str) -> String {
     std::fs::read_to_string(dir.join(name)).unwrap_or_default()
 }
 

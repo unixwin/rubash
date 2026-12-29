@@ -492,7 +492,7 @@ harden() {
 fn issue2033_sourced_harden_module_parses_under_alias_state() {
     let scratch = Scratch::new("t3");
     let script =
-        format!("shopt -s expand_aliases\nalias exit=_Msh_doExit\n. mod.mm\necho T3-FRAME-OK\n");
+        "shopt -s expand_aliases\nalias exit=_Msh_doExit\n. mod.mm\necho T3-FRAME-OK\n".to_string();
     fs::write(scratch.dir.join("mod.mm"), T3).unwrap();
     let (out, err, rc) = scratch.run(&script);
     assert!(

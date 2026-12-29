@@ -178,13 +178,13 @@ pub(in crate::executor) fn is_arithmetic_command_words(words: &[String]) -> bool
     matches!(words, [open, _, close] if open == "((" && close == "))")
 }
 
-pub(in crate::executor) fn echo_args_without_background_marker(args: &[String]) -> Vec<String> {
+pub(in crate::executor) fn echo_args_without_background_marker(args: &[String]) -> &[String] {
     // TODO(parse.y/jobs.c): `&` is a command terminator that launches the
     // preceding command asynchronously. The parser now consumes a source-level
     // `&` (token_actions sets CommandNode::background), so args ending in `&`
     // are field-split expansion data (e.g. echo ${s//?/\\& }) and must be
     // printed. Keep the hook for legacy word shapes that still carry `&`.
-    args.to_vec()
+    args
 }
 
 pub(in crate::executor) fn is_null_device(path: &str) -> bool {
@@ -241,26 +241,45 @@ pub(in crate::executor) fn open_redirect_append(
     path: &std::path::Path,
 ) -> std::io::Result<std::fs::File> {
     #[cfg(windows)]
-    if crate::winuxcmd_fifo::path_is_winuxcmd_fifo(path) {
-        // rubash#1903: an append open of a fifo marker is the write
-        // side of the rendezvous (O_APPEND is meaningless on a pipe,
-        // exactly the device rule below). This is also the flush-side
-        // single pairing open the #1868 walk relies on: the ordered
-        // walk probe-validates the target, and this open is the one
-        // real open GNU performs. The interrupt predicate is the
-        // reduced SIGINT peek — this helper holds no Executor.
-        return crate::winuxcmd_fifo::open_winuxcmd_fifo_write(
-            path,
-            &crate::winuxcmd_fifo::fifo_sigint_pending,
-        );
+    {
+        if crate::winuxcmd_fifo::path_is_winuxcmd_fifo(path) {
+            // rubash#1903: an append open of a fifo marker is the write
+            // side of the rendezvous (O_APPEND is meaningless on a pipe,
+            // exactly the device rule below). This is also the flush-side
+            // single pairing open the #1868 walk relies on: the ordered
+            // walk probe-validates the target, and this open is the one
+            // real open GNU performs. The interrupt predicate is the
+            // reduced SIGINT peek — this helper holds no Executor.
+            return crate::winuxcmd_fifo::open_winuxcmd_fifo_write(
+                path,
+                &crate::winuxcmd_fifo::fifo_sigint_pending,
+            );
+        }
+        // rubash#4793: delegate to fd::open_file_append (GENERIC_WRITE +
+        // EOF seek, with DOS-device fallback) instead of std::fs::OpenOptions::append
+        // (FILE_APPEND_DATA without FILE_WRITE_DATA), so MSYS2/Git Bash children
+        // can write to inherited `>>` handles without EBADF.
+        crate::fd::open_file_append(path).map(crate::fd::handle_to_file)
     }
-    if is_dos_device_path(path) {
-        return std::fs::OpenOptions::new().write(true).open(path);
+    #[cfg(not(windows))]
+    {
+        if is_dos_device_path(path) {
+            return std::fs::OpenOptions::new().write(true).open(path);
+        }
+        std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
     }
-    std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)
+}
+
+/// Existing-file twin of [`open_redirect_append`] (`O_WRONLY|O_APPEND`
+/// without `O_CREAT`). On Windows delegates to [`crate::fd::open_file_append_existing`]
+/// so MSYS2/Git Bash children see `FILE_WRITE_DATA` (rubash#4793).
+pub(in crate::executor) fn open_redirect_append_existing(
+    path: &std::path::Path,
+) -> std::io::Result<std::fs::File> {
+    crate::fd::open_file_append_existing(path).map(crate::fd::handle_to_file)
 }
 
 pub(in crate::executor) fn is_closed_redirect_target(path: &str) -> bool {
@@ -712,7 +731,7 @@ pub(in crate::executor) fn copy_command_substitution_heredoc(
         return;
     }
 
-    while let Some(ch) = chars.next() {
+    for ch in chars.by_ref() {
         source.push(ch);
         if ch == '\n' {
             break;
@@ -1019,92 +1038,17 @@ pub(in crate::executor) fn eval_source_for_reparse(source: &str) -> String {
     // pair and is user data, so only BARE carriers restore; the pair
     // rides through verbatim (keep-pair: the re-parse source is still
     // transport text, rubash#840).
-    let source = crate::executor::markers::restore_bare_sentinels(
+    // GNU builtins/eval.def:49 -> evalstring -> parse_and_execute re-parses the
+    // expanded text verbatim: an unmatched backtick inside double quotes is a
+    // syntax error (`unexpected EOF while looking for matching ``'`, status 2),
+    // never literal data (rubash#4724).
+    crate::executor::markers::restore_bare_sentinels(
         &source,
         &[
             (crate::executor::markers::ANSI_C_QUOTE_MARKER, "'"),
             (crate::executor::markers::ANSI_C_DQUOTE_MARKER, "\""),
         ],
-    );
-    protect_unmatched_double_quoted_backticks(&source)
-}
-
-fn protect_unmatched_double_quoted_backticks(source: &str) -> String {
-    // GNU parse.y:5416-5432 (read_token_word, the backtick arm of the
-    // double-quote scanner) + subst.c:925-932
-    // (string_extract_double_quoted backquote mode): an UNESCAPED backtick
-    // inside double quotes opens a backquote command substitution whose
-    // body keeps its own quoting; the unit ends at the matching unescaped
-    // backtick. `eval 'x="`echo "("`"'` must reach the re-parse with the
-    // substitution intact (rubash#258 BUG_CSUBBTQUOT / modernish
-    // bin/modernish:1580). Only a backtick with no closing partner is
-    // treated as literal data (the original protector's unmatched case)
-    // and travels as the DATA_BACKTICK carrier.
-    let chars: Vec<char> = source.chars().collect();
-    let mut output = String::with_capacity(source.len());
-    let mut index = 0usize;
-    let mut in_single = false;
-    let mut in_double = false;
-    let mut escaped = false;
-    while index < chars.len() {
-        let ch = chars[index];
-        index += 1;
-        if escaped {
-            output.push(ch);
-            escaped = false;
-            continue;
-        }
-        if ch == '\\' {
-            output.push(ch);
-            escaped = true;
-            continue;
-        }
-        match ch {
-            '\'' if !in_double => {
-                in_single = !in_single;
-                output.push(ch);
-            }
-            '"' if !in_single => {
-                in_double = !in_double;
-                output.push(ch);
-            }
-            '`' if in_double && !in_single => {
-                // Scan for the closing unescaped backtick of the backquote
-                // unit; the body is copied verbatim (nested quotes belong
-                // to the inner command).
-                let mut scan = index;
-                let mut unit_escaped = false;
-                let mut close = None;
-                while scan < chars.len() {
-                    let unit_ch = chars[scan];
-                    if unit_escaped {
-                        unit_escaped = false;
-                        scan += 1;
-                        continue;
-                    }
-                    if unit_ch == '\\' {
-                        unit_escaped = true;
-                        scan += 1;
-                        continue;
-                    }
-                    if unit_ch == '`' {
-                        close = Some(scan);
-                        break;
-                    }
-                    scan += 1;
-                }
-                match close {
-                    Some(close) => {
-                        output.extend(&chars[index - 1..=close]);
-                        index = close + 1;
-                    }
-                    None => output.push(crate::executor::markers::DATA_BACKTICK),
-                }
-            }
-            _ => output.push(ch),
-        }
-    }
-    output
+    )
 }
 
 /// GNU lib/sh/random.c state: `rseed` is RANDOM's Park-Miller seed
@@ -1403,8 +1347,13 @@ pub(in crate::executor) fn restore_command_substitution_output(value: &str) -> S
     value
         .replace(crate::executor::markers::DATA_BACKTICK, "`")
         .replace(DATA_DOLLAR, "$")
-        .replace(crate::executor::markers::PROTECTED_BACKSLASH, "\\")
-        .replace(crate::executor::markers::DATA_BACKSLASH, "\\")
+        .replace(
+            [
+                crate::executor::markers::PROTECTED_BACKSLASH,
+                crate::executor::markers::DATA_BACKSLASH,
+            ],
+            "\\",
+        )
         // A `"` that was data inside single quotes travels as DATA_DQUOTE
         // (lexer quotes.rs single-quote arm; registry: Output boundary).
         // The sequential pipeline stage / argv paths decode carriers here,
@@ -1461,7 +1410,7 @@ fn escape_deferred_compound_body_data(value: &str) -> std::borrow::Cow<'_, str> 
         if ch == escape {
             escape_run += 1;
         } else {
-            if ch == deferred && escape_run % 2 == 0 {
+            if ch == deferred && escape_run.is_multiple_of(2) {
                 output.push(escape);
             }
             escape_run = 0;
@@ -1564,7 +1513,7 @@ pub(in crate::executor) fn decode_command_substitution_payload_cow(
     }
     // Tail of the legacy decoder below, factored so both spellings share
     // one implementation (the owned wrapper above delegates here).
-    return std::borrow::Cow::Owned(decode_payload_slow(value));
+    std::borrow::Cow::Owned(decode_payload_slow(value))
 }
 
 fn decode_payload_slow(value: &str) -> String {
@@ -1652,5 +1601,30 @@ mod command_substitution_payload_tests {
     fn leaves_malformed_payload_literal() {
         let input = format!("x{COMSUB_PAYLOAD_SENTINEL}no_semicolon");
         assert_eq!(decode_command_substitution_payload(&input), input);
+    }
+
+    #[test]
+    fn eval_source_for_reparse_preserves_backticks_without_sub_rewrite() {
+        use super::eval_source_for_reparse;
+        // rubash#4724: eval_source_for_reparse must leave backticks untouched
+        // (never rewriting unmatched double-quoted backticks to 0x1a / DATA_BACKTICK)
+        // so both single-quoted literal backticks and genuinely unmatched
+        // double-quoted backticks reach the re-parse with GNU bash semantics.
+        for case in [
+            r#"printf '%s|' '\''"`'"#,
+            r#"printf '%s|' '\' '"`'"#,
+            r#"printf '%s|' '\'"x"'"`'"#,
+            r#"printf '%s|' '\''x"y`'"#,
+            r#"printf '%s|' \$'\' '"`'"#,
+            r#"printf '%s|' $'\\\'' '"`'"#,
+            r#"printf "%s|" "a`b""#,
+            r#"echo "a`b"#,
+        ] {
+            let out = eval_source_for_reparse(case);
+            assert_eq!(
+                out, case,
+                "backtick must not be rewritten to 0x1a for {case}"
+            );
+        }
     }
 }

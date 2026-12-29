@@ -13,9 +13,9 @@
 //! cwd, which never moves after startup:
 //! - the `$(cd X && pwd)` fast path canonicalized the bare target, and
 //! - the `$(<file)` quick read opened the bare operand.
-//! After any earlier cd both therefore named (or failed to find) the
-//! startup tree, while the redirected and plain-subshell forms — which
-//! run the real builtin in the cloned executor — resolved correctly.
+//!   After any earlier cd both therefore named (or failed to find) the
+//!   startup tree, while the redirected and plain-subshell forms — which
+//!   run the real builtin in the cloned executor — resolved correctly.
 //!
 //! The same cluster corrects the fast path's admission: it computes a
 //! pure pathname resolution, so operand forms whose GNU resolution is

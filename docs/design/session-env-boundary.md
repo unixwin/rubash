@@ -316,7 +316,7 @@ former G-03 journal promoted to the storage itself).
 | `#[cfg(test)]` setup/teardown (`locale.rs`, `pwd.rs`, `identity.rs`, `invocation.rs`, `signals/delivery.rs`, `api/consumer_tests.rs`) | tests | **Kept**: test-side fixture setup, not execution paths |
 
 The former rubash#2084/U-2/U-3/Q-D pins (`api/consumer_tests.rs`), the
-G-03 block of `tests/multi_session_isolation.rs` and the
+G-03 block of `tests/compat_runtime_api/multi_session_isolation.rs` and the
 `ms_stopbleed_regressions` class-2 pin now assert the new contract
 directly: a session's writes and removals land in its own view, its
 children see them, siblings never do, and the host's process

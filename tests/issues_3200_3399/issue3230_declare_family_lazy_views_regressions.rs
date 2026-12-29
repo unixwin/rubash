@@ -147,8 +147,8 @@ fn bare_listings_still_carry_functions_in_a_function_heavy_shell() {
         .split("--- declare-p")
         .next()
         .expect("set arm")
-        .splitn(2, "--- set")
-        .nth(1)
+        .split_once("--- set")
+        .map(|x| x.1)
         .expect("set arm body");
     assert!(
         set_arm.contains("big30 ()"),

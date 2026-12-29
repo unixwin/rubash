@@ -5,18 +5,31 @@ impl Executor {
         &mut self,
         cmd: &CommandNode,
     ) -> Result<i32, ExecuteError> {
+        let args = &cmd.words[1..];
+        let is_plain_reset = !args.is_empty()
+            && args[0].len() >= 2
+            && args[0].starts_with('-')
+            && args[0].as_bytes()[1..].iter().all(|&b| b == b'r')
+            && (args.len() == 1 || (args.len() == 2 && args[1] == "--"));
+        if is_plain_reset
+            && crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "hashall")
+        {
+            crate::builtins::hash::reset_command_hash_table(&mut self.shell_state.env_vars);
+            self.write_buffered_builtin_output(cmd, &[], &[])?;
+            return Ok(0);
+        }
         // TODO(redir.c/builtins/hash.def): Redirections are command-level in
         // Bash. This covers `hash -t cat 2>/dev/null` from builtins9.sub.
-        let mut stdout = Vec::new();
-        let mut stderr = Vec::new();
+        let log = super::trap_stack_builtins::OrderedOutputLog::new();
+        let prolog_parts = self.diagnostic_prolog_parts();
         // GNU hash.def never hashes builtins or functions (rubash#1215);
         // the pure builtin cannot see either set, so supply their union.
         let mut unhashable_names: std::collections::HashSet<String> =
             self.shell_state.functions.keys().cloned().collect();
         unhashable_names.extend(builtin_names().iter().map(|name| name.to_string()));
-        let status = {
-            let row =
-                super::builtin_table::builtin_table_row("hash").expect("hash row in BUILTIN_TABLE");
+        let status = if let Some(row) = super::builtin_table::builtin_table_row("hash") {
+            let mut stdout = log.stdout_writer();
+            let mut stderr = log.stderr_writer();
             let mut diag = super::builtin_diag::Diag::new(row, &mut stderr);
             let status = crate::builtins::hash::execute_with_io_and_functions(
                 row,
@@ -25,11 +38,14 @@ impl Executor {
                 &unhashable_names,
                 &mut diag,
                 &mut stdout,
+                &prolog_parts,
             );
-            diag.flush_with(|| self.diagnostic_prolog());
+            diag.flush_with(|| prolog_parts.build(&self.shell_state.env_vars));
             status?
+        } else {
+            1
         };
-        self.write_buffered_builtin_output(cmd, &stdout, &stderr)?;
+        self.write_buffered_builtin_output_chunks(cmd, &log)?;
         Ok(status)
     }
 
@@ -37,13 +53,13 @@ impl Executor {
         &mut self,
         cmd: &CommandNode,
     ) -> Result<i32, ExecuteError> {
-        let mut stdout = Vec::new();
-        let mut stderr = Vec::new();
+        let log = super::trap_stack_builtins::OrderedOutputLog::new();
+        let prolog_parts = self.diagnostic_prolog_parts();
         let mut o_writes: Vec<(String, bool)> = Vec::new();
         let mut login_shell_write = false;
-        let status = {
-            let row = super::builtin_table::builtin_table_row("shopt")
-                .expect("shopt row in BUILTIN_TABLE");
+        let status = if let Some(row) = super::builtin_table::builtin_table_row("shopt") {
+            let mut stdout = log.stdout_writer();
+            let mut stderr = log.stderr_writer();
             let mut diag = super::builtin_diag::Diag::new(row, &mut stderr);
             let status = crate::builtins::shopt::execute_with_io_and_o_writes(
                 row,
@@ -51,11 +67,14 @@ impl Executor {
                 &mut self.shell_state.env_vars,
                 &mut diag,
                 &mut stdout,
+                &prolog_parts,
                 &mut o_writes,
                 &mut login_shell_write,
             );
-            diag.flush_with(|| self.diagnostic_prolog());
+            diag.flush_with(|| prolog_parts.build(&self.shell_state.env_vars));
             status?
+        } else {
+            1
         };
         // GNU builtins/shopt.def:594-606 set_shopt_o_options funnels
         // every `-o` write through builtins/set.def:476-491
@@ -112,7 +131,7 @@ impl Executor {
             self.init_bash_argv();
         }
         self.sync_shopt_rebound_var();
-        self.write_buffered_builtin_output(cmd, &stdout, &stderr)?;
+        self.write_buffered_builtin_output_chunks(cmd, &log)?;
         Ok(status)
     }
 
@@ -144,9 +163,7 @@ impl Executor {
         let mut stdout = Vec::new();
         let mut stderr = Vec::new();
         let umask_before = self.shell_state.env_vars.get("__RUBASH_UMASK").cloned();
-        let status = {
-            let row = super::builtin_table::builtin_table_row("umask")
-                .expect("umask row in BUILTIN_TABLE");
+        let status = if let Some(row) = super::builtin_table::builtin_table_row("umask") {
             let mut diag = super::builtin_diag::Diag::new(row, &mut stderr);
             let status = crate::builtins::umask::execute_with_io(
                 row,
@@ -157,6 +174,8 @@ impl Executor {
             );
             diag.flush_with(|| self.diagnostic_prolog());
             status?
+        } else {
+            1
         };
         // rubash#2084: journal a session-set umask so the root
         // executor's Drop can restore the host's birth value when the

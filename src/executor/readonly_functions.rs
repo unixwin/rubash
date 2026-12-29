@@ -282,8 +282,12 @@ impl Executor {
     {
         // Same Diag-over-the-face's-stderr shape as the export face
         // (Stage-2 ④ Phase 4).
-        let row =
-            crate::executor::builtin_table::builtin_table_row("readonly").expect("readonly row");
+        let Some(row) = crate::executor::builtin_table::builtin_table_row("readonly") else {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                "readonly row missing from BUILTIN_TABLE",
+            ));
+        };
         let mut diag = crate::executor::builtin_diag::Diag::new(row, stderr);
         let mut print = false;
         let operands: Vec<&str> = {
@@ -310,7 +314,6 @@ impl Executor {
                 }
             }
             let operands: Vec<&str> = opt.operands().iter().map(String::as_str).collect();
-            drop(opt);
             if diag.status() != 0 {
                 diag.usage();
                 diag.flush_with(|| self.diagnostic_prolog());
@@ -531,6 +534,20 @@ impl Executor {
                 inherited_ignores,
             );
         }
+        // Propagate configured virtual shell roots across spawned child
+        // processes (rubash#4742). Executor::set_shell_root and
+        // set_machine_shell_root store these internal markers in
+        // shell_state.env_vars without marking them exported (so they stay
+        // out of `export -p` / `declare -x`); forwarding them here ensures
+        // nested rubash / niu processes inherit the parent's virtual-root
+        // resolution and argv translation.
+        for name in ["__RUBASH_SHELL_ROOT", "__RUBASH_MACHINE_SHELL_ROOT"] {
+            if let Some(value) = self.shell_state.env_vars.get(name) {
+                if !value.trim().is_empty() && is_valid_process_env(name, value) {
+                    pairs.supercede(name.to_string(), value.clone());
+                }
+            }
+        }
         for (name, value) in crate::executor::path::required_windows_child_environment_pairs(
             &self.shell_state.env_vars,
         ) {
@@ -539,12 +556,52 @@ impl Executor {
         for (name, value) in self.exported_function_env_pairs() {
             pairs.supercede(name, value);
         }
+        // rubash#4446: when this spawn leaves a fabricated fork level
+        // (bashpid_value != the real pid: an in-process subshell,
+        // command-substitution, or pipeline-stage layer), stamp the
+        // layer's emulated pid as the child's $PPID. The child's real
+        // getppid() names this one hosting process for every layer;
+        // the stamp lets a child shell report the layer that logically
+        // spawned it, validated against the real spawner pid at the
+        // child's startup (ppid_startup_value). Top-level spawns
+        // (layer pid == real pid) need no stamp: getppid already
+        // names the layer.
+        let real_pid = std::process::id();
+        let layer_pid = self.bashpid_value();
+        if layer_pid != real_pid {
+            pairs.supercede(
+                SPAWN_PPID_KEY.to_string(),
+                format!("{layer_pid}:{real_pid}"),
+            );
+        }
         pairs.into_pairs()
     }
 
-    pub(in crate::executor) fn apply_child_environment(&self, process: &mut Command) {
+    /// Populate `process` from an already-composed environment pair list,
+    /// applying the Windows native-child path conversion (`external_env_value`,
+    /// rubash#4064/#5186) when `program` is a native Windows executable.
+    pub(in crate::executor) fn apply_external_child_pairs(
+        &self,
+        process: &mut Command,
+        program: &std::path::Path,
+        #[cfg_attr(not(windows), allow(unused_mut))] mut pairs: Vec<(String, String)>,
+    ) {
+        #[cfg(windows)]
+        {
+            let mut effective_env = self.shell_state.env_vars.clone();
+            for (k, v) in &pairs {
+                effective_env.insert(k.clone(), v.clone());
+            }
+            if crate::executor::path::external_child_uses_native_env(program, &effective_env) {
+                for (name, value) in &mut pairs {
+                    *value = crate::executor::path::external_env_value(name, value, &effective_env);
+                }
+            }
+        }
+        #[cfg(not(windows))]
+        let _ = program;
         process.env_clear();
-        for (name, value) in self.compose_child_environment() {
+        for (name, value) in pairs {
             process.env(
                 name,
                 crate::executor::substitution_metadata::env_value_to_os_string(&value),

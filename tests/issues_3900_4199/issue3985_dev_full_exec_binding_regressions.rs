@@ -25,14 +25,19 @@
 //! stdout / status are exact (the same environment caveat as the
 //! #3312 cells in issue3311_exec_child_fd_delivery).
 
+#[cfg(unix)]
 use std::fs;
+#[cfg(unix)]
 use std::path::{Path, PathBuf};
+#[cfg(unix)]
 use std::process::{Command, Stdio};
 
+#[cfg(unix)]
 const RUBASH: &str = env!("CARGO_BIN_EXE_rubash");
 
 /// The failure must be the child's own ENOSPC write report,
 /// never the shell refusing the binding at redirect time.
+#[cfg(unix)]
 fn assert_child_enospc(stderr: &str) {
     assert!(
         stderr.contains("No space left on device"),
@@ -48,6 +53,7 @@ fn assert_child_enospc(stderr: &str) {
     );
 }
 
+#[cfg(unix)]
 fn scratch(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("rubash-issue3985-{tag}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
@@ -57,6 +63,7 @@ fn scratch(tag: &str) -> PathBuf {
 
 /// Run `body` as a script FILE under rubash with cwd = dir.
 /// Returns (stdout, stderr, status).
+#[cfg(unix)]
 fn rubash_script(dir: &Path, body: &str) -> (String, String, Option<i32>) {
     rubash_script_env(dir, body, false)
 }
@@ -66,6 +73,7 @@ fn rubash_script(dir: &Path, body: &str) -> (String, String, Option<i32>) {
 /// device open fails there, which is exactly the host condition
 /// under which the binding-layer refusal appeared. GNU has no
 /// temp file in this path at all.
+#[cfg(unix)]
 fn rubash_script_env(dir: &Path, body: &str, hostile_tmp: bool) -> (String, String, Option<i32>) {
     let script = dir.join("case.sh");
     fs::write(&script, body).expect("write script fixture");

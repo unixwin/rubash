@@ -58,7 +58,7 @@ fn cd_stage() -> String {
     format!("{} -c 'cd {}'", sq(Path::new(rubash_bin())), CD_ERROR)
 }
 
-fn rubash_file(dir: &PathBuf, script: &str) -> (String, String, Option<i32>) {
+fn rubash_file(dir: &Path, script: &str) -> (String, String, Option<i32>) {
     let script_path = dir.join("probe.sh");
     fs::write(&script_path, script).expect("write probe script");
     let output = Command::new(rubash_bin())

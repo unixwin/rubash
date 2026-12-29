@@ -24,7 +24,7 @@
 //! only (`ls | cat 2>/dev/null`) does not silence the FIRST stage.
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const LS_ERROR: &str = "cannot access '/nonexistent_xyz_probe'";
@@ -51,7 +51,7 @@ fn rubash_c(script: &str) -> (String, String, Option<i32>) {
 
 /// Run `script` as a script FILE under rubash. `dir` is a fresh
 /// per-test directory the script may use for `>file` / `2>file` targets.
-fn rubash_file(dir: &PathBuf, script: &str) -> (String, String, Option<i32>) {
+fn rubash_file(dir: &Path, script: &str) -> (String, String, Option<i32>) {
     let script_path = dir.join("probe.sh");
     fs::write(&script_path, script).expect("write probe script");
     let output = Command::new(rubash_bin())
@@ -74,7 +74,7 @@ fn test_dir(name: &str) -> PathBuf {
     dir
 }
 
-fn read_back(dir: &PathBuf, name: &str) -> String {
+fn read_back(dir: &Path, name: &str) -> String {
     fs::read_to_string(dir.join(name)).unwrap_or_default()
 }
 

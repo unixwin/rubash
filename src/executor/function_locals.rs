@@ -249,22 +249,35 @@ impl Executor {
     /// (set.def:386 set_posix_options). Serialized as `name=0|1` pairs for
     /// the `-` local's value; the posix_vars tail uses a `posixvar:` prefix
     /// so it can never collide with a `set -o` option name.
+    ///
+    /// Built in one buffer from ONE read of the cached option bitmap (the
+    /// row index of `shell_option_names()` is the option's bitmap bit):
+    /// the former shape allocated 32 `format!` Strings, a Vec and the
+    /// joined result per `local -`. The serialized bytes are unchanged.
     pub(in crate::executor) fn current_options_bitmap(&self) -> String {
-        let mut entries: Vec<String> = crate::builtins::set::shell_option_names()
-            .map(|name| {
-                format!(
-                    "{name}={}",
-                    self.shell_state.env_vars.shell_option_enabled(name) as u8
-                )
-            })
-            .collect();
-        for name in Self::POSIX_BITMAP_SHOPTS {
-            entries.push(format!(
-                "posixvar:{name}={}",
-                crate::builtins::shopt::option_enabled(&self.shell_state.env_vars, name) as u8
-            ));
+        let bitmap = self.shell_state.env_vars.shell_option_bitmap();
+        let mut value = String::with_capacity(512);
+        for (bit, name) in crate::builtins::set::shell_option_names().enumerate() {
+            if bit > 0 {
+                value.push_str(DATA_DOLLAR_STR);
+            }
+            value.push_str(name);
+            value.push('=');
+            value.push(if bitmap & (1u64 << bit) != 0 {
+                '1'
+            } else {
+                '0'
+            });
         }
-        entries.join(DATA_DOLLAR_STR)
+        for name in Self::POSIX_BITMAP_SHOPTS {
+            value.push_str(DATA_DOLLAR_STR);
+            value.push_str("posixvar:");
+            value.push_str(name);
+            value.push('=');
+            let on = crate::builtins::shopt::option_enabled(&self.shell_state.env_vars, name);
+            value.push(if on { '1' } else { '0' });
+        }
+        value
     }
 
     /// GNU general.c:82-92 posix_vars: the shopt-level variables the posix
@@ -328,8 +341,25 @@ impl Executor {
             // set::set_shell_option (see options.rs), including the
             // __RUBASH_POSIX_MODE sync.
         }
+        // GNU set.def:386 -> general.c:157-163 set_posix_options assigns
+        // the posix_vars ints directly: no shopt set-funcs, and no
+        // set_bashopts — $BASHOPTS keeps whatever it held (oracle, bash
+        // 5.3.20: after `set -o posix` leaves BASHOPTS a stale snapshot,
+        // a function return that restores `local -` does not refresh
+        // it). Route through the posix-walk setter, which skips the
+        // BASHOPTS rebind, and only for values that actually differ:
+        // each set_option call rebuilds and re-serializes the whole
+        // shopt state, and the five unconditional calls were ~95% of the
+        // cost of returning from a function that used `local -`.
         for (name, enabled) in posixvars {
-            crate::builtins::shopt::set_option(&mut self.shell_state.env_vars, name, enabled);
+            if crate::builtins::shopt::option_enabled(&self.shell_state.env_vars, name) == enabled {
+                continue;
+            }
+            crate::builtins::shopt::set_option_from_posix_walk(
+                &mut self.shell_state.env_vars,
+                name,
+                enabled,
+            );
         }
     }
 
@@ -337,6 +367,15 @@ impl Executor {
         let Some(mut scope) = self.shell_state.local_var_scopes.pop() else {
             return HashSet::new();
         };
+        let attr_scope = self.shell_state.local_attr_scopes.pop().unwrap_or_default();
+        let typed_scope = self
+            .shell_state
+            .local_typed_scopes
+            .pop()
+            .unwrap_or_default();
+        if scope.is_empty() && attr_scope.is_empty() && typed_scope.is_empty() {
+            return HashSet::new();
+        }
         // rubash#1525: the frame's PIPESTATUS (shape, vector)
         // snapshot is not a variable binding — pull it out before
         // the name loop and reinstall it with the restored cell.
@@ -362,12 +401,6 @@ impl Executor {
                 self.apply_options_bitmap(&bitmap);
             }
         }
-        let attr_scope = self.shell_state.local_attr_scopes.pop().unwrap_or_default();
-        let typed_scope = self
-            .shell_state
-            .local_typed_scopes
-            .pop()
-            .unwrap_or_default();
         let mut names = HashSet::new();
         for (name, value) in scope {
             names.insert(name.clone());
@@ -454,7 +487,9 @@ impl Executor {
         &mut self,
         args: &[String],
     ) -> Vec<SavedGlobalDeclareLocal> {
-        if self.shell_state.function_depth == 0 || !declare_args_force_global(args) {
+        if !declare_args_force_global(args)
+            || (self.shell_state.function_depth == 0 && self.tempenv_global_underlay.is_empty())
+        {
             return Vec::new();
         }
 
@@ -473,12 +508,25 @@ impl Executor {
             if !seen.insert(name.to_string()) {
                 continue;
             }
-            let Some(scope_index) = self.visible_local_scope_index(name) else {
+            // Outermost shadow owns the true global binding: a top-level
+            // tempenv recorded before any local scope sits outside all local
+            // scopes; otherwise the outermost (lowest-index) local scope holds
+            // the saved global cell (rubash#4681).
+            let target = if self.tempenv_global_underlay.contains_key(name) {
+                SavedGlobalDeclareTarget::TempenvGlobal
+            } else if let Some(scope_index) = self
+                .shell_state
+                .local_var_scopes
+                .iter()
+                .position(|scope| scope.contains_key(name))
+            {
+                SavedGlobalDeclareTarget::LocalScope(scope_index)
+            } else {
                 continue;
             };
             saved_locals.push(SavedGlobalDeclareLocal {
                 name: name.to_string(),
-                scope_index,
+                target,
                 local_value: self.shell_state.env_vars.get(name).cloned(),
                 local_attrs: capture_var_attrs(&self.shell_state.env_vars, name),
                 local_typed: self.shell_state.variables.get(name).cloned(),
@@ -486,22 +534,31 @@ impl Executor {
         }
 
         for saved in &saved_locals {
-            let scope = &self.shell_state.local_var_scopes[saved.scope_index];
-            let attr_scope = &self.shell_state.local_attr_scopes[saved.scope_index];
-            restore_optional_shell_var(
-                &mut self.shell_state.env_vars,
-                &saved.name,
-                scope.get(&saved.name).cloned().flatten(),
-            );
-            set_var_attrs(
-                &mut self.shell_state.env_vars,
-                &saved.name,
-                attr_scope.get(&saved.name).copied().unwrap_or_default(),
-            );
-            let global_typed = self.shell_state.local_typed_scopes[saved.scope_index]
-                .get(&saved.name)
-                .cloned()
-                .flatten();
+            let (global_env, global_attrs, global_typed) = match saved.target {
+                SavedGlobalDeclareTarget::LocalScope(scope_index) => {
+                    let scope = &self.shell_state.local_var_scopes[scope_index];
+                    let attr_scope = &self.shell_state.local_attr_scopes[scope_index];
+                    (
+                        scope.get(&saved.name).cloned().flatten(),
+                        attr_scope.get(&saved.name).copied().unwrap_or_default(),
+                        self.shell_state.local_typed_scopes[scope_index]
+                            .get(&saved.name)
+                            .cloned()
+                            .flatten(),
+                    )
+                }
+                SavedGlobalDeclareTarget::TempenvGlobal => {
+                    if let Some((_, env_val, typed_val, attrs)) =
+                        self.tempenv_global_underlay.get(&saved.name).cloned()
+                    {
+                        (env_val, attrs, typed_val)
+                    } else {
+                        continue;
+                    }
+                }
+            };
+            restore_optional_shell_var(&mut self.shell_state.env_vars, &saved.name, global_env);
+            set_var_attrs(&mut self.shell_state.env_vars, &saved.name, global_attrs);
             self.shell_state.variables.remove(&saved.name);
             if let Some(variable) = global_typed {
                 let _ = self.shell_state.variables.set(&saved.name, variable);
@@ -527,33 +584,39 @@ impl Executor {
         }
 
         for saved in saved_locals {
-            let Some(scope) = self.shell_state.local_var_scopes.get_mut(saved.scope_index) else {
-                continue;
-            };
-            scope.insert(
-                saved.name.clone(),
-                self.shell_state.env_vars.get(&saved.name).cloned(),
-            );
-            let Some(attr_scope) = self
-                .shell_state
-                .local_attr_scopes
-                .get_mut(saved.scope_index)
-            else {
-                continue;
-            };
-            attr_scope.insert(
-                saved.name.clone(),
-                capture_var_attrs(&self.shell_state.env_vars, &saved.name),
-            );
-            let typed_scope = self
-                .shell_state
-                .local_typed_scopes
-                .get_mut(saved.scope_index);
-            if let Some(typed_scope) = typed_scope {
-                typed_scope.insert(
-                    saved.name.clone(),
-                    self.shell_state.variables.get(&saved.name).cloned(),
-                );
+            match saved.target {
+                SavedGlobalDeclareTarget::LocalScope(scope_index) => {
+                    let Some(scope) = self.shell_state.local_var_scopes.get_mut(scope_index) else {
+                        continue;
+                    };
+                    scope.insert(
+                        saved.name.clone(),
+                        self.shell_state.env_vars.get(&saved.name).cloned(),
+                    );
+                    let Some(attr_scope) = self.shell_state.local_attr_scopes.get_mut(scope_index)
+                    else {
+                        continue;
+                    };
+                    attr_scope.insert(
+                        saved.name.clone(),
+                        capture_var_attrs(&self.shell_state.env_vars, &saved.name),
+                    );
+                    if let Some(typed_scope) =
+                        self.shell_state.local_typed_scopes.get_mut(scope_index)
+                    {
+                        typed_scope.insert(
+                            saved.name.clone(),
+                            self.shell_state.variables.get(&saved.name).cloned(),
+                        );
+                    }
+                }
+                SavedGlobalDeclareTarget::TempenvGlobal => {
+                    if let Some(entry) = self.tempenv_global_underlay.get_mut(&saved.name) {
+                        entry.1 = self.shell_state.env_vars.get(&saved.name).cloned();
+                        entry.2 = self.shell_state.variables.get(&saved.name).cloned();
+                        entry.3 = capture_var_attrs(&self.shell_state.env_vars, &saved.name);
+                    }
+                }
             }
             self.shell_state.variables.remove(&saved.name);
             if let Some(variable) = saved.local_typed {
@@ -570,5 +633,73 @@ impl Executor {
                 saved.local_attrs,
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod local_dash_bitmap_tests {
+    use super::*;
+
+    /// The pre-patch serialization, kept as the byte reference.
+    fn reference_bitmap(executor: &Executor) -> String {
+        let mut entries: Vec<String> = crate::builtins::set::shell_option_names()
+            .map(|name| {
+                format!(
+                    "{name}={}",
+                    executor.shell_state.env_vars.shell_option_enabled(name) as u8
+                )
+            })
+            .collect();
+        for name in Executor::POSIX_BITMAP_SHOPTS {
+            entries.push(format!(
+                "posixvar:{name}={}",
+                crate::builtins::shopt::option_enabled(&executor.shell_state.env_vars, name) as u8
+            ));
+        }
+        entries.join(DATA_DOLLAR_STR)
+    }
+
+    #[test]
+    fn current_options_bitmap_bytes_match_the_reference_serialization() {
+        let mut executor = Executor::new();
+        assert_eq!(
+            executor.current_options_bitmap(),
+            reference_bitmap(&executor)
+        );
+        for (name, on) in [
+            ("errexit", true),
+            ("xtrace", true),
+            ("braceexpand", false),
+            ("vi", true),
+            ("pipefail", true),
+            ("posix", true),
+        ] {
+            crate::builtins::set::set_shell_option(&mut executor.shell_state.env_vars, name, on);
+            assert_eq!(
+                executor.current_options_bitmap(),
+                reference_bitmap(&executor),
+                "after {name}={on}"
+            );
+        }
+    }
+
+    #[test]
+    fn options_bitmap_round_trip_restores_every_option() {
+        let mut executor = Executor::new();
+        let saved = executor.current_options_bitmap();
+        for name in [
+            "errexit",
+            "nounset",
+            "noglob",
+            "pipefail",
+            "posix",
+            "ignoreeof",
+        ] {
+            crate::builtins::set::set_shell_option(&mut executor.shell_state.env_vars, name, true);
+        }
+        assert_ne!(executor.current_options_bitmap(), saved);
+        executor.apply_options_bitmap(&saved);
+        assert_eq!(executor.current_options_bitmap(), saved);
+        assert!(executor.shell_state.env_vars.get("IGNOREEOF").is_none());
     }
 }

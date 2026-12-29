@@ -8,6 +8,7 @@ mod array_element_assignment;
 pub mod assignment;
 pub mod ast_print;
 mod brace_command;
+pub(crate) mod braced_word;
 mod case_command;
 mod command_substitution;
 mod conditional_command;
@@ -18,6 +19,7 @@ mod function_command;
 mod if_command;
 mod loop_command;
 mod nodes;
+pub(crate) mod parse_error_view;
 mod parse_loop;
 pub(crate) mod pathname_pattern;
 mod process_substitution;
@@ -64,7 +66,6 @@ pub(crate) use parse_loop::{
 pub(crate) use process_substitution::{
     raw_word_has_unquoted_process_substitution, verbatim_process_substitution_span,
 };
-pub(crate) use redirections::heredoc_delimiter_text;
 
 use arithmetic_command::*;
 use arithmetic_for::*;

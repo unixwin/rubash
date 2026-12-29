@@ -25,7 +25,7 @@
 //! (script files, cloud oracle): captures below are compared as raw
 //! file bytes.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn tempdir(tag: &str) -> PathBuf {
@@ -55,7 +55,7 @@ fn run_script(tag: &str, script: &str) -> (PathBuf, String, String, Option<i32>)
     )
 }
 
-fn read(dir: &PathBuf, name: &str) -> Vec<u8> {
+fn read(dir: &Path, name: &str) -> Vec<u8> {
     std::fs::read(dir.join(name)).unwrap_or_default()
 }
 

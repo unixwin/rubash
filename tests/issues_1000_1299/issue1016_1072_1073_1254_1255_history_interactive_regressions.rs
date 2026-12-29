@@ -44,7 +44,7 @@ fn scratch(tag: &str) -> PathBuf {
 /// The bounded wait itself is the shared helper in tests/common
 /// (rubash#2197): this binary's private copy carried the pre-#2056
 /// orphan-pipe hang shape and was deleted in favor of it.
-
+///
 /// Spawn `rubash -i` with piped stdio (the repository's interactive
 /// harness form), feed `input`, close stdin, collect both streams.
 fn run_interactive(input: &str, term: &str) -> (String, String) {

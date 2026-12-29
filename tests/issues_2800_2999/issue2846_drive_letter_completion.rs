@@ -12,7 +12,7 @@
 //! multi-letter head, mid-word — keep breaking exactly as GNU's
 //! split does.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use rubash::api::{RunOptions, Session};
 
@@ -36,7 +36,7 @@ fn run(session: &mut Session, line: &str) {
         .unwrap_or_else(|err| panic!("run {line:?} failed: {err:?}"));
 }
 
-fn read(dir: &PathBuf, name: &str) -> String {
+fn read(dir: &Path, name: &str) -> String {
     std::fs::read_to_string(dir.join(name)).expect("probe output written by the hook")
 }
 

@@ -28,7 +28,7 @@
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const BIN: &str = env!("CARGO_BIN_EXE_rubash");
@@ -84,7 +84,7 @@ fn stdout_of(tag: &str) -> (Vec<u8>, PathBuf) {
     (output.stdout, work)
 }
 
-fn expected(work: &PathBuf) -> Vec<u8> {
+fn expected(work: &Path) -> Vec<u8> {
     let w = work.as_os_str().as_bytes();
     let mut out = Vec::new();
     // type "$a" / type "$b"

@@ -251,7 +251,7 @@ mod tests {
 
     #[test]
     fn synthesized_payloads_pass_through() {
-        let err = std::io::Error::new(std::io::ErrorKind::Other, "pipeline stderr reader panicked");
+        let err = std::io::Error::other("pipeline stderr reader panicked");
         assert_eq!(message(&err), "pipeline stderr reader panicked");
     }
 

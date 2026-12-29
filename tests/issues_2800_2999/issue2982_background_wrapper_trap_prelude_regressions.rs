@@ -15,19 +15,19 @@
 //!
 //! This PR's own change (C2) is separate: `reset_traps_for_background_wrapper`
 //! + `background_trap_rearm_source` reset the functrace/errtrace-kept
-//! DEBUG and ERR traps while the wrapper child evaluates its prelude
-//! and re-arm them before the body, closing the window the textual
-//! respawn creates (GNU's forked async child never has it:
-//! execute_cmd.c:1576 execute_in_subshell copies the table whole).
-//! Honesty note: no independently fail-first probe shape for C2 alone
-//! was found — function definitions skip the DEBUG trap (verified on
-//! GNU and rubash: a trap installed before three definitions fires
-//! only for the following command), the wrapper child reads no startup
-//! file ($BASH_ENV is not sourced by the respawned child, probed), and
-//! the prelude is definitions-only, so no trap can fire while the
-//! table is incomplete; the observed trap errors were downstream of the
-//! C1 parse truncation (see REPORT §C2 honesty note). C2 is therefore
-//! defense-in-depth, verified behavior-preserving, not pin-proven.
+//!   DEBUG and ERR traps while the wrapper child evaluates its prelude
+//!   and re-arm them before the body, closing the window the textual
+//!   respawn creates (GNU's forked async child never has it:
+//!   execute_cmd.c:1576 execute_in_subshell copies the table whole).
+//!   Honesty note: no independently fail-first probe shape for C2 alone
+//!   was found — function definitions skip the DEBUG trap (verified on
+//!   GNU and rubash: a trap installed before three definitions fires
+//!   only for the following command), the wrapper child reads no startup
+//!   file ($BASH_ENV is not sourced by the respawned child, probed), and
+//!   the prelude is definitions-only, so no trap can fire while the
+//!   table is incomplete; the observed trap errors were downstream of the
+//!   C1 parse truncation (see REPORT §C2 honesty note). C2 is therefore
+//!   defense-in-depth, verified behavior-preserving, not pin-proven.
 //!
 //! Expectations verified byte-for-byte against GNU Bash 5.3.20
 //! script-file probes (self-compiled oracle).

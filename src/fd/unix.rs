@@ -17,6 +17,9 @@
 use std::os::fd::{FromRawFd, RawFd};
 use std::os::unix::process::ExitStatusExt;
 
+// clippy::upper_case_acronyms: the alias deliberately mirrors the
+// Windows HANDLE twin's spelling so both fd modules read alike.
+#[allow(clippy::upper_case_acronyms)]
 pub type HANDLE = RawFd; // isize-compatible integer fd
 
 /// niubash#519: DOS device names (CON, CONIN$, NUL, COMx, …) are a
@@ -110,6 +113,9 @@ pub fn std_fd_closed_at_exec(fd: u32) -> bool {
 
 /// GNU builtins/read.def fstat gate (`tmsec = tmusec = 0` on S_ISREG):
 /// a regular-file input disables `read -t` entirely.
+// clippy::useless_conversion: the widenings are load-bearing on
+// bionic/darwin where the raw types are narrower than u32.
+#[allow(clippy::useless_conversion)]
 pub fn is_disk_file(h: HANDLE) -> bool {
     let mut st: libc::stat = unsafe { std::mem::zeroed() };
     unsafe {
@@ -131,6 +137,9 @@ pub fn is_disk_file(h: HANDLE) -> bool {
 /// src/executor/external_file_builtins.rs: the libc crate flattens
 /// the timespec's nanoseconds into their own field on every unix
 /// target the suite builds for, and the remaining targets answer 0.
+// clippy::useless_conversion: st_mtime is c_long (i64) on the 64-bit
+// linux targets; the widening is real on armv7 bionic.
+#[allow(clippy::useless_conversion)]
 pub fn fd_stat_parts(h: HANDLE) -> Option<(u64, u64, i64, i64)> {
     let mut st: libc::stat = unsafe { std::mem::zeroed() };
     if unsafe { libc::fstat(h, &mut st) } != 0 {
@@ -151,6 +160,9 @@ pub fn fd_stat_parts(h: HANDLE) -> Option<(u64, u64, i64, i64)> {
     target_os = "macos",
     target_os = "ios",
 ))]
+// clippy::useless_conversion: the field is c_long (i64) on the 64-bit
+// linux targets; the widening is real on armv7 bionic.
+#[allow(clippy::useless_conversion)]
 fn stat_mtime_nsec(st: &libc::stat) -> i64 {
     // glibc, musl and bionic flatten the nanoseconds into their own
     // field; its width follows the target's c_long (i32 on armv7).
@@ -174,6 +186,9 @@ fn stat_mtime_nsec(_st: &libc::stat) -> i64 {
 /// fd slots backed by a real OS pipe (e.g. `exec N< <(...)`, which
 /// stores the pipe reader as a File endpoint) must classify as pipes
 /// (rubash#1467).
+// clippy::useless_conversion: the widenings are load-bearing on
+// bionic/darwin where the raw types are narrower than u32.
+#[allow(clippy::useless_conversion)]
 pub fn is_pipe_handle(h: HANDLE) -> bool {
     let mut st: libc::stat = unsafe { std::mem::zeroed() };
     unsafe {
@@ -205,6 +220,9 @@ pub fn complementary_write_file(h: HANDLE) -> Option<std::fs::File> {
 /// fd-fact classification (rubash#2132) needs the same judgment on
 /// unix, where an inherited socketpair end is otherwise
 /// indistinguishable from a pipe to a mode-only probe.
+// clippy::useless_conversion: the widenings are load-bearing on
+// bionic/darwin where the raw types are narrower than u32.
+#[allow(clippy::useless_conversion)]
 pub fn is_socket_handle(h: HANDLE) -> bool {
     let mut st: libc::stat = unsafe { std::mem::zeroed() };
     unsafe {
@@ -247,6 +265,9 @@ pub fn console_line_input_mode(h: HANDLE) -> bool {
 }
 
 /// S_ISCHR — `test -c` (GNU test.c filetest).
+// clippy::useless_conversion: the widenings are load-bearing on
+// bionic/darwin where the raw types are narrower than u32.
+#[allow(clippy::useless_conversion)]
 pub fn is_char_device_handle(h: HANDLE) -> bool {
     let mut st: libc::stat = unsafe { std::mem::zeroed() };
     unsafe {
@@ -443,6 +464,69 @@ pub fn dup_adopted_fd(fd: u32) -> Option<HANDLE> {
     }
 }
 
+/// Where a run of saved duplicates goes: each to the highest free
+/// descriptor from SHELL_FD_BASE up; the low numbers scripts use are the
+/// last resort (rubash#3917). Copying a whole table (`FdTable::saved_table`)
+/// with one of these is a single walk down the numbers; searching from
+/// the ceiling again for every entry cost N * N probes, 45,000 system
+/// calls per `( : )` with 240 descriptors.
+pub(crate) struct DupSlots {
+    /// Every slot from here up was found taken, or was handed out.
+    unprobed: i32,
+    /// The lowest number a duplicate may take when all others are.
+    last_resort: HANDLE,
+}
+
+impl DupSlots {
+    /// redir.c:86 SHELL_FD_BASE.
+    const FLOOR: HANDLE = 10;
+
+    pub(crate) fn new() -> Self {
+        let ceiling = high_fd_ceiling();
+        if ceiling > 64 {
+            Self {
+                unprobed: ceiling,
+                last_resort: 4,
+            }
+        } else {
+            // A table this small keeps its saves right above the floor and
+            // leaves the few numbers below it to the script.
+            Self {
+                unprobed: Self::FLOOR,
+                last_resort: Self::FLOOR,
+            }
+        }
+    }
+
+    /// Duplicate `fd` close-on-exec onto the next free slot, or with none
+    /// left below the ceiling onto any from the floor up (redir.c:965
+    /// F_DUPFD).
+    pub(crate) fn duplicate(&mut self, fd: HANDLE) -> std::io::Result<HANDLE> {
+        let _move_guard = HIGH_FD_MOVE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(slot) = highest_free_fd(Self::FLOOR, self.unprobed) {
+            self.unprobed = slot;
+            if unsafe { libc::dup2(fd, slot) } >= 0 {
+                unsafe { libc::fcntl(slot, libc::F_SETFD, libc::FD_CLOEXEC) };
+                return Ok(slot);
+            }
+            // Fall through to F_DUPFD_CLOEXEC if a cached high slot became
+            // unusable (e.g. an embedding host lowered soft RLIMIT_NOFILE) or
+            // return the F_DUPFD_CLOEXEC error if `fd` itself is invalid.
+        }
+        self.unprobed = Self::FLOOR;
+        for floor in [Self::FLOOR, self.last_resort] {
+            let low = unsafe { libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, floor) };
+            if low >= 0 {
+                return Ok(low);
+            }
+        }
+        Err(std::io::Error::last_os_error())
+    }
+}
+
+/// Serializes the probe-then-dup2 of `move_to_high_fd` and `DupSlots`.
+static HIGH_FD_MOVE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// GNU general.h:257 HIGH_FD_MAX and general.c:702-733
 /// `move_to_high_fd(fd, check_new=1, maxfd=-1)`: the ceiling a
 /// persistent internal descriptor is moved below — the descriptor
@@ -465,6 +549,54 @@ fn high_fd_ceiling() -> i32 {
     } else {
         n.min(HIGH_FD_MAX as libc::c_long) as i32
     }
+}
+
+/// Numbers probed one at a time before the rest of a range is polled.
+const HIGH_FD_PROBES: i32 = 8;
+
+/// general.c:718 check_new: a failing F_GETFD is a free descriptor.
+fn fd_is_free(fd: HANDLE) -> bool {
+    unsafe { libc::fcntl(fd, libc::F_GETFD, 0) < 0 }
+}
+
+/// The highest free descriptor in `floor..below` (`below` at most
+/// HIGH_FD_MAX), the one general.c:715-719 reaches by probing downwards.
+/// With many descriptors open that was a probe per number on every
+/// `exec N<file` save; on Linux one poll(2) names the free numbers of the
+/// whole range. Nothing is remembered between calls.
+fn highest_free_fd(floor: HANDLE, below: i32) -> Option<HANDLE> {
+    let top = floor.max(below - HIGH_FD_PROBES);
+    if let Some(fd) = (top..below).rev().find(|&fd| fd_is_free(fd)) {
+        return Some(fd);
+    }
+    if top <= floor {
+        return None;
+    }
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    {
+        let mut slots = [libc::pollfd {
+            fd: -1,
+            events: 0,
+            revents: 0,
+        }; HIGH_FD_MAX as usize];
+        if let Some(slots) = slots.get_mut(..(top - floor) as usize) {
+            for (slot, fd) in slots.iter_mut().zip(floor..top) {
+                slot.fd = fd;
+            }
+            // EINVAL (more entries than RLIMIT_NOFILE) or EINTR: probe below.
+            if unsafe { libc::poll(slots.as_mut_ptr(), slots.len() as libc::nfds_t, 0) } >= 0 {
+                // POLLNVAL marks every free number, and also an open O_PATH
+                // descriptor, which dup2 must not overwrite: confirm each.
+                return slots
+                    .iter()
+                    .rev()
+                    .filter(|slot| slot.revents & libc::POLLNVAL != 0)
+                    .map(|slot| slot.fd)
+                    .find(|&fd| fd_is_free(fd));
+            }
+        }
+    }
+    (floor..top).rev().find(|&fd| fd_is_free(fd))
 }
 
 /// rubash#3640: GNU general.c:702 `move_to_high_fd` (check_new=1,
@@ -504,27 +636,20 @@ pub fn move_to_high_fd(fd: HANDLE) -> HANDLE {
     // single-threaded and needs no lock here; serialize the whole
     // scan+dup2+close. The landing band, the cloexec re-arm, and
     // the failure fallbacks are unchanged.
-    static HIGH_FD_MOVE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _move_guard = HIGH_FD_MOVE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let ceiling = high_fd_ceiling();
-    for target in (4..ceiling).rev() {
-        // F_GETFD < 0 means the slot is free (EBADF) — the same probe
-        // GNU's check_new loop runs. `fd` itself is open, so it never
-        // passes this test and can never be dup2'd onto itself.
-        if unsafe { libc::fcntl(target, libc::F_GETFD, 0) } >= 0 {
-            continue;
-        }
-        if unsafe { libc::dup2(fd, target) } < 0 {
-            return fd;
-        }
-        let flags = unsafe { libc::fcntl(target, libc::F_GETFD) };
-        unsafe {
-            libc::fcntl(target, libc::F_SETFD, flags | libc::FD_CLOEXEC);
-            libc::close(fd);
-        }
-        return target;
+    let Some(target) = highest_free_fd(4, high_fd_ceiling()) else {
+        return fd;
+    };
+    // `fd` is open, so it is never `target`.
+    if unsafe { libc::dup2(fd, target) } < 0 {
+        return fd;
     }
-    fd
+    let flags = unsafe { libc::fcntl(target, libc::F_GETFD) };
+    unsafe {
+        libc::fcntl(target, libc::F_SETFD, flags | libc::FD_CLOEXEC);
+        libc::close(fd);
+    }
+    target
 }
 
 /// `move_to_high_fd` for an owned `File`: the returned File owns the
@@ -590,7 +715,7 @@ pub(crate) fn respawn_proof_nonce_bytes(hex: &str) -> Option<[u8; 16]> {
 /// respawn child — a fresh anonymous pipe holding a fresh 16-byte
 /// nonce, with the write end already closed (so the child reads nonce
 /// + EOF whenever it runs), and the read end placed at the lowest free
-/// descriptor >= 100 with CLOEXEC cleared so it survives exec.
+///   descriptor >= 100 with CLOEXEC cleared so it survives exec.
 ///
 /// The nonce is NOT a secret (it rides the environment in the clear
 /// next to the fd number); its job is binding — it ties this pipe to
@@ -1086,6 +1211,10 @@ pub fn open_file_append(path: &std::path::Path) -> std::io::Result<HANDLE> {
     open_wr(path, flags, mode)
 }
 
+pub fn open_file_append_existing(path: &std::path::Path) -> std::io::Result<HANDLE> {
+    open_wr(path, libc::O_WRONLY | libc::O_APPEND, 0o644)
+}
+
 pub fn open_file_readwrite(path: &std::path::Path) -> std::io::Result<HANDLE> {
     let n = unsafe {
         libc::open(
@@ -1199,13 +1328,13 @@ impl SpawnedChild {
             SpawnedChildInner::Std(child) => child.try_wait(),
             SpawnedChildInner::RawFork { pid, status } => {
                 if let Some(done) = status {
-                    return Ok(Some(done.clone()));
+                    return Ok(Some(*done));
                 }
                 let mut raw: libc::c_int = 0;
                 let reaped = unsafe { libc::waitpid(*pid as libc::pid_t, &mut raw, libc::WNOHANG) };
                 if reaped == *pid as libc::pid_t {
                     let done = std::process::ExitStatus::from_raw(raw);
-                    *status = Some(done.clone());
+                    *status = Some(done);
                     Ok(Some(done))
                 } else if reaped == 0 {
                     Ok(None)
@@ -1222,14 +1351,14 @@ impl SpawnedChild {
             SpawnedChildInner::Std(child) => child.wait(),
             SpawnedChildInner::RawFork { pid, status } => {
                 if let Some(done) = status {
-                    return Ok(done.clone());
+                    return Ok(*done);
                 }
                 loop {
                     let mut raw: libc::c_int = 0;
                     let reaped = unsafe { libc::waitpid(*pid as libc::pid_t, &mut raw, 0) };
                     if reaped == *pid as libc::pid_t {
                         let done = std::process::ExitStatus::from_raw(raw);
-                        *status = Some(done.clone());
+                        *status = Some(done);
                         return Ok(done);
                     }
                     if reaped < 0 {
@@ -1621,9 +1750,111 @@ pub fn waitpid_blocking(pid: u32) -> std::io::Result<std::process::ExitStatus> {
     result
 }
 
+/// Wait for at most one observation slice without reaping. Unlike
+/// waitpid_blocking, the wait builtin must check its signal queue
+/// before consuming a status. Return false to use the usual sleep if
+/// pidfds are unavailable (including when the fd limit is reached).
+#[cfg(target_os = "linux")]
+pub(crate) fn poll_procsub_exit(pid: u32, timeout_ms: u16) -> bool {
+    // SAFETY: pidfd_open takes a pid and flags, with no pointer arguments.
+    let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid as libc::pid_t, 0u32) };
+    if fd < 0 {
+        return false;
+    }
+    let mut pfd = libc::pollfd {
+        fd: fd as RawFd,
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    // SAFETY: one initialized pollfd, owned here for this call only.
+    let rc = unsafe { libc::poll(&mut pfd, 1, timeout_ms.into()) };
+    let interrupted =
+        rc < 0 && std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted;
+    close_handle(pfd.fd);
+    rc >= 0 || interrupted
+}
+
+/// Take ownership of a pipe end as a raw fd (coproc endpoints).
+pub fn into_handle(pipe: impl std::os::unix::io::IntoRawFd) -> HANDLE {
+    pipe.into_raw_fd()
+}
+
+/// rubash#4470: Unix has the kernel's controlling-terminal association —
+/// the native open("/dev/tty") fails ENXIO on its own when the session
+/// has none, so the Windows-side deny gate is always off here and the
+/// spelling stays a plain device open.
+pub fn controlling_terminal_missing() -> bool {
+    false
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn dup_slots_walks_down_past_taken_descriptors() {
+        use super::{close_handle, DupSlots};
+        // The order holds only while nothing else opens descriptors or lowers
+        // the limit, so the check runs in a process with no other tests.
+        const ALONE: &str = "RUBASH_TEST_DUP_SLOTS_ALONE";
+        if std::env::var_os(ALONE).is_none() {
+            let out = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "--test-threads=1"])
+                .arg("fd::unix::tests::dup_slots_walks_down_past_taken_descriptors")
+                .env(ALONE, "1")
+                .output()
+                .unwrap();
+            let text = String::from_utf8_lossy(&out.stdout);
+            assert!(out.status.success() && text.contains("1 passed"), "{text}");
+            return;
+        }
+        let null = unsafe { libc::open(c"/dev/null".as_ptr(), libc::O_RDONLY) };
+        assert!(null >= 0);
+        let mut slots = DupSlots::new();
+        let descending = slots.unprobed > DupSlots::FLOOR;
+        let dups: Vec<_> = (0..40).map(|_| slots.duplicate(null).unwrap()).collect();
+        for pair in dups.windows(2) {
+            if descending {
+                assert!(pair[1] < pair[0], "each below the last: {dups:?}");
+            } else {
+                assert!(pair[1] > pair[0], "each above the last: {dups:?}");
+            }
+        }
+        assert!(dups[39] >= DupSlots::FLOOR);
+        for fd in &dups {
+            let flags = unsafe { libc::fcntl(*fd, libc::F_GETFD) };
+            assert_eq!(flags & libc::FD_CLOEXEC, libc::FD_CLOEXEC);
+        }
+        // None left below the ceiling: any number from the floor up.
+        let mut full = DupSlots {
+            unprobed: DupSlots::FLOOR,
+            last_resort: 4,
+        };
+        let low = full.duplicate(null).unwrap();
+        assert!(low >= DupSlots::FLOOR);
+        assert!(slots.duplicate(-1).is_err());
+        dups.into_iter().chain([low, null]).for_each(close_handle);
+    }
+
     use super::*;
+
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    #[test]
+    fn highest_free_fd_passes_over_open_o_path_descriptors() {
+        // poll(2) reports POLLNVAL for an O_PATH descriptor although it is open.
+        let held = unsafe { libc::open(c"/".as_ptr(), libc::O_PATH | libc::O_CLOEXEC) };
+        assert!(held >= 0);
+        // From 100 up, so that free numbers remain below the run. Other tests
+        // lower the process's descriptor limit, so claim nothing without it.
+        let run: Vec<_> = (0..24)
+            .map(|_| unsafe { libc::fcntl(held, libc::F_DUPFD_CLOEXEC, 100) })
+            .filter(|fd| *fd >= 0)
+            .collect();
+        if let Some(&top) = run.iter().max() {
+            if let Some(found) = highest_free_fd(DupSlots::FLOOR, (top + 1).min(HIGH_FD_MAX)) {
+                assert!(!run.contains(&found), "{found} is taken: {run:?}");
+            }
+        }
+        run.into_iter().chain([held]).for_each(close_handle);
+    }
 
     #[test]
     fn duplicate_shares_offset_like_windows() {
@@ -1693,9 +1924,4 @@ mod tests {
         let _ = std::fs::remove_file(&path);
         assert!(status.success(), "child could not read extra fd {extra}");
     }
-}
-
-/// Take ownership of a pipe end as a raw fd (coproc endpoints).
-pub fn into_handle(pipe: impl std::os::unix::io::IntoRawFd) -> HANDLE {
-    pipe.into_raw_fd()
 }

@@ -75,7 +75,7 @@ fn nested_subshell_clears_element_flag() {
         format!("{{ ( cat & wait ); }} < '{f}'"),
         "echo data | { ( cat & wait ); }".to_string(),
         format!("echo data | {{ ( cat & wait ); }} < '{f}'"),
-        format!("echo data | {{ ( cat & wait ); }} > /dev/null"),
+        "echo data | { ( cat & wait ); } > /dev/null".to_string(),
     ] {
         let (stdout, _, _) = rubash(&script);
         assert_eq!(stdout, "", "script: {script}");

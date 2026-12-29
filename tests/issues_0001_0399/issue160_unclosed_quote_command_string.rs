@@ -34,7 +34,7 @@ fn run_c(command: &str) -> (String, String, i32) {
         .expect("spawn rubash -c");
     (
         String::from_utf8_lossy(&output.stdout).into_owned(),
-        String::from_utf8_lossy(&output.stderr).into_owned(),
+        String::from_utf8_lossy(&output.stderr).replace(env!("CARGO_BIN_EXE_rubash"), "bash"),
         output.status.code().unwrap_or(-1),
     )
 }

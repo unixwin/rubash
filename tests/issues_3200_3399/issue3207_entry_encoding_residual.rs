@@ -30,7 +30,7 @@
 //! Harness: in-process host API only (`rubash::api`), the way an
 //! embedding host drives a session; byte-level output assertions.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 const CARRIER: &str = "f\u{1c}g";
 const CARRIER_BYTES: &[u8] = b"f\x1cg";
@@ -44,7 +44,7 @@ fn tmpdir(tag: &str) -> PathBuf {
 fn run_to_file(
     session: &mut rubash::api::Session,
     script: &str,
-    dir: &PathBuf,
+    dir: &Path,
     name: &str,
 ) -> Vec<u8> {
     use rubash::api::RunOptions;
@@ -55,10 +55,10 @@ fn run_to_file(
     std::fs::read(dir.join(name)).expect("output file")
 }
 
-fn base_session(dir: &PathBuf) -> rubash::api::Session {
+fn base_session(dir: &Path) -> rubash::api::Session {
     rubash::api::Session::builder()
         .env("OUT", dir.to_string_lossy().into_owned())
-        .working_directory(dir.clone())
+        .working_directory(dir.to_path_buf())
         .build()
         .expect("session builds")
 }
@@ -69,7 +69,7 @@ fn builder_env_seed_finalization() {
     let mut session = rubash::api::Session::builder()
         .env("OUT", dir.to_string_lossy().into_owned())
         .env("PROBE", CARRIER)
-        .working_directory(dir.clone())
+        .working_directory(dir.to_path_buf())
         .build()
         .expect("session builds");
     // Record the declaration-domain read face for the report.
@@ -93,7 +93,7 @@ fn builder_env_seed_export_child() {
     let mut session = rubash::api::Session::builder()
         .env("OUT", dir.to_string_lossy().into_owned())
         .env("PROBE", CARRIER)
-        .working_directory(dir.clone())
+        .working_directory(dir.to_path_buf())
         .build()
         .expect("session builds");
     let bytes = run_to_file(
@@ -115,7 +115,7 @@ fn builder_env_marker_zone() {
     let mut session = rubash::api::Session::builder()
         .env("OUT", dir.to_string_lossy().into_owned())
         .env("PROBE", arg)
-        .working_directory(dir.clone())
+        .working_directory(dir.to_path_buf())
         .build()
         .expect("session builds");
     let bytes = run_to_file(
@@ -196,7 +196,7 @@ fn builder_env_seed_plain_value_round_trips() {
     let mut session = rubash::api::Session::builder()
         .env("OUT", dir.to_string_lossy().into_owned())
         .env("PROBE", "hello world")
-        .working_directory(dir.clone())
+        .working_directory(dir.to_path_buf())
         .build()
         .expect("session builds");
     let bytes = run_to_file(

@@ -52,6 +52,7 @@ impl Executor {
         // shadow the staged payload. Clear the slot for the element and
         // restore it below — the parent keeps its descriptor.
         let saved_stage_fd0 = self.fd_table.entries.remove(&0);
+        let stdin_rewrites = self.shell_state.env_vars.stdin_rewrites();
 
         let saved_stdout_capture = self.stdout_capture.take();
         let saved_stderr_capture = self.stderr_capture.take();
@@ -89,13 +90,7 @@ impl Executor {
         self.stderr_capture = saved_stderr_capture;
         // In-shell stage: the cursor visible on self is the element's real
         // fd-0 consumption within `input` (execute_cmd.c:2758 lastpipe).
-        let consumed = self
-            .shell_state
-            .env_vars
-            .get(FUNCTION_STDIN_OFFSET)
-            .and_then(|value| value.parse::<usize>().ok())
-            .unwrap_or(0);
-        self.pipeline_stdin_consumed.set(Some(consumed));
+        self.report_stage_stdin(stdin_rewrites, &self.shell_state.env_vars);
         // Restore the ambient fd-0 binding the element replaced (GNU's
         // in-shell dup2 is undone after the element — the shell keeps its
         // own descriptor, redir.c RX_ACTIVE persistence for `exec
@@ -542,13 +537,10 @@ impl Executor {
         };
         // The subshell's FUNCTION_STDIN cursor is the element's fd-0
         // consumption within `input`; report it for the driver writeback.
-        let consumed = subshell
-            .shell_state
-            .env_vars
-            .get(FUNCTION_STDIN_OFFSET)
-            .and_then(|value| value.parse::<usize>().ok())
-            .unwrap_or(0);
-        self.pipeline_stdin_consumed.set(Some(consumed));
+        self.report_stage_stdin(
+            self.shell_state.env_vars.stdin_rewrites(),
+            &subshell.shell_state.env_vars,
+        );
 
         Ok((
             crate::executor::substitution_metadata::bytes_to_shell_text(&output),
@@ -821,7 +813,7 @@ impl Executor {
         // entirely and the body saw the outer values).
         let assignment_raws = (materialized_command.assignment_raws.len()
             == materialized_command.assignments.len())
-        .then(|| materialized_command.assignment_raws.as_slice());
+        .then_some(materialized_command.assignment_raws.as_slice());
         let (temporary_assignments, assignments_failed) = subshell.apply_temporary_assignments(
             &materialized_command.assignments,
             assignment_raws,
@@ -1001,13 +993,10 @@ impl Executor {
             (Err(ExecuteError::BrokenPipe), Ok(_)) => 141,
             (_, Err(error)) | (Err(error), _) => return Err(error),
         };
-        let consumed = subshell
-            .shell_state
-            .env_vars
-            .get(FUNCTION_STDIN_OFFSET)
-            .and_then(|value| value.parse::<usize>().ok())
-            .unwrap_or(0);
-        self.pipeline_stdin_consumed.set(Some(consumed));
+        self.report_stage_stdin(
+            self.shell_state.env_vars.stdin_rewrites(),
+            &subshell.shell_state.env_vars,
+        );
         // Drain output substitutions (none expected for <( ) arguments) and
         // delete the materialized input temp files after the call.
         self.finish_process_substitutions(procsub_files)?;
@@ -1392,13 +1381,10 @@ impl Executor {
             (Err(ExecuteError::BrokenPipe), Ok(_)) => 141,
             (_, Err(error)) | (Err(error), _) => return Err(error),
         };
-        let consumed = subshell
-            .shell_state
-            .env_vars
-            .get(FUNCTION_STDIN_OFFSET)
-            .and_then(|value| value.parse::<usize>().ok())
-            .unwrap_or(0);
-        self.pipeline_stdin_consumed.set(Some(consumed));
+        self.report_stage_stdin(
+            self.shell_state.env_vars.stdin_rewrites(),
+            &subshell.shell_state.env_vars,
+        );
         Ok(Some((
             crate::executor::substitution_metadata::bytes_to_shell_text(&output),
             crate::executor::substitution_metadata::bytes_to_shell_text(&stderr),
@@ -1411,7 +1397,7 @@ impl Executor {
         command: &CommandNode,
         input: &str,
         stdin_inherit: bool,
-        mut preopened: Option<
+        preopened: Option<
             &mut std::collections::HashMap<usize, std::rc::Rc<crate::executor::fd_table::FileFd>>,
         >,
     ) -> Result<Option<(String, String, i32)>, ExecuteError> {
@@ -1441,12 +1427,7 @@ impl Executor {
         let result = if fd_var_failed {
             Ok(Some((String::new(), String::new(), 1)))
         } else {
-            self.execute_external_pipeline_stage_inner(
-                &command,
-                input,
-                stdin_inherit,
-                preopened.as_deref_mut(),
-            )
+            self.execute_external_pipeline_stage_inner(&command, input, stdin_inherit, preopened)
         };
         // rubash#2590: the stage's child has exited by now (the inner
         // funnel reaps it before returning), so settle any own-binding
@@ -1501,11 +1482,13 @@ impl Executor {
         self.expand_command_word(command, 0, name, first_raw)
             .into_iter()
             .map(|word| {
-                crate::executor::command_prepare::restore_pathname_escape_markers(
-                    &word
-                        .replace(crate::executor::markers::PROTECTED_BACKSLASH, "\\")
-                        .replace(crate::executor::markers::DATA_BACKSLASH, "\\"),
-                )
+                crate::executor::command_prepare::restore_pathname_escape_markers(&word.replace(
+                    [
+                        crate::executor::markers::PROTECTED_BACKSLASH,
+                        crate::executor::markers::DATA_BACKSLASH,
+                    ],
+                    "\\",
+                ))
             })
             .collect()
     }
@@ -1541,9 +1524,13 @@ impl Executor {
                 .map(|metadata| metadata.raw.as_str());
             for expanded in self.expand_command_word(command, index, word, raw) {
                 let value = crate::executor::command_prepare::restore_pathname_escape_markers(
-                    &expanded
-                        .replace(crate::executor::markers::PROTECTED_BACKSLASH, "\\")
-                        .replace(crate::executor::markers::DATA_BACKSLASH, "\\"),
+                    &expanded.replace(
+                        [
+                            crate::executor::markers::PROTECTED_BACKSLASH,
+                            crate::executor::markers::DATA_BACKSLASH,
+                        ],
+                        "\\",
+                    ),
                 )
                 .to_string();
                 // \x1d marks a fully quoted word and \x1b a quoted tilde;
@@ -1625,7 +1612,7 @@ impl Executor {
         command: &CommandNode,
         input: &str,
         stdin_inherit: bool,
-        mut preopened: Option<
+        preopened: Option<
             &mut std::collections::HashMap<usize, std::rc::Rc<crate::executor::fd_table::FileFd>>,
         >,
     ) -> Result<Option<(String, String, i32)>, ExecuteError> {
@@ -1890,7 +1877,7 @@ impl Executor {
             .as_deref(),
         );
 
-        self.apply_child_environment(&mut process);
+        let mut pairs = self.compose_child_environment();
         // rubash#3456: snapshot the arithmetic flags so the prefix
         // composition below can be adjudicated before the spawn (the
         // absolute variant below reads them — the host channel already
@@ -1919,7 +1906,7 @@ impl Executor {
             if append {
                 // A pipeline stage's assignments are NOT pre-applied to
                 // the variable table (the direct external path's child
-                // inherits the window binding via apply_child_environment;
+                // inherits the window binding via compose_child_environment;
                 // a stage's table still holds the outer value), so the
                 // spawner composes the window value itself, mirroring
                 // assign_in_env with ASS_APPEND: the target's scalar view
@@ -1928,18 +1915,34 @@ impl Executor {
                 let window = format!("{}{}", self.tempenv_scalar_view(base_name), expanded_value);
                 self.stage_composition_bind(&mut composition_undo, base_name, &window);
                 if is_valid_process_env(base_name, &window) {
-                    process.env(
-                        base_name,
-                        crate::executor::substitution_metadata::env_value_to_os_string(&window),
+                    let value = if cfg!(windows)
+                        && (base_name == "TMPDIR" || base_name.eq_ignore_ascii_case("PATH"))
+                    {
+                        self.child_env_value(base_name, &window)
+                    } else {
+                        window
+                    };
+                    crate::executor::readonly_functions::env_pair_supercede(
+                        &mut pairs,
+                        base_name.to_string(),
+                        value,
                     );
                 }
                 continue;
             }
             self.stage_composition_bind(&mut composition_undo, base_name, expanded_value);
             if is_valid_process_env(base_name, expanded_value) {
-                process.env(
-                    base_name,
-                    crate::executor::substitution_metadata::env_value_to_os_string(expanded_value),
+                let value = if cfg!(windows)
+                    && (base_name == "TMPDIR" || base_name.eq_ignore_ascii_case("PATH"))
+                {
+                    self.child_env_value(base_name, expanded_value)
+                } else {
+                    expanded_value.to_string()
+                };
+                crate::executor::readonly_functions::env_pair_supercede(
+                    &mut pairs,
+                    base_name.to_string(),
+                    value,
                 );
             }
         }
@@ -1954,6 +1957,12 @@ impl Executor {
         if let Some(status) = self.take_prefix_arith_failure_absolute(&prefix_arith_before) {
             return Ok(self.dead_member_stage_result(String::new(), String::new(), status));
         }
+        // rubash#5186: apply the composed child + prefix pairs through the
+        // native-Windows conversion gate so later pipeline stages receive
+        // Windows-form PATH/TMPDIR and converted path variables just like
+        // direct external spawns.
+        self.apply_external_child_pairs(&mut process, &program, pairs);
+        let mut measured_stdin: Option<crate::executor::external_setup::MeasuredStdinFile> = None;
         if fd0_redirect_wins {
             self.apply_external_stdin_redirect(command, &mut process)?;
         } else if stdin_inherit {
@@ -1969,6 +1978,17 @@ impl Executor {
             let duplicated =
                 crate::fd::duplicate_handle_inheritable(handle).map_err(ExecuteError::IoError)?;
             process.stdin(stdio_from_fd_handle(duplicated));
+        } else if self.pipeline_stage_measure_stdin.get() {
+            let payload = crate::executor::substitution_metadata::shell_text_to_raw_bytes(input);
+            if let Some((dup, tracker)) = self.create_measured_stdin_file(&payload) {
+                // rubash#4924: share one open file description with stage 0 so
+                // `pipeline_stdin_consumed` reports actual bytes read rather
+                // than unconditionally claiming `input.len()`.
+                process.stdin(Stdio::from(dup));
+                measured_stdin = Some(tracker);
+            } else {
+                process.stdin(Stdio::piped());
+            }
         } else {
             process.stdin(Stdio::piped());
         }
@@ -2312,12 +2332,8 @@ impl Executor {
         // there, the spawn here) — the stage's fd>=3 delivery binds
         // the gate's descriptions instead of re-opening by path
         // (the probe-then-bind residual of rubash#3828).
-        let stage_fd_delivery_dups = self.apply_external_fd_delivery(
-            command,
-            &mut process,
-            Some(&stage_stdio),
-            preopened.as_deref_mut(),
-        );
+        let stage_fd_delivery_dups =
+            self.apply_external_fd_delivery(command, &mut process, Some(&stage_stdio), preopened);
         // rubash#438: pin the buffered process-substitution pipe read ends at
         // their /dev/fd/N numbers in the child (fork-exec dup2), so the
         // literal argv word resolves through the OS /dev/fd layer.
@@ -2454,6 +2470,37 @@ impl Executor {
                     .is_some_and(|error| super::shell_options::is_broken_pipe_error(&error))
             })
         });
+        // rubash#4620: when this external stage writes to the stage pipe
+        // (`fd1_target == Stdout`, unstreamed) and the downstream stage never
+        // reads stdin (`pipeline_stage_dead_pipe`), draining the capture pipe
+        // to EOF hides the broken pipe from the child — so under `trap '' PIPE`
+        // the child exits 0 and the post-stage boundary check blindly rewrites
+        // PIPESTATUS to silent 141 instead of letting the child observe EPIPE
+        // and emit its own write-error diagnostic. Close the parent's read end
+        // before waiting so the child gets a real kernel EPIPE / SIGPIPE
+        // respecting its inherited SIGPIPE disposition (on non-Unix, which has
+        // no kernel SIGPIPE, only close early when SIGPIPE is ignored so
+        // default/caught dispositions keep silent 141 via the boundary check).
+        let dead_pipe_stage_stdout = self.pipeline_stage_dead_pipe
+            && matches!(fd1_target, OutputTarget::Stdout)
+            && merged_shared_file.is_none()
+            && self.pipeline_stdout_stream.is_none()
+            && {
+                #[cfg(unix)]
+                {
+                    true
+                }
+                #[cfg(not(unix))]
+                {
+                    matches!(
+                        crate::builtins::trap::get_trap_action(
+                            &self.shell_state.env_vars,
+                            "SIGPIPE"
+                        ),
+                        Some(action) if action.is_empty()
+                    )
+                }
+            };
         if let Some(reader) = merged_stage_reader {
             // One pipe carries the merged stream in true write order; drain
             // it while the child runs, then reap. rubash#2020: on Windows
@@ -2463,8 +2510,15 @@ impl Executor {
             // end); unix keeps the plain blocking read-to-EOF-then-wait
             // (the kernel already records group deliveries).
             self.note_foreground_wait();
-            let (status, mut merged) =
-                super::pipeline_exec::wait_pipeline_stage_merged_output(self, &mut child, reader)?;
+            let (status, mut merged) = if dead_pipe_stage_stdout {
+                drop(reader);
+                (
+                    super::pipeline_exec::wait_pipeline_member_interruptibly(self, &mut child)?,
+                    Vec::new(),
+                )
+            } else {
+                super::pipeline_exec::wait_pipeline_stage_merged_output(self, &mut child, reader)?
+            };
             // The child is gone; its stdin pipe is broken, so the payload
             // writer thread (spawned above) has finished or is about to.
             if stdin_writer
@@ -2472,6 +2526,14 @@ impl Executor {
                 .unwrap_or_default()
             {
                 self.pipeline_stage_feed_sigpipe.set(true);
+            }
+            if let Some(tracker) = measured_stdin {
+                let consumed_raw = tracker.finish().unwrap_or(0);
+                let delta = crate::executor::substitution_metadata::shell_text_prefix_for_raw_len(
+                    input,
+                    consumed_raw,
+                );
+                self.pipeline_stdin_consumed.set(Some(delta));
             }
             merged.extend(self.finish_dev_fd_operands(dev_ops));
             if let Some(target) = merged_shared_file {
@@ -2536,6 +2598,9 @@ impl Executor {
             )));
         }
         self.note_foreground_wait();
+        if dead_pipe_stage_stdout {
+            drop(child.stdout.take());
+        }
         // rubash#2020: the drain+wait face of a sequential stage member. On
         // Windows the captured stdout/stderr drain on reader threads while
         // the child wait polls the engine signal mailbox between slices (a
@@ -2552,6 +2617,14 @@ impl Executor {
             .unwrap_or_default()
         {
             self.pipeline_stage_feed_sigpipe.set(true);
+        }
+        if let Some(tracker) = measured_stdin {
+            let consumed_raw = tracker.finish().unwrap_or(0);
+            let delta = crate::executor::substitution_metadata::shell_text_prefix_for_raw_len(
+                input,
+                consumed_raw,
+            );
+            self.pipeline_stdin_consumed.set(Some(delta));
         }
 
         // rubash#2293: stash the dup carriers' payloads for the
@@ -2780,7 +2853,7 @@ impl Executor {
         if command.pipe.is_none() || command.words.len() != 1 {
             return Ok(None);
         }
-        if self.shell_state.aliases.is_empty() {
+        if self.aliases_inactive() {
             return Ok(None);
         }
 

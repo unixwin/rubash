@@ -46,13 +46,11 @@ where
     //    `--'); a lone `-' is not an option word, it is the operand.
     let index = 0;
     let mut operand: Option<&str> = None;
-    while let Some(arg) = args.get(index) {
+    if let Some(arg) = args.get(index) {
         let arg = arg.as_str();
         if arg == "--" {
             operand = args.get(index + 1).map(String::as_str);
-            break;
-        }
-        if arg.len() > 1 && arg.starts_with('-') {
+        } else if arg.len() > 1 && arg.starts_with('-') {
             let option = arg.chars().nth(1).unwrap_or('-');
             writeln!(
                 stderr,
@@ -60,9 +58,9 @@ where
             )?;
             writeln!(stderr, "caller: usage: caller [expr]")?;
             return Ok(EX_USAGE);
+        } else {
+            operand = Some(arg);
         }
-        operand = Some(arg);
-        break;
     }
 
     // 4. No argument: the short form (caller.def:103-105).

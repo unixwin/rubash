@@ -32,6 +32,11 @@ mod array_assignment_exec;
 mod assignment_dispatch;
 mod assignment_expansion;
 mod bind_builtins;
+// rubash#4249 Phase 1: the `bind -x` read-back rides the Session
+// contract face (`api::Session::run_bind_x_command`), so its value
+// type is nameable from the api module — hosts consume it as
+// `rubash::api::BindXRunOutcome`.
+pub use bind_builtins::BindXRunOutcome;
 mod builtin_direct_command;
 mod builtin_redirects;
 mod command_dispatch;
@@ -104,6 +109,7 @@ mod function_locals;
 mod getopts_enable;
 pub mod identity;
 mod init;
+mod spawn_cwd;
 
 pub(crate) use init::spawner_stamp_value;
 pub use init::{
@@ -140,6 +146,7 @@ mod read_io;
 mod read_redirected_fd;
 mod readonly_functions;
 mod shell_options;
+mod stdin_position;
 #[cfg(windows)]
 mod sudo_builtin;
 // Windows-only stand-in (see the module header): unix builds never see it,
@@ -252,8 +259,8 @@ pub(crate) use arrays::{ansic_quote, ansic_shouldquote};
 // builtins::printf, including the drop helper the declare sparse-cell fix
 // needs to preserve the refuse-to-shadow-mirror rule.
 pub(crate) use arrays::{
-    array_value_at, drop_typed_indexed_array, replace_typed_indexed_array,
-    sync_typed_indexed_storage,
+    array_value_at, drop_typed_indexed_array, indexed_array_entries_cached, indexed_array_segment,
+    replace_typed_indexed_array, sync_typed_indexed_storage,
 };
 use builtin_names::*;
 use command_subst_helpers::*;
@@ -268,6 +275,9 @@ use execution_misc::*;
 pub(crate) use external_inner::spawn_error_diagnostic;
 pub(crate) use external_inner::ChildCwdStamp;
 pub(crate) use external_inner::ChildFdSetup;
+// rubash#4471: the CreateProcessW lpCurrentDirectory boundary every
+// external cwd stamp goes through (deep-cwd junction alias on Windows).
+pub(crate) use spawn_cwd::spawn_cwd_for_command;
 // Shared with builtins::exec (rubash#3401 face 3): the simulated-exec
 // waits route through the executor's draining wait; the function lives
 // in external_inner, so it is re-exported here like spawn_error_diagnostic.
@@ -321,6 +331,8 @@ pub struct HostExternalCommandOutput {
     pub status: i32,
 }
 
+// nested aggregate named by its use sites; an alias would only restate it
+#[allow(clippy::type_complexity)]
 struct HostExternalCommandHandler(
     Box<dyn FnMut(&[String], &HashMap<String, String>) -> Option<HostExternalCommandOutput>>,
 );
@@ -594,14 +606,36 @@ impl From<std::io::Error> for ExecuteError {
 /// under `use super::*`.
 pub(crate) use crate::shell::var_table::VarAttrs;
 
+type TempenvSavedBinding = (Option<String>, Option<crate::shell::Variable>, VarAttrs);
+
+#[derive(Debug, Default, Clone)]
+struct TempenvFrameSnapshot {
+    scope_depth: usize,
+    saved: HashMap<String, TempenvSavedBinding>,
+    unset_names: HashSet<String>,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum SavedGlobalDeclareTarget {
+    LocalScope(usize),
+    TempenvGlobal,
+}
+
 #[derive(Debug)]
 struct SavedGlobalDeclareLocal {
     name: String,
-    scope_index: usize,
+    target: SavedGlobalDeclareTarget,
     local_value: Option<String>,
     local_attrs: VarAttrs,
     local_typed: Option<crate::shell::Variable>,
 }
+
+type TempenvGlobalUnderlayEntry = (
+    usize,
+    Option<String>,
+    Option<crate::shell::Variable>,
+    VarAttrs,
+);
 
 /// One parse diagnostic a run produced, in raw carrier form
 /// (unixwin/niubash#863 GAP-2): the GNU-worded message exactly
@@ -734,7 +768,8 @@ pub(crate) enum RedirectProbeVerdict {
     /// may still carry the entry's real effect (a FIFO's rendezvous
     /// open, a net target's connect, an fd-alias re-open, an input
     /// entry's positional probe): only the setup walks skip; the
-    /// mirror keeps its own open.
+    /// mirror keeps its own open, except for a plain filesystem input
+    /// (`input_open_already_probed`).
     ProbedOther,
 }
 
@@ -860,6 +895,7 @@ pub struct Executor {
     comsub_drain_permit: Cell<bool>,
     comsub_parent_exit_armed: Cell<bool>,
     comsub_termsig_pending: Cell<Option<i32>>,
+    comsub_untrapped_termsig_pending: Cell<Option<i32>>,
     /// GNU exit.def:52 (sourced_logout): ~/.bash_logout runs at most once
     /// per shell process (bash_logout, exit.def:156-166).
     bash_logout_sourced: bool,
@@ -1152,6 +1188,8 @@ pub struct Executor {
     /// holding the first binder's saves and land on a different
     /// slot). Both binder restores clear the field. None outside
     /// that bracket.
+    // nested aggregate named by its use sites; an alias would only restate it
+    #[allow(clippy::type_complexity)]
     compound_binder_saves: Option<(usize, usize, Vec<(usize, u32, u32)>)>,
     /// rubash#3998 (rework): the fd slots the CURRENT exec walk
     /// (execute_stdio_only_exec_redirect) has materialized as undo
@@ -1595,6 +1633,18 @@ pub struct Executor {
     /// tempenv value itself (which would otherwise leak back into the
     /// global scope at frame restore).
     tempenv_previous: HashMap<String, (Option<String>, Option<crate::shell::Variable>, VarAttrs)>,
+    /// Per-frame pre-tempenv snapshots in lockstep with `tempenv_marks`, so
+    /// `unset` inside a tempenv-prefixed call pops only the innermost tempenv
+    /// shadow and exposes the underlying binding without corrupting outer
+    /// locals or being clobbered at command exit (rubash#4681).
+    tempenv_frame_snapshots: Vec<TempenvFrameSnapshot>,
+    /// Outermost pre-tempenv global binding snapshot keyed by base name when a
+    /// temporary assignment shadows a global variable (before any local scope
+    /// shadows it). Stores `(owner_frame_depth, env_value, typed_value, attrs)`
+    /// so `declare -g` inside a tempenv-prefixed call updates the underlying
+    /// global binding instead of clobbering the visible tempenv cell, and the
+    /// owning `restore_temporary_assignments` installs the updated global.
+    tempenv_global_underlay: HashMap<String, TempenvGlobalUnderlayEntry>,
     /// GNU variables.c:4485-4525 (push_posix_temp_var): a posix special
     /// builtin's tempenv merged into a function context gets att_propagate
     /// when the bound cell is not a local, so the binding descends into the
@@ -1877,6 +1927,20 @@ pub struct Executor {
     /// rubash#3932: the consumed candidate flag for the walk in flight
     /// (see nofork_spawn_body_candidate_pending).
     pub(crate) nofork_spawn_body_candidate: Cell<bool>,
+    /// rubash#4446: one-shot pass from a body walk to the paren
+    /// dispatch it is about to perform: the walk's tail node is a
+    /// subshell carrying GNU's fork-suppression mark (sole body
+    /// command or connection tail), so the layer it creates is
+    /// transparent for spawn parentage (see ShellState::
+    /// nofork_transparent_depths).
+    pub(crate) nofork_spawn_tail_chain: Cell<bool>,
+    /// rubash#4446: pending/walk pair mirroring the candidate flag's
+    /// discipline, but set for EVERY paren/comsub/procsub body walk —
+    /// the candidate flag is false when the body's tail is itself a
+    /// subshell, which is exactly the walk that must mark the chain.
+    pub(crate) nofork_spawn_body_walk_pending: Cell<bool>,
+    /// rubash#4446: the consumed walk flag (see the pending flag).
+    pub(crate) nofork_spawn_body_walk: Cell<bool>,
     /// rubash#3932: whether the armed face admits command redirects —
     /// false for the paren/comsub faces (should_optimize_fork's
     /// redirects==0 arm, evalstring.c:106-117 with subshell==0) and true
@@ -1977,7 +2041,7 @@ pub struct Executor {
     /// cursor. The substitution runs on `&self`; stash the child's final
     /// cursor plus a fingerprint of the shared buffer and apply it lazily at
     /// the next `&mut self` stdin consumer.
-    comsub_stdin_writeback: Cell<Option<(usize, u64)>>,
+    comsub_stdin_writeback: RefCell<Option<stdin_position::StdinWriteback>>,
     /// GNU execute_cmd.c execute_pipeline gives the first pipeline element
     /// the shell's own fd 0: the shared open-file cursor advances only by
     /// what the element actually read. Stage helpers run on subshell clones
@@ -1985,6 +2049,14 @@ pub struct Executor {
     /// through this cell and folded into FUNCTION_STDIN_OFFSET by the
     /// pipeline driver (initial_pipeline_input must not eagerly drain).
     pipeline_stdin_consumed: Cell<Option<usize>>,
+    /// The stage's stdin buffer, when the stage rewrote it: the offset in
+    /// `pipeline_stdin_consumed` indexes this one.
+    pipeline_stdin_rewritten: RefCell<Option<String>>,
+    /// rubash#4924: set around stage-0 execution when the stage's stdin comes
+    /// from an enclosing buffered channel (`FUNCTION_STDIN` or an fd-0 alias)
+    /// so `execute_external_pipeline_stage_inner` hands the child a shared-offset
+    /// measured file instead of a pipe that unconditionally claims full consumption.
+    pipeline_stage_measure_stdin: Cell<bool>,
     /// Set by a sequential pipeline stage that wired the child's fd 1/fd 2
     /// DIRECTLY onto their ordered targets (both fds sharing one open file
     /// description — `>f 2>&1`, `>f |&`): the driver then skips
@@ -2053,6 +2125,8 @@ pub struct Executor {
     /// materialize the very file the discarded element must never
     /// create. Same shape as `pipeline_stage_restricted_refused` above.
     pipeline_stage_bad_substitution_discarded: Cell<bool>,
+    // nested aggregate named by its use sites; an alias would only restate it
+    #[allow(clippy::type_complexity)]
     pipeline_stage_word_memo:
         RefCell<Option<HashMap<(usize, String, Option<String>), Vec<String>>>>,
     pipeline_stage_added_errexit_suppression: Cell<bool>,
@@ -2216,6 +2290,8 @@ pub struct Executor {
     /// `cmd.redirects` position. The tuple's String is the expanded
     /// target the producing walk saw — a consumer adopts only on an
     /// exact match, so a stale entry can never bind the wrong file.
+    // nested aggregate named by its use sites; an alias would only restate it
+    #[allow(clippy::type_complexity)]
     pub(crate) pending_preopened_redirects: std::cell::RefCell<
         std::collections::HashMap<
             usize,
@@ -2514,6 +2590,8 @@ pub struct Executor {
     /// close record (`{var}<&-`), whose variable still names the
     /// CALLER's descriptor: undo must close the former, never the
     /// latter (rubash#2281).
+    // nested aggregate named by its use sites; an alias would only restate it
+    #[allow(clippy::type_complexity)]
     fd_var_external_undo: Vec<(
         String,
         Option<String>,
@@ -2822,6 +2900,9 @@ pub struct Executor {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod expw_perf_tests;
 
 #[cfg(test)]
 mod splits_gate;

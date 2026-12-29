@@ -332,6 +332,8 @@ impl Executor {
         result
     }
 
+    // wide flat parameter list mirrors the upstream bash call shape
+    #[allow(clippy::too_many_arguments)]
     fn expand_embedded_parameters_inner(
         &self,
         word: &str,
@@ -346,7 +348,13 @@ impl Executor {
         // GNU Bash handles quoting state, operators like ${name:-word},
         // positional/special parameters, arrays, command substitution, and IFS
         // word splitting here. Keep extending this toward subst.c semantics.
-        let mut output = String::new();
+        if word
+            .bytes()
+            .all(|b| (0x20..0x7f).contains(&b) && !matches!(b, b'$' | b'`' | b'\\' | b'\'' | b'"'))
+        {
+            return word.to_string();
+        }
+        let mut output = String::with_capacity(word.len());
         let mut chars = word.chars().peekable();
         let mut in_double = false;
         // Hoisted-carrier quote state (expand_assignment_value_hoisting):
@@ -376,25 +384,35 @@ impl Executor {
 
         while let Some(ch) = chars.next() {
             if let Some(span_start) = quoted_span_start.take() {
-                let ifs = self.current_ifs();
-                // subst.c:11535/12103-12107 — a word carrying W_SPLITSPACE
-                // (the sentinel an unquoted $*/${*} piece emitted under a
-                // set-null IFS) splits on " ": a quoted-site span's ' ' is
-                // CTLESC-protected data in GNU, so it joins the protected
-                // set exactly like a literal IFS char.
-                let splitspace = crate::executor::markers::contains_split_on_spaces_sentinel(
-                    &output[..span_start.min(output.len())],
-                );
-                let ifs = if splitspace {
-                    format!("{ifs} ")
+                if output.len() == span_start {
+                    // rubash#4682: an empty quoted expansion anchors its own
+                    // empty field when adjacent to an unquoted expansion.
+                    output.push(crate::executor::markers::QUOTED_NULL_MARKER);
                 } else {
-                    ifs.to_string()
-                };
-                crate::executor::markers::protect_ifs_chars_in_span(&mut output, span_start, &ifs);
-                // rubash#4444 follow-up: mirror of the mut walker —
-                // the quoted span's glob metacharacters take CTLESC
-                // protection too.
-                crate::executor::markers::protect_glob_chars_in_span(&mut output, span_start);
+                    let ifs = self.current_ifs();
+                    // subst.c:11535/12103-12107 — a word carrying W_SPLITSPACE
+                    // (the sentinel an unquoted $*/${*} piece emitted under a
+                    // set-null IFS) splits on " ": a quoted-site span's ' ' is
+                    // CTLESC-protected data in GNU, so it joins the protected
+                    // set exactly like a literal IFS char.
+                    let splitspace = crate::executor::markers::contains_split_on_spaces_sentinel(
+                        &output[..span_start.min(output.len())],
+                    );
+                    let ifs = if splitspace {
+                        format!("{ifs} ")
+                    } else {
+                        ifs.to_string()
+                    };
+                    crate::executor::markers::protect_ifs_chars_in_span(
+                        &mut output,
+                        span_start,
+                        &ifs,
+                    );
+                    // rubash#4444 follow-up: mirror of the mut walker —
+                    // the quoted span's glob metacharacters take CTLESC
+                    // protection too.
+                    crate::executor::markers::protect_glob_chars_in_span(&mut output, span_start);
+                }
             }
             let was_literal_escape = prev_literal_escape;
             prev_literal_escape = ch == crate::executor::markers::LITERAL_CHAR_ESCAPE;
@@ -729,7 +747,7 @@ impl Executor {
                 // within the word (header line offset + comsub ordinal);
                 // the mark is set at the dispatch below.
                 let site_prefix_newlines = word
-                    [..word.len() - chars.clone().collect::<String>().len()]
+                    [..word.len() - chars.clone().map(char::len_utf8).sum::<usize>()]
                     .matches('\n')
                     .count();
                 let site_ordinal = comsub_ordinal;
@@ -1280,12 +1298,14 @@ impl Executor {
                         );
                     synthetic.push('}');
                     let name = synthetic[2..synthetic.len() - 1].to_string();
-                    if self.no_closing_brace_verdict(
-                        &name,
-                        terminated,
-                        in_double || double_quoted || heredoc,
-                        &format!("\"{word}\""),
-                    ) {
+                    if !terminated
+                        && self.no_closing_brace_verdict(
+                            &name,
+                            terminated,
+                            in_double || double_quoted || heredoc,
+                            &format!("\"{word}\""),
+                        )
+                    {
                         continue;
                     }
                     if double_quoted {
@@ -1342,7 +1362,7 @@ impl Executor {
                                 self.posix_mode_enabled(),
                             )
                         {
-                            let value = self.parameter_error_value(&error_name);
+                            let value = self.parameter_error_value(error_name);
                             let is_error = if require_non_empty {
                                 value.as_deref().map(str::is_empty).unwrap_or(true)
                             } else {
@@ -1365,7 +1385,7 @@ impl Executor {
                                     // decode it through the sanctioned
                                     // visible-text face before printing.
                                     crate::locale::decode_to_visible_text(
-                                        &self.expand_parameter_word(&message),
+                                        &self.expand_parameter_word(message),
                                     )
                                 };
                                 // rubash#3499: one diagnostic per latch
@@ -1524,7 +1544,7 @@ impl Executor {
                     // the word — one ordinal per `$(` span, arithmetic
                     // resolutions included, matching the mutable walker.
                     let site_prefix_newlines = word
-                        [..word.len() - chars.clone().collect::<String>().len()]
+                        [..word.len() - chars.clone().map(char::len_utf8).sum::<usize>()]
                         .matches('\n')
                         .count();
                     let site_ordinal = comsub_ordinal;
@@ -1568,6 +1588,15 @@ impl Executor {
                                     self.diagnostic_prefix()
                                 );
                             }
+                            continue;
+                        }
+                        // rubash#4768: GNU expand_arith_string expands nested
+                        // parameter/command/arithmetic substitutions inside
+                        // `$((...))` before evalexp (matching parameter_core.rs).
+                        // `expand_arithmetic_special_parameters` above already
+                        // protected arithmetic-level quotes/escapes for this pass.
+                        let expression = self.expand_embedded_parameters(&expression);
+                        if self.shell_state.parameter_bad_substitution.get() {
                             continue;
                         }
                         // GNU evalexp applies the writes of an arithmetic
@@ -1876,7 +1905,11 @@ impl Executor {
                         // before evalexp — only on the route the gate
                         // above selected (rubash#2374/#2375).
                         let expression = if route_has_expansion_char {
-                            std::borrow::Cow::Borrowed(expression.as_str())
+                            let expanded = self.expand_embedded_parameters(&expression);
+                            if self.shell_state.parameter_bad_substitution.get() {
+                                continue;
+                            }
+                            std::borrow::Cow::Owned(expanded)
                         } else {
                             crate::executor::arithmetic::arith_string_quote_removal(&expression)
                         };
@@ -2006,24 +2039,28 @@ impl Executor {
         // end of the word (the loop-top close only fires when another
         // character follows the expansion).
         if let Some(span_start) = quoted_span_start.take() {
-            let ifs = self.current_ifs();
-            // subst.c:11535/12103-12107 — a word carrying W_SPLITSPACE
-            // (the sentinel an unquoted $*/${*} piece emitted under a
-            // set-null IFS) splits on " ": a quoted-site span's ' ' is
-            // CTLESC-protected data in GNU, so it joins the protected
-            // set exactly like a literal IFS char.
-            let splitspace = crate::executor::markers::contains_split_on_spaces_sentinel(
-                &output[..span_start.min(output.len())],
-            );
-            let ifs = if splitspace {
-                format!("{ifs} ")
+            if output.len() == span_start {
+                output.push(crate::executor::markers::QUOTED_NULL_MARKER);
             } else {
-                ifs.to_string()
-            };
-            crate::executor::markers::protect_ifs_chars_in_span(&mut output, span_start, &ifs);
-            // rubash#4444 follow-up: glob half, as at the loop-top
-            // close above.
-            crate::executor::markers::protect_glob_chars_in_span(&mut output, span_start);
+                let ifs = self.current_ifs();
+                // subst.c:11535/12103-12107 — a word carrying W_SPLITSPACE
+                // (the sentinel an unquoted $*/${*} piece emitted under a
+                // set-null IFS) splits on " ": a quoted-site span's ' ' is
+                // CTLESC-protected data in GNU, so it joins the protected
+                // set exactly like a literal IFS char.
+                let splitspace = crate::executor::markers::contains_split_on_spaces_sentinel(
+                    &output[..span_start.min(output.len())],
+                );
+                let ifs = if splitspace {
+                    format!("{ifs} ")
+                } else {
+                    ifs.to_string()
+                };
+                crate::executor::markers::protect_ifs_chars_in_span(&mut output, span_start, &ifs);
+                // rubash#4444 follow-up: glob half, as at the loop-top
+                // close above.
+                crate::executor::markers::protect_glob_chars_in_span(&mut output, span_start);
+            }
         }
 
         // rubash#2216: DATA_BACKSLASH bytes in the output are data
@@ -2057,17 +2094,61 @@ impl Executor {
             crate::executor::markers::PROTECTED_LITERAL_BACKSLASH;
         const PROTECTED_LITERAL_DOLLAR: char = crate::executor::markers::PROTECTED_LITERAL_DOLLAR;
         let mut escaped_dollar_protected = String::with_capacity(word.len());
-        let mut chars = word.chars().peekable();
-        while let Some(ch) = chars.next() {
+        let chars: Vec<char> = word.chars().collect();
+        let mut idx = 0usize;
+        while idx < chars.len() {
+            let ch = chars[idx];
+            // rubash#4653: `\$` inside a nested `$(...)`, `${...}`, or `` `...` ``
+            // belongs to that inner substitution's own quoting context and must
+            // not be rewritten by the outer pattern-level backslash pass.
+            if ch == '$' && chars.get(idx + 1) == Some(&'(') {
+                if let Some(end) = crate::lexer::skip_parenthesized_unit_corrected(&chars, idx + 1)
+                {
+                    escaped_dollar_protected.extend(chars[idx..end].iter());
+                    idx = end;
+                    continue;
+                }
+            }
+            if ch == '$' && chars.get(idx + 1) == Some(&'{') {
+                let after: String = chars[idx + 2..].iter().collect();
+                if let Some(end_chars) =
+                    crate::executor::parameter_ops::matching_parameter_brace(&after)
+                        .and_then(|end| after.get(..end))
+                        .map(|prefix| prefix.chars().count())
+                {
+                    escaped_dollar_protected.extend(chars[idx..idx + 2 + end_chars + 1].iter());
+                    idx += 2 + end_chars + 1;
+                    continue;
+                }
+            }
+            if ch == '`' {
+                escaped_dollar_protected.push(ch);
+                idx += 1;
+                while idx < chars.len() {
+                    let bt = chars[idx];
+                    escaped_dollar_protected.push(bt);
+                    idx += 1;
+                    if bt == '\\' && idx < chars.len() {
+                        escaped_dollar_protected.push(chars[idx]);
+                        idx += 1;
+                        continue;
+                    }
+                    if bt == '`' {
+                        break;
+                    }
+                }
+                continue;
+            }
             if ch == '\\' {
                 let mut slash_count = 1usize;
-                while chars.peek() == Some(&'\\') {
-                    chars.next();
+                idx += 1;
+                while idx < chars.len() && chars[idx] == '\\' {
+                    idx += 1;
                     slash_count += 1;
                 }
-                if chars.peek() == Some(&'$') {
+                if chars.get(idx) == Some(&'$') {
                     if matches!(slash_count % 4, 1 | 2) {
-                        chars.next();
+                        idx += 1;
                         escaped_dollar_protected.push(PROTECTED_LITERAL_DOLLAR);
                     } else {
                         // Three or four source slashes leave one quoting
@@ -2084,6 +2165,7 @@ impl Executor {
                 }
             } else {
                 escaped_dollar_protected.push(ch);
+                idx += 1;
             }
         }
         let protected = escaped_dollar_protected
@@ -2118,8 +2200,13 @@ impl Executor {
 fn decode_backtick_substitution_source(source: &str) -> String {
     source
         .replace(crate::executor::markers::DATA_BACKTICK, "`")
-        .replace(crate::executor::markers::CTLESC, "")
-        .replace(crate::lexer::PARAM_NAME_END_MARKER, "")
+        .replace(
+            [
+                crate::executor::markers::CTLESC,
+                crate::lexer::PARAM_NAME_END_MARKER,
+            ],
+            "",
+        )
         .replace(DATA_DOLLAR, "$")
         .replace(crate::executor::markers::PROTECTED_BACKSLASH, "\\")
 }

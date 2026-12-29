@@ -116,10 +116,10 @@ fn inline_arithmetic_for_command(
 
 fn find_matching_done(commands: &[CommandNode], start: usize) -> Option<usize> {
     let mut depth = 0usize;
-    for index in start..commands.len() {
-        match commands[index].words.first().map(String::as_str) {
+    for (offset, command) in commands[start..].iter().enumerate() {
+        match command.words.first().map(String::as_str) {
             Some("for" | "while" | "until") => depth += 1,
-            Some("done") if depth == 0 => return Some(index),
+            Some("done") if depth == 0 => return Some(start + offset),
             Some("done") => depth = depth.saturating_sub(1),
             _ => {}
         }

@@ -100,7 +100,7 @@ fn fully_quoted_extglob_pattern_stays_literal() {
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(code, Some(0));
     assert_eq!(stdout, "@(a)\n");
-    assert!(Path::new(&dir).exists() == false || true);
+    assert!(!Path::new(&dir).exists() || true);
 }
 
 /// #350: unquoted extglob pathname expansion keeps working (the regression

@@ -15,7 +15,7 @@ pub(in crate::executor) fn read_array_storage(values: &[String]) -> String {
         if index != 0 {
             rendered.push(' ');
         }
-        write!(rendered, "[{index}]=").expect("writing to a String cannot fail");
+        let _ = write!(rendered, "[{index}]=");
         push_read_array_element(&mut rendered, value);
     }
     rendered.push(')');
@@ -143,10 +143,14 @@ fn decode_logical_units(text: &str) -> Vec<(usize, usize, char)> {
 /// char and byte domains coincide there. Returns None outside byte
 /// mode (multibyte locale, or nothing non-ASCII involved).
 fn read_byte_domain(line: &str, ifs: &str) -> Option<(String, String)> {
-    if crate::locale::is_multi_byte_active() {
+    // Perf (read dossier H5): the ASCII test is a cheap scan and decides
+    // the common case on its own; the locale lookup (several environment
+    // reads) runs only when non-ASCII text is actually involved. Same
+    // verdict as before: either condition alone returns None.
+    if line.is_ascii() && ifs.is_ascii() {
         return None;
     }
-    if line.is_ascii() && ifs.is_ascii() {
+    if crate::locale::is_multi_byte_active() {
         return None;
     }
     Some((byte_domain_text(line), byte_domain_text(ifs)))
