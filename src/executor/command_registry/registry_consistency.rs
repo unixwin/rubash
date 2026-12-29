@@ -19,6 +19,7 @@ const SRC_NO_ALIAS_LATE: &str = include_str!("../command_no_alias_late.rs");
 const SRC_EXECUTION_MISC: &str = include_str!("../execution_misc.rs");
 const SRC_EXTERNAL_FILE: &str = concat!(
     include_str!("../external_file_builtins/mod.rs"),
+    include_str!("../external_file_builtins/chmod_mode.rs"),
     include_str!("../external_file_builtins/cp_rm.rs"),
     include_str!("../external_file_builtins/cat_sed_mkfifo/mod.rs"),
     include_str!("../external_file_builtins/cat_sed_mkfifo/helpers_and_sed_mkfifo.rs"),
