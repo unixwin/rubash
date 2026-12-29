@@ -83,7 +83,12 @@ pub(crate) fn spawn_error_diagnostic(
                     // name at a blank or tab only — a CR stays part of the
                     // name (and is displayed as ^M below), so do not split on
                     // the full whitespace class here.
-                    let interp = line.split([' ', '\t']).next().unwrap_or_default();
+                    // execute_cmd.c:5969 getinterp skips blanks immediately after #!.
+                    let interp = line
+                        .trim_start_matches([' ', '\t'])
+                        .split([' ', '\t'])
+                        .next()
+                        .unwrap_or_default();
                     if !interp.is_empty() {
                         // GNU getinterp + sys_error (execute_cmd.c:6170-6184):
                         // a trailing CR in the interpreter name is displayed
