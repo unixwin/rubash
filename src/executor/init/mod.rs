@@ -875,8 +875,14 @@ impl Executor {
         // shows as `declare -fx` and re-exports to grandchildren
         // (rubash#1275). The import stripped the BASH_FUNC_* env entry
         // but never recorded the attribute.
-        for name in imported_functions.keys() {
-            mark_env_name(&mut env_vars, EXPORTED_FUNCTIONS, name);
+        // Internal children inherit the entire function table as a fork
+        // would (subst.c:6412 process_substitute). The transported
+        // EXPORTED_FUNCTIONS set alone controls which definitions reach
+        // external commands (variables.c:4942 make_func_export_array).
+        if !internal_respawn {
+            for name in imported_functions.keys() {
+                mark_env_name(&mut env_vars, EXPORTED_FUNCTIONS, name);
+            }
         }
         // GNU variables.c import refusals report under the shell's
         // invocation name, split by failure class (rubash#2728): a
