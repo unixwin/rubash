@@ -1041,6 +1041,32 @@ impl Executor {
         }
     }
 
+    // GNU subst.c:3981 expand_arith_string delegates to call_expand_word_internal
+    // (4283), which distinguishes DISCARD from FORCE_EOF. In particular,
+    // parameter_brace_expand returns an ordinary error for bad substitution
+    // (10276-10288) in default mode, but a fatal one for ${x:?word} (10418).
+    pub(in crate::executor) fn arithmetic_parameter_error(&self, expression: &str) -> bool {
+        let Some((name, message, status)) =
+            self.parameter_expansion_error_in_word_isolated(expression)
+        else {
+            return false;
+        };
+        if !self.shell_state.arithmetic_expansion_error.replace(true) {
+            self.write_diagnostic_fd2(
+                format!("{}{}: {}\n", self.error_prefix(), name, message).as_bytes(),
+            );
+        }
+        // The parameter scan defers POSIX-fatal bad substitutions to
+        // real expansion (scan_bad_substitution_defers_to_expansion).
+        if status == 1 {
+            self.shell_state.arithmetic_nonfatal_error.set(true);
+            self.shell_state.arithmetic_nonfatal_errexit.set(true);
+        } else {
+            self.shell_state.arithmetic_nounset_error.set(true);
+        }
+        true
+    }
+
     /// GNU eval.c expands the `$(( ))` expression text like a double-quoted
     /// word before expr.c evaluates it, so current-shell `${ ...; }`
     /// substitutions run during that expansion (comsub21.sub:
@@ -1088,22 +1114,10 @@ impl Executor {
                     }
                 }
             }
-            // rubash#2701 — same `:?`/bad-substitution fatal class as
-            // expand_word's `$((` arm (subst.c:10347/10414/10418 ->
-            // FORCE_EOF); the nounset latch carries it to the
-            // command-level abort.
             let err_scan_slice = self
                 .first_unbound_array_len_offset(expression)
                 .map_or(expression, |cutoff| &expression[..cutoff]);
-            if let Some((name, message, _)) =
-                self.parameter_expansion_error_in_word_isolated(err_scan_slice)
-            {
-                if !self.shell_state.arithmetic_expansion_error.replace(true) {
-                    self.write_diagnostic_fd2(
-                        format!("{}{}: {}\n", self.error_prefix(), name, message).as_bytes(),
-                    );
-                }
-                self.shell_state.arithmetic_nounset_error.set(true);
+            if self.arithmetic_parameter_error(err_scan_slice) {
                 return String::new();
             }
         }
