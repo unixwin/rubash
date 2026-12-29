@@ -18,7 +18,11 @@ pub(crate) mod fault_injection;
 #[cfg(any(windows, unix))]
 pub(crate) mod fd;
 pub mod history;
-pub mod history_expand;
+// rubash#4207: history expansion lives in the `rubash-history-expand`
+// workspace crate (`crates/history-expand`, std-only, no backward edge
+// into the shell). This re-export keeps `rubash::history_expand` and
+// every internal `crate::history_expand` call site unchanged.
+pub use rubash_history_expand as history_expand;
 pub mod invocation;
 // rubash#4207: job-table semantics live in the `rubash-jobs` workspace
 // crate (`crates/jobs`, std-only, no backward edge into the shell).

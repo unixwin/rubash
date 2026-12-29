@@ -1,0 +1,16 @@
+[package]
+name = "rubash-history-expand"
+version = "1.5.9"
+edition = "2021"
+rust-version = "1.91"
+authors = ["unixwin team <arookieofc@gmail.com>"]
+description = "GNU Bash history expansion (!-designators, word designators, modifiers) for the rubash shell"
+repository = "https://github.com/unixwin/rubash"
+license = "MIT"
+
+# rubash#4207: history expansion lives in its own std-only workspace crate
+# so the dependency-direction gate (`scripts/check-workspace-deps.py`) pins
+# it as a leaf below the shell crate with zero backward edges. `src/lib.rs`
+# re-exports it as `history_expand`, keeping `rubash::history_expand` and
+# every internal `crate::history_expand` call site unchanged.
+[dependencies]

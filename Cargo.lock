@@ -196,6 +196,7 @@ dependencies = [
  "pretty_assertions",
  "regex",
  "rubash-build-info",
+ "rubash-history-expand",
  "rubash-jobs",
  "rubash-posix-errors",
  "rubash-token-str",
@@ -212,6 +213,10 @@ version = "1.5.9"
 dependencies = [
  "sha2",
 ]
+
+[[package]]
+name = "rubash-history-expand"
+version = "1.5.9"
 
 [[package]]
 name = "rubash-jobs"
