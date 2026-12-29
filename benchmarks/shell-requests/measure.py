@@ -91,6 +91,20 @@ def sample(arms, expected, warmups):
     return stats
 
 
+def matches_shell(version, *, rubash):
+    """Check Linux --version conventions, not the binary's provenance."""
+    if not version.startswith(b"GNU bash, version 5.3.20("):
+        return False
+    lines = version.splitlines()
+    stamps = [line for line in lines if line.lstrip().startswith(b"build:")]
+    if not rubash:
+        return not stamps
+    if stamps != [lines[-1]]:
+        return False
+    fields = lines[-1].split()
+    return len(fields) == 3 and fields[0] == b"build:" and fields[2] == b"(release)"
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("gnu", "rubash"):
@@ -103,12 +117,10 @@ def main():
     with tempfile.TemporaryDirectory() as home:
         env = {"PATH": "/usr/bin:/bin", "LC_ALL": "C", "HOME": home}
         version = fresh([shells["gnu"], "--version"], env, b"")
-        if (not version.startswith(b"GNU bash, version 5.3.20(")
-                or any(line.startswith(b"build:") for line in version.splitlines())):
+        if not matches_shell(version, rubash=False):
             parser.error("use GNU Bash 5.3.20 from the pinned submodule")
         rubash = fresh([shells["rubash"], "--version"], env, b"")
-        stamp = rubash.splitlines()[-1].split() if rubash else []
-        if len(stamp) != 3 or stamp[0] != b"build:" or stamp[2] != b"(release)":
+        if not matches_shell(rubash, rubash=True):
             parser.error("expected a Rubash release build")
         for key, (file, request, digest) in CASES.items():
             argv = {k: [exe, ROOT / file] for k, exe in shells.items()}
