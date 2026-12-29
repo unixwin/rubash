@@ -20,6 +20,8 @@ mod issue4893_read_t_pipeline_subshell_isolation;
 mod issue4894_read_t0_pipe_eof_ready;
 #[path = "issues_4800_4999/issue4895_eval_syntax_error_stderr_redirect.rs"]
 mod issue4895_eval_syntax_error_stderr_redirect;
+#[path = "issues_4800_4999/issue4913_multibyte_ifs_splitting.rs"]
+mod issue4913_multibyte_ifs_splitting;
 #[path = "issues_4800_4999/issue4921_scalar_parens_append.rs"]
 mod issue4921_scalar_parens_append;
 #[path = "issues_4800_4999/issue4924_child_stdin_consumption.rs"]
