@@ -190,7 +190,7 @@ impl Executor {
     }
 
     /// One typed reference; `set -u` is the caller's to refuse.
-    fn expand_typed_word(&self, word: &BracedWord<'_>) -> Option<String> {
+    pub(in crate::executor) fn expand_typed_word(&self, word: &BracedWord<'_>) -> Option<String> {
         let value = self.typed_parameter(word)?;
         let set = |colon: bool| value.as_deref().is_some_and(|v| !colon || !v.is_empty());
         let result = match word.op {
@@ -226,6 +226,17 @@ impl Executor {
             } => match value {
                 None => String::new(),
                 Some(value) => {
+                    // The typed grammar admits only * and ? as metacharacters.
+                    // A literal has a single possible cut for either length
+                    // (subst.c:5804 parameter_brace_remove_pattern).
+                    if !pattern.contains(['*', '?']) {
+                        let trimmed = if suffix {
+                            value.strip_suffix(pattern)
+                        } else {
+                            value.strip_prefix(pattern)
+                        };
+                        return Some(trimmed.unwrap_or(&value).to_owned());
+                    }
                     let operation = match (suffix, longest) {
                         (false, false) => PatternRemoval::ShortestPrefix,
                         (false, true) => PatternRemoval::LongestPrefix,

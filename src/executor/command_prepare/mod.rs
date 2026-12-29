@@ -758,7 +758,17 @@ impl Executor {
                     if cmd.assignments.len() != 1 {
                         return false;
                     }
-                    let Some(expanded) = self.typed_rhs(value, raw) else {
+                    // A lone typed reference has no literal segments or
+                    // quoting to validate. The caller already excluded nounset.
+                    // Keep cooked carriers and concatenations on typed_rhs.
+                    let single = (value == raw)
+                        .then(|| crate::parser::braced_word::parse_braced_word(raw))
+                        .flatten();
+                    let expanded = match single {
+                        Some(word) => self.expand_typed_word(&word),
+                        None => self.typed_rhs(value, raw),
+                    };
+                    let Some(expanded) = expanded else {
                         return false;
                     };
                     if self.bind_marks_free_scalar(name, &expanded) != Some(true) {

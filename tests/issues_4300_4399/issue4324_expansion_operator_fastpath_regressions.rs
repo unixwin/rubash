@@ -237,3 +237,17 @@ fn circular_nameref_warning_prints_exactly_once() {
     let warnings = stderr.matches("circular name reference").count();
     assert_eq!(warnings, 1, "stderr: {stderr}");
 }
+
+#[test]
+fn lone_assignment_operators_keep_literal_and_glob_cuts_distinct() {
+    let script = r#"v=hello
+        a=${v#h}; b=${v##he}; c=${v%lo}; d=${v%%x}
+        e=${v#h*}; f=${v##h*}; g=${v%?}; h=${#v}
+        printf '%s\n' "$a:$b:$c:$d:$e:$f:$g:$h"
+        x=${v#h}${v%o}; y=${u:=default}; z=${v:1:2}
+        printf '%s\n' "$x:$u:$y:$z""#;
+    assert_eq!(
+        out(script),
+        "ello:llo:hel:hello:ello::hell:5\nellohell:default:default:el\n"
+    );
+}
