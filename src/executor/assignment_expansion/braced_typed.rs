@@ -189,6 +189,17 @@ impl Executor {
         .filter(|out| !out.is_empty())
     }
 
+    // The caller has already checked nounset and the cooked/source
+    // correspondence. A whole reference needs neither the parts visitor
+    // nor a concatenation buffer. Keep the same parser and value gates.
+    pub(in crate::executor) fn whole_replacement_rhs(&self, text: &str) -> Option<String> {
+        let word = crate::parser::braced_word::parse_braced_word(text)?;
+        if !matches!(word.op, BracedOp::Replace { .. }) {
+            return None;
+        }
+        self.expand_typed_word(&word)
+    }
+
     /// One typed reference; `set -u` is the caller's to refuse.
     fn expand_typed_word(&self, word: &BracedWord<'_>) -> Option<String> {
         let value = self.typed_parameter(word)?;
@@ -251,7 +262,17 @@ impl Executor {
                     if global {
                         value.replace(pattern, replacement)
                     } else {
-                        value.replacen(pattern, replacement, 1)
+                        // subst.c:9184 pat_subst, first literal match only.
+                        // Size the result once, even for a growing replacement.
+                        let Some((before, after)) = value.split_once(pattern) else {
+                            return Some(value.into_owned());
+                        };
+                        let mut out =
+                            String::with_capacity(before.len() + replacement.len() + after.len());
+                        out.push_str(before);
+                        out.push_str(replacement);
+                        out.push_str(after);
+                        out
                     }
                 }
                 Some(value) => self.replace_patsub_pattern(&value, pattern, replacement, global),
@@ -334,6 +355,22 @@ impl Executor {
 #[cfg(test)]
 mod nameref_indirect_tests {
     use crate::executor::Executor;
+
+    #[test]
+    fn whole_replacement_matches_parts_and_reads_live_options() {
+        let mut exec = Executor::new();
+        for setup in ["v=foofoo", "v=FOOfoo", "shopt -s nocasematch", "unset v"] {
+            exec.execute_ast(&crate::parser::parse(&crate::lexer::tokenize(setup)))
+                .unwrap();
+            for rhs in ["${v/foo/longer}", "${v//foo/x}", "${v/nope/x}", "${v/foo/}"] {
+                assert_eq!(
+                    exec.whole_replacement_rhs(rhs),
+                    exec.expand_typed_assignment_body(rhs)
+                );
+            }
+        }
+        assert_eq!(exec.whole_replacement_rhs("${v/a/b}${v/b/c}"), None);
+    }
 
     #[test]
     fn indirect_expansion_of_nameref_yields_target_name() {

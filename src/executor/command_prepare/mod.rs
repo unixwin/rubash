@@ -715,6 +715,14 @@ impl Executor {
             {
                 return false;
             }
+            // A whole replacement is already one typed reference. Check
+            // exact source identity first, before classifying a scalar copy
+            // or walking a concatenation. Other forms keep the usual path.
+            if cmd.assignments.len() == 1 && raw.starts_with("${") && raw == value {
+                if let Some(expanded) = self.whole_replacement_rhs(raw) {
+                    return self.bind_marks_free_scalar(name, &expanded) == Some(true);
+                }
+            }
             match classify_fast_plain_scalar_rhs(value, Some(raw.as_str())) {
                 Some(FastPlainRhs::Literal(lit)) => {
                     if self.bind_marks_free_scalar(name, lit) != Some(true) {
