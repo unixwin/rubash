@@ -44,6 +44,14 @@ pub(in crate::executor) fn decode_double_quotes_in_quoted_parameter_word(
             index = cursor;
             continue;
         }
+        // GNU parse.y:5614-5626 read_token_word consumes $$ as one
+        // parameter. Its second dollar cannot introduce an ANSI-C or
+        // locale quote in the alternate of a quoted expansion (#2902).
+        if chars[index] == '$' && chars.get(index + 1) == Some(&'$') {
+            output.push_str("$$");
+            index += 2;
+            continue;
+        }
         if chars[index] == '$' && chars.get(index + 1) == Some(&'\'') && posix && !heredoc {
             output.push(DATA_DOLLAR);
             output.push(crate::executor::markers::DATA_SQUOTE);
