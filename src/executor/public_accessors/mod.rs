@@ -1744,6 +1744,7 @@ impl Executor {
             pending_job_completions: std::mem::take(&mut self.pending_job_completions),
             pending_coproc_retirements: std::mem::take(&mut self.pending_coproc_retirements),
             procsub_stream_children: std::mem::take(&mut self.procsub_stream_children),
+            forked_procsub_children: std::mem::take(&mut self.forked_procsub_children),
         };
         self.subshell_process_saves.push(save);
     }
@@ -1925,6 +1926,7 @@ impl Executor {
             self.pending_job_completions = save.pending_job_completions;
             self.pending_coproc_retirements = save.pending_coproc_retirements;
             self.procsub_stream_children = save.procsub_stream_children;
+            self.forked_procsub_children = save.forked_procsub_children;
         }
     }
 

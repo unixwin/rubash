@@ -39,6 +39,9 @@ pub(in crate::executor) enum InListBinding {
 pub(in crate::executor) struct ProcessSubstitutionFiles {
     inputs: Vec<PathBuf>,
     outputs: Vec<OutputProcessSubstitution>,
+    /// For a command GNU forks before its redirections: how many of
+    /// `outputs` come from its words, which the shell itself expands.
+    forked_after_outputs: Option<usize>,
 }
 
 /// rubash#2238: one foreground external command's shared stdin
