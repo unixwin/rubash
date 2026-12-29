@@ -7,7 +7,11 @@ mod print_fast;
 
 use super::*;
 use crate::executor::builtin_diag::{Diag, DiagKind};
+#[cfg(test)]
+use crate::executor::builtin_opt::{BuiltinOpt, OptEvent};
 use crate::executor::builtin_table::builtin_table_row;
+#[cfg(test)]
+use crate::executor::builtin_table::{BuiltinRow, OptSpec};
 use crate::executor::markers::STORAGE_WORD_PREFIX;
 pub(in crate::executor) use option_scan::declare_option_letters;
 use option_scan::*;
