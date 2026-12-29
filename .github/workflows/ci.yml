@@ -556,7 +556,11 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
 
       - name: Run GNU Bash upstream tests
-        run: scripts/run-bash-upstream-tests.sh
+        run: |
+          # coproc.tests needs xcase. The issue3633 regression expects it to be absent.
+          helpers="$(mktemp -d "$RUNNER_TEMP/bash-helpers.XXXXXX")"
+          cc -o "$helpers/xcase" third_party/bash/support/xcase.c
+          PATH="$helpers:$PATH" scripts/run-bash-upstream-tests.sh
 
       - name: Publish progress summary
         if: always()
