@@ -16,6 +16,8 @@ use crate::executor::markers::DATA_DOLLAR;
 
 pub(crate) const COMPATIBLE_SHELL_PATH_ENV: &str = "__RUBASH_COMPATIBLE_SHELL_PATH";
 
+#[cfg(any(windows, test))]
+pub(crate) mod clean_windows_env;
 mod command_spawn;
 mod shell_root_map;
 mod windows_argv;

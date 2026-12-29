@@ -129,6 +129,13 @@ pub(in crate::executor::external_inner) fn apply_env_command_environment(
     if inherit_required_windows {
         apply_required_windows_child_environment(process, &env_map);
     }
+    #[cfg(windows)]
+    if !inherit_required_windows && convert_native {
+        crate::executor::path::clean_windows_env::add_system_directories(
+            process,
+            crate::executor::session_env::active_session_env_var,
+        );
+    }
 }
 
 #[cfg(windows)]
