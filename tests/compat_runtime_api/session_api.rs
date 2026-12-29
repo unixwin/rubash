@@ -1378,8 +1378,7 @@ fn handler_shares_state_and_receives_the_executing_directory() {
     assert_eq!(read(&dir, "c"), "3:outer\n");
 }
 
-#[test]
-fn buffered_host_pipeline_supplies_input_without_consuming_on_delegation() {
+fn copying_host_session(root: &Path) -> Session {
     struct CopyInput;
     impl ExternalCommandHandler for CopyInput {
         fn handle_command(
@@ -1406,12 +1405,17 @@ fn buffered_host_pipeline_supplies_input_without_consuming_on_delegation() {
             })
         }
     }
-    let root = temp_dir("handler-input");
-    let mut session = Session::builder()
-        .working_directory(&root)
+    Session::builder()
+        .working_directory(root)
         .external_command_handler(Box::new(CopyInput))
         .build()
-        .unwrap();
+        .unwrap()
+}
+
+#[test]
+fn buffered_host_pipeline_supplies_input_without_consuming_on_delegation() {
+    let root = temp_dir("handler-input");
+    let mut session = copying_host_session(&root);
     let result = session
         .run(
             "printf 'abc def' | hostcopy > copied; printf xyz | cat > delegated",
@@ -1421,4 +1425,46 @@ fn buffered_host_pipeline_supplies_input_without_consuming_on_delegation() {
     assert_eq!(result.status, 0);
     assert_eq!(read(&root, "copied"), "abc def");
     assert_eq!(read(&root, "delegated"), "xyz");
+}
+
+#[test]
+fn host_input_uses_the_winning_buffered_stdin_redirect() {
+    let root = temp_dir("handler-redirect");
+    let mut session = copying_host_session(&root);
+    let result = session
+        .run(
+            r#"v='two words'
+hostcopy <<< "$v" > string
+hostcopy <<END > expanded
+$v
+END
+hostcopy <<'END' > literal
+$v
+END
+hostcopy <<END > empty
+END
+hostcopy <<< $'\377\005' > bytes
+hostcopy 0<<END > explicit
+explicit
+END
+hostcopy <<< ignored < string > file
+hostcopy 3<<< ignored > numbered
+hostcopy <<< first <<< second > last
+cat <<< "$(echo once >> calls; echo delegated)" > delegated
+"#,
+            &opts(),
+        )
+        .unwrap();
+    assert_eq!(result.status, 0);
+    assert_eq!(read(&root, "string"), "two words\n");
+    assert_eq!(read(&root, "expanded"), "two words\n");
+    assert_eq!(read(&root, "literal"), "$v\n");
+    assert_eq!(read(&root, "empty"), "");
+    assert_eq!(std::fs::read(root.join("bytes")).unwrap(), [0xff, 5, 10]);
+    assert_eq!(read(&root, "explicit"), "explicit\n");
+    assert_eq!(read(&root, "file"), "unavailable");
+    assert_eq!(read(&root, "numbered"), "unavailable");
+    assert_eq!(read(&root, "last"), "second\n");
+    assert_eq!(read(&root, "delegated"), "delegated\n");
+    assert_eq!(read(&root, "calls"), "once\n");
 }

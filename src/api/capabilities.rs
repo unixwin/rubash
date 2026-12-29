@@ -56,7 +56,9 @@ pub trait ExternalCommandHandler {
         self.handle_command(argv, env)
     }
 
-    /// Input for an already buffered pipeline stage. A missing slice means
+    /// Input for a buffered pipeline stage or a top-level command with
+    /// an already prepared fd 0 here-document or here-string. An empty
+    /// slice denotes known empty input. A missing slice means
     /// the input is unavailable here (for example, a live pipe). This hook
     /// never drains a live descriptor. Returning None delegates as usual.
     /// Some paths spawn directly, so this hook cannot enforce isolation.

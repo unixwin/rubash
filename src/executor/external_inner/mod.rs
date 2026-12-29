@@ -1098,10 +1098,58 @@ impl Executor {
         )
     }
 
+    // GNU redir.c:237 do_redirections applies redirects in order. Inspect
+    // only the winning fd 0 body prepared by preexpand_command_stdin.
+    // The general stdin reader can drain a live fd or rerun substitutions
+    // before a handler delegates, so it is not a peek.
+    fn buffered_host_redirect(&self, cmd: &CommandNode) -> Option<String> {
+        use crate::parser::{RedirectKind, StdinBody};
+
+        let winner = cmd.redirects.iter().rfind(|r| {
+            r.fd_var.is_none() && (r.fd == Some(0) || (r.fd.is_none() && r.is_input_side()))
+        })?;
+        let here_string = match winner.kind {
+            RedirectKind::HereString => true,
+            RedirectKind::HereDoc => false,
+            _ => return None,
+        };
+        // Unnumbered <<< has its own slot. 0<<< and all heredocs
+        // live in the ordered body list.
+        let carrier = if here_string && winner.fd.is_none() {
+            &cmd.here_string_carrier
+        } else {
+            &cmd.heredoc_redirects
+                .iter()
+                .rfind(|r| r.fd_var.is_none() && r.fd == winner.fd && r.here_string == here_string)?
+                .body_carrier
+        };
+        match carrier.as_ref()? {
+            StdinBody::Preexpanded(text) => {
+                let mut input = super::execution_misc::decode_stdin_body_enq(text);
+                // GNU redir.c:348 heredoc_expand adds a newline only to <<<.
+                if here_string {
+                    input.push('\n');
+                }
+                Some(input)
+            }
+            StdinBody::NeedsExpansion(body)
+                if !here_string && body.starts_with(crate::lexer::QUOTED_HEREDOC_MARKER) =>
+            {
+                Some(self.expand_heredoc_body(body))
+            }
+            _ => None,
+        }
+    }
+
     fn handle_host_external_command(&mut self, cmd: &CommandNode) -> Result<bool, ExecuteError> {
         // Top-level dispatch: the dispatch seam applied this command's
         // prefix assignments to the table before reaching here.
-        let Some(output) = self.invoke_host_external_command(cmd, true, None) else {
+        let input = if self.host_external_command_handler.is_some() {
+            self.buffered_host_redirect(cmd)
+        } else {
+            None
+        };
+        let Some(output) = self.invoke_host_external_command(cmd, true, input.as_deref()) else {
             return Ok(false);
         };
         self.write_buffered_builtin_output(cmd, &output.stdout, &output.stderr)?;
