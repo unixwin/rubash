@@ -426,13 +426,13 @@ pub(in crate::executor) fn find_parameter_suffix_match(
         if !nocase {
             return value
                 .ends_with(pattern)
-                .then_some(value.len() - pattern.len());
+                .then(|| value.len() - pattern.len());
         }
         if value.is_ascii() && pattern.is_ascii() {
             return (value.len() >= pattern.len()
                 && value.as_bytes()[value.len() - pattern.len()..]
                     .eq_ignore_ascii_case(pattern.as_bytes()))
-            .then_some(value.len() - pattern.len());
+            .then(|| value.len() - pattern.len());
         }
     }
     let candidate_matches = |word: &str| {
