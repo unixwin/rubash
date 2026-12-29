@@ -138,3 +138,29 @@ fn input_procsub_inherits_extglob_function_after_disable() {
         "stderr: {stderr}"
     );
 }
+
+#[test]
+fn issue4935_procsub_keeps_private_extglob_functions_out_of_grandchild_env() {
+    let script = r#"
+shopt -s extglob
+_comp_x() { case $1 in ?(a)) echo hit;; *) echo miss;; esac; }
+public_fn() { echo exported; }
+export -f public_fn
+shopt -u extglob
+cat <(_comp_x a; "$NEXT_SHELL" -c 'type -t _comp_x || echo private; public_fn')
+"#;
+    let bin = env!("CARGO_BIN_EXE_rubash");
+    let out = Command::new(bin)
+        .args(["-c", script])
+        .env("NEXT_SHELL", bin)
+        .env_remove("BASH_ENV")
+        .env_remove("WINUXSH_ROOT")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert!(out.stderr.is_empty(), "{out:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "miss\nprivate\nexported\n"
+    );
+}
