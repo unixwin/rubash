@@ -553,7 +553,7 @@ impl Executor {
         self.shell_state
             .env_vars
             .assoc_view(name)
-            .and_then(|view| Some(parameter_char_length(&view.entries[view.zero?].1)))
+            .and_then(|view| view.get("0").map(|value| parameter_char_length(value)))
             .unwrap_or(0)
             .to_string()
     }

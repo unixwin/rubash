@@ -254,12 +254,14 @@ impl Executor {
             Option<VarAttrs>,
         )>,
     ) {
+        let popped_frame_depth = self.tempenv_marks.len();
         if let Some(mark) = self.tempenv_marks.pop() {
             self.tempenv_names.truncate(mark);
         }
         // rubash#3071: the bound-value records die with their frame,
         // in lockstep with the mark above.
         self.tempenv_bound_frames.pop();
+        let frame_snapshot = self.tempenv_frame_snapshots.pop();
         // GNU variables.c:5760 { "BASH_COMPAT", sv_shcompat }: reinstalling
         // the saved binding re-runs the hook — flags re-derive from the
         // restored value and a restored invalid value re-reports
@@ -296,8 +298,21 @@ impl Executor {
         // restore, and it keeps the tempvar's exported attribute.
         let promoted = std::mem::take(&mut self.tempenv_promoted_names);
         let mut deferred_attrs = Vec::new();
-        for (name, value, typed_value, saved_attrs) in previous.into_iter().rev() {
+        for (name, mut value, mut typed_value, mut saved_attrs) in previous.into_iter().rev() {
             self.tempenv_previous.remove(&name);
+            if self
+                .tempenv_global_underlay
+                .get(&name)
+                .is_some_and(|(owner_depth, ..)| *owner_depth == popped_frame_depth)
+            {
+                if let Some((_, ov_env, ov_typed, ov_attrs)) =
+                    self.tempenv_global_underlay.remove(&name)
+                {
+                    value = ov_env;
+                    typed_value = ov_typed;
+                    saved_attrs = Some(ov_attrs);
+                }
+            }
             // rubash#1525: the PIPESTATUS shape/vector snapshot is
             // not a variable binding — reinstall the pair directly.
             // A promoted PIPESTATUS keeps the tempenv shape: its
@@ -335,6 +350,16 @@ impl Executor {
                 .map(|(_, attrs)| *attrs)
             {
                 deferred_attrs.push((name, attrs));
+                continue;
+            }
+            if frame_snapshot
+                .as_ref()
+                .is_some_and(|frame| frame.unset_names.contains(&name))
+            {
+                deferred_attrs.push((
+                    name.clone(),
+                    capture_var_attrs(&self.shell_state.env_vars, &name),
+                ));
                 continue;
             }
             if promoted.iter().any(|promoted_name| promoted_name == &name) {

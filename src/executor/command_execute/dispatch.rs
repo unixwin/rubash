@@ -894,7 +894,13 @@ impl Executor {
         // carrier is not an alias name, matching GNU), and an
         // alias-rewritten command is a different word entirely, so the
         // fallback only applies when alias expansion changed nothing.
-        if !alias_expansion_changed_words {
+        // rubash#5175: the rewrite is a COMMAND-word rewrite. When the
+        // leading word is an array-element assignment the statement is
+        // assignment-only (prefix forms in front of a real command word
+        // were stripped above) and the expanded first word is the
+        // assignment text itself — its value bytes are data and must
+        // reach the assignment untouched.
+        if !alias_expansion_changed_words && !command_word_is_array_element_assignment(&cmd, 0) {
             if let Some(word) = cmd.words.first().cloned() {
                 if let Some(dequoted) = super::command_prepare::midword_backslash_fallback_word(
                     self,

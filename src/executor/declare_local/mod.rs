@@ -1645,7 +1645,10 @@ impl Executor {
                 );
             }
         }
-        let global_local_values = if self.shell_state.function_depth > 0 && force_global {
+        let global_local_values = if force_global
+            && !print_requested
+            && (self.shell_state.function_depth > 0 || !self.tempenv_global_underlay.is_empty())
+        {
             self.begin_global_declare_for_local_names(&args)
         } else {
             Vec::new()
