@@ -64,24 +64,32 @@ fn replace_parameter_pattern_inner(
     // (subst.c:9150-9181) finds an unquoted `&`, `\\&`, or `\\\\` in the
     // expanded replacement. pat_subst then runs strcreplace per match.
     let expand_amp = patsub_replacement && shouldexp_replacement(replacement);
-    let amp = |matched: &str| -> String {
-        if expand_amp {
-            expand_replacement_amp(matched, replacement)
-        } else {
-            replacement.to_string()
-        }
-    };
 
     // GNU parameter_brace_patsub (subst.c:9451-9465): with `//` the match
     // type is MATCH_ANY and a leading `#`/`%` is literal; only the
     // single-slash form anchors at the beginning (`#`) or end (`%`).
     if !global {
         if let Some(prefix_pattern) = pattern.strip_prefix('#') {
-            return replace_parameter_prefix(value, prefix_pattern, &amp, nocase, extglob);
+            let Some(end) = find_parameter_prefix_match(value, prefix_pattern, nocase, extglob)
+            else {
+                return value.to_string();
+            };
+            let mut out =
+                String::with_capacity(value.len().saturating_sub(end) + replacement.len());
+            push_expanded_replacement(&mut out, &value[..end], replacement, expand_amp);
+            out.push_str(&value[end..]);
+            return out;
         }
 
         if let Some(suffix_pattern) = pattern.strip_prefix('%') {
-            return replace_parameter_suffix(value, suffix_pattern, &amp, nocase, extglob);
+            let Some(start) = find_parameter_suffix_match(value, suffix_pattern, nocase, extglob)
+            else {
+                return value.to_string();
+            };
+            let mut out = String::with_capacity(start + replacement.len());
+            out.push_str(&value[..start]);
+            push_expanded_replacement(&mut out, &value[start..], replacement, expand_amp);
+            return out;
         }
     }
 
@@ -107,9 +115,77 @@ fn replace_parameter_pattern_inner(
     // yields the replacement with `&` expanding to the empty match.
     if value.is_empty() {
         if parameter_pattern_match(pattern, "", nocase, extglob) {
-            return amp("");
+            return if expand_amp {
+                expand_replacement_amp("", replacement)
+            } else {
+                replacement.to_string()
+            };
         }
         return String::new();
+    }
+
+    // Fast single-character ASCII glob paths (`?` and simple ASCII `[...]`)
+    // when case-sensitive and gate-clean: O(n) single byte pass with 1 output
+    // allocation and zero `Vec<usize>` / `HashSet` allocations.
+    if !nocase
+        && (pattern == "?" || pattern.starts_with('['))
+        && value.is_ascii()
+        && pattern_pair_gates_clean(pattern, value)
+    {
+        if pattern == "?" {
+            if !global {
+                let mut out =
+                    String::with_capacity(value.len().saturating_sub(1) + replacement.len());
+                push_expanded_replacement(&mut out, &value[..1], replacement, expand_amp);
+                out.push_str(&value[1..]);
+                return out;
+            }
+            if !expand_amp {
+                let mut out = String::with_capacity(value.len() * replacement.len());
+                for _ in 0..value.len() {
+                    out.push_str(replacement);
+                }
+                return out;
+            }
+            let mut out = String::with_capacity(value.len() * replacement.len().max(1));
+            for i in 0..value.len() {
+                push_expanded_replacement(&mut out, &value[i..i + 1], replacement, true);
+            }
+            return out;
+        }
+        if let Some(table) = parse_ascii_bracket_table(pattern) {
+            let bytes = value.as_bytes();
+            if !global {
+                let Some(pos) = bytes.iter().position(|&b| table[b as usize]) else {
+                    return value.to_string();
+                };
+                let mut out =
+                    String::with_capacity(value.len().saturating_sub(1) + replacement.len());
+                out.push_str(&value[..pos]);
+                push_expanded_replacement(&mut out, &value[pos..pos + 1], replacement, expand_amp);
+                out.push_str(&value[pos + 1..]);
+                return out;
+            }
+            let mut out = String::with_capacity(value.len());
+            let mut last = 0usize;
+            for (pos, &b) in bytes.iter().enumerate() {
+                if table[b as usize] {
+                    out.push_str(&value[last..pos]);
+                    push_expanded_replacement(
+                        &mut out,
+                        &value[pos..pos + 1],
+                        replacement,
+                        expand_amp,
+                    );
+                    last = pos + 1;
+                }
+            }
+            if last == 0 {
+                return value.to_string();
+            }
+            out.push_str(&value[last..]);
+            return out;
+        }
     }
 
     if !pattern_contains_glob(pattern) {
@@ -137,7 +213,11 @@ fn replace_parameter_pattern_inner(
     if !nocase
         && pattern_pair_gates_clean(pattern, value)
         && !(extglob && pattern_uses_extglob_syntax(pattern))
-        && !pattern.bytes().any(|b| matches!(b, b'?' | b'[' | b'\\'))
+        && !pattern.bytes().any(|b| {
+            matches!(b, b'?' | b'[' | b'\\')
+                || b == crate::executor::markers::DATA_BACKSLASH as u8
+                || b == crate::executor::markers::PATTERN_LITERAL_BACKSLASH as u8
+        })
     {
         match pattern.split_once('*') {
             Some((pre, suf)) if !suf.contains('*') && !(pre.is_empty() && suf.is_empty()) => {
@@ -158,11 +238,15 @@ fn replace_parameter_pattern_inner(
                 return match matched_span {
                     None => value.to_string(),
                     Some((start, end)) => {
-                        let rep = amp(&value[start..end]);
                         let mut out =
-                            String::with_capacity(value.len() - (end - start) + rep.len());
+                            String::with_capacity(value.len() - (end - start) + replacement.len());
                         out.push_str(&value[..start]);
-                        out.push_str(&rep);
+                        push_expanded_replacement(
+                            &mut out,
+                            &value[start..end],
+                            replacement,
+                            expand_amp,
+                        );
                         out.push_str(&value[end..]);
                         out
                     }
@@ -178,13 +262,25 @@ fn replace_parameter_pattern_inner(
     // of converting to a real `\` which would be treated as a glob escape.
     // Convert \x14 (another internal backslash marker) to \x18 so the
     // matcher handles it uniformly.
-    let pattern = pattern.replace(
-        crate::executor::markers::DATA_BACKSLASH,
-        crate::executor::markers::PATTERN_LITERAL_BACKSLASH_STR,
-    );
-    let pattern = pattern.as_str();
+    let owned_pattern;
+    let pattern = if pattern.contains(crate::executor::markers::DATA_BACKSLASH) {
+        owned_pattern = pattern.replace(
+            crate::executor::markers::DATA_BACKSLASH,
+            crate::executor::markers::PATTERN_LITERAL_BACKSLASH_STR,
+        );
+        owned_pattern.as_str()
+    } else {
+        pattern
+    };
     let extglob_pattern = extglob && pattern_uses_extglob_syntax(pattern);
     if !extglob_pattern {
+        let amp = |matched: &str| {
+            if expand_amp {
+                expand_replacement_amp(matched, replacement)
+            } else {
+                replacement.to_string()
+            }
+        };
         if let Some(output) = compiled::replace_plain_glob(value, pattern, &amp, global, nocase) {
             return output;
         }
@@ -207,7 +303,7 @@ fn replace_parameter_pattern_inner(
         };
 
         output.push_str(&value[cursor..start]);
-        output.push_str(&amp(&value[start..end]));
+        push_expanded_replacement(&mut output, &value[start..end], replacement, expand_amp);
         if end == start {
             // GNU pat_subst:9286-9304: on a zero-length match copy one
             // character so the scan advances past it. One character
@@ -317,32 +413,6 @@ fn normalize_parameter_pattern_backslashes(pattern: &str) -> String {
     )
 }
 
-pub(in crate::executor) fn replace_parameter_prefix(
-    value: &str,
-    pattern: &str,
-    amp: &dyn Fn(&str) -> String,
-    nocase: bool,
-    extglob: bool,
-) -> String {
-    let Some(end) = find_parameter_prefix_match(value, pattern, nocase, extglob) else {
-        return value.to_string();
-    };
-    format!("{}{}", amp(&value[..end]), &value[end..])
-}
-
-pub(in crate::executor) fn replace_parameter_suffix(
-    value: &str,
-    pattern: &str,
-    amp: &dyn Fn(&str) -> String,
-    nocase: bool,
-    extglob: bool,
-) -> String {
-    let Some(start) = find_parameter_suffix_match(value, pattern, nocase, extglob) else {
-        return value.to_string();
-    };
-    format!("{}{}", &value[..start], amp(&value[start..]))
-}
-
 pub(super) fn pattern_contains_glob(pattern: &str) -> bool {
     // GNU pat_subst (subst.c:9238) routes EVERY pattern through
     // match_pattern/match_upattern — there is no literal fast path. The
@@ -354,8 +424,8 @@ pub(super) fn pattern_contains_glob(pattern: &str) -> bool {
     // the extglob shapes `${v/@(abc)/X}` took the literal path and never
     // substituted (rubash#349).
     pattern
-        .chars()
-        .any(|ch| matches!(ch, '*' | '?' | '[' | '\\'))
+        .bytes()
+        .any(|b| matches!(b, b'*' | b'?' | b'[' | b'\\'))
         || pattern_uses_extglob_syntax(pattern)
 }
 
@@ -378,6 +448,29 @@ pub(in crate::executor) fn find_parameter_prefix_match(
             return (value.len() >= pattern.len()
                 && value.as_bytes()[..pattern.len()].eq_ignore_ascii_case(pattern.as_bytes()))
             .then_some(pattern.len());
+        }
+    }
+    if !nocase
+        && prechecked
+        && !(extglob && pattern_uses_extglob_syntax(pattern))
+        && !pattern.bytes().any(|b| {
+            matches!(b, b'?' | b'[' | b'\\')
+                || b == crate::executor::markers::DATA_BACKSLASH as u8
+                || b == crate::executor::markers::PATTERN_LITERAL_BACKSLASH as u8
+        })
+    {
+        if let Some((pre, suf)) = pattern.split_once('*') {
+            if !suf.contains('*') {
+                if !value.starts_with(pre) {
+                    return None;
+                }
+                if suf.is_empty() {
+                    return Some(value.len());
+                }
+                return value[pre.len()..]
+                    .rfind(suf)
+                    .map(|rel| pre.len() + rel + suf.len());
+            }
         }
     }
     let candidate_matches = |word: &str| {
@@ -435,6 +528,27 @@ pub(in crate::executor) fn find_parameter_suffix_match(
             .then(|| value.len() - pattern.len());
         }
     }
+    if !nocase
+        && prechecked
+        && !(extglob && pattern_uses_extglob_syntax(pattern))
+        && !pattern.bytes().any(|b| {
+            matches!(b, b'?' | b'[' | b'\\')
+                || b == crate::executor::markers::DATA_BACKSLASH as u8
+                || b == crate::executor::markers::PATTERN_LITERAL_BACKSLASH as u8
+        })
+    {
+        if let Some((pre, suf)) = pattern.split_once('*') {
+            if !suf.contains('*') {
+                if !value.ends_with(suf) {
+                    return None;
+                }
+                if pre.is_empty() {
+                    return Some(0);
+                }
+                return value[..value.len() - suf.len()].find(pre);
+            }
+        }
+    }
     let candidate_matches = |word: &str| {
         if prechecked {
             parameter_pattern_match_prechecked(pattern, word, nocase, extglob)
@@ -471,6 +585,9 @@ pub(in crate::executor) fn find_parameter_suffix_match(
 /// would never be tried as one unit (rubash#3546, same split exclusion as
 /// the removal walks, rubash#1261).
 fn unit_boundaries(value: &str) -> Vec<usize> {
+    if value.is_ascii() {
+        return (0..=value.len()).collect();
+    }
     let split_points = marker_pair_split_points(value);
     value
         .char_indices()
@@ -580,6 +697,68 @@ impl<'a> PatternFinder<'a> {
     }
 }
 
+/// Parse a simple single-character ASCII bracket expression (`[abc]`, `[a-z]`,
+/// `[!0-9]`, `[^0-9]`, `[]a]`) into a 128-entry stack lookup table.
+/// Rejects POSIX classes (`[:...]`, `[=...]`, `[....]`), backslash escapes,
+/// non-ASCII patterns, or multi-atom patterns so they fall back to the full matcher.
+fn parse_ascii_bracket_table(pattern: &str) -> Option<[bool; 128]> {
+    let bytes = pattern.as_bytes();
+    if bytes.len() < 3 || bytes[0] != b'[' || *bytes.last()? != b']' || !pattern.is_ascii() {
+        return None;
+    }
+    let inner = &bytes[1..bytes.len() - 1];
+    if inner.iter().any(|&b| {
+        b == b'\\'
+            || b == crate::executor::markers::DATA_BACKSLASH as u8
+            || b == crate::executor::markers::PATTERN_LITERAL_BACKSLASH as u8
+    }) {
+        return None;
+    }
+    let (negated, mut idx) = if inner[0] == b'!' || inner[0] == b'^' {
+        (true, 1usize)
+    } else {
+        (false, 0usize)
+    };
+    if idx >= inner.len() {
+        return None;
+    }
+    // Check that no unescaped closing `]` appears before the end (except as
+    // the very first member after `[` or `[!` / `[^`).
+    let mut table = [false; 128];
+    let first_member = idx;
+    while idx < inner.len() {
+        let b = inner[idx];
+        if b == b']' && idx != first_member {
+            return None;
+        }
+        if b == b'[' && idx + 1 < inner.len() && matches!(inner[idx + 1], b':' | b'=' | b'.') {
+            return None;
+        }
+        if idx + 2 < inner.len() && inner[idx + 1] == b'-' {
+            let start = b;
+            let end = inner[idx + 2];
+            if end == b']' && idx + 2 != first_member {
+                return None;
+            }
+            if start <= end {
+                for c in start..=end {
+                    table[c as usize] = true;
+                }
+            }
+            idx += 3;
+        } else {
+            table[b as usize] = true;
+            idx += 1;
+        }
+    }
+    if negated {
+        for slot in &mut table {
+            *slot = !*slot;
+        }
+    }
+    Some(table)
+}
+
 /// True when `pattern` ends with an unescaped `\` — an odd-length trailing
 /// run of raw backslashes. CTLESC-quoted or PATTERN_LITERAL_BACKSLASH chars
 /// are already-marked literals and never count.
@@ -602,42 +781,39 @@ fn pattern_ends_with_lone_backslash(pattern: &str) -> bool {
 /// (rubash#3546), so callers must compare this bound against
 /// unit-boundary walks, never raw char positions.
 fn pattern_match_length_bound(pattern: &str) -> Option<usize> {
-    let chars: Vec<char> = pattern.chars().collect();
     let mut bound = 0usize;
-    let mut index = 0;
-    while index < chars.len() {
-        match chars[index] {
+    let mut chars = pattern.chars();
+    while let Some(ch) = chars.next() {
+        match ch {
             '*' => return None,
-            '?' => {
-                bound += 1;
-                index += 1;
-            }
+            '?' => bound += 1,
             '[' => {
-                let mut close = index + 1;
-                if close < chars.len() && (chars[close] == '!' || chars[close] == '^') {
-                    close += 1;
+                let mut probe = chars.clone();
+                let mut closed = false;
+                if let Some(first) = probe.clone().next() {
+                    if first == '!' || first == '^' {
+                        probe.next();
+                    }
                 }
-                if close < chars.len() && chars[close] == ']' {
-                    close += 1;
+                if probe.clone().next() == Some(']') {
+                    probe.next();
                 }
-                while close < chars.len() && chars[close] != ']' {
-                    close += 1;
+                for next_ch in probe.by_ref() {
+                    if next_ch == ']' {
+                        closed = true;
+                        break;
+                    }
                 }
                 bound += 1;
-                index = if close < chars.len() {
-                    close + 1
-                } else {
-                    index + 1
-                };
+                if closed {
+                    chars = probe;
+                }
             }
             '\\' => {
                 bound += 1;
-                index += 2;
+                chars.next();
             }
-            _ => {
-                bound += 1;
-                index += 1;
-            }
+            _ => bound += 1,
         }
     }
     Some(bound)
@@ -688,7 +864,9 @@ pub(in crate::executor) use transform_and_quote::{
     parse_parameter_transform, shell_reusable_quote, shell_single_quote_assignment_value,
     ParameterTransform,
 };
-use transform_and_quote::{expand_replacement_amp, replace_with_amp, shouldexp_replacement};
+use transform_and_quote::{
+    expand_replacement_amp, push_expanded_replacement, replace_with_amp, shouldexp_replacement,
+};
 
 #[cfg(test)]
 mod param_subst_miss_fastpath_tests {
