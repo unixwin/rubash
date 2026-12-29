@@ -109,3 +109,27 @@ fn piped_interactive_ctrl_p_and_ctrl_n_navigation() {
         "first\nsecond\nsecond\n"
     );
 }
+
+#[test]
+fn forked_heredoc_keeps_parent_history_for_fc() {
+    let script = r#"set -o history
+history -c
+cat <<END
+one
+END
+fc -s cat
+(exit 42)
+fc -s -1
+echo $?
+"#;
+    let out = Command::new(env!("CARGO_BIN_EXE_rubash"))
+        .args(["-c", script])
+        .env("HISTFILE", "")
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "one\none\n42\n",
+        "{out:?}"
+    );
+}

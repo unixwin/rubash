@@ -53,7 +53,8 @@ impl Executor {
         &mut self,
         f: impl FnOnce(&mut Self) -> T,
     ) -> T {
-        let saved_state = self.shell_state.clone();
+        // Keep the script reader and the parent history builtins on the same list.
+        let saved_state = self.shell_state.clone_for_child_save();
         let saved_exit_code = self.exit_code;
         let saved_substitution_status = self.last_command_substitution_status.get();
         let saved_substitution_parse_error = self.last_command_substitution_parse_error.get();
