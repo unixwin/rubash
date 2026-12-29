@@ -128,3 +128,15 @@ fn a3_nounset_unbound_in_arith_is_fatal() {
     assert_eq!(stdout, "", "the shell must die before echo: {stdout:?}");
     assert_ne!(code, Some(0));
 }
+
+#[test]
+fn indexed_reads_preserve_subscript_and_element_semantics() {
+    let (stdout, stderr, status) = rubash(
+        r#"a=(7 11 '2+3'); i=0
+echo "$((a[i] + a[i+1])) $((a[-1]))"
+echo "$((a[i++])) $i $((a[i]++)) ${a[1]}""#,
+    );
+    assert_eq!(status, Some(0));
+    assert_eq!(stderr, "");
+    assert_eq!(stdout, "18 5\n7 1 11 12\n");
+}
