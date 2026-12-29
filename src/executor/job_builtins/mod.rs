@@ -40,8 +40,7 @@ fn stopped_long_text(stop_signal: Option<i32>) -> Option<&'static str> {
     None
 }
 
-/// `resolve_background_job` with GNU's three-way get_job_spec result
-/// kept: `Ambiguous` is DUP_JOB (jobs.h:207, builtins/common.c:672-679)
+/// GNU's three-way get_job_spec result: `Ambiguous` is DUP_JOB (jobs.h:207, builtins/common.c:672-679)
 /// — a name spec matched more than once, and the builtin reports
 /// `{name}: ambiguous job spec` instead of "no such job".
 pub(in crate::executor) enum JobOperandResolution {
@@ -691,7 +690,7 @@ impl Executor {
             let mut stderr = Vec::new();
             let mut candidates: Vec<u32> = Vec::new();
             for operand in &operands {
-                match self.resolve_background_job_operand(operand) {
+                match self.resolve_wait_operand(operand) {
                     JobOperandResolution::Pid(pid) => {
                         if !candidates.contains(&pid) {
                             candidates.push(pid);
@@ -746,6 +745,19 @@ impl Executor {
                 return Ok(127);
             }
 
+            // Without operands, wait_for_any_job (jobs.c:3456) also returns
+            // the first live process substitution to finish.
+            let mut live_procsubs: Vec<u32> = if operands.is_empty() {
+                self.background_children
+                    .keys()
+                    .copied()
+                    .filter(|pid| self.is_live_procsub_child(*pid))
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            live_procsubs.sort_unstable();
+
             loop {
                 self.refresh_background_jobs_observed()?;
                 // wait.def:328-331: the -n wait loop is interruptible by a
@@ -754,7 +766,9 @@ impl Executor {
                     self.write_buffered_builtin_output(cmd, &[], &stderr)?;
                     return Ok(interrupt);
                 }
-                if let Some((pid, status)) = self.first_completed_wait_candidate(&candidates) {
+                if let Some((pid, status)) =
+                    self.first_completed_wait_candidate(&candidates, &live_procsubs)
+                {
                     self.join_coproc_stderr_forwarder(pid)?;
                     // wait -n consumes the job (delete_job); the status stays
                     // in completed_statuses as the bgpids equivalent so a
@@ -779,7 +793,9 @@ impl Executor {
                                 .pids
                                 .iter()
                                 .any(|pid| self.background_children.contains_key(pid))
-                    })
+                    }) || live_procsubs
+                        .iter()
+                        .any(|pid| self.background_children.contains_key(pid))
                 } else {
                     candidates
                         .iter()
@@ -902,8 +918,10 @@ impl Executor {
                 // 127. The retired link is consulted only here and
                 // inside `wait_for_background_operands`, never by
                 // kill/fg/bg.
-                self.resolve_background_job(operand).is_some()
-                    || self.retired_job_pid_for_wait_operand(operand).is_some()
+                !matches!(
+                    self.resolve_wait_operand(operand),
+                    JobOperandResolution::Ambiguous | JobOperandResolution::NoMatch
+                ) || self.retired_job_pid_for_wait_operand(operand).is_some()
             })
         {
             // GNU wait.def:338-339: -p binds the pid of the LAST operand
@@ -1194,12 +1212,7 @@ impl Executor {
     ) -> Result<i32, ExecuteError> {
         let resolved = operands
             .iter()
-            .map(|operand| {
-                (
-                    operand.clone(),
-                    self.resolve_background_job_operand(operand),
-                )
-            })
+            .map(|operand| (operand.clone(), self.resolve_wait_operand(operand)))
             .collect::<Vec<_>>();
         let mut stderr = Vec::new();
         let mut status = 0;
@@ -1336,7 +1349,13 @@ impl Executor {
     /// First completed job among the `wait -n` candidates, in job-table
     /// order (GNU jobs.c:3456 wait_for_any_job scans slots, not the operand
     /// list). An empty candidate list means "any background job".
-    fn first_completed_wait_candidate(&self, candidates: &[u32]) -> Option<(u32, i32)> {
+    /// `live_procsubs` are the process substitutions that were running when
+    /// an operand-less wait started, oldest first.
+    fn first_completed_wait_candidate(
+        &self,
+        candidates: &[u32],
+        live_procsubs: &[u32],
+    ) -> Option<(u32, i32)> {
         for job in self.shell_state.job_table.jobs.values() {
             if !job.background {
                 continue;
@@ -1354,6 +1373,11 @@ impl Executor {
         // Numeric operands may name a saved reaped pid whose job entry is
         // already gone (bgpids; wait.def check_nonjobs).
         for pid in candidates {
+            if let Some(status) = self.shell_state.job_table.completed_statuses.get(pid) {
+                return Some((*pid, *status));
+            }
+        }
+        for pid in live_procsubs {
             if let Some(status) = self.shell_state.job_table.completed_statuses.get(pid) {
                 return Some((*pid, *status));
             }
@@ -2087,6 +2111,7 @@ impl Executor {
             self.reader_command_line.get(),
             self.foreground_wait_count.get(),
         );
+        let pipe_read_saw_eof = self.pipe_read_saw_eof.replace(false);
         // rubash#4594: a retained jobspec link (completed_job_pids)
         // is pending state too — the line-advanced cleanup round
         // below is the only pass that expires it, so a link left
@@ -2151,12 +2176,17 @@ impl Executor {
                 // reapable; GNU wins the same race because wait_for
                 // (jobs.c:3064) reaps while blocked on the foreground
                 // process. Give a streamed producer one bounded grace
-                // wait (5 ms) at the first boundary that finds it
+                // wait (5 ms) at the first such boundary that finds it
                 // unreaped, so `$!` liveness (`kill -0`) is
                 // deterministic for a producer that already delivered
                 // EOF. A genuinely live producer pays the grace once
                 // and stays registered.
-                let grace = (foreground_blocked
+                //
+                // A `read` that stopped at its delimiter is not such a
+                // boundary. GNU's read builtin never waits for a child;
+                // only sigchld_handler (jobs.c:4035) can reap there, so
+                // the producer normally still answers `kill -0 $!`.
+                let grace = ((disposal_blocked || pipe_read_saw_eof)
                     && matches!(self.procsub_stream_children.get(pid), Some(false)))
                     || (line_advanced
                         && self.pipe_read_drained_coprocs.contains(pid)
@@ -4059,6 +4089,30 @@ impl Executor {
         }
     }
 
+    /// A running `<( )` or `>( )` child. Like GNU's procsubs list
+    /// (jobs.c:1049 procsub_add), these are children without a job entry.
+    fn is_live_procsub_child(&self, pid: u32) -> bool {
+        self.background_children.contains_key(&pid)
+            && !self.shell_state.job_table.pid_to_job.contains_key(&pid)
+            && !self.shell_state.coproc_names.contains_key(&pid)
+    }
+
+    /// Resolve an operand of `wait`, which also accepts the pid of a running
+    /// process substitution: wait.def set_waitlist consults procsub_search
+    /// after the job table, and wait_for_single_pid (jobs.c:2729) finds the
+    /// child through find_pipeline. fg, bg and disown accept jobs only, so
+    /// this stays out of resolve_background_job_operand.
+    fn resolve_wait_operand(&self, operand: &str) -> JobOperandResolution {
+        match self.resolve_background_job_operand(operand) {
+            JobOperandResolution::NoMatch => operand
+                .parse::<u32>()
+                .ok()
+                .filter(|pid| self.is_live_procsub_child(*pid))
+                .map_or(JobOperandResolution::NoMatch, JobOperandResolution::Pid),
+            resolved => resolved,
+        }
+    }
+
     /// rubash#2777: the last pid of a job retired by
     /// `cleanup_dead_jobs` (notification cleanup), for an explicit
     /// operand `wait %N` only. GNU `wait_for_job` (jobs.c:3401) reads
@@ -4086,19 +4140,6 @@ impl Executor {
             .copied()
     }
 
-    pub(in crate::executor) fn resolve_background_job(&self, job: &str) -> Option<u32> {
-        if job.starts_with('%') {
-            return match self.resolve_background_job_operand(job) {
-                JobOperandResolution::Pid(pid) => Some(pid),
-                JobOperandResolution::Ambiguous | JobOperandResolution::NoMatch => None,
-            };
-        }
-        match self.resolve_background_job_operand(job) {
-            JobOperandResolution::Pid(pid) => Some(pid),
-            JobOperandResolution::Ambiguous | JobOperandResolution::NoMatch => None,
-        }
-    }
-
     /// GNU jobs.def:283-289 disown_builtin: a numeric operand resolves by
     /// PID through get_job_by_pid -> jobs.c:1916 -> jobs.c:1878 find_job,
     /// which scans the LIVE jobs table only — bgpids (saved exit statuses)
@@ -4107,7 +4148,7 @@ impl Executor {
     /// consumed (jobs.c:3438 wait_for_job J_NOTIFIED + delete) is therefore
     /// "no such job" for disown (rc 1). Contrast wait_for_single_pid
     /// (jobs.c:2741), which DOES fall back to bgp_search — the wait path
-    /// keeps resolve_background_job's completed_statuses arm. The
+    /// keeps resolve_background_job_operand's completed_statuses arm. The
     /// DUP_JOB (ambiguous) arm is kept too — jobs.def:287-291 reports
     /// the ambiguous diagnostic AND `sh_badjob` for it.
     fn resolve_disown_job_operand(&self, job: &str) -> JobOperandResolution {
