@@ -79,22 +79,26 @@ pub(crate) fn get_trap_action_fast_ref<'a, S: BuildHasher>(
     env_vars: &'a HashMap<String, String, S>,
     signal: &str,
 ) -> Option<&'a str> {
+    let mut key_buffer = [0u8; 32];
+    let prefix = TRAP_PREFIX.as_bytes();
+    let action = if prefix.len() + signal.len() <= key_buffer.len() {
+        key_buffer[..prefix.len()].copy_from_slice(prefix);
+        key_buffer[prefix.len()..prefix.len() + signal.len()].copy_from_slice(signal.as_bytes());
+        match std::str::from_utf8(&key_buffer[..prefix.len() + signal.len()]) {
+            Ok(key) => env_vars.get(key).map(String::as_str),
+            Err(_) => env_vars.get(&trap_key(signal)).map(String::as_str),
+        }
+    } else {
+        env_vars.get(&trap_key(signal)).map(String::as_str)
+    };
+    let action = action?;
     if env_vars
         .get(TRAP_RESET)
         .is_some_and(|value| value.split(':').any(|reset| reset == signal))
     {
         return None;
     }
-    let mut key_buffer = [0u8; 32];
-    let prefix = TRAP_PREFIX.as_bytes();
-    if prefix.len() + signal.len() <= key_buffer.len() {
-        key_buffer[..prefix.len()].copy_from_slice(prefix);
-        key_buffer[prefix.len()..prefix.len() + signal.len()].copy_from_slice(signal.as_bytes());
-        if let Ok(key) = std::str::from_utf8(&key_buffer[..prefix.len() + signal.len()]) {
-            return env_vars.get(key).map(String::as_str);
-        }
-    }
-    env_vars.get(&trap_key(signal)).map(String::as_str)
+    Some(action)
 }
 
 /// Borrowing, allocation-free `get_trap_action` for the per-firing trap
@@ -110,27 +114,29 @@ pub(crate) fn active_trap_action_ref<'a, S: BuildHasher>(
     env_vars: &'a HashMap<String, String, S>,
     signal: &str,
 ) -> Option<&'a str> {
+    let mut key_buffer = [0u8; 32];
+    let prefix = TRAP_PREFIX.as_bytes();
+    let action = if prefix.len() + signal.len() > key_buffer.len() {
+        env_vars
+            .get(&trap_key(signal))
+            .map(String::as_str)
+            .filter(|action| !action.is_empty())?
+    } else {
+        key_buffer[..prefix.len()].copy_from_slice(prefix);
+        key_buffer[prefix.len()..prefix.len() + signal.len()].copy_from_slice(signal.as_bytes());
+        let key = std::str::from_utf8(&key_buffer[..prefix.len() + signal.len()]).ok()?;
+        env_vars
+            .get(key)
+            .map(String::as_str)
+            .filter(|action| !action.is_empty())?
+    };
     if env_vars
         .get(TRAP_RESET)
         .is_some_and(|value| value.split(':').any(|reset| reset == signal))
     {
         return None;
     }
-    let mut key_buffer = [0u8; 32];
-    let prefix = TRAP_PREFIX.as_bytes();
-    if prefix.len() + signal.len() > key_buffer.len() {
-        return env_vars
-            .get(&trap_key(signal))
-            .map(String::as_str)
-            .filter(|action| !action.is_empty());
-    }
-    key_buffer[..prefix.len()].copy_from_slice(prefix);
-    key_buffer[prefix.len()..prefix.len() + signal.len()].copy_from_slice(signal.as_bytes());
-    let key = std::str::from_utf8(&key_buffer[..prefix.len() + signal.len()]).ok()?;
-    env_vars
-        .get(key)
-        .map(String::as_str)
-        .filter(|action| !action.is_empty())
+    Some(action)
 }
 
 /// rubash#186: non-cloning `get_trap_action(...).is_some_and(|a| !a.is_empty())`

@@ -585,6 +585,18 @@ pub(crate) fn option_enabled<S: BuildHasher>(
 /// `test -v` `AV_ATSTARKEYS`, `=~` quoted-RHS mode) reads this — never
 /// `BASH_COMPAT` or a compatNN flag directly.
 pub(crate) fn compatibility_level<S: BuildHasher>(env_vars: &HashMap<String, String, S>) -> u32 {
+    // Fast reject: none of the compatNN flags are enabled in DEFAULT_ENABLED,
+    // so when SHOPT_STATE is absent or carries no "compat" substring we skip
+    // scanning all seven compat flags per call.
+    let has_compat_flag = env_vars
+        .get(SHOPT_STATE)
+        .is_some_and(|raw| raw.contains("compat"));
+    if !has_compat_flag {
+        return match env_vars.get("BASH_COMPAT").map(String::as_str) {
+            None | Some("") => DEFAULT_COMPAT_LEVEL,
+            Some(raw) => parse_bash_compat_value(raw).unwrap_or(DEFAULT_COMPAT_LEVEL),
+        };
+    }
     derived_level(
         |flag| option_enabled(env_vars, flag),
         env_vars.get("BASH_COMPAT").map(String::as_str),

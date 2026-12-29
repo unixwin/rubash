@@ -66,11 +66,14 @@ impl Executor {
                 return Err(ExecuteError::ExpansionFailure(1));
             }
         }
-        let definition_redirects = self
-            .shell_state
-            .function_definition_redirects
-            .get(name)
-            .cloned();
+        let definition_redirects = if self.shell_state.function_definition_redirects.is_empty() {
+            None
+        } else {
+            self.shell_state
+                .function_definition_redirects
+                .get(name)
+                .cloned()
+        };
         let body_needs_redirects = definition_redirects
             .as_ref()
             .is_some_and(function_redirects_affect_body)
@@ -133,8 +136,20 @@ impl Executor {
         // GNU shares fd 0 between caller and function: capture the parent's
         // FUNCTION_STDIN cursor before function_call_stdin carves the
         // remainder so the child's consumed prefix can fold back onto it.
+        let call_has_no_redirects = call_cmd.redirects.is_empty()
+            && call_cmd.redirect_out.is_none()
+            && call_cmd.append.is_none()
+            && call_cmd.redirect_err.is_none()
+            && call_cmd.redirect_err_append.is_none()
+            && call_cmd.redirect_in.is_none()
+            && call_cmd.heredoc.is_none()
+            && call_cmd.heredoc_body.is_none()
+            && call_cmd.here_string.is_none()
+            && call_cmd.here_string_carrier.is_none()
+            && call_cmd.heredoc_redirects.is_empty();
         self.apply_comsub_stdin_writeback();
-        let parent_stdin_base = if self.shell_state.env_vars.contains_key(FUNCTION_STDIN) {
+        let has_function_stdin = self.shell_state.env_vars.contains_key(FUNCTION_STDIN);
+        let parent_stdin_base = if has_function_stdin {
             self.shell_state
                 .env_vars
                 .get(FUNCTION_STDIN_OFFSET)
@@ -151,52 +166,54 @@ impl Executor {
         // A call that leaves fd 0 alone reads the caller's stream where it
         // is: nothing to stage, restore or fold back.
         let mut shares_stdin = false;
-        let (call_stdin, stdin_carved_from_parent) = if let Some(definition_redirects) =
-            &definition_redirects
-        {
-            if self.function_call_shares_stdin(definition_redirects) {
-                shares_stdin = true;
+        let (call_stdin, stdin_carved_from_parent) =
+            if call_has_no_redirects && definition_redirects.is_none() && !has_function_stdin {
                 (None, false)
-            } else {
-                match self.function_call_stdin(definition_redirects)? {
-                    (Some(input), carved, binding) => {
-                        if let Some(binding) = binding {
-                            fd0_bindings.push(binding);
+            } else if let Some(definition_redirects) = &definition_redirects {
+                if self.function_call_shares_stdin(definition_redirects) {
+                    shares_stdin = true;
+                    (None, false)
+                } else {
+                    match self.function_call_stdin(definition_redirects)? {
+                        (Some(input), carved, binding) => {
+                            if let Some(binding) = binding {
+                                fd0_bindings.push(binding);
+                            }
+                            (Some(input), carved)
                         }
-                        (Some(input), carved)
-                    }
-                    (None, _, binding) => {
-                        // GNU execute_cmd.c: the definition redirects apply
-                        // inside execute_function (execute_command_internal
-                        // over the body copy), i.e. after the call-site
-                        // redirects, so a definition `< file` that installed
-                        // a live fd 0 wins and the call site must not
-                        // overwrite it.
-                        if binding.is_some() {
-                            if let Some(binding) = binding {
-                                fd0_bindings.push(binding);
+                        (None, _, binding) => {
+                            // GNU execute_cmd.c: the definition redirects apply
+                            // inside execute_function (execute_command_internal
+                            // over the body copy), i.e. after the call-site
+                            // redirects, so a definition `< file` that installed
+                            // a live fd 0 wins and the call site must not
+                            // overwrite it.
+                            if binding.is_some() {
+                                if let Some(binding) = binding {
+                                    fd0_bindings.push(binding);
+                                }
+                                (None, false)
+                            } else {
+                                let (input, carved, binding) =
+                                    self.function_call_stdin(call_cmd)?;
+                                if let Some(binding) = binding {
+                                    fd0_bindings.push(binding);
+                                }
+                                (input, carved)
                             }
-                            (None, false)
-                        } else {
-                            let (input, carved, binding) = self.function_call_stdin(call_cmd)?;
-                            if let Some(binding) = binding {
-                                fd0_bindings.push(binding);
-                            }
-                            (input, carved)
                         }
                     }
                 }
-            }
-        } else if self.function_call_shares_stdin(call_cmd) {
-            shares_stdin = true;
-            (None, false)
-        } else {
-            let (input, carved, binding) = self.function_call_stdin(call_cmd)?;
-            if let Some(binding) = binding {
-                fd0_bindings.push(binding);
-            }
-            (input, carved)
-        };
+            } else if self.function_call_shares_stdin(call_cmd) {
+                shares_stdin = true;
+                (None, false)
+            } else {
+                let (input, carved, binding) = self.function_call_stdin(call_cmd)?;
+                if let Some(binding) = binding {
+                    fd0_bindings.push(binding);
+                }
+                (input, carved)
+            };
         // GNU redir.c do_redirections applies the call's redirects last;
         // when materialized FUNCTION_STDIN text serves the body, a device
         // bind installed by an earlier redirect would shadow it — undo.
@@ -226,6 +243,7 @@ impl Executor {
         // BASH_ARGC/BASH_ARGV frames (extdebug only — see below), so the
         // exit path pops exactly what this call pushed (rubash#1051).
         let mut pushed_bash_args = false;
+        let mut cached_compat_level: Option<u32> = None;
         // rubash#1141: set inside the entry block when the call replaces
         // FUNCTION_STDIN, holding the enclosing stream's production
         // schedule for the exit path to restore.
@@ -242,10 +260,6 @@ impl Executor {
         ) = {
             let old_function = self
                 .shell_state
-                .env_vars
-                .get("__RUBASH_CURRENT_FUNCTION")
-                .cloned();
-            self.shell_state
                 .env_vars
                 .insert("__RUBASH_CURRENT_FUNCTION".to_string(), name.to_string());
             let (old_function_stdin, old_function_stdin_offset) = if let Some(input) = call_stdin {
@@ -343,7 +357,9 @@ impl Executor {
                 }
             } else if self.shell_state.bash_arg_bottom.borrow().is_none()
                 && !self.shell_state.bash_argv_initialized.get()
-                && crate::builtins::shopt::compatibility_level(&self.shell_state.env_vars) <= 44
+                && *cached_compat_level.get_or_insert_with(|| {
+                    crate::builtins::shopt::compatibility_level(&self.shell_state.env_vars)
+                }) <= 44
             {
                 // rubash#1110 item 4 / rubash#1051 integration: GNU
                 // execute_cmd.c:5337-5339 runs init_bash_argv at
@@ -400,50 +416,38 @@ impl Executor {
         // restore_default_signal(DEBUG_TRAP) removed it. run_debug_trap's own
         // in-progress guard keeps the DEBUG trap handler function itself from
         // firing (sigmodes[DEBUG_TRAP] & SIG_INPROGRESS).
-        let functrace = self.shell_state.env_vars.shell_option_enabled("functrace");
-        let function_traced = functrace || self.function_has_trace_attribute(name);
-        // GNU execute_cmd.c:5269-5278: save the inherited DEBUG action and
-        // remove it for the body unless the function inherits the trap; the
-        // body may still set a new DEBUG trap, which then fires for the
-        // remaining body commands (trap.tests: "func[29] funcdebug").
-        // GNU execute_cmd.c:5269 reads `TRAP_STRING (DEBUG_TRAP)` (NULL for an
-        // ignored trap `trap '' DEBUG`), so an ignored DEBUG trap is never
-        // cleared on function entry and `trap -p DEBUG` still prints
-        // `trap -- '' DEBUG` inside the function (rubash#4411).
+        // GNU execute_cmd.c:5269-5303: look up active DEBUG/ERR/RETURN traps
+        // first so the common untrapped path skips functrace/errtrace/trace-attr
+        // checks completely.
         let saved_debug_action =
             crate::builtins::trap::get_trap_action_fast_ref(&self.shell_state.env_vars, "DEBUG")
                 .filter(|action| !action.is_empty())
                 .map(str::to_string);
-        if saved_debug_action.is_some() && !function_traced {
-            crate::builtins::trap::clear_debug_trap(&mut self.shell_state.env_vars);
-        }
-        // GNU execute_cmd.c:5279-5286: error_trace_mode (set -E) is what makes
-        // functions inherit the ERR trap; without it restore_default_signal
-        // removes the inherited ERR action for the body, so `trap -p ERR`
-        // inside the function reports an empty context (issue #520) — the
-        // display now matches the effective non-inherited state.
-        let errtrace = self.shell_state.env_vars.shell_option_enabled("errtrace");
         let saved_err_action =
             crate::builtins::trap::get_trap_action_fast_ref(&self.shell_state.env_vars, "ERR")
                 .filter(|action| !action.is_empty())
                 .map(str::to_string);
-        if saved_err_action.is_some() && !errtrace {
-            crate::builtins::trap::clear_error_trap(&mut self.shell_state.env_vars);
-        }
-        // GNU execute_cmd.c:5291-5303: functions inherit the RETURN trap
-        // only when tracing is on globally (functrace) or for the function
-        // itself (`declare -ft`, trace_p) — and never while the DEBUG trap
-        // is executing. Otherwise the inherited action is removed for the
-        // body; a trap the body installs is global and last-set-wins, so a
-        // nested inner install still fires at the OUTER return (rubash#1105:
-        // outer return runs B, not A or nothing).
-        // rubash#349: the _fast form returns the identical Option<String>
-        // (same reset-list verdict) without building the reset BTreeSet on
-        // every function call.
         let saved_return_action =
             crate::builtins::trap::get_trap_action_fast_ref(&self.shell_state.env_vars, "RETURN")
                 .filter(|action| !action.is_empty())
                 .map(str::to_string);
+        let function_traced = if saved_debug_action.is_some() || saved_return_action.is_some() {
+            self.shell_state.env_vars.shell_option_enabled("functrace")
+                || self.function_has_trace_attribute(name)
+        } else {
+            false
+        };
+        if saved_debug_action.is_some() && !function_traced {
+            crate::builtins::trap::clear_debug_trap(&mut self.shell_state.env_vars);
+        }
+        let errtrace = if saved_err_action.is_some() {
+            self.shell_state.env_vars.shell_option_enabled("errtrace")
+        } else {
+            false
+        };
+        if saved_err_action.is_some() && !errtrace {
+            crate::builtins::trap::clear_error_trap(&mut self.shell_state.env_vars);
+        }
         let return_trap_removed =
             saved_return_action.is_some() && (!function_traced || self.debug_trap_running);
         if return_trap_removed {
@@ -474,44 +478,45 @@ impl Executor {
         // breakpoints, design 5.2); with no DEBUG action installed the
         // funnel only consults the session.
         let mut debug_entry_return: Option<i32> = None;
-        let debug_entry_skip_status = if function_traced || self.debugger_session_here() {
-            if let Some(line) = body_open_line {
-                self.set_current_line_value(line);
-            }
-            // GNU's the_printed_command at the entry fire (execute_cmd.c:5387)
-            // is still the call's simple-command text built from the PARSED
-            // words — `f x "y z"` keeps its source quoting. call_cmd here has
-            // already been through word expansion (expand_command_words drops
-            // word_metadata), which loses that quoting. __RUBASH_LAST_COMMAND
-            // is recorded by set_current_command from the pre-expansion node,
-            // so it carries the same raw source text GNU prints.
-            let command_text = self
-                .shell_state
-                .env_vars
-                .get("__RUBASH_LAST_COMMAND")
-                .cloned()
-                .filter(|text| !text.is_empty() && !call_cmd.words.is_empty())
-                .unwrap_or_else(|| {
-                    crate::executor::command_text::bash_command_source_text(call_cmd)
-                });
-            match self.run_debug_trap(crate::debugger::SeamKind::FunctionEntry, &command_text) {
-                Ok(skip) => skip,
-                // rubash#1162: a `return` inside the DEBUG action at the
-                // entry fire (funcnest is already incremented, so the
-                // action runs in this function's frame) returns from THIS
-                // function — GNU bashdb semantics. Feed it into the normal
-                // result path below instead of letting it escape
-                // execute_function, where nothing consumes Return and it
-                // aborted the whole script at the top-level driver.
-                Err(ExecuteError::Return(status)) => {
-                    debug_entry_return = Some(status);
-                    None
+        let debug_entry_skip_status =
+            if (saved_debug_action.is_some() && function_traced) || self.debugger_session_here() {
+                if let Some(line) = body_open_line {
+                    self.set_current_line_value(line);
                 }
-                Err(error) => return Err(error),
-            }
-        } else {
-            None
-        };
+                // GNU's the_printed_command at the entry fire (execute_cmd.c:5387)
+                // is still the call's simple-command text built from the PARSED
+                // words — `f x "y z"` keeps its source quoting. call_cmd here has
+                // already been through word expansion (expand_command_words drops
+                // word_metadata), which loses that quoting. __RUBASH_LAST_COMMAND
+                // is recorded by set_current_command from the pre-expansion node,
+                // so it carries the same raw source text GNU prints.
+                let command_text = self
+                    .shell_state
+                    .env_vars
+                    .get("__RUBASH_LAST_COMMAND")
+                    .cloned()
+                    .filter(|text| !text.is_empty() && !call_cmd.words.is_empty())
+                    .unwrap_or_else(|| {
+                        crate::executor::command_text::bash_command_source_text(call_cmd)
+                    });
+                match self.run_debug_trap(crate::debugger::SeamKind::FunctionEntry, &command_text) {
+                    Ok(skip) => skip,
+                    // rubash#1162: a `return` inside the DEBUG action at the
+                    // entry fire (funcnest is already incremented, so the
+                    // action runs in this function's frame) returns from THIS
+                    // function — GNU bashdb semantics. Feed it into the normal
+                    // result path below instead of letting it escape
+                    // execute_function, where nothing consumes Return and it
+                    // aborted the whole script at the top-level driver.
+                    Err(ExecuteError::Return(status)) => {
+                        debug_entry_return = Some(status);
+                        None
+                    }
+                    Err(error) => return Err(error),
+                }
+            } else {
+                None
+            };
         // GNU execute_function (execute_cmd.c:5269+) applies the call's
         // redirections to real descriptors for the body's duration
         // (redir.c do_redirections, undone on return), so `f 3>&1` makes a
@@ -532,7 +537,9 @@ impl Executor {
         // `break` inside the function breaks the caller's loop.
         let saved_loop_depth = self.shell_state.loop_depth;
         if saved_loop_depth != 0
-            && crate::builtins::shopt::compatibility_level(&self.shell_state.env_vars) > 43
+            && *cached_compat_level.get_or_insert_with(|| {
+                crate::builtins::shopt::compatibility_level(&self.shell_state.env_vars)
+            }) > 43
         {
             self.shell_state.loop_depth = 0;
         }
@@ -650,17 +657,7 @@ impl Executor {
         // `debugging_mode == 0 || result == EXECUTION_SUCCESS` branch). The
         // unwind restores below run for the skip path too, like
         // run_unwind_frame does in GNU.
-        let call_has_no_redirects = call_cmd.redirects.is_empty()
-            && call_cmd.redirect_out.is_none()
-            && call_cmd.append.is_none()
-            && call_cmd.redirect_err.is_none()
-            && call_cmd.redirect_err_append.is_none()
-            && call_cmd.redirect_in.is_none()
-            && call_cmd.heredoc.is_none()
-            && call_cmd.heredoc_body.is_none()
-            && call_cmd.here_string.is_none()
-            && call_cmd.here_string_carrier.is_none()
-            && call_cmd.heredoc_redirects.is_empty();
+
         let result = if let Some(status) = debug_entry_return {
             Err(ExecuteError::Return(status))
         } else if debug_entry_skip_status.is_some() {

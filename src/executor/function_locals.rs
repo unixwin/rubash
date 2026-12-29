@@ -401,6 +401,10 @@ impl Executor {
                 self.apply_options_bitmap(&bitmap);
             }
         }
+        let has_local_export_env = self
+            .shell_state
+            .env_vars
+            .contains_key(super::LOCAL_EXPORT_ENV);
         for (name, value) in scope {
             // GNU variables.c pop_var_context reinstalls the frame's saved
             // SHELL_VAR — value AND attributes — in one step. Gate the
@@ -413,23 +417,27 @@ impl Executor {
             let restored_attrs = attr_scope.get(&name).copied().unwrap_or_default();
             match value {
                 Some(value) => {
-                    self.shell_state
-                        .env_vars
-                        .insert(name.clone(), value.clone());
-                    if !name.starts_with("__RUBASH_")
-                        && (restored_attrs.exported || shell_assignment_needs_session_env(&name))
-                    {
-                        set_session_env(&name, value);
+                    let needs_session = !name.starts_with("__RUBASH_")
+                        && (restored_attrs.exported || shell_assignment_needs_session_env(&name));
+                    if needs_session {
+                        set_session_env(&name, &value);
                     }
+                    self.shell_state.env_vars.insert(name.clone(), value);
                 }
                 None => {
                     self.shell_state.env_vars.remove(&name);
-                    // G-03: journal the frame-pop removal.
-                    remove_session_env(&name);
+                    if shell_assignment_needs_session_env(&name) {
+                        // G-03: journal the frame-pop removal for session-env names.
+                        remove_session_env(&name);
+                    }
                 }
             }
-            set_var_attrs(&mut self.shell_state.env_vars, &name, restored_attrs);
-            remove_local_export_env_value(&mut self.shell_state.env_vars, &name);
+            if self.shell_state.env_vars.attr_of(&name) != restored_attrs {
+                set_var_attrs(&mut self.shell_state.env_vars, &name, restored_attrs);
+            }
+            if has_local_export_env {
+                remove_local_export_env_value(&mut self.shell_state.env_vars, &name);
+            }
             // GNU variables.c:5819/5919 sv_path -> phash_flush
             // (rubash#1551): popping a frame reinstalls the saved PATH
             // binding (or unbinds it), which is a bind like any other —
@@ -442,7 +450,9 @@ impl Executor {
             // rubash#1692: pop_var_context reinstalling a saved
             // binding re-runs sv_locale in GNU — a restored invalid
             // locale value re-warns as the frame unwinds.
-            self.note_locale_assignment(&name);
+            if name.as_bytes().first() == Some(&b'L') {
+                self.note_locale_assignment(&name);
+            }
         }
         for (name, variable) in typed_scope {
             self.shell_state.variables.remove(&name);
