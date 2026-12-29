@@ -1,6 +1,6 @@
 # Measurements for #5049 — Parameter substitution
 
-Compared standalone rubash at `d7f20770d` with its merge base `fc135e2ae` and GNU Bash 5.3.20 (source `9c465866`).
+Compared standalone rubash at `c1a6df466` with its merge base `fc135e2ae` and GNU Bash 5.3.20 (source `9c465866`).
 Both rubash binaries used Rust 1.99.1 on Linux x86-64 with the same Cargo release overrides (`opt-level=2`, `lto=false`, `codegen-units=64`, incremental compilation). These timings apply to that build configuration.
 
 14 focused Rust tests passed. In 42 additional shell scripts, stdout, stderr and exit status matched across the PR, its base, main `7176e0308` and Bash 5.3.20.
@@ -11,13 +11,15 @@ Median elapsed milliseconds per script, including startup, on one pinned CPU wit
 
 | Case | Bash 5.3.20 | Base | PR | Base / PR |
 |---|---:|---:|---:|---:|
-| literal | 24.446 / 20.917 | 23.503 / 24.326 | 23.134 / 22.273 | 1.02× / 1.09× |
-| bracket | 15.078 / 12.690 | 32.288 / 23.727 | 28.130 / 23.218 | 1.15× / 1.02× |
-| question | 11.471 / 11.368 | 13.079 / 11.753 | 10.413 / 9.479 | 1.26× / 1.24× |
-| prefix | 12.279 / 8.992 | 27.299 / 23.372 | 24.003 / 23.491 | 1.14× / 0.99× |
-| suffix | 11.826 / 9.949 | 35.779 / 25.995 | 27.612 / 27.019 | 1.30× / 0.96× |
-| negative | 11.617 / 16.606 | 23.253 / 28.050 | 20.429 / 23.296 | 1.14× / 1.20× |
-| multi | 8.582 / 11.514 | 10.829 / 12.870 | 12.412 / 15.398 | 0.87× / 0.84× |
+| literal | 22.259 / 27.591 | 34.892 / 24.885 | 25.155 / 24.145 | 1.39× / 1.03× |
+| bracket | 11.524 / 13.538 | 24.012 / 30.105 | 20.972 / 26.783 | 1.14× / 1.12× |
+| question | 12.048 / 12.579 | 12.682 / 13.789 | 10.696 / 10.684 | 1.19× / 1.29× |
+| prefix | 9.575 / 12.044 | 28.315 / 32.040 | 21.647 / 46.686 | 1.31× / 0.69× |
+| suffix | 12.501 / 8.998 | 28.343 / 23.500 | 28.161 / 22.432 | 1.01× / 1.05× |
+| negative | 15.391 / 12.563 | 27.055 / 22.416 | 24.269 / 21.211 | 1.11× / 1.06× |
+| multi | 12.125 / 11.322 | 15.664 / 13.077 | 14.870 / 14.176 | 1.05× / 0.92× |
+
+With 12× the outer iterations, the multi-star case took 88.088 ms on GNU, 88.108 ms on the base and 87.253 ms on the PR. The suffix case took 85.406, 251.310 and 259.299 ms respectively. The negated class took 133.031, 242.566 and 234.014 ms.
 
 ## Workloads
 
