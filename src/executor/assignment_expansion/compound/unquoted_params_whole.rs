@@ -103,7 +103,7 @@ impl Executor {
     /// expand_word_internal adds CTLNUL; list_string keeps it as a field), so
     /// an empty field appears when the value is empty or when a delimiter
     /// separates the null from the value.
-    fn quoted_null_beside_parameter_fields(&self, token: &str) -> Option<Vec<String>> {
+    pub(super) fn quoted_null_beside_parameter_fields(&self, token: &str) -> Option<Vec<String>> {
         let quotes = std::iter::repeat_n(ASSIGN_DATA_DQUOTE, 2).collect::<String>();
         let mut word = token;
         let (mut leading, mut trailing) = (false, false);
@@ -120,7 +120,10 @@ impl Executor {
         }
         let mut suffix = "";
         let value = match single_unquoted_parameter_name(word) {
-            Some(name) => self.shell_variable_value(name).unwrap_or_default(),
+            Some(name) => self
+                .dynamic_parameter_value(name)
+                .or_else(|| self.shell_variable_value(name))
+                .unwrap_or_default(),
             None => {
                 let arg = word.strip_prefix('$')?;
                 let digits =

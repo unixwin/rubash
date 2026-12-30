@@ -842,16 +842,12 @@ impl Executor {
                     ));
                 }
             } else {
-                // Preserve empty quote spans before the positional path
-                // trims the quote markers from both ends of the token.
-                if let Some(mut fields) =
-                    self.whole_word_parameter_compound_fields(&token_raw, false)
-                {
-                    // Whole-word $param/${param...} element: one storage
-                    // expansion, then IFS field split (or a single joined
-                    // element when quoted) — never a re-parseable string
-                    // (GNU arrayfunc.c:557 expand_compound_array_assignment,
-                    // see whole_word_parameter_compound_fields).
+                // Preserve empty quote spans beside an unquoted parameter
+                // (`$1""`, `""$x`) before the positional/dynamic path trims
+                // quote markers from both ends of the token; ordinary
+                // whole-word `$param` stays below so dynamic variables like
+                // `$EPOCHREALTIME` still hit the dynamic handler first.
+                if let Some(mut fields) = self.quoted_null_beside_parameter_fields(&token_raw) {
                     changed = true;
                     values.append(&mut fields);
                     continue;
@@ -1009,6 +1005,18 @@ impl Executor {
                         }
                         continue;
                     }
+                }
+                if let Some(mut fields) =
+                    self.whole_word_parameter_compound_fields(&token_raw, false)
+                {
+                    // Whole-word $param/${param...} element: one storage
+                    // expansion, then IFS field split (or a single joined
+                    // element when quoted) — never a re-parseable string
+                    // (GNU arrayfunc.c:557 expand_compound_array_assignment,
+                    // see whole_word_parameter_compound_fields).
+                    changed = true;
+                    values.append(&mut fields);
+                    continue;
                 }
                 if let Some(mut fields) = self.braced_alternate_compound_element_fields(&token_raw)
                 {
