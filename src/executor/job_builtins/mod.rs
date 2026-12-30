@@ -138,6 +138,7 @@ impl Executor {
             && self.pending_job_completions.is_empty()
             && self.pending_coproc_retirements.is_empty()
             && self.pipe_read_drained_coprocs.is_empty()
+            && self.pending_signal_notices.borrow().is_empty()
             && self.shell_state.job_table.jobs.is_empty()
             && self.shell_state.job_table.deferred_state_marks.is_empty()
             && self.shell_state.job_table.completed_job_pids.is_empty()
