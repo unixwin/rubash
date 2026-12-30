@@ -48,6 +48,9 @@ mod cond_quoted_operator_regressions;
 #[path = "compat_expand/fuzz_brace_quoted_at_regressions.rs"]
 mod fuzz_brace_quoted_at_regressions;
 
+#[path = "compat_expand/fuzz_glob_bracket_pattern_operand_regressions.rs"]
+mod fuzz_glob_bracket_pattern_operand_regressions;
+
 #[path = "compat_expand/brace_inert_word_regressions.rs"]
 mod brace_inert_word_regressions;
 
@@ -116,8 +119,6 @@ mod quote_in_double_quote_regressions;
 #[path = "compat_expand/slice_view_regressions.rs"]
 mod slice_view_regressions;
 
-#[path = "compat_expand/fuzz_glob_bracket_pattern_operand_regressions.rs"]
-mod fuzz_glob_bracket_pattern_operand_regressions;
 #[path = "compat_expand/fuzz_quoted_operator_operand_regressions.rs"]
 mod fuzz_quoted_operator_operand_regressions;
 
