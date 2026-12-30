@@ -379,7 +379,7 @@ impl CondFail {
         };
         let (near, near_line, echo_line) = match &self.offending {
             CondOffending::Index(index) => (
-                glued_semicolon_near(args, *index)
+                glued_break_near(args, *index)
                     .or_else(|| follower_walk(*index))
                     .or_else(|| {
                         // A bare `&&'/`||' offender reports its first
@@ -388,11 +388,23 @@ impl CondFail {
                         // 6787-6793), where walk_back_near_token's
                         // fragment logic would keep both characters
                         // (rubash#2750: `[[ && a]]' names `&').
-                        match args[*index].1.as_str() {
-                            "&&" => Some("&".to_string()),
-                            "||" => Some("|".to_string()),
-                            _ => None,
-                        }
+                        let op = match args[*index].1.as_str() {
+                            "&&" => '&',
+                            "||" => '|',
+                            _ => return None,
+                        };
+                        // One further character is at the reader index
+                        // when it is glued (parse.y:6787-6789): `&&b'
+                        // reports `&b'; a glued `|' is itself the break.
+                        let next = args
+                            .get(*index + 1)
+                            .filter(|next| next.2.is_empty())
+                            .and_then(|next| next.1.chars().next());
+                        Some(match next {
+                            Some('|') => "|".to_string(),
+                            Some(c) if c != '&' => format!("{op}{c}"),
+                            _ => op.to_string(),
+                        })
                     })
                     .unwrap_or_else(|| walk_back_near_token(args, *index, source_extra)),
                 args[*index].3,
@@ -409,7 +421,7 @@ impl CondFail {
                     .and_then(|index| args.get(index))
                     .map_or(last_line, |arg| arg.3);
                 let near = end_index
-                    .and_then(|index| glued_semicolon_near(args, index))
+                    .and_then(|index| glued_break_near(args, index))
                     .or_else(|| follower_walk(end_index.unwrap_or(args.len().saturating_sub(1))))
                     .unwrap_or_else(|| end_near_token(args));
                 (near, end_line, end_line)
@@ -871,21 +883,18 @@ fn walk_back_near_token(args: &[CondArg], index: usize, source_extra: Option<cha
     near
 }
 
-/// rubash#1560: the near for an offending token that a glued `;'
-/// immediately follows. error_token_from_text (parse.y:6772-6808) is
-/// anchored at the reader index when report_syntax_error runs, and
-/// the reader has already consumed that `;' as its lookahead: the
-/// backward walk stops ON the break character and reports it alone
-/// (`[[ a =~ (b)]] && echo T; ...' reports near `;'', not `T''). A
-/// spaced `;' starts a fresh token run (its leading whitespace is
-/// non-empty) and the near stays the offending token's own.
-fn glued_semicolon_near(args: &[CondArg], offender_index: usize) -> Option<String> {
+/// rubash#1560: the near for an offending token that a glued break
+/// character (`;' `|' `&') immediately follows. error_token_from_text
+/// (parse.y:6772-6808) is anchored at the reader index when
+/// report_syntax_error runs, on that character: the backward walk stops
+/// ON it and reports it alone (`[[ a =~ (b)]] && echo T; ...' reports near
+/// `;'', not `T''; `[[ (-n a||b) ]]' reports near `|''). A spaced one
+/// starts a fresh token run (its leading whitespace is non-empty) and the
+/// near stays the offending token's own.
+fn glued_break_near(args: &[CondArg], offender_index: usize) -> Option<String> {
     let next = args.get(offender_index + 1)?;
-    if next.2.is_empty() && next.1.starts_with(';') {
-        Some(";".to_string())
-    } else {
-        None
-    }
+    let first = next.1.chars().next()?;
+    (next.2.is_empty() && matches!(first, ';' | '|' | '&')).then(|| first.to_string())
 }
 
 /// The near token for a `]]' (COND_END) offender. error_token_from_text
