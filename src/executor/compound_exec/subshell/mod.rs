@@ -427,15 +427,27 @@ impl Executor {
                     // return_builtin) and exits N, so the function continues
                     // with $? = N (func.tests: `( return 5 ); status=$?`
                     // prints 5, 5).
+                    let mut broken_pipe_death = false;
                     let status = match body_result {
                         Ok(()) => executor.exit_code,
                         Err(ExecuteError::ExitCode(code))
                         | Err(ExecuteError::ExpansionFailure(code))
                         | Err(ExecuteError::FatalFunctionError(code))
                         | Err(ExecuteError::Return(code)) => code,
+                        Err(ExecuteError::BrokenPipe) => {
+                            broken_pipe_death = true;
+                            141
+                        }
                         Err(error) => return Err(error),
                     };
                     body_status = Some(status);
+                    // SIGPIPE kills the subshell process without running its
+                    // EXIT trap, and returns status 141 to the enclosing list
+                    // rather than unwinding out of the subshell boundary.
+                    if broken_pipe_death {
+                        trap_result = None;
+                        return Ok(());
+                    }
                     // rubash#1461: this layer was killed by a signal (a
                     // `kill` to its fake BASHPID, intercepted in
                     // execute_kill). A GNU process killed by a signal runs
@@ -520,6 +532,7 @@ impl Executor {
         };
         let status = match trap_result {
             Some(Ok(trap_status)) => trap_status,
+            Some(Err(ExecuteError::BrokenPipe)) => 141,
             Some(Err(error)) => {
                 if let Some(saved) = saved_fork_collapse {
                     self.subshell_fork_collapse.set(saved);

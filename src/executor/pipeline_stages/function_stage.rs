@@ -438,7 +438,7 @@ impl Executor {
             (Err(ExecuteError::Return(code)), Ok(_)) => code,
             // niubash#345: a function pipeline element writing past the
             // consumer's exit is SIGPIPE-killed (status 141).
-            (Err(ExecuteError::BrokenPipe), Ok(_)) => 141,
+            (Err(ExecuteError::BrokenPipe), Ok(_)) | (_, Err(ExecuteError::BrokenPipe)) => 141,
             (_, Err(error)) | (Err(error), _) => return Err(error),
         };
         self.report_stage_stdin(

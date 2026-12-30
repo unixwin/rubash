@@ -47,7 +47,10 @@ fn run_rubash_with_timeout(script: &str, timeout: Duration) -> (String, String, 
             None if start.elapsed() >= timeout => {
                 let _ = child.kill();
                 let _ = child.wait();
-                panic!("rubash timed out after {:?} (dead-pipe stage producer did not die)", timeout);
+                panic!(
+                    "rubash timed out after {:?} (dead-pipe stage producer did not die)",
+                    timeout
+                );
             }
             None => std::thread::sleep(Duration::from_millis(20)),
         }
@@ -160,4 +163,34 @@ fn issue5558_ignored_sigpipe_stays_per_command_write_error() {
     let bp_line = stdout.lines().find(|l| l.starts_with("bp=")).unwrap_or("");
     assert_ne!(bp_line, "bp=0", "stdout={stdout:?}");
     assert_ne!(bp_line, "", "stdout={stdout:?}");
+}
+
+#[test]
+fn issue5558_nested_subshell_broken_pipe_does_not_abort_enclosing_group() {
+    let script = "{ ( i=0; while [ $i -lt 40000 ]; do echo y; i=$((i+1)); done ) 2>/dev/null; echo survived >&2; } | true";
+    let (_stdout, stderr, status) = run_rubash_with_timeout(script, Duration::from_secs(10));
+    assert_eq!(
+        status,
+        Some(0),
+        "pipeline exit status should be true's 0; stderr={stderr:?}"
+    );
+    assert!(
+        stderr.contains("survived"),
+        "enclosing group should continue after nested subshell dies from SIGPIPE; stderr={stderr:?}"
+    );
+}
+
+#[test]
+fn issue5558_stage_exit_trap_broken_pipe_does_not_abort_parent_script() {
+    let script = "{ trap 'echo bye' EXIT; i=0; while [ $i -lt 40000 ]; do echo y; i=$((i+1)); done; } | true; echo after";
+    let (stdout, stderr, status) = run_rubash_with_timeout(script, Duration::from_secs(10));
+    assert_eq!(
+        status,
+        Some(0),
+        "parent script should finish cleanly; stderr={stderr:?}"
+    );
+    assert_eq!(
+        stdout, "after\n",
+        "parent script should still run echo after"
+    );
 }
