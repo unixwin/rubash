@@ -37,7 +37,7 @@ fn split_once_outside_subscript_alloc<'a>(name: &'a str, op: &str) -> Option<(&'
 }
 
 /// True when the parameter is followed directly by a pattern operator
-/// (`#` `%` `/` `^` `,`). GNU ends the name at the first operator character
+/// (`#` `%` `/` `^` `,` `~`). GNU ends the name at the first operator character
 /// (subst.c:9777 `parameter_brace_expand`), so any `-` `=` `+` `?` further on
 /// belongs to that operator's word: `${y#[a]-}` removes the pattern `[a]-`,
 /// it is not `${name[a]-}`.
@@ -65,7 +65,10 @@ fn pattern_operator_follows_parameter(bytes: &[u8]) -> bool {
             None => return false,
         }
     }
-    matches!(bytes.get(end), Some(b'#' | b'%' | b'/' | b'^' | b','))
+    matches!(
+        bytes.get(end),
+        Some(b'#' | b'%' | b'/' | b'^' | b',' | b'~')
+    )
 }
 
 /// One-pass operator-boundary index over a braced-parameter body, answering
