@@ -1831,6 +1831,7 @@ impl Executor {
             // it must never execve that process away.
             owns_process_image: false,
             emulated_child_depth: std::cell::Cell::new(0),
+            expanding_element_words: std::cell::Cell::new(false),
             source_nest_depth: 0,
             sigchld_notifications_pending: std::cell::Cell::new(0),
             // jobs.c:4607-4612: a comsub child (startup_state 2 +

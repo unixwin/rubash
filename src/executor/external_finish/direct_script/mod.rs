@@ -789,6 +789,7 @@ impl Executor {
         // be restored below).
         self.emulated_child_depth
             .set(self.emulated_child_depth.get() + 1);
+        let saved_expanding_element_words = self.expanding_element_words.replace(false);
         let startup_exit = if fresh_shell {
             self.run_fresh_child_startup_env_file(cmd)
         } else {
@@ -916,6 +917,8 @@ impl Executor {
         // env cells already died with the env restore above.
         self.emulated_child_depth
             .set(self.emulated_child_depth.get() - 1);
+        self.expanding_element_words
+            .set(saved_expanding_element_words);
         self.shell_state.coproc_names = saved_coproc_names;
         self.shell_state.last_background_pid = saved_last_background_pid;
         self.shell_state.job_table = saved_job_table;

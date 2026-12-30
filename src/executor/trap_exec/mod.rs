@@ -1083,7 +1083,10 @@ impl Executor {
         exit_status: i32,
         redirect_cmd: Option<&CommandNode>,
     ) -> Result<i32, ExecuteError> {
-        let result = self.run_exit_trap_action(exit_status, redirect_cmd);
+        let result = match self.settle_clone_signal_death(redirect_cmd) {
+            Some(result) => result,
+            None => self.run_exit_trap_action(exit_status, redirect_cmd),
+        };
         // rubash#2482: the EXIT action (or, for an already-consumed
         // trap, this funnel's early return) is the last reader of the
         // call stack a fatal ExitCode unwind leaked onto the stacks —
@@ -1092,6 +1095,33 @@ impl Executor {
         // they restore the stacks and the counter wholesale.
         self.drop_exit_unwind_leaked_frames();
         result
+    }
+
+    /// The end of a fork-copy executor (pipeline element, command
+    /// substitution) that a `kill` to its own BASHPID has terminated. GNU
+    /// sig.c:590 termsig_handler runs the EXIT trap for a caught terminating
+    /// signal, with the kill's own status 0, and then dies by the signal
+    /// whatever the action did; KILL and QUIT run no trap. A flat `( )`
+    /// layer settles its own mark in compound_exec.
+    fn settle_clone_signal_death(
+        &mut self,
+        redirect_cmd: Option<&CommandNode>,
+    ) -> Option<Result<i32, ExecuteError>> {
+        if self.owns_process_image {
+            return None;
+        }
+        let (_, signal) = self.subshell_signal_death.take()?;
+        #[cfg(unix)]
+        if !matches!(signal, libc::SIGKILL | libc::SIGQUIT) && crate::signals::exit_reroutes(signal)
+        {
+            match self.run_exit_trap_action(0, redirect_cmd) {
+                Ok(_) | Err(ExecuteError::ExitCode(_)) | Err(ExecuteError::Return(_)) => {}
+                Err(error) => return Some(Err(error)),
+            }
+        }
+        #[cfg(not(unix))]
+        let _ = redirect_cmd;
+        Some(Ok(128 + signal))
     }
 
     /// rubash#2482: remove the frames an ExitCode/LastpipeExit unwind

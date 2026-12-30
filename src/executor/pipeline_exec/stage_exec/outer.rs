@@ -125,6 +125,7 @@ impl Executor {
             crate::builtins::ulimit::emulated_cells_snapshot(&self.shell_state.env_vars);
         self.emulated_child_depth
             .set(self.emulated_child_depth.get() + 1);
+        let saved_expanding_element_words = self.expanding_element_words.replace(true);
         // rubash#4445: the same fork argument for the trap table.
         // GNU's element child starts from reset signal handlers
         // (execute_cmd.c:1670 -> trap.c:1480 reset_signal_handlers);
@@ -486,6 +487,8 @@ impl Executor {
         }
         self.emulated_child_depth
             .set(self.emulated_child_depth.get() - 1);
+        self.expanding_element_words
+            .set(saved_expanding_element_words);
         crate::builtins::ulimit::emulated_cells_restore(
             &mut self.shell_state.env_vars,
             &saved_ulimit_cells,

@@ -103,7 +103,7 @@ impl Executor {
     /// where the eager 9-entry HashMap snapshot cloned them anyway.
     pub(crate) fn arith_dynamic_context(&self) -> ArithDynamicContext {
         ArithDynamicContext {
-            bashpid: self.bashpid_value(),
+            bashpid: self.element_bashpid_value(),
             subshell_depth: self.shell_state.subshell_depth.get(),
             histcmd: self.histcmd_value(),
             funcname_top: (self.shell_state.function_depth > 0).then(|| {

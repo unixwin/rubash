@@ -1504,6 +1504,10 @@ pub struct Executor {
     /// kernel (always restorable) and records the effective pair in
     /// `__RUBASH_ULIMIT_*` env cells (builtins/ulimit.rs).
     pub(crate) emulated_child_depth: std::cell::Cell<u32>,
+    /// True while this executor expands the words of a pipeline element that
+    /// is a simple command. GNU has forked the element by then, so `$BASHPID`
+    /// is the element's own pid (see `element_bashpid_value`).
+    expanding_element_words: std::cell::Cell<bool>,
     /// GNU execute_cmd.c:330 sourcenest — active `.`/source frames.
     source_nest_depth: usize,
     /// Child-death notifications that arrived while the SIGCHLD trap action
