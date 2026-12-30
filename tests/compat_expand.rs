@@ -10,6 +10,9 @@ mod arith_cache_fallback_regressions;
 #[path = "compat_expand/fuzz_arith_integer_attr_effects.rs"]
 mod fuzz_arith_integer_attr_effects;
 
+#[path = "compat_expand/fuzz_element_prefix_unexpanded.rs"]
+mod fuzz_element_prefix_unexpanded;
+
 #[path = "compat_expand/fuzz_arith_subscript_equals.rs"]
 mod fuzz_arith_subscript_equals;
 

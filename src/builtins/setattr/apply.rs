@@ -10,21 +10,16 @@ use super::{bare_diag_line, readonly_error_prefix};
 use super::{ExportMode, EXECUTION_FAILURE, EXECUTION_SUCCESS, READONLY_VARS};
 use crate::executor::builtin_diag::{Diag, DiagKind};
 use crate::executor::local_helpers::sync_shell_assignment_session_env;
+use crate::executor::split_element_assignment;
 
 /// The subject GNU's sh_invalidid names for a bad assignment operand
-/// (rubash#1348): when the name portion parses as an array-element
-/// reference — a valid identifier base followed by a `[...]` subscript —
-/// the subject is that name portion (`a[0]` for `a[0]=x`); otherwise the
-/// whole operand word is named (`9bad=v`, `9x[0]=v`, `a-b=v`).
-fn invalid_id_subject<'a>(arg: &'a str, name: &'a str) -> &'a str {
-    if name.ends_with(']') {
-        if let Some((base, _)) = name.split_once('[') {
-            if valid_identifier(base) {
-                return name;
-            }
-        }
-    }
-    arg
+/// (rubash#1348): setattr.def:203 cuts the word at the `=` that
+/// assignment() (general.c:480) finds after the whole subscript, so an
+/// element assignment is named by its target (`a[0]` for `a[0]=x`, `a[i+=1]`
+/// for `a[i+=1]=x`). Anything assignment() rejects is named whole
+/// (`9bad=v`, `9x[0]=v`, `a-b=v`).
+fn invalid_id_subject(arg: &str) -> &str {
+    split_element_assignment(arg).map_or(arg, |(target, ..)| target)
 }
 
 // wide flat parameter list mirrors the upstream bash call shape
@@ -52,9 +47,7 @@ pub(super) fn apply_export_arg(
         // the name-with-subscript is reported (`a[0]=x' complains about
         // `a[0]'); anything else reports the whole operand word
         // (`9bad=v', `9x[0]=v', `a-b=v') — rubash#1348.
-        diag.error(DiagKind::InvalidId(
-            invalid_id_subject(arg, name).to_string(),
-        ));
+        diag.error(DiagKind::InvalidId(invalid_id_subject(arg).to_string()));
         return Ok(EXECUTION_FAILURE);
     }
     let resolved_name = nameref_resolved_cell(env_vars, name).unwrap_or_else(|| name.to_string());
@@ -235,9 +228,7 @@ pub(super) fn apply_readonly_arg(
         // Same sh_invalidid subject rule as apply_export_arg
         // (rubash#1348): name-with-subscript for a valid-base element
         // form, the whole operand word otherwise.
-        diag.error(DiagKind::InvalidId(
-            invalid_id_subject(arg, name).to_string(),
-        ));
+        diag.error(DiagKind::InvalidId(invalid_id_subject(arg).to_string()));
         return Ok(EXECUTION_FAILURE);
     }
     let resolved_name = nameref_resolved_cell(env_vars, name).unwrap_or_else(|| name.to_string());

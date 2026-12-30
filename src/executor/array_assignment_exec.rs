@@ -706,8 +706,10 @@ impl Executor {
         if value_is_syntactic_compound_list {
             // GNU subst.c:3603 reports the LHS name[subscript] only, not the
             // whole assignment word.
+            let target = super::arrays::written_element_target(cmd, 0)
+                .unwrap_or_else(|| format!("{name}[{index}]"));
             eprintln!(
-                "{}{name}[{index}]: cannot assign list to array member",
+                "{}{target}: cannot assign list to array member",
                 self.diagnostic_prefix()
             );
             self.exit_code = 1;

@@ -262,7 +262,7 @@ pub(crate) use assignment_helpers::{
 };
 // Shared with builtins::declare for `declare -p` $'...' value rendering
 // (strtrans.c ansic_shouldquote/ansic_quote over the raw byte stream).
-pub(crate) use arrays::{ansic_quote, ansic_shouldquote};
+pub(crate) use arrays::{ansic_quote, ansic_shouldquote, split_element_assignment};
 // rubash#616 (1a): typed-cell writers shared with builtins::declare and
 // builtins::printf, including the drop helper the declare sparse-cell fix
 // needs to preserve the refuse-to-shadow-mirror rule.
