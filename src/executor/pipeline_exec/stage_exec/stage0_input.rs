@@ -225,9 +225,36 @@ impl Executor {
     /// rendezvous before the element's own redirect bind opens it a second
     /// time and deadlocks.
     pub(in crate::executor::pipeline_exec) fn stage0_fd0_redirects_fifo(
-        &self,
+        &mut self,
         command: &CommandNode,
     ) -> bool {
+        // Inline builtin stages (`echo`/`printf`/`true`/`:`/`false`/`trap`)
+        // never bind fd 0 themselves; keep `initial_pipeline_input` active for
+        // them so the FIFO is still opened once and a waiting writer finishes.
+        if !command.words.is_empty() {
+            if let Some(word) = self.expand_stage_first_word(command).into_iter().next() {
+                let function_shadows = !(self.posix_mode_enabled()
+                    && is_posix_special_builtin(&word))
+                    && self
+                        .function_name_for_command_word(&word)
+                        .is_some_and(|name| !(self.posix_mode_enabled() && name.contains('/')));
+                if !function_shadows
+                    && self.routes_as_builtin(&word)
+                    && matches!(
+                        pipeline_stage_slot(&word),
+                        Some(
+                            PipelineSlot::TrueColon
+                                | PipelineSlot::False
+                                | PipelineSlot::Echo
+                                | PipelineSlot::Printf
+                                | PipelineSlot::Trap
+                        )
+                    )
+                {
+                    return false;
+                }
+            }
+        }
         let Some((_, redirect)) = self.stage0_fd0_winner(command) else {
             return false;
         };

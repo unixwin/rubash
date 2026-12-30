@@ -230,3 +230,26 @@ fn issue5543_background_pipeline_stage0_fifo_stdin_pairs_once() {
     assert!(status.success(), "stderr: {stderr}");
     assert_eq!(stdout, "hello", "stderr: {stderr}");
 }
+
+/// rubash#5543: an inline builtin stage (`echo`/`true`/`printf`) with a FIFO
+/// fd-0 redirect must still open the FIFO once so a separate writer pairs and
+/// finishes instead of hanging forever.
+#[test]
+fn issue5543_inline_builtin_stage0_fifo_stdin_opens_once() {
+    let (status, stdout, stderr) = run_fifo_shape(
+        "printf x > \"$fifo\" &
+         echo ready < \"$fifo\" | cat
+         wait",
+    );
+    assert!(status.success(), "stderr: {stderr}");
+    assert_eq!(stdout, "ready\n", "stderr: {stderr}");
+
+    let (status, stdout, stderr) = run_fifo_shape(
+        "printf x > \"$fifo\" &
+         true < \"$fifo\" | cat
+         wait
+         echo done",
+    );
+    assert!(status.success(), "stderr: {stderr}");
+    assert_eq!(stdout, "done\n", "stderr: {stderr}");
+}
