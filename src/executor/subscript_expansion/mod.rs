@@ -1346,7 +1346,9 @@ impl Executor {
         macro_rules! discard_on_arith_error {
             () => {
                 if !was_arith_error && self.shell_state.arithmetic_expansion_error.get() {
-                    self.raise_evalerror_abort();
+                    if !self.shell_state.arithmetic_nounset_error.get() {
+                        self.raise_evalerror_abort();
+                    }
                     return Err("()".to_string());
                 }
             };

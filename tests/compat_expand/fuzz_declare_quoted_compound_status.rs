@@ -55,3 +55,43 @@ fn quoted_compound_error_under_c_exits_1() {
         }
     }
 }
+
+#[test]
+fn quoted_compound_nounset_error_exits_noninteractive_shell() {
+    let cases = [
+        "set -u; declare -a g='([0]=$((RUBASH_REVIEW_MISSING)) [1]=y)'\necho AFTER\n",
+        "set -u; declare -a g='([RUBASH_REVIEW_MISSING]=1)'\necho AFTER\n",
+        "set -u; declare -A h='([$((RUBASH_REVIEW_MISSING))]=1)'\necho AFTER\n",
+        "set -u; f(){ local -a g='([0]=$((RUBASH_REVIEW_MISSING)))'; echo IN; }; f\necho AFTER\n",
+        "set -u; readonly -a g='([0]=$((RUBASH_REVIEW_MISSING)))'\necho AFTER\n",
+        "set -u; export -a g='([0]=$((RUBASH_REVIEW_MISSING)))'\necho AFTER\n",
+    ];
+    for (idx, script) in cases.iter().enumerate() {
+        let out_c = rubash(&["-c", script]);
+        assert_eq!(out_c.status.code(), Some(127), "case {idx} (-c)");
+        assert_eq!(
+            String::from_utf8_lossy(&out_c.stdout),
+            "",
+            "case {idx} (-c) stdout must not reach AFTER"
+        );
+        assert!(
+            String::from_utf8_lossy(&out_c.stderr).contains("unbound variable"),
+            "case {idx} (-c) stderr={:?}",
+            String::from_utf8_lossy(&out_c.stderr)
+        );
+
+        let path = std::env::temp_dir().join(format!(
+            "rubash-dst-nounset-{}-{idx}.sh",
+            std::process::id()
+        ));
+        std::fs::write(&path, script).expect("write script");
+        let out_f = rubash(&[path.to_str().expect("utf-8 path")]);
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(out_f.status.code(), Some(1), "case {idx} (script)");
+        assert_eq!(
+            String::from_utf8_lossy(&out_f.stdout),
+            "",
+            "case {idx} (script) stdout must not reach AFTER"
+        );
+    }
+}

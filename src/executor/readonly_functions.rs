@@ -95,7 +95,8 @@ impl Executor {
             "readonly",
         ) {
             Ok(args) => args,
-            Err(()) => return Ok(1),
+            Err(Some(err)) => return Err(err),
+            Err(None) => return Ok(1),
         };
         // GNU variables.c:3320 bind_variable_value → 2920-2937
         // make_variable_value: a `name=value` operand whose target carries

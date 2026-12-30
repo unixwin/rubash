@@ -343,7 +343,7 @@ impl Executor {
         args: &[String],
         word_metadata: &[crate::parser::WordMetadata],
         command_name: &str,
-    ) -> Result<Vec<String>, ()> {
+    ) -> Result<Vec<String>, Option<ExecuteError>> {
         // Whitelist fast path (rubash#117 discipline): a plain operand
         // list — no option words, no `[` subscript brackets, no `(`
         // compound parens, no compound-assignment marker — provably
@@ -582,7 +582,7 @@ impl Executor {
                             // failed the command, so rubash kept executing
                             // the same line's successors.
                             self.raise_evalerror_abort();
-                            return Err(());
+                            return Err(None);
                         }
                     } else if nested_readonly {
                         // rubash#2658, rubash#4160: in GNU
@@ -654,7 +654,7 @@ impl Executor {
                             // without W_FORCELOCAL (subst.c:13034-13037: top
                             // level or non-localvar builtins export/readonly).
                             self.raise_evalerror_abort();
-                            return Err(());
+                            return Err(None);
                         }
                     } else if nested_copy_refused {
                         // rubash#4123: emit ONLY the first (function-named)
@@ -955,8 +955,23 @@ impl Executor {
                         // 5.3.20). Propagate the hard failure; the caller's
                         // Err(()) arm returns 1 with the reader-level
                         // discard already armed.
+                        if self.nounset_force_eof.replace(false)
+                            || (!was_arith_error
+                                && self.shell_state.arithmetic_nounset_error.replace(false))
+                        {
+                            self.shell_state.arithmetic_expansion_error.set(false);
+                            self.evalerror_pending.set(false);
+                            if self.expansion_error_is_interactive_discard() {
+                                self.note_unit_expansion_error_discard();
+                                self.exit_code = 1;
+                                return Err(Some(ExecuteError::ExpansionFailure(1)));
+                            }
+                            let code = self.expansion_fatal_status();
+                            self.exit_code = code;
+                            return Err(Some(ExecuteError::ExitCode(code)));
+                        }
                         if self.evalerror_failglob_pending.get() {
-                            return Err(());
+                            return Err(None);
                         }
                         // rubash#3613: an evalerror from a subscript's
                         // nested expansion (expr.c evalerror -> DISCARD)
@@ -981,7 +996,7 @@ impl Executor {
                                 DECLARED_UNSET_VARS,
                                 lhs,
                             );
-                            return Err(());
+                            return Err(None);
                         }
                         partial
                     }
@@ -993,6 +1008,18 @@ impl Executor {
                 let rewritten = if !was_arith_error
                     && self.shell_state.arithmetic_expansion_error.get()
                 {
+                    if self.shell_state.arithmetic_nounset_error.replace(false) {
+                        self.shell_state.arithmetic_expansion_error.set(false);
+                        self.evalerror_pending.set(false);
+                        if self.expansion_error_is_interactive_discard() {
+                            self.note_unit_expansion_error_discard();
+                            self.exit_code = 1;
+                            return Err(Some(ExecuteError::ExpansionFailure(1)));
+                        }
+                        let code = self.expansion_fatal_status();
+                        self.exit_code = code;
+                        return Err(Some(ExecuteError::ExitCode(code)));
+                    }
                     self.raise_evalerror_abort();
                     "()".to_string()
                 } else {
@@ -1004,7 +1031,7 @@ impl Executor {
                     if append { "+" } else { "" }
                 ))
             })
-            .collect::<Result<Vec<_>, ()>>();
+            .collect::<Result<Vec<_>, Option<ExecuteError>>>();
         rewritten.map(|mut args| {
             args.truncate(processed);
             args
@@ -1377,9 +1404,10 @@ impl Executor {
             command_name,
         ) {
             Ok(args) => args,
+            Err(Some(err)) => return Err(err),
             // array_expand_index -> evalexp failure: diagnostic + evalerror
             // abort already raised; GNU discards the rest of the list.
-            Err(()) => return Ok(1),
+            Err(None) => return Ok(1),
         };
         let mut written_hints = declare_written_operand_hints(&written_args, &args);
         // GNU variables.c:2920-2944 make_variable_value: an evalexp failure

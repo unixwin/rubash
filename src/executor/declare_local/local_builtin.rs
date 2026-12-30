@@ -128,7 +128,8 @@ impl Executor {
                 "local",
             ) {
                 Ok(args) => args,
-                Err(()) => return Ok(1),
+                Err(Some(err)) => return Err(err),
+                Err(None) => return Ok(1),
             };
             let mut written_hints = declare_written_operand_hints(&written_args, &args);
             let status = self.execute_local_print_operands(
@@ -146,7 +147,8 @@ impl Executor {
                 "local",
             ) {
                 Ok(args) => args,
-                Err(()) => return Ok(1),
+                Err(Some(err)) => return Err(err),
+                Err(None) => return Ok(1),
             };
             let mut written_hints = declare_written_operand_hints(&written_args, &args);
             // Same variables.c:2920-2944 rule as execute_declare: an

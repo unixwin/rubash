@@ -101,7 +101,8 @@ impl Executor {
             "export",
         ) {
             Ok(args) => args,
-            Err(()) => return Ok(1),
+            Err(Some(err)) => return Err(err),
+            Err(None) => return Ok(1),
         };
         // Same GNU variables.c:2920-2937 make_variable_value rule as the
         // readonly path: an operand whose target is integer-attributed
