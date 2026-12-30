@@ -1012,8 +1012,23 @@ impl Executor {
             let saved_function_stdin = self.shell_state.env_vars.remove(FUNCTION_STDIN);
             let saved_function_stdin_offset =
                 self.shell_state.env_vars.remove(FUNCTION_STDIN_OFFSET);
-            self.fd_table
-                .open_input(0, FdReadEndpoint::File(file), false);
+            if cmd
+                .redirect_in
+                .as_deref()
+                .is_some_and(|r| r.kind == crate::parser::RedirectKind::ReadWrite)
+            {
+                // `<>` is one O_RDWR descriptor (redir.c:924
+                // r_input_output): the body can write to fd 0 too.
+                self.fd_table.open_readwrite(
+                    0,
+                    FdReadEndpoint::File(file.clone()),
+                    FdWriteEndpoint::File(file),
+                    false,
+                );
+            } else {
+                self.fd_table
+                    .open_input(0, FdReadEndpoint::File(file), false);
+            }
             // rubash#3605: same real-endpoint supersedes-mirror rule as
             // the arms above (GNU do_redirections after do_piping).
             return Ok(Some(CommandFd0InputGuard {
