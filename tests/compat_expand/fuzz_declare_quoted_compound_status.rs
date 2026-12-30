@@ -123,3 +123,31 @@ fn quoted_compound_nounset_preserves_completed_prefix_operands() {
         );
     }
 }
+
+#[test]
+fn quoted_compound_nounset_syncs_posix_and_wins_over_oob_prefix() {
+    let posix_script = r#"set -u; trap 'set -o | grep "^posix[[:space:]]"' EXIT; declare -a POSIXLY_CORRECT=1 a='([RUBASH_REVIEW_MISSING]=x)'"#;
+    let out = rubash(&["-c", posix_script]);
+    assert_eq!(out.status.code(), Some(127));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        stdout.contains("posix") && stdout.contains("on"),
+        "expected posix mode on before fatal nounset exit, stdout={stdout:?}"
+    );
+
+    for builtin in ["declare", "export", "readonly"] {
+        let script = format!(
+            "set -u
+{builtin} -a p='([-5]=1)' a='([RUBASH_REVIEW_MISSING]=x)'
+echo AFTER
+"
+        );
+        let out = rubash(&["-c", &script]);
+        assert_eq!(out.status.code(), Some(127), "{builtin} oob+nounset");
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout),
+            "",
+            "{builtin} must not reach AFTER"
+        );
+    }
+}

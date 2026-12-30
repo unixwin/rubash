@@ -224,7 +224,11 @@ impl Executor {
             // Flush here: this early return skips the normal
             // buffered-output flush below, which would swallow the
             // diagnostic (rubash#635).
+            self.sync_posix_mode_if_assignment_operands(&args);
             self.write_buffered_builtin_output(cmd, &stdout, &stderr)?;
+            if let Some(err) = fatal_nounset {
+                return Err(err);
+            }
             return Ok(1);
         }
         let status = if arith_eval_failure.is_some() || dirstack_failed {

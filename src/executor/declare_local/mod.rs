@@ -2115,6 +2115,7 @@ impl Executor {
         }
         self.finish_global_declare_for_local_names(global_local_values);
         if let Some(err) = fatal_nounset {
+            self.sync_posix_mode_if_assignment_operands(&args);
             return Err(err);
         }
         // The evalerror DISCARD makes the command fail (GNU $? = 1) even
