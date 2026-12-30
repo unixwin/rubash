@@ -1,4 +1,4 @@
-//! A pipeline's fd-2 redirects must not disable the concurrent OS-pipe
+//! A pipeline's stdin and stderr redirects must not disable the concurrent OS-pipe
 //! driver. When the concurrent admission rejected every `2>...`/`2>&1`
 //! member, the pipeline fell to the sequential stage loop, which drains an
 //! unbounded producer to completion before starting the consumer — so
@@ -59,6 +59,20 @@ fn run(s: &Scratch, script: &str) -> (String, String, i32) {
 
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
+        // Fail early if a regression collects the unbounded producer.
+        // Allow room for a debug shell and its shared libraries.
+        #[cfg(target_os = "linux")]
+        if let Ok(status) = fs::read_to_string(format!("/proc/{}/status", child.id())) {
+            let rss_kib = status
+                .lines()
+                .find_map(|line| line.strip_prefix("VmRSS:"))
+                .and_then(|rss| rss.split_whitespace().next()?.parse::<usize>().ok());
+            if rss_kib.is_some_and(|rss| rss > 96 * 1024) {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("pipeline exceeded 96 MiB RSS: {script}");
+            }
+        }
         match child.try_wait().expect("poll shell") {
             Some(_) => break,
             None if Instant::now() >= deadline => {
@@ -153,4 +167,90 @@ fn pipestatus_reports_the_sigpipe_shaped_producer() {
     );
     assert_eq!(rc, 0, "stderr: {err}");
     assert_eq!(out, "y\ny\ny\nst=0 ps=141 0\n");
+}
+
+// niubash#1497: a redirected first stage must stream into the consumer.
+// The watchdog in run() bounds the old unbounded producer capture.
+#[test]
+fn redirected_device_producer_stops_when_head_exits() {
+    let s = Scratch::new("urandom");
+    let (out, err, rc) = run(&s, "tr -dc a-z0-9 < /dev/urandom | head -c 6");
+    assert_eq!(rc, 0, "stderr: {err}");
+    assert_eq!(out.len(), 6, "stdout: {out:?}, stderr: {err}");
+    assert!(out
+        .bytes()
+        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()));
+}
+
+#[test]
+fn explicit_device_stdin_streams_through_multiple_pipes() {
+    let s = Scratch::new("zero");
+    let (out, err, rc) = run(&s, "tr a b 0</dev/zero | head -c 8 | wc -c");
+    assert_eq!(rc, 0, "stderr: {err}");
+    assert_eq!(out.trim(), "8", "stderr: {err}");
+}
+
+#[test]
+fn plain_yes_stops_when_head_exits() {
+    let s = Scratch::new("plain");
+    let (out, err, rc) = run(&s, "yes | head");
+    assert_eq!(rc, 0, "stderr: {err}");
+    assert_eq!(out, "y\n".repeat(10));
+}
+
+#[test]
+fn middle_input_redirect_replaces_pipe_and_releases_upstream_writer() {
+    let s = Scratch::new("middle");
+    fs::write(s.path().join("input.txt"), b"aaa").unwrap();
+    let (out, err, rc) = run(&s, "yes | tr a b < input.txt | head -c 3");
+    assert_eq!(rc, 0, "stderr: {err}");
+    assert_eq!(out, "bbb");
+}
+
+// niubash#1497 follow-up pins: PIPESTATUS shape of the streamed shapes
+// (measured against GNU bash; the middle-stage value 141 0 0 is the one
+// pinned in the PR verification notes).
+#[test]
+fn pipestatus_for_redirected_device_producer() {
+    let s = Scratch::new("psdev");
+    let (out, err, rc) = run(
+        &s,
+        "tr -dc a-z0-9 < /dev/urandom | head -c 6\necho \"ps=${PIPESTATUS[*]}\"",
+    );
+    assert_eq!(rc, 0, "stderr: {err}");
+    assert!(out.ends_with("ps=141 0\n"), "stdout: {out:?}");
+    assert!(out[..6]
+        .bytes()
+        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()));
+}
+
+#[test]
+fn pipestatus_for_explicit_zero_stream() {
+    let s = Scratch::new("pszero");
+    let (out, err, rc) = run(
+        &s,
+        "tr a b 0</dev/zero | head -c 8 | wc -c\necho \"ps=${PIPESTATUS[*]}\"",
+    );
+    assert_eq!(rc, 0, "stderr: {err}");
+    assert_eq!(out, "8\nps=141 0 0\n");
+}
+
+#[test]
+fn pipestatus_for_middle_input_redirect() {
+    let s = Scratch::new("psmid");
+    fs::write(s.path().join("input.txt"), b"aaa").unwrap();
+    let (out, err, rc) = run(
+        &s,
+        "yes | tr a b < input.txt | head -c 3\necho \"ps=${PIPESTATUS[*]}\"",
+    );
+    assert_eq!(rc, 0, "stderr: {err}");
+    assert_eq!(out, "bbbps=141 0 0\n");
+}
+
+#[test]
+fn producer_with_null_input_redirect_stops_when_head_exits() {
+    let s = Scratch::new("nullin");
+    let (out, err, rc) = run(&s, "yes < /dev/null | head -c 6");
+    assert_eq!(rc, 0, "stderr: {err}");
+    assert_eq!(out, "y\ny\ny\n");
 }
