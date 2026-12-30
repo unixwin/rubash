@@ -686,14 +686,18 @@ pub(super) fn normalize_pipeerr_stage(command: &CommandNode) -> CommandNode {
 }
 
 /// Fold `{ cmd; } 2>here` (single simple body, otherwise inert wrapper)
-/// into `cmd 2>here` at pipeline normalization. GNU applies the group's
-/// redirections before the body runs (redir.c do_redirections walks the
-/// compound's list first), so prepending them to the body's ordered list is
-/// observably identical — and it lets the concurrent drivers, which admit
-/// external members rather than brace groups, keep streaming an unbounded
-/// producer. Only fd-2 redirects fold; fd 0/1 or a multi-command body keep
-/// the group node for the shell-aware executor.
-pub(super) fn fold_trivial_group_stderr(command: CommandNode) -> CommandNode {
+/// into `cmd 2>here` at pipeline normalization, so the concurrent drivers,
+/// which admit external members rather than brace groups, keep streaming an
+/// unbounded producer. GNU applies the group's redirections before the body
+/// runs, so they go first in the body's ordered list. The words still expand
+/// earlier than they would in the group: `needs_group` names the bodies for
+/// which that shows (see `group_body_expansion_may_diagnose`). Only fd-2
+/// redirects fold; fd 0/1 or a multi-command body keep the group node for
+/// the shell-aware executor.
+pub(super) fn fold_trivial_group_stderr(
+    command: CommandNode,
+    needs_group: impl FnOnce(&CommandNode) -> bool,
+) -> CommandNode {
     let Some(group) = command.brace_group.as_ref() else {
         return command;
     };
@@ -739,6 +743,7 @@ pub(super) fn fold_trivial_group_stderr(command: CommandNode) -> CommandNode {
         || inner.subshell
         || inner.subshell_command.is_some()
         || command_is_compound_pipeline_stage(inner)
+        || needs_group(inner)
     {
         return command;
     }

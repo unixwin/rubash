@@ -1121,7 +1121,11 @@ impl Executor {
         // consumer needs a `|&` special case.
         let normalized: Vec<CommandNode> = pipeline
             .iter()
-            .map(|command| fold_trivial_group_stderr(normalize_pipeerr_stage(command)))
+            .map(|command| {
+                fold_trivial_group_stderr(normalize_pipeerr_stage(command), |body| {
+                    self.group_body_expansion_may_diagnose(body)
+                })
+            })
             .collect();
         let commands: Vec<&CommandNode> = normalized.iter().collect();
         let first = commands[0];
@@ -2828,6 +2832,33 @@ impl Executor {
             return Ok(None);
         }
         self.run_shell_writer_pipeline(commands, &consumers, specs)
+    }
+
+    /// True when expanding the words of a group's only command can write to
+    /// fd 2. GNU has the group's redirections in place by then
+    /// (execute_cmd.c:1576 execute_in_subshell), whereas a simple command
+    /// expands before its own (execute_cmd.c:4617 execute_simple_command), so
+    /// `{ echo $unset; } 2>e` under `set -u` must not become
+    /// `echo $unset 2>e`. A command substitution is only counted for a body
+    /// the shell runs itself: an external one may be an unbounded member that
+    /// streams only once folded.
+    fn group_body_expansion_may_diagnose(&self, body: &CommandNode) -> bool {
+        if self.parameter_expansion_error_pending(body)
+            || self.parameter_assignment_error(body).is_some()
+            || self.pipeline_member_arith_failglob_risk(body)
+        {
+            return true;
+        }
+        let substitutes =
+            |text: &String| text.contains("$(") || text.contains('`') || text.contains("${ ");
+        body.words
+            .iter()
+            .chain(body.assignment_values())
+            .any(substitutes)
+            && body
+                .words
+                .first()
+                .is_none_or(|name| self.routes_as_builtin(name))
     }
 
     /// niubash#345: reduce a `{ cmd; }` wrapper with no group-level
