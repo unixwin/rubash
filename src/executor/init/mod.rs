@@ -459,12 +459,12 @@ impl Executor {
         // parsed legally with extglob on (the bash-completion
         // `_comp_*` family is the field case) were rejected here and
         // the functions silently vanished from every respawned child.
-        // A foreign birth keeps the default gate: GNU parses the
-        // FUNCTION_IMPORT values before initialize_bashopts applies
-        // BASHOPTS, and rejects extglob bodies there even when the
-        // environment carries BASHOPTS=extglob (verified against the
-        // GNU bash 5.3.20 oracle) — that rejection is parity, not a
-        // bug, and stays.
+        // The import below reads every definition with the extglob
+        // gate open (classify_exported_function_value, niubash#1508),
+        // for foreign and respawn births alike; this seeding holds
+        // the gate open across the fork-block receive window too, and
+        // the restore below puts the prior gate back so the child
+        // still runs with its transported shopt state.
         // rubash#4935: a function may be legally parsed while `extglob` is on
         // and still be present after `shopt -u extglob`. For a validated
         // internal respawn, enable the parse-time gate only while importing

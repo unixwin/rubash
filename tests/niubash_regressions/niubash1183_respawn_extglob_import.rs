@@ -18,11 +18,11 @@
 //!
 //! The fix seeds the parse gate from the transported
 //! `__RUBASH_SHOPT_STATE` for a validated internal respawn immediately
-//! before the import. Foreign births keep the default gate: GNU parses
-//! FUNCTION_IMPORT values before `initialize_bashopts` applies
-//! BASHOPTS and rejects extglob bodies there even when the environment
-//! carries `BASHOPTS=extglob` (verified against the GNU bash 5.3.20
-//! oracle) — that rejection is parity, and the control below pins it.
+//! before the import. The import itself reads every definition with
+//! the gate open (classify_exported_function_value, niubash#1508) —
+//! the reading function_body's export_reparses pins as the startup
+//! import's own — so a foreign birth imports extglob bodies too, and
+//! the control below pins that.
 
 use std::process::Command;
 
@@ -97,14 +97,18 @@ fn pipeline_stage_inherits_extglob_function() {
     );
 }
 
-/// Portable GNU-parity control: a foreign `BASH_FUNC_` birth carrying
-/// an extglob body must still be rejected — the child's parse gate is
-/// at its process default when the definition is imported.
+/// Portable control (niubash#1508): a foreign `BASH_FUNC_` birth
+/// carrying an extglob body imports cleanly — the import reads the
+/// definition with the extglob parse gate open, the reading
+/// function_body's export_reparses pins as the startup import's own,
+/// so the definition is admitted exactly as the exporting shell
+/// parsed it. The call below enables extglob first because pattern
+/// matching follows the LIVE option (the rubash#4935 doctrine).
 #[test]
-fn foreign_env_extglob_function_is_rejected() {
+fn foreign_env_extglob_function_is_imported() {
     let output = Command::new(env!("CARGO_BIN_EXE_rubash"))
         .arg("-c")
-        .arg("_comp_x a")
+        .arg("shopt -s extglob\n_comp_x a")
         .env(
             "BASH_FUNC__comp_x%%",
             "() { case $1 in ?(a)) echo hit;; *) echo miss;; esac; }",
@@ -115,10 +119,10 @@ fn foreign_env_extglob_function_is_rejected() {
         .expect("run rubash");
     let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
     let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-    assert_eq!(output.status.code(), Some(127), "stderr: {stderr}");
-    assert_eq!(stdout, "");
+    assert_eq!(output.status.code(), Some(0), "stderr: {stderr}");
+    assert_eq!(stdout, "hit\n");
     assert!(
-        stderr.contains("error importing function definition for `_comp_x'"),
+        !stderr.contains("error importing function definition"),
         "stderr: {stderr}"
     );
 }

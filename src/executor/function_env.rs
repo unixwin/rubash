@@ -131,8 +131,22 @@ pub(in crate::executor) fn classify_exported_function_value(
     // variables.c:415-424: the definition text is rebuilt as
     // `name + " " + value` and parsed under the function's own name.
     let synthetic = format!("{name} {value}");
+    // The import re-reads a definition the exporting shell already
+    // parsed legally, so it reads with the extglob parse gate open —
+    // the reading function_body's export_reparses / parse_pending pin
+    // for this very text ("read as the startup import reads it (with
+    // the gate open)"). A fresh process starts with the gate off, so
+    // without this every extglob-bodied definition died here with a
+    // syntax error at its first extglob pattern — the
+    // bash-completion `_comp_*` family exported by an MSYS2/Git-bash
+    // parent is the field case (niubash#1508). The ambient gate is
+    // restored untouched: ordinary script text keeps whatever gate
+    // its own shopt cadence dictates.
+    let saved_gate = crate::lexer::parse_extended_glob();
+    crate::lexer::set_parse_extended_glob(true);
     let tokens = crate::lexer::tokenize(&synthetic);
     let ast = crate::parser::parse(&tokens);
+    crate::lexer::set_parse_extended_glob(saved_gate);
     // A syntax error anywhere in the definition bubbles to the top
     // command's marker assignments (parser propagate_subtree_parse_
     // error), which is exactly the unit GNU's parse_command aborts.

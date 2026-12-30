@@ -117,6 +117,9 @@ mod niubash1182_group_function_keyword_names;
 #[path = "niubash_regressions/niubash1183_respawn_extglob_import.rs"]
 mod niubash1183_respawn_extglob_import;
 
+#[path = "niubash_regressions/niubash1508_env_import_extglob.rs"]
+mod niubash1508_env_import_extglob;
+
 #[path = "niubash_regressions/niubash508_arith_bare_empty_array_regressions.rs"]
 mod niubash508_arith_bare_empty_array_regressions;
 
