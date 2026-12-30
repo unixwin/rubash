@@ -4604,6 +4604,76 @@ impl Executor {
         Ok(Some(spawned))
     }
 
+    /// The source text a forked child runs for a pipeline's first element,
+    /// when that element is a compound command or a function call. GNU forks
+    /// it like any other element (execute_cmd.c:2620 execute_pipeline), so an
+    /// endless one stops when its reader does; run in this shell it would
+    /// have to finish first. `direct` means the in-shell tail reads the
+    /// writer's pipe itself; groups and loops are then served by the caller.
+    /// None for anything the child could not rebuild from the text.
+    #[cfg(any(windows, unix))]
+    fn forked_prefix_writer_source(&self, writer: &CommandNode, direct: bool) -> Option<String> {
+        if !pipeline_streaming_tail_stage(writer) {
+            return None;
+        }
+        let compound = writer.if_command.is_some()
+            || writer.case_command.is_some()
+            || (!direct
+                && (writer.brace_group.is_some()
+                    || writer.subshell_command.is_some()
+                    || writer.loop_command.is_some()
+                    || writer.for_command.is_some()));
+        if !compound && !self.function_call_survives_reparse(writer) {
+            return None;
+        }
+        Some(super::command_text::bash_command_source_text(writer))
+    }
+
+    /// Whether a simple command is a function call whose text the forked
+    /// writer can parse again: an exportable function without redirections of
+    /// its own, and words that are plain text, a plain `$name`, or one
+    /// double-quoted string without a nested quote or substitution.
+    #[cfg(any(windows, unix))]
+    fn function_call_survives_reparse(&self, command: &CommandNode) -> bool {
+        let plain = |text: &str| {
+            !text.is_empty()
+                && text
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"_-+./:,%@=".contains(&b))
+        };
+        !command.words.is_empty()
+            && !command_is_compound_pipeline_stage(command)
+            && command.compound_assignments.is_empty()
+            && self.command_first_word_is_function(command)
+            && is_exportable_function_name(&command.words[0])
+            && self
+                .shell_state
+                .function_def_infos
+                .get(&command.words[0])
+                .is_none_or(|info| info.def_redirects.is_empty())
+            && command.words.iter().enumerate().skip(1).all(|(i, word)| {
+                let Some(meta) = command
+                    .word_metadata
+                    .get(i)
+                    .filter(|meta| meta.value == *word)
+                else {
+                    return false;
+                };
+                let raw = meta.raw.as_str();
+                plain(raw)
+                    || raw.strip_prefix('$').is_some_and(|name| {
+                        !name.is_empty()
+                            && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                    })
+                    || raw
+                        .strip_prefix('"')
+                        .and_then(|rest| rest.strip_suffix('"'))
+                        .is_some_and(|inner| {
+                            inner.chars().all(|c| !matches!(c, '"' | '`' | '(' | ')'))
+                        })
+            })
+    }
+
     /// rubash#761: an unbounded external producer chain feeding a pipeline
     /// whose RIGHTMOST stage is served in-shell (a builtin tail). GNU
     /// execute_cmd.c:2620 execute_pipeline forks every element on real
@@ -4739,11 +4809,29 @@ impl Executor {
                 );
             }
         }
-        // Every prefix member must be a plain external: the OS-pipe spawner
+        // The other writers that run in this shell (`if`, `case`, a function),
+        // and every one of them when externals sit between writer and tail.
+        // They take the same fork transport as member 0.
+        let writer_source = if self.real_shell_children_apply()
+            && self.host_external_command_handler.is_none()
+            && !self.lastpipe_enabled()
+            && !self.shell_state.job_control.get()
+            && !self.pipeline_stage_never_reads_stdin(tail)
+        {
+            self.forked_prefix_writer_source(writer, tail_index == 1)
+        } else {
+            None
+        };
+        // Every other prefix member must be a plain external: the OS-pipe spawner
         // below wires only stdio, so any redirect/tempenv/heredoc/procsub/time
         // shape has to keep the shell-aware sequential machine.
+        let first_external = usize::from(writer_source.is_some());
         let mut specs = Vec::with_capacity(tail_index);
-        for (index, command) in commands[..tail_index].iter().enumerate() {
+        for (index, command) in commands[..tail_index]
+            .iter()
+            .enumerate()
+            .skip(first_external)
+        {
             if !pipeline_streaming_plain_external(command) {
                 return Ok(None);
             }
@@ -4751,6 +4839,38 @@ impl Executor {
                 return Ok(None);
             };
             specs.push(spec);
+        }
+        // The forked writer gets fd 0 from the fd table, like the writers
+        // above. The lookup would read a shared file to the end.
+        let mut shell_writer = None;
+        if let Some(source) = writer_source {
+            if !self.pipeline_stage0_stdin_live(writer)
+                && self.stdin_string_for_command(writer).is_some()
+            {
+                return Ok(None);
+            }
+            shell_writer = self.spawn_shell_writer(
+                &source,
+                None,
+                &[],
+                0,
+                None,
+                ShellWriterKind::Pipeline(Some(writer)),
+            );
+            if shell_writer.is_none() {
+                return Ok(None);
+            }
+        }
+        if tail_index == 1 {
+            if let Some((child, reader)) = shell_writer {
+                return self.finish_streaming_tail(
+                    tail,
+                    reader,
+                    vec![Some(child)],
+                    vec![0; 2],
+                    vec![],
+                );
+            }
         }
         // Stage 0's fd 0 is the shell's inherited stdin (GNU forks every
         // element with the shell's own descriptors). A staged FUNCTION_STDIN
@@ -4760,14 +4880,18 @@ impl Executor {
         // (concurrent_external_stage_spec declines redirect_in), so the
         // alias fold target cannot exist here.
         let mut stage0_heredoc_death = None;
-        let (stage0_input, _stage0_stdin_base, _alias_fold) =
-            self.initial_pipeline_input(commands[0], &mut stage0_heredoc_death);
+        let (stage0_input, _stage0_stdin_base, _alias_fold) = if shell_writer.is_some() {
+            (String::new(), None, None)
+        } else {
+            self.initial_pipeline_input(commands[0], &mut stage0_heredoc_death)
+        };
         // rubash#2763: a funsub-`exit` death in the element's stdin bodies
         // belongs to the sequential stage loop's dead-element verdict.
         if stage0_heredoc_death.is_some() || !stage0_input.is_empty() {
             return Ok(None);
         }
-        let stage0_inherits = self.stdin_string_for_command(commands[0]).is_none()
+        let stage0_inherits = shell_writer.is_none()
+            && self.stdin_string_for_command(commands[0]).is_none()
             && match self.fd_table.entries.get(&0) {
                 Some(entry) => {
                     !entry.closed
@@ -4808,7 +4932,15 @@ impl Executor {
         // classified status still lands under the member's index.
         let mut processes: Vec<Option<std::process::Child>> = Vec::with_capacity(tail_index);
         let mut statuses: Vec<i32> = vec![0; tail_index + 1];
-        for (index, (program, expanded_name, args)) in specs.iter().enumerate() {
+        // The writer came with its own pipe, which takes the place of pipe 0.
+        let mut writer_pipe = None;
+        if let Some((child, reader)) = shell_writer {
+            writer_pipe = Some(reader.duplicate_redirect_file()?.into_stdio());
+            pipes[0] = (None, None);
+            processes.push(Some(child));
+        }
+        for (offset, (program, expanded_name, args)) in specs.iter().enumerate() {
+            let index = first_external + offset;
             let (mut process, _) = if let Some(name) = internal_pipeline_program_name(program) {
                 let mut process = std::process::Command::new(std::env::current_exe()?);
                 process.arg(format!("--internal-{name}")).args(args);
@@ -4842,6 +4974,8 @@ impl Executor {
                 } else {
                     process.stdin(Stdio::null());
                 }
+            } else if let Some(read) = writer_pipe.take() {
+                process.stdin(read);
             } else {
                 let (read, _) = &mut pipes[index - 1];
                 process.stdin(stdio_from_transferred_handle(read.take().ok_or_else(
