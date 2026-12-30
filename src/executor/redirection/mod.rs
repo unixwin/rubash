@@ -1362,7 +1362,12 @@ impl Executor {
         // stderr). The seeded state already carries the fd-table
         // ambient bindings, so no list redirect means the seeded
         // targets stand; only a failed open declines.
-        self.apply_ordered_output_redirects(cmd, &mut state)?;
+        // Same rule as route_pipeline_stage_streams: a target word's side
+        // effects belong to the element's child.
+        let writes_mark = Self::scan_pending_writes_mark();
+        let walked = self.apply_ordered_output_redirects(cmd, &mut state);
+        Self::scan_pending_writes_rollback(writes_mark);
+        walked?;
         // rubash#3875: this probe's state is discarded, but its
         // opens are real — park them in the pending channel so the
         // next walk of this list (a second admission probe, the

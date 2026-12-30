@@ -23,6 +23,21 @@ impl Executor {
         // the previous element's leftovers retire at this element's
         // reject gate.
         self.advance_preopened_generation();
+        // The walk stands in for the element's child, so a side effect of
+        // a target word (`>o$((++i))`) dies with the element.
+        let writes_mark = Self::scan_pending_writes_mark();
+        let result = self.route_pipeline_stage_streams_bound(cmd, stdout, stderr, status);
+        Self::scan_pending_writes_rollback(writes_mark);
+        result
+    }
+
+    fn route_pipeline_stage_streams_bound(
+        &mut self,
+        cmd: &CommandNode,
+        stdout: &mut String,
+        stderr: &mut String,
+        status: &mut i32,
+    ) -> Result<bool, ExecuteError> {
         // rubash#2613: GNU runs ONE do_redirections walk per pipeline
         // element (execute_cmd.c:2620 execute_pipeline -> redir.c:237
         // do_redirections) and the `{var}` entries allocate their
