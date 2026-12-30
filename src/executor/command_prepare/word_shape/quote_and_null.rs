@@ -135,7 +135,9 @@ pub(in crate::executor) fn raw_quoted_at_word_has_quoted_null(
 /// GNU subst.c:12026-12052 expand_word_internal tail for a word whose
 /// expansion came back EMPTY: one empty field survives iff
 ///
-///     had_quoted_null || (quoted_dollar_at == 0 && PARTIALLY_QUOTED)
+/// ```text
+/// had_quoted_null || (quoted_dollar_at == 0 && PARTIALLY_QUOTED)
+/// ```
 ///
 /// and the word is discarded for UNQUOTED, for quoted_dollar_at, and for
 /// WHOLLY_QUOTED without a quoted null (both else arms drop the word).
