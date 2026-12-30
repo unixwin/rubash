@@ -192,3 +192,64 @@ fn issue1868_plain_file_redirect_semantics_unchanged() {
     assert!(status.success(), "stderr: {stderr}");
     assert_eq!(stdout, "beta\n0\n", "stderr: {stderr}");
 }
+
+/// rubash#5543: a pipeline whose first stage redirects stdin from a FIFO
+/// (`cat < fifo | head -c 5 > out.txt &`) must open the FIFO once inside the
+/// stage itself, not pre-slurp it in `initial_pipeline_input` (which consumed
+/// the sole writer rendezvous and deadlocked the stage's own redirect open).
+#[test]
+fn issue5543_background_pipeline_stage0_fifo_stdin_pairs_once() {
+    let (status, stdout, stderr) = run_fifo_shape(
+        "cat < \"$fifo\" | head -c 5 > out.txt &\n\
+         sleep 0.2\n\
+         echo hello > \"$fifo\"\n\
+         wait\n\
+         cat out.txt",
+    );
+    assert!(status.success(), "stderr: {stderr}");
+    assert_eq!(stdout, "hello", "stderr: {stderr}");
+
+    let (status, stdout, stderr) = run_fifo_shape(
+        "f() { cat; }\n\
+         f < \"$fifo\" | head -c 5 > out_fn.txt &\n\
+         sleep 0.2\n\
+         echo hello > \"$fifo\"\n\
+         wait\n\
+         cat out_fn.txt",
+    );
+    assert!(status.success(), "stderr: {stderr}");
+    assert_eq!(stdout, "hello", "stderr: {stderr}");
+
+    let (status, stdout, stderr) = run_fifo_shape(
+        "{ cat; } < \"$fifo\" | head -c 5 > out_grp.txt &\n\
+         sleep 0.2\n\
+         echo hello > \"$fifo\"\n\
+         wait\n\
+         cat out_grp.txt",
+    );
+    assert!(status.success(), "stderr: {stderr}");
+    assert_eq!(stdout, "hello", "stderr: {stderr}");
+}
+
+/// rubash#5543: an inline builtin stage (`echo`/`true`/`printf`) with a FIFO
+/// fd-0 redirect must still open the FIFO once so a separate writer pairs and
+/// finishes instead of hanging forever.
+#[test]
+fn issue5543_inline_builtin_stage0_fifo_stdin_opens_once() {
+    let (status, stdout, stderr) = run_fifo_shape(
+        "printf x > \"$fifo\" &
+         echo ready < \"$fifo\" | cat
+         wait",
+    );
+    assert!(status.success(), "stderr: {stderr}");
+    assert_eq!(stdout, "ready\n", "stderr: {stderr}");
+
+    let (status, stdout, stderr) = run_fifo_shape(
+        "printf x > \"$fifo\" &
+         true < \"$fifo\" | cat
+         wait
+         echo done",
+    );
+    assert!(status.success(), "stderr: {stderr}");
+    assert_eq!(stdout, "done\n", "stderr: {stderr}");
+}
