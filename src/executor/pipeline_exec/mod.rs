@@ -7079,6 +7079,9 @@ impl Executor {
     }
 }
 
+#[cfg(any(windows, unix))]
+type StreamingShellTailOutcome = (bool, Result<Option<(String, String, i32)>, ExecuteError>);
+
 #[cfg(test)]
 mod and_or_zero_clone_tests {
     use super::*;
@@ -7199,6 +7202,3 @@ OUT="$log"
         assert_eq!(ex.get_env("OUT"), Some("AB"));
     }
 }
-
-#[cfg(any(windows, unix))]
-type StreamingShellTailOutcome = (bool, Result<Option<(String, String, i32)>, ExecuteError>);
