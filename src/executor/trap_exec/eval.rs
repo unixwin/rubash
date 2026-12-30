@@ -623,13 +623,13 @@ impl Executor {
     ) -> Result<(), ExecuteError> {
         // A string with reads on record already passed the screens below,
         // which depend on nothing but the text and the key.
-        let key = self.eval_reads_key(&source);
+        let key = self.eval_reads_key(source);
         let recorded = key
             .as_ref()
             .and_then(|key| self.runtime_parse_cache.borrow_mut().eval_reads(key));
         if let Some(reads) = recorded {
             let caller_line = self.eval_caller_line();
-            return self.execute_eval_reading(&source, caller_line, cmd, true, Some(&reads));
+            return self.execute_eval_reading(source, caller_line, cmd, true, Some(&reads));
         }
         // GNU parse.y: EOF inside a matched-pair construct of the
         // eval string reports "unexpected EOF while looking for
@@ -641,7 +641,7 @@ impl Executor {
         // (which can consume `${ $() }' text and hide the error).
         // Heredoc bodies are raw text, so inputs carrying `<<` skip
         // this probe like the script driver does.
-        if eval_source_has_delimiter_bytes(&source) && !source.contains("<<") {
+        if eval_source_has_delimiter_bytes(source) && !source.contains("<<") {
             // rubash#318/#333: an unclosed `(' in the eval string is
             // NOT the generic close-char shape. GNU re-parses the
             // string as fresh parser input continuing the caller's
@@ -670,7 +670,7 @@ impl Executor {
             //    per stream (parse.y:1908/1915), so it can never
             //    stop the outer script's reader by itself.
             if let Some((shape, open_line)) = crate::lexer::unclosed_comsub_eof_shape(
-                &source,
+                source,
                 // The classification must use the same live
                 // extglob value the unit's parse will use
                 // (the pin execute_eval_source applies):
@@ -922,7 +922,7 @@ impl Executor {
             }
             let eval_posix = self.get_env("__RUBASH_POSIX_MODE") == Some("1");
             if let Some(unclosed) =
-                crate::lexer::unclosed_input_close_char_posix(&source, eval_posix)
+                crate::lexer::unclosed_input_close_char_posix(source, eval_posix)
             {
                 let (close, open_line, eof_line, report_open, array_list) = (
                     unclosed.close,

@@ -400,15 +400,18 @@ where
 
     // Fast path: when no diagnostics were emitted, there is no stderr to
     // interleave with stdout or drop on a later-pass write failure. Emit a
-    // single pass-boundary marker (so ordered-output callers still identify a
-    // printf log) and write the contiguous byte buffer in one call.
+    // single pass-boundary marker for ordered-output callers. GNU printf.def
+    // (PC and PRETURN) still flushes each line, full block and final tail.
+    // Split the completed buffer directly to avoid allocating segments.
     let mut pass_boundary = pass_boundary;
     if !rendered.has_error {
         if let Some(boundary) = pass_boundary.as_mut() {
             let _ = boundary.write_all(&[0]);
         }
-        if !rendered.bytes.is_empty() {
-            stdout.write_all(&rendered.bytes)?;
+        for line in rendered.bytes.split_inclusive(|&byte| byte == b'\n') {
+            for block in line.chunks(STDIO_BUFSIZ) {
+                stdout.write_all(block)?;
+            }
         }
         return Ok(rendered.status);
     }
