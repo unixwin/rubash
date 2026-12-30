@@ -131,3 +131,15 @@ fn mapfile_capcase() {
     assert_eq!(code, Some(0));
     assert_eq!(stdout, "declare -ac a=([0]=\"Hello\" [1]=\"World\")\n");
 }
+
+#[test]
+fn mapfile_callback_changes_attributes_without_replacing_entries() {
+    let (stdout, stderr, code) = rubash_file(
+        "cb() { declare -gu a; }\nmapfile -t -C cb -c 2 a <<EOF\none\ntwo\nthree\nEOF\ndeclare -p a\n",
+    );
+    assert_eq!(code, Some(0), "{stderr}");
+    assert_eq!(
+        stdout,
+        "declare -au a=([0]=\"one\" [1]=\"TWO\" [2]=\"THREE\")\n"
+    );
+}

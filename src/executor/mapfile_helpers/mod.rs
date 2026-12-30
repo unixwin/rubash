@@ -710,11 +710,13 @@ impl Executor {
                         .get(name)
                         .map(|current| indexed_array_entries(current))
                         .unwrap_or_default();
-                    needs_convert = self.shell_state.env_vars.attr_of(name).integer
-                        || is_marked_var(&self.shell_state.env_vars, UPPERCASE_VARS, name)
-                        || is_marked_var(&self.shell_state.env_vars, LOWERCASE_VARS, name)
-                        || is_marked_var(&self.shell_state.env_vars, CAPCASE_VARS, name);
                 }
+                // GNU mapfile.def:199-204 rebinds after every callback.
+                // Attributes can change without changing the array mirror.
+                needs_convert = self.shell_state.env_vars.attr_of(name).integer
+                    || is_marked_var(&self.shell_state.env_vars, UPPERCASE_VARS, name)
+                    || is_marked_var(&self.shell_state.env_vars, LOWERCASE_VARS, name)
+                    || is_marked_var(&self.shell_state.env_vars, CAPCASE_VARS, name);
             }
             // rubash#3659: the callback above received the raw record
             // (GNU mapfile.def:195-203); the attribute conversion applies
