@@ -120,7 +120,11 @@ pub(super) fn run_source_groups(
     // streaming group gathering, and re-lexing. If parser state changes between
     // groups (e.g., an inline `alias`, `shopt`, or `set -o posix`), resume the
     // slow group reader cleanly at the exact next line index.
-    let cached_groups = if source.len() <= SOURCE_GROUPS_CACHE_MAX_BYTES {
+    // Alias generations are local to an executor, but this cache is shared
+    // by every executor on the thread. When aliases can expand, let the
+    // reader consult this shell's table (GNU parse.y:3249 alias_expand_token).
+    let use_cache = source.len() <= SOURCE_GROUPS_CACHE_MAX_BYTES && executor.aliases_inactive();
+    let cached_groups = if use_cache {
         SOURCE_GROUPS_CACHE.with(|cache| {
             let cache = cache.borrow();
             cache
@@ -247,7 +251,7 @@ pub(super) fn run_source_groups(
     }
 
     let raw_lines: Vec<&str> = source.split_inclusive('\n').collect();
-    let mut cacheable = index == 0 && source.len() <= SOURCE_GROUPS_CACHE_MAX_BYTES;
+    let mut cacheable = index == 0 && use_cache;
     let mut recorded_groups: Vec<CachedSourceGroup> = Vec::new();
     while let Some((pending, start_line, _group_lines, feeder_tokens, gather_info)) =
         crate::script_driver::read_next_source_group(executor, &raw_lines, &mut index)
@@ -712,4 +716,22 @@ pub(super) fn run_source_groups(
 fn index_complete_group(text: &str, posix: bool) -> bool {
     !crate::lexer::has_unclosed_input_syntax_posix(text, posix)
         && !crate::script_driver::stdin_source_needs_more_posix(text, posix)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn source_cache_respects_independent_alias_tables() {
+        // parse.y:3249 alias_expand_token consults the current shell's aliases.
+        // Two executors can have the same generation but different aliases.
+        for (alias, status) in [("other", 0), ("true", 1)] {
+            let mut executor = Executor::new();
+            execute_text(&mut executor, "shopt -s expand_aliases\n").unwrap();
+            execute_text(&mut executor, &format!("alias {alias}=false\n")).unwrap();
+            execute_text(&mut executor, "true\n").unwrap();
+            assert_eq!(executor.last_exit_code(), status, "alias {alias}");
+        }
+    }
 }
