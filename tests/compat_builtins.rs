@@ -12,6 +12,9 @@ mod a3_f4_mapfile_callback_modifies;
 #[path = "compat_builtins/a3_r58b_type_slash_names.rs"]
 mod a3_r58b_type_slash_names;
 
+#[path = "compat_builtins/disown_reaps_child_regressions.rs"]
+mod disown_reaps_child_regressions;
+
 #[path = "compat_builtins/empty_operand_funnel_regressions.rs"]
 mod empty_operand_funnel_regressions;
 

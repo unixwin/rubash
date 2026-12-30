@@ -958,6 +958,9 @@ pub struct Executor {
     /// region entries, popped by restore_flat_subshell when the saved
     /// state's depth matches the top entry's tag.
     subshell_process_saves: Vec<SubshellProcessSave>,
+    /// Pids of disowned children that have not been reaped yet. They have no
+    /// job and no waitable handle; reap_disowned_children polls them.
+    disowned_children: Vec<u32>,
     /// rubash#2179: writer threads feeding output process-substitution
     /// consumers (external_setup::spawn_output_process_substitution_child).
     /// The feed is the shell's half of the substitution rendezvous: in

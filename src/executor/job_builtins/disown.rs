@@ -65,7 +65,7 @@ impl Executor {
                             .map(|job| job.pids.clone())
                             .unwrap_or_default();
                         for pid in &pids {
-                            self.background_children.remove(pid);
+                            self.release_disowned_child(*pid);
                             // rubash#2891: delete_job (jobs.c:1486)
                             // touches only the job slot — a disowned
                             // coproc's pipe fds are NOT disposed (they
@@ -105,7 +105,9 @@ impl Executor {
                         .flat_map(|job| job.pids.iter().copied())
                         .chain(self.background_children.keys().copied())
                         .collect();
-                    self.background_children.clear();
+                    for pid in &pids {
+                        self.release_disowned_child(*pid);
+                    }
                     self.procsub_stream_children.clear();
                     self.forked_procsub_children.clear();
                     for _pid in &pids {
@@ -215,7 +217,7 @@ impl Executor {
                                 {
                                     self.warn_deleting_stopped_job(job_id, &mut stderr)?;
                                 }
-                                self.background_children.remove(&pid);
+                                self.release_disowned_child(pid);
                                 // rubash#2891: no coproc endpoint/fd
                                 // teardown on disown (jobs.c:1486
                                 // delete_job touches only the job slot).
@@ -264,7 +266,7 @@ impl Executor {
         };
         let pids: Vec<u32> = job.pids.clone();
         for pid in &pids {
-            self.background_children.remove(pid);
+            self.release_disowned_child(*pid);
         }
         // rubash#2891: no coproc endpoint/fd teardown on disown
         // (jobs.c:1486 delete_job touches only the job slot).
@@ -308,6 +310,40 @@ impl Executor {
                     entry.id,
                     entry.pgrp
                 )?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Drop the runtime handle of a disowned child but remember its pid:
+    /// GNU delete_job (jobs.c:1486) frees only the job slot, and waitchld
+    /// (jobs.c:4057) keeps reaping the child because it waits for any pid.
+    fn release_disowned_child(&mut self, pid: u32) {
+        if self.background_children.remove(&pid).is_some() && cfg!(unix) {
+            self.disowned_children.push(pid);
+        }
+    }
+
+    /// Reap disowned children that have exited, so `kill -0` stops finding
+    /// them. No job or status is recorded (jobs.c:4170 find_process misses),
+    /// but the SIGCHLD trap still runs (jobs.c:4240-4271 children_exited).
+    pub(in crate::executor) fn reap_disowned_children(&mut self) -> Result<(), ExecuteError> {
+        #[cfg(unix)]
+        if !self.disowned_children.is_empty() {
+            let mut exited = 0;
+            self.disowned_children.retain(|&pid| {
+                let mut status = 0;
+                // SAFETY: a non-blocking waitpid on one direct child of this
+                // shell; the status word is a stack local.
+                let reaped =
+                    unsafe { libc::waitpid(pid as libc::pid_t, &mut status, libc::WNOHANG) };
+                exited += usize::from(reaped > 0);
+                let gone = reaped < 0
+                    && std::io::Error::last_os_error().raw_os_error() == Some(libc::ECHILD);
+                reaped <= 0 && !gone
+            });
+            for _ in 0..exited {
+                self.run_sigchld_trap_for_reaped_child()?;
             }
         }
         Ok(())
