@@ -343,7 +343,7 @@ impl Executor {
         args: &[String],
         word_metadata: &[crate::parser::WordMetadata],
         command_name: &str,
-    ) -> Result<Vec<String>, Option<ExecuteError>> {
+    ) -> Result<(Vec<String>, Option<ExecuteError>), ()> {
         // Whitelist fast path (rubash#117 discipline): a plain operand
         // list — no option words, no `[` subscript brackets, no `(`
         // compound parens, no compound-assignment marker — provably
@@ -360,7 +360,7 @@ impl Executor {
                 && !arg.contains(crate::executor::markers::COMPOUND_ASSIGNMENT_MARKER)
         });
         if plain {
-            return Ok(args.to_vec());
+            return Ok((args.to_vec(), None));
         }
         // Whether the invocation carries `-A`/`-a` (set form) in its
         // OPTION REGION; an unmarked variable declared with -A takes
@@ -388,12 +388,13 @@ impl Executor {
         // bound and no later operand is processed.
         let was_discarding = self.evalerror_pending.get();
         let mut processed = args.len();
+        let mut fatal_nounset: Option<ExecuteError> = None;
         let was_arith_error = self.shell_state.arithmetic_expansion_error.get();
         let rewritten = args
             .iter()
             .enumerate()
             .map(|(index, arg)| {
-                if !was_discarding && self.evalerror_pending.get() {
+                if fatal_nounset.is_some() || (!was_discarding && self.evalerror_pending.get()) {
                     processed = processed.min(index);
                     return Ok(String::new());
                 }
@@ -582,7 +583,7 @@ impl Executor {
                             // failed the command, so rubash kept executing
                             // the same line's successors.
                             self.raise_evalerror_abort();
-                            return Err(None);
+                            return Err(());
                         }
                     } else if nested_readonly {
                         // rubash#2658, rubash#4160: in GNU
@@ -654,7 +655,7 @@ impl Executor {
                             // without W_FORCELOCAL (subst.c:13034-13037: top
                             // level or non-localvar builtins export/readonly).
                             self.raise_evalerror_abort();
-                            return Err(None);
+                            return Err(());
                         }
                     } else if nested_copy_refused {
                         // rubash#4123: emit ONLY the first (function-named)
@@ -961,17 +962,19 @@ impl Executor {
                         {
                             self.shell_state.arithmetic_expansion_error.set(false);
                             self.evalerror_pending.set(false);
-                            if self.expansion_error_is_interactive_discard() {
+                            let err = if self.expansion_error_is_interactive_discard() {
                                 self.note_unit_expansion_error_discard();
                                 self.exit_code = 1;
-                                return Err(Some(ExecuteError::ExpansionFailure(1)));
-                            }
-                            let code = self.expansion_fatal_status();
-                            self.exit_code = code;
-                            return Err(Some(ExecuteError::ExitCode(code)));
-                        }
-                        if self.evalerror_failglob_pending.get() {
-                            return Err(None);
+                                ExecuteError::ExpansionFailure(1)
+                            } else {
+                                let code = self.expansion_fatal_status();
+                                self.exit_code = code;
+                                ExecuteError::ExitCode(code)
+                            };
+                            fatal_nounset = Some(err);
+                            processed = processed.min(index + 1);
+                        } else if self.evalerror_failglob_pending.get() {
+                            return Err(());
                         }
                         // rubash#3613: an evalerror from a subscript's
                         // nested expansion (expr.c evalerror -> DISCARD)
@@ -996,7 +999,7 @@ impl Executor {
                                 DECLARED_UNSET_VARS,
                                 lhs,
                             );
-                            return Err(None);
+                            return Err(());
                         }
                         partial
                     }
@@ -1011,17 +1014,22 @@ impl Executor {
                     if self.shell_state.arithmetic_nounset_error.replace(false) {
                         self.shell_state.arithmetic_expansion_error.set(false);
                         self.evalerror_pending.set(false);
-                        if self.expansion_error_is_interactive_discard() {
+                        let err = if self.expansion_error_is_interactive_discard() {
                             self.note_unit_expansion_error_discard();
                             self.exit_code = 1;
-                            return Err(Some(ExecuteError::ExpansionFailure(1)));
-                        }
-                        let code = self.expansion_fatal_status();
-                        self.exit_code = code;
-                        return Err(Some(ExecuteError::ExitCode(code)));
+                            ExecuteError::ExpansionFailure(1)
+                        } else {
+                            let code = self.expansion_fatal_status();
+                            self.exit_code = code;
+                            ExecuteError::ExitCode(code)
+                        };
+                        fatal_nounset = Some(err);
+                        processed = processed.min(index + 1);
+                        "()".to_string()
+                    } else {
+                        self.raise_evalerror_abort();
+                        "()".to_string()
                     }
-                    self.raise_evalerror_abort();
-                    "()".to_string()
                 } else {
                     rewritten
                 };
@@ -1031,10 +1039,10 @@ impl Executor {
                     if append { "+" } else { "" }
                 ))
             })
-            .collect::<Result<Vec<_>, Option<ExecuteError>>>();
+            .collect::<Result<Vec<_>, ()>>();
         rewritten.map(|mut args| {
             args.truncate(processed);
-            args
+            (args, fatal_nounset)
         })
     }
 
@@ -1398,16 +1406,15 @@ impl Executor {
         // (rubash#2424).
         let written_args = self.expand_declare_assignment_args(&cmd.words[1..]);
         let command_name = cmd.words.first().map(String::as_str).unwrap_or("declare");
-        let mut args = match self.rewrite_declare_operand_subscripts(
+        let (mut args, fatal_nounset) = match self.rewrite_declare_operand_subscripts(
             &written_args,
             &cmd.word_metadata,
             command_name,
         ) {
-            Ok(args) => args,
-            Err(Some(err)) => return Err(err),
+            Ok(pair) => pair,
             // array_expand_index -> evalexp failure: diagnostic + evalerror
             // abort already raised; GNU discards the rest of the list.
-            Err(None) => return Ok(1),
+            Err(()) => return Ok(1),
         };
         let mut written_hints = declare_written_operand_hints(&written_args, &args);
         // GNU variables.c:2920-2944 make_variable_value: an evalexp failure
@@ -2107,6 +2114,9 @@ impl Executor {
             );
         }
         self.finish_global_declare_for_local_names(global_local_values);
+        if let Some(err) = fatal_nounset {
+            return Err(err);
+        }
         // The evalerror DISCARD makes the command fail (GNU $? = 1) even
         // when the surviving prefix operands all bound cleanly.
         if arith_eval_failure.is_some() {

@@ -95,14 +95,13 @@ impl Executor {
         // GNU export.def shares declare.def's operand handling: an
         // `export name[sub]=value` subscript resolves under the same
         // ExpandedOnce (W_ASSIGNMENT -> ASS_NOEXPAND) rules.
-        let args = match self.rewrite_declare_operand_subscripts(
+        let (args, fatal_nounset) = match self.rewrite_declare_operand_subscripts(
             &cmd.words[1..],
             &cmd.word_metadata,
             "export",
         ) {
-            Ok(args) => args,
-            Err(Some(err)) => return Err(err),
-            Err(None) => return Ok(1),
+            Ok(pair) => pair,
+            Err(()) => return Ok(1),
         };
         // Same GNU variables.c:2920-2937 make_variable_value rule as the
         // readonly path: an operand whose target is integer-attributed
@@ -296,6 +295,9 @@ impl Executor {
         // bind of POSIXLY_CORRECT re-derives the mode (rubash#3661).
         self.sync_posix_mode_if_assignment_operands(&args);
         self.write_buffered_builtin_output(cmd, &stdout, &stderr)?;
+        if let Some(err) = fatal_nounset {
+            return Err(err);
+        }
         Ok(status)
     }
 }

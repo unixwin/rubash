@@ -18,8 +18,8 @@ fn quoted_compound_error_discards_the_list_with_status_1() {
     let script = r#"
 for d in declare typeset readonly export; do
 ( $d -a a='([1/0]=1)'; echo in ); echo "$d $?"
-( $d -a a='([1+]=1)' b=2; echo in )
-echo "$d $? ${b-unset}"
+( trap 'echo "b ${b-unset}"' EXIT; $d -a a='([1+]=1)' b=2; echo in )
+echo "$d $?"
 done
 declare -a c='([0]=x [1/0]=1 [2]=y)' o=2; echo same
 echo "next $? ${o-unset}"; declare -p c
@@ -42,7 +42,7 @@ f
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
-        "declare 1\ndeclare 1 unset\ntypeset 1\ntypeset 1 unset\nreadonly 1\nreadonly 1 unset\nexport 1\nexport 1 unset\nnext 1 unset\ndeclare -a c=([0]=\"x\")\nnext 1 unset\ndeclare -a g=()\nnext 1 unset\ndeclare -A h=()\nnext 1 unset\nnext 1\n"
+        "declare 1\nb unset\ndeclare 1\ntypeset 1\nb unset\ntypeset 1\nreadonly 1\nb unset\nreadonly 1\nexport 1\nb unset\nexport 1\nnext 1 unset\ndeclare -a c=([0]=\"x\")\nnext 1 unset\ndeclare -a g=()\nnext 1 unset\ndeclare -A h=()\nnext 1 unset\nnext 1\n"
     );
 }
 
@@ -92,6 +92,34 @@ fn quoted_compound_nounset_error_exits_noninteractive_shell() {
             String::from_utf8_lossy(&out_f.stdout),
             "",
             "case {idx} (script) stdout must not reach AFTER"
+        );
+    }
+}
+
+#[test]
+fn quoted_compound_nounset_preserves_completed_prefix_operands() {
+    let cases = [
+        (
+            "set -u; trap 'declare -p p a b 2>/dev/null' EXIT; declare -a p=1 a='([0]=ok [RUBASH_REVIEW_MISSING]=x)' b=2",
+            "declare -a p=([0]=\"1\")\ndeclare -a a=([0]=\"ok\")\n",
+        ),
+        (
+            "set -u; trap 'declare -p p a b 2>/dev/null' EXIT; declare -a p=1 a='([0]=$((RUBASH_REVIEW_MISSING)))' b=2",
+            "declare -a p=([0]=\"1\")\ndeclare -a a=()\n",
+        ),
+    ];
+    for (idx, (script, expected_stdout)) in cases.iter().enumerate() {
+        let out = rubash(&["-c", script]);
+        assert_eq!(out.status.code(), Some(127), "case {idx}");
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout),
+            *expected_stdout,
+            "case {idx} stdout"
+        );
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("unbound variable"),
+            "case {idx} stderr={:?}",
+            String::from_utf8_lossy(&out.stderr)
         );
     }
 }
