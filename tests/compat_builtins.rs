@@ -152,3 +152,6 @@ mod niubash995_compound_bare_element_backslash;
 
 #[path = "niubash_regressions/niubash1312_array_dquote_escape.rs"]
 mod niubash1312_array_dquote_escape;
+
+#[path = "compat_redir_pipeline/compound_writer_redirect_streaming.rs"]
+mod compound_writer_redirect_streaming;

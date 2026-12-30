@@ -4713,7 +4713,9 @@ impl Executor {
             && self.host_external_command_handler.is_none()
             && !self.lastpipe_enabled()
             && !self.shell_state.job_control.get()
-            && pipeline_streaming_plain_stage(writer)
+            // The child reparses the writer with its redirections, so output
+            // ones (`done 2>/dev/null`) need nothing from this shell.
+            && pipeline_streaming_tail_stage(writer)
             && (writer.brace_group.is_some()
                 || writer.subshell_command.is_some()
                 || writer.loop_command.is_some()
