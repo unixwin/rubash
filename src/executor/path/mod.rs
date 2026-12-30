@@ -30,6 +30,7 @@ pub(crate) use cwd_display::{
 };
 mod windows_argv;
 
+#[cfg(any(unix, test))]
 pub(crate) use self::exec_sniff::{
     is_elf_binary_magic, is_macho_binary_magic, read_exec_sniff_head, MACHO_SNIFF_BYTES,
 };

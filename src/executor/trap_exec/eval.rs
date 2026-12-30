@@ -74,64 +74,441 @@ fn eval_source_has_delimiter_bytes(source: &str) -> bool {
     })
 }
 
-fn eval_plain_literal_assignment(source: &str) -> Option<(&str, &str)> {
-    let (name, value) = source.split_once('=')?;
-    if !crate::builtins::setattr::value::valid_identifier(name) {
+#[inline]
+fn eval_is_special_var_name(name: &str) -> bool {
+    // GNU variables.c:1558 get_bash_command reads the executing command,
+    // not the stored scalar. Leave every live parameter to the evaluator.
+    Executor::is_live_parameter_name(name)
+        || matches!(
+            name,
+            "BASH_ALIASES"
+                | "BASH_CMDS"
+                | "BASH_COMPAT"
+                | "DIRSTACK"
+                | "COMP_WORDS"
+                | "BASH_LINENO"
+                | "BASH_ARGC"
+                | "BASH_ARGV"
+                | "BASH_REMATCH"
+                | "POSIXLY_CORRECT"
+                | "PPID"
+                | "UID"
+                | "EUID"
+                | "SHLVL"
+                | "OPTIND"
+                | "PWD"
+                | "OLDPWD"
+                | "_"
+        )
+}
+
+#[inline]
+fn eval_is_safe_bare_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric()
+        || matches!(
+            b,
+            b'_' | b'.' | b'/' | b'-' | b'+' | b':' | b'@' | b',' | b'%'
+        )
+}
+
+enum EvalFastRhs<'a> {
+    Literal(&'a str),
+    Var(&'a str),
+}
+
+fn eval_parse_fast_rhs(rhs: &str, allow_var: bool) -> Option<EvalFastRhs<'_>> {
+    let bytes = rhs.as_bytes();
+    if bytes.is_empty() {
+        return Some(EvalFastRhs::Literal(""));
+    }
+    if bytes.len() >= 2 && bytes[0] == b'\'' && bytes[bytes.len() - 1] == b'\'' {
+        let inner = &rhs[1..rhs.len() - 1];
+        if inner.bytes().all(|b| b >= 0x20 && b != 0x7f && b != b'\'') {
+            return Some(EvalFastRhs::Literal(inner));
+        }
         return None;
     }
-    if matches!(
-        name,
-        "BASH_ALIASES"
-            | "BASH_CMDS"
-            | "BASH_COMPAT"
-            | "DIRSTACK"
-            | "PIPESTATUS"
-            | "COMP_WORDS"
-            | "GROUPS"
-            | "FUNCNAME"
-            | "BASH_SOURCE"
-            | "BASH_LINENO"
-            | "BASH_ARGC"
-            | "BASH_ARGV"
-            | "BASH_REMATCH"
-            | "POSIXLY_CORRECT"
-    ) {
+    if bytes.len() >= 2 && bytes[0] == b'"' && bytes[bytes.len() - 1] == b'"' {
+        let inner = &rhs[1..rhs.len() - 1];
+        if inner
+            .bytes()
+            .all(|b| b >= 0x20 && b != 0x7f && !matches!(b, b'"' | b'$' | b'`' | b'\\'))
+        {
+            return Some(EvalFastRhs::Literal(inner));
+        }
+        if allow_var {
+            if let Some(var) = eval_parse_simple_var_ref(inner) {
+                return Some(EvalFastRhs::Var(var));
+            }
+        }
         return None;
     }
-    if !value.bytes().all(|b| {
-        b.is_ascii_alphanumeric()
-            || matches!(
-                b,
-                b'_' | b'.' | b'/' | b'-' | b'+' | b':' | b'@' | b',' | b'%'
-            )
+    if allow_var {
+        if let Some(var) = eval_parse_simple_var_ref(rhs) {
+            return Some(EvalFastRhs::Var(var));
+        }
+    }
+    if bytes.iter().copied().all(eval_is_safe_bare_byte) {
+        return Some(EvalFastRhs::Literal(rhs));
+    }
+    None
+}
+
+fn eval_parse_simple_var_ref(text: &str) -> Option<&str> {
+    let rest = text.strip_prefix('$')?;
+    let name = rest
+        .strip_prefix('{')
+        .and_then(|s| s.strip_suffix('}'))
+        .unwrap_or(rest);
+    if !crate::builtins::setattr::value::valid_identifier(name) || eval_is_special_var_name(name) {
+        return None;
+    }
+    Some(name)
+}
+
+fn eval_parse_single_assignment(text: &str, allow_var: bool) -> Option<(&str, EvalFastRhs<'_>)> {
+    let (name, rhs) = text.split_once('=')?;
+    if !crate::builtins::setattr::value::valid_identifier(name) || eval_is_special_var_name(name) {
+        return None;
+    }
+    let rhs = eval_parse_fast_rhs(rhs, allow_var)?;
+    Some((name, rhs))
+}
+
+fn eval_parse_clean_i64(s: &str) -> Option<i64> {
+    let bytes = s.as_bytes();
+    if bytes.is_empty() {
+        return None;
+    }
+    let (neg, digits) = if bytes[0] == b'-' {
+        (true, &bytes[1..])
+    } else {
+        (false, bytes)
+    };
+    if digits.is_empty() || digits.len() > 18 {
+        return None;
+    }
+    if digits.len() > 1 && digits[0] == b'0' {
+        return None;
+    }
+    if neg && digits == b"0" {
+        return None;
+    }
+    let mut acc: i64 = 0;
+    for &b in digits {
+        if !b.is_ascii_digit() {
+            return None;
+        }
+        acc = acc * 10 + (b - b'0') as i64;
+    }
+    Some(if neg { -acc } else { acc })
+}
+
+/// Parse a simple side-effect-free-except-target `(( expr ))` command:
+/// `VAR += INT`, `VAR -= INT`, `VAR = INT`, `VAR++`, `++VAR`, `VAR--`, `--VAR`.
+fn eval_parse_simple_arith_cmd(source: &str) -> Option<(&str, u8, i64)> {
+    let trimmed = source.trim_matches([' ', '\t']);
+    let inner = trimmed.strip_prefix("((")?.strip_suffix("))")?;
+    if inner.bytes().any(|b| {
+        matches!(
+            b,
+            b'(' | b')'
+                | b'$'
+                | b'`'
+                | b'\''
+                | b'"'
+                | b'\\'
+                | b';'
+                | b'\n'
+                | b'['
+                | b']'
+                | b'<'
+                | b'>'
+                | b'|'
+                | b'&'
+        )
     }) {
         return None;
     }
-    Some((name, value))
+    let body = inner.trim_matches([' ', '\t']);
+    if let Some(name) = body.strip_prefix("++") {
+        let name = name.trim_matches([' ', '\t']);
+        if crate::builtins::setattr::value::valid_identifier(name)
+            && !eval_is_special_var_name(name)
+        {
+            return Some((name, b'+', 1));
+        }
+        return None;
+    }
+    if let Some(name) = body.strip_prefix("--") {
+        let name = name.trim_matches([' ', '\t']);
+        if crate::builtins::setattr::value::valid_identifier(name)
+            && !eval_is_special_var_name(name)
+        {
+            return Some((name, b'-', 1));
+        }
+        return None;
+    }
+    if let Some(name) = body.strip_suffix("++") {
+        let name = name.trim_matches([' ', '\t']);
+        if crate::builtins::setattr::value::valid_identifier(name)
+            && !eval_is_special_var_name(name)
+        {
+            return Some((name, b'P', 1));
+        }
+        return None;
+    }
+    if let Some(name) = body.strip_suffix("--") {
+        let name = name.trim_matches([' ', '\t']);
+        if crate::builtins::setattr::value::valid_identifier(name)
+            && !eval_is_special_var_name(name)
+        {
+            return Some((name, b'M', 1));
+        }
+        return None;
+    }
+    if let Some((lhs, rhs)) = body.split_once("+=") {
+        let name = lhs.trim_matches([' ', '\t']);
+        let val = eval_parse_clean_i64(rhs.trim_matches([' ', '\t']))?;
+        if crate::builtins::setattr::value::valid_identifier(name)
+            && !eval_is_special_var_name(name)
+        {
+            return Some((name, b'+', val));
+        }
+        return None;
+    }
+    if let Some((lhs, rhs)) = body.split_once("-=") {
+        let name = lhs.trim_matches([' ', '\t']);
+        let val = eval_parse_clean_i64(rhs.trim_matches([' ', '\t']))?;
+        if crate::builtins::setattr::value::valid_identifier(name)
+            && !eval_is_special_var_name(name)
+        {
+            return Some((name, b'-', val));
+        }
+        return None;
+    }
+    if let Some((lhs, rhs)) = body.split_once('=') {
+        let name = lhs.trim_matches([' ', '\t']);
+        let val = eval_parse_clean_i64(rhs.trim_matches([' ', '\t']))?;
+        if crate::builtins::setattr::value::valid_identifier(name)
+            && !eval_is_special_var_name(name)
+        {
+            return Some((name, b'=', val));
+        }
+        return None;
+    }
+    None
+}
+
+fn eval_is_plain_colon_noop(source: &str) -> bool {
+    let trimmed = source.trim_matches([' ', '\t']);
+    if trimmed == ":" {
+        return true;
+    }
+    let Some(rest) = trimmed.strip_prefix(':') else {
+        return false;
+    };
+    if !rest.starts_with([' ', '\t']) {
+        return false;
+    }
+    rest.bytes()
+        .all(|b| b == b' ' || b == b'\t' || eval_is_safe_bare_byte(b))
 }
 
 impl Executor {
-    /// Fast path for `eval "NAME=VALUE"` where the argument is a single plain
-    /// ASCII literal scalar assignment with no redirects, debug/xtrace/verbose/
-    /// noexec hooks, or special variable attributes.
+    /// Fast path for simple, redirect-free `eval` commands when no
+    /// debug/xtrace/verbose/noexec hooks are active:
+    /// 1. Single plain/quoted/indirect scalar assignment (`x=val`, `x='a b'`,
+    ///    `x="a b"`, `x=$var`, `x="$var"`).
+    /// 2. Multiple literal scalar assignments separated by spaces or `;`
+    ///    (`x=1 y=2`, `x=1; y=2`).
+    /// 3. Simple arithmetic update command (`((s+=1))`, `((s++))`, `((s=0))`).
+    /// 4. Plain `:` no-op command (`: ...`) when `:` is neither aliased nor a
+    ///    shell function.
     fn try_execute_eval_plain_assignment(&mut self, cmd: &CommandNode, source: &str) -> bool {
         if !eval_command_has_no_redirects(cmd)
             || self.xtrace_enabled()
             || self.noexec_enabled()
             || self.shell_state.env_vars.shell_option_enabled("verbose")
-            || self.debug_trap_in_scope()
+            || crate::builtins::trap::has_active_trap_action(
+                &self.shell_state.env_vars,
+                "DEBUG",
+                "__RUBASH_TRAP_DEBUG",
+            )
             || self.debugger_session_here()
         {
             return false;
         }
-        let Some((name, value)) = eval_plain_literal_assignment(source) else {
+        let trimmed = source.trim_matches([' ', '\t']);
+        if trimmed.is_empty() {
             return false;
-        };
+        }
+
+        // Fast lane 1: single assignment (literal, single/double quoted, or `$var`).
+        if let Some((name, rhs)) = eval_parse_single_assignment(trimmed, true) {
+            return self.exec_eval_fast_single_assign(name, rhs);
+        }
+
+        // Fast lane 2: simple `(( ... ))` arithmetic command.
+        if trimmed.starts_with("((") {
+            if let Some((name, op, delta)) = eval_parse_simple_arith_cmd(trimmed) {
+                let attrs = self.shell_state.env_vars.attr_of(name);
+                if attrs.array
+                    || attrs.assoc
+                    || attrs.nameref
+                    || attrs.readonly
+                    || attrs.declared_unset
+                {
+                    return false;
+                }
+                let Some(cur_str) = self.shell_state.env_vars.get(name) else {
+                    return false;
+                };
+                let Some(cur) = eval_parse_clean_i64(cur_str) else {
+                    return false;
+                };
+                let (new_val, expr_val) = match op {
+                    b'+' => {
+                        let Some(v) = cur.checked_add(delta) else {
+                            return false;
+                        };
+                        (v, v)
+                    }
+                    b'-' => {
+                        let Some(v) = cur.checked_sub(delta) else {
+                            return false;
+                        };
+                        (v, v)
+                    }
+                    b'P' => {
+                        let Some(v) = cur.checked_add(1) else {
+                            return false;
+                        };
+                        (v, cur)
+                    }
+                    b'M' => {
+                        let Some(v) = cur.checked_sub(1) else {
+                            return false;
+                        };
+                        (v, cur)
+                    }
+                    b'=' => (delta, delta),
+                    _ => return false,
+                };
+                if expr_val == 0
+                    && (self.errexit_enabled()
+                        || crate::builtins::trap::has_active_trap_action(
+                            &self.shell_state.env_vars,
+                            "ERR",
+                            "__RUBASH_TRAP_ERR",
+                        ))
+                {
+                    return false;
+                }
+                let ok = self.apply_shell_assignment(name, new_val.to_string(), None);
+                if !ok {
+                    return false;
+                }
+                self.exit_code = if expr_val != 0 { 0 } else { 1 };
+                self.compound_redirect_failed.set(false);
+                return true;
+            }
+            return false;
+        }
+
+        // Fast lane 3: plain `:` no-op command.
+        if eval_is_plain_colon_noop(trimmed)
+            && !self.shell_state.functions.contains_key(":")
+            && !self.shell_state.aliases.contains_key(":")
+            && !crate::builtins::enable::is_disabled(&self.shell_state.env_vars, ":")
+        {
+            self.exit_code = 0;
+            self.compound_redirect_failed.set(false);
+            return true;
+        }
+
+        // Fast lane 4: multiple plain literal assignments separated by `;` or
+        // ASCII whitespace (`x=1 y=2`, `x=1; y=2`). All tokens are validated
+        // before any mutation so partial writes can never occur.
+        if trimmed.contains([' ', '\t', ';'])
+            && !trimmed.contains(['\'', '"', '$', '`', '\\', '\n'])
+        {
+            let mut pairs: Vec<(&str, &str)> = Vec::new();
+            // GNU parse.y:1373,1401 simple_list allows one trailing
+            // separator, but each interior separator needs two commands.
+            for stmt in trimmed.strip_suffix(';').unwrap_or(trimmed).split(';') {
+                let stmt = stmt.trim_matches([' ', '\t']);
+                if stmt.is_empty() {
+                    return false;
+                }
+                for word in stmt.split([' ', '\t']).filter(|w| !w.is_empty()) {
+                    let Some((name, EvalFastRhs::Literal(val))) =
+                        eval_parse_single_assignment(word, false)
+                    else {
+                        return false;
+                    };
+                    let attrs = self.shell_state.env_vars.attr_of(name);
+                    if attrs.integer
+                        || attrs.array
+                        || attrs.assoc
+                        || attrs.nameref
+                        || attrs.readonly
+                    {
+                        return false;
+                    }
+                    pairs.push((name, val));
+                }
+            }
+            if !pairs.is_empty() {
+                for (name, val) in pairs {
+                    if !self.apply_shell_assignment(name, val.to_string(), None) {
+                        self.exit_code = 1;
+                        self.compound_redirect_failed.set(false);
+                        return true;
+                    }
+                }
+                self.exit_code = 0;
+                self.compound_redirect_failed.set(false);
+                return true;
+            }
+        }
+
+        false
+    }
+
+    fn exec_eval_fast_single_assign(&mut self, name: &str, rhs: EvalFastRhs<'_>) -> bool {
         let attrs = self.shell_state.env_vars.attr_of(name);
         if attrs.integer || attrs.array || attrs.assoc || attrs.nameref || attrs.readonly {
             return false;
         }
-        let ok = self.apply_shell_assignment(name, value.to_string(), None);
+        let value = match rhs {
+            EvalFastRhs::Literal(lit) => lit.to_string(),
+            EvalFastRhs::Var(src) => {
+                let src_attrs = self.shell_state.env_vars.attr_of(src);
+                if src_attrs.nameref
+                    || src_attrs.array
+                    || src_attrs.assoc
+                    || src_attrs.declared_unset
+                {
+                    return false;
+                }
+                match self.shell_state.env_vars.get(src) {
+                    Some(v) => {
+                        if crate::executor::markers::contains_word_marker_bytes(v) {
+                            return false;
+                        }
+                        v.clone()
+                    }
+                    None => {
+                        if self.shell_state.env_vars.shell_option_enabled("nounset") {
+                            return false;
+                        }
+                        String::new()
+                    }
+                }
+            }
+        };
+        let ok = self.apply_shell_assignment(name, value, None);
         self.exit_code = if ok { 0 } else { 1 };
         self.compound_redirect_failed.set(false);
         true
@@ -197,7 +574,16 @@ impl Executor {
             std::borrow::Cow::Owned(joined)
         };
 
+        let source: std::borrow::Cow<'_, str> = if eval_source_needs_reparse_cleanup(&source) {
+            std::borrow::Cow::Owned(eval_source_for_reparse(&source))
+        } else {
+            source
+        };
+
         if self.try_execute_eval_plain_assignment(cmd, &source) {
+            if self.respawn_payload_face.get() == 4 {
+                self.respawn_payload_face.set(0);
+            }
             return Ok(());
         }
 
@@ -235,11 +621,6 @@ impl Executor {
         cmd: &CommandNode,
         source: &str,
     ) -> Result<(), ExecuteError> {
-        let source: std::borrow::Cow<'_, str> = if eval_source_needs_reparse_cleanup(source) {
-            std::borrow::Cow::Owned(eval_source_for_reparse(source))
-        } else {
-            std::borrow::Cow::Borrowed(source)
-        };
         // A string with reads on record already passed the screens below,
         // which depend on nothing but the text and the key.
         let key = self.eval_reads_key(&source);
@@ -652,9 +1033,9 @@ impl Executor {
             || self.posix_mode_enabled())
             && !self.shell_state.aliases.is_empty()
         {
-            std::borrow::Cow::Owned(self.comsub_body_alias_splice(&source))
+            std::borrow::Cow::Owned(self.comsub_body_alias_splice(source))
         } else {
-            source
+            std::borrow::Cow::Borrowed(source)
         };
         // GNU eval continues the caller's line numbering: eval-input
         // line i sits at script line caller_line+i-1, and EOF inside

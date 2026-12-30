@@ -2490,6 +2490,15 @@ impl Executor {
         &mut self,
         cmd: &CommandNode,
     ) -> Result<CommandNode, ExecuteError> {
+        let mut expanded = self.expand_command_words_unflagged(cmd)?;
+        carry_non_assignment_raws(cmd, &mut expanded);
+        Ok(expanded)
+    }
+
+    fn expand_command_words_unflagged(
+        &mut self,
+        cmd: &CommandNode,
+    ) -> Result<CommandNode, ExecuteError> {
         let _t = super::exec_profile::PhaseTimer::new(&super::exec_profile::P_EXPAND);
         // Fast admission (rubash#607): a single literal word with no
         // redirects, assignments, metadata consumers, or structured
@@ -6517,6 +6526,29 @@ impl Executor {
             self.write_diagnostic_fd2(line.as_bytes());
         }
         self.exit_code = 1;
+    }
+}
+
+/// GNU keeps W_ASSIGNMENT on the word itself (parse.y:5786, general.c:480
+/// on the raw token), so `"t[0]=x"` or `$c` stays a command name after
+/// expansion. Expansion drops word metadata here; for the leading words that
+/// now READ as element assignments without having been written as one, keep
+/// the source token so command_word_is_array_element_assignment can say no.
+fn carry_non_assignment_raws(source: &CommandNode, expanded: &mut CommandNode) {
+    for (index, word) in expanded.words.iter().enumerate() {
+        if !super::arrays::is_array_element_assignment_word(word) {
+            break;
+        }
+        let Some(origin) = source.word_metadata.iter().find(|m| m.word_index == index) else {
+            break;
+        };
+        if crate::lexer::classification::is_assignment_word(&origin.raw) {
+            continue;
+        }
+        if !expanded.word_metadata.iter().any(|m| m.word_index == index) {
+            expanded.word_metadata.push(origin.clone());
+        }
+        break;
     }
 }
 

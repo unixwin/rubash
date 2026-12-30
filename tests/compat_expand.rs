@@ -1,6 +1,9 @@
 #[path = "compat_expand/fuzz_arith_shift_assign_nonvar.rs"]
 mod fuzz_arith_shift_assign_nonvar;
 
+#[path = "compat_expand/split_arith_beside_quotes_regressions.rs"]
+mod split_arith_beside_quotes_regressions;
+
 #[path = "compat_expand/arith_cache_fallback_regressions.rs"]
 mod arith_cache_fallback_regressions;
 
@@ -211,3 +214,6 @@ mod startup_fd_table;
 
 #[path = "compat_expand/fuzz_glob_array_transport_regressions.rs"]
 mod fuzz_glob_array_transport_regressions;
+
+#[path = "compat_expand/split_quoted_element_assignment_regressions.rs"]
+mod split_quoted_element_assignment_regressions;

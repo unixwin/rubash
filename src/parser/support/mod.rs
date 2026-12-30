@@ -258,7 +258,13 @@ pub(super) fn push_command_word(cmd: &mut CommandNode, token: &Token) {
         // (verified GNU 5.3). Routing it through the real subscript evaluator
         // also preserves the associative key case (`foo["bar\"bie"]` is
         // valid data — assoc6.sub:44).
-        record_array_element_assignment_for_word(cmd, word_index, &token.value, &token.raw);
+        // GNU parse.y:5786 sets W_ASSIGNMENT from general.c:480
+        // assignment() applied to the RAW token, so quoting in the name, a
+        // bracket or the operator leaves an ordinary command word
+        // (`"t[0]=x"`, `t[0]"="x`, `$c`).
+        if crate::lexer::classification::is_assignment_word(&token.raw) {
+            record_array_element_assignment_for_word(cmd, word_index, &token.value, &token.raw);
+        }
     }
     cmd.word_metadata.push(WordMetadata::from_scans(
         word_index,
