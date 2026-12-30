@@ -735,17 +735,16 @@ mod shebang_and_winuxcmd;
 #[cfg(windows)]
 pub(crate) use shebang_and_winuxcmd::file_identity;
 #[cfg(windows)]
-pub(in crate::executor) use shebang_and_winuxcmd::winuxcmd_fifo_marker_aware;
-#[cfg(windows)]
 pub(in crate::executor) use shebang_and_winuxcmd::posix_aware_child;
+#[cfg(windows)]
+pub(in crate::executor) use shebang_and_winuxcmd::winuxcmd_fifo_marker_aware;
 #[cfg(windows)]
 #[allow(unused_imports)]
 pub(super) use shebang_and_winuxcmd::{
     argv_data_primary_positions, find_winuxcmd_absolute_command, find_winuxcmd_dispatcher,
     is_namespace_bridge_program, is_winuxcmd_applet, mask_all_positionals,
     mask_find_pattern_primaries, mask_first_positional_data, path_starts_with_ignore_case,
-    same_windows_file, under_winuxcmd_tree, winuxcmd_has_command,
-    winuxcmd_has_command_cached,
+    same_windows_file, under_winuxcmd_tree, winuxcmd_has_command, winuxcmd_has_command_cached,
 };
 #[allow(unused_imports)]
 pub(super) use shebang_and_winuxcmd::{

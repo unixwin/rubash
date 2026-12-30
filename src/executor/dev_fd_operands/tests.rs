@@ -1,10 +1,10 @@
+#[cfg(windows)]
+use super::consumer_resolves_dev_stdin;
 use super::{
     dev_operand_fd, procsub_operand_delivery, split_fd_dir_operand, spool_handle_to_temp,
     DevOperandStdin, DevOperandStdout, Executor, ProcsubOperandDelivery, SpoolFeedError,
     PROCSUB_FIFO_MARKER_PROOF_ENV,
 };
-#[cfg(windows)]
-use super::consumer_resolves_dev_stdin;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
