@@ -4963,10 +4963,7 @@ impl Executor {
     /// execute_cmd.c:2735-2754: under lastpipe it does, so its variables,
     /// `exit`, `return` and `cd` take effect here.
     #[cfg(any(windows, unix))]
-    fn run_streaming_shell_tail(
-        &mut self,
-        tail: &CommandNode,
-    ) -> (bool, Result<Option<(String, String, i32)>, ExecuteError>) {
+    fn run_streaming_shell_tail(&mut self, tail: &CommandNode) -> StreamingShellTailOutcome {
         // Read the option first: the element may change it.
         if self.lastpipe_enabled() {
             (true, self.execute_lastpipe_stage(tail, "").map(Some))
@@ -7202,3 +7199,6 @@ OUT="$log"
         assert_eq!(ex.get_env("OUT"), Some("AB"));
     }
 }
+
+#[cfg(any(windows, unix))]
+type StreamingShellTailOutcome = (bool, Result<Option<(String, String, i32)>, ExecuteError>);
