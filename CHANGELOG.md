@@ -10,6 +10,105 @@
 
 - **撤回了 E1 契约：会话内的 `PATH`/`PWD`/`OLDPWD`/`HOME`/`LC_*`/`__RUBASH_*` 写入不再对宿主可观察的进程 environ 中途可见。** 运行时改为每个 Session 自己持有环境视图，在 fork/exec 边界才把子进程的 environ 物化出来（#4205）。此前依赖 `docs/design/session-env-boundary.md` 里 E1 描述的嵌入方，如果要观察某个会话的环境，必须通过新的会话环境 API，而不是读进程 environ。这样改的原因是进程级 `setenv`/`getenv` 在多 Session、多线程下是未定义行为；不撤回 E1 就无法消除该 UB。该契约的撤回合入后，原文档段落标记为已被取代。
 
+## [1.5.10] - 2026-12-30
+
+374 merged PRs since v1.5.9: 64 fixes, 48 performance, 212 internal
+refactors/splits, the rest tests, docs, and benchmarks.
+
+### Highlights
+
+- fix(pipeline): stream simple stdin redirects at any external pipeline stage —
+  `tr -dc a-z0-9 < /dev/urandom | head -c 6` returns in ~0.1s instead of hanging
+  with unbounded memory growth (#5461, fixes niubash #1497).
+- fix(pipeline): keep fd-0 operands on the stage's own live stream — a stage
+  argument of `/dev/stdin` or `/dev/fd/0` is served from the inherited stream
+  for stream-resolving consumers, and finite pipe-fed input is spooled to a
+  bounded temp file (8 MiB cap, loud failure past the cap) for native Windows
+  consumers that cannot open the literal path (#5569).
+- fix(executor): dead-pipe stage builtin writes die the SIGPIPE death —
+  compound producers (braced groups, subshells, functions, loops) whose builtin
+  output feeds an already-exited reader now end with 141 like GNU instead of
+  looping on "Broken pipe" diagnostics; the death is contained at subshell and
+  stage EXIT-trap boundaries (#5572, fixes #5558).
+- fix(pipeline): avoid pre-slurping stage-0 FIFO stdin redirects — background
+  pipelines reading from a FIFO no longer deadlock (#5546, fixes #5543).
+- fix(executor): open the extglob parse gate while importing BASH_FUNC
+  definitions — functions exported by a parent MSYS2/Git bash session import
+  without startup errors (#5556, fixes niubash #1508).
+- fix(printf): preserve stdout line and block boundaries on successful writes —
+  repairs the write-coalescing regression introduced by #5492 (#5548).
+
+### Compatibility fixes (GNU Bash 5.3.20)
+
+- Expansion: `$*`/`$@` field behaviour beside other text (#5350–#5354); nested
+  substitutions in array subscripts (#5314, #4770-line); `${v/%pat/rep}` no
+  longer panics when the pattern is longer than the value (#5349); compound
+  indexed subscripts strip GNU CTLESC pairs (#5314); multibyte IFS boundaries
+  (#5376, #4914).
+- `[[ ]]` and arithmetic: quoted/escaped operator spellings treated as operands
+  (#5500); alternation branch choice in `=~` (#5501); `<<=`/`>>=` on a
+  non-variable reported as assignment (#5466); assignments inside
+  integer-attribute values kept (#5467); `=` inside a subscript does not end an
+  element assignment (#5479); substring offset/length parentheses kept (#5480).
+- Pipelines and redirections: backslash-escaped command words dequoted in
+  pipeline stages (#5211) and the mid-word backslash fallback scoped to literal
+  command words (#5222) — the niubash #1479/#1312 family; `>|` and `<>` output
+  lists applied in GNU order (#5214); each function redirect target opened once
+  (#5345); compound pipeline writers stream to shell readers before producer
+  exit (#5448) with bounded output when the reader exits (#5449); fd-0 operands
+  (`/dev/stdin`, `/dev/fd/0`) stream from the stage's own input instead of a
+  pre-drained copy, with bounded spooling for native consumers (#5569); builtin
+  writes from compound producers die of SIGPIPE when the reader has exited
+  (#5572).
+- declare/unset/eval: `declare -g` targets the outermost global binding under
+  tempenv and nested locals (#5315); unset pops an active tempenv shadow
+  binding (#5317); unmatched double-quoted backticks are no longer rewritten
+  (#5320); `$$'x'` stays PID+data (#4414).
+- Completion: bash-completion 2.18/2.19 behaviour suites run and differences
+  fixed (#5442, #5374); `complete -p`/`compopt` diagnostics keep operand order
+  (#5275, #5396); `compgen -c` lists executables and directories for explicit
+  paths (#5278); completion preserves the Unix tty cursor (#5397).
+- Jobs, signals, read: a reaped job's PID is no longer treated as a descriptor
+  number (#5181); process substitutions belonging to a forked child are ignored
+  by wait (#5453); `read` position hand-off between parent and child corrected
+  (#5148, #5187); Windows console read no longer over-reads and its wait is
+  bounded (#5128, #5204).
+- Windows: child environments for native executables are converted on every
+  spawn path (#5185, #5190); clean native children keep SYSTEMROOT/WINDIR after
+  `env -i` and `unset` (#5378, #5457); ignored traps are forwarded via
+  TRAP_ORIG_IGNORES (#5192).
+- Suites: modernish remaining failures fixed (#5435, #5412); `fc` stays on the
+  parent history list after heredocs (#5368); parser reports enclosing
+  delimiters and true EOF for unfinished loops (#5416); private extglob
+  functions stay out of nested shell environments (#5380).
+
+### Performance
+
+- Arithmetic assignment hot paths: array and scalar assignment routed through
+  live arithmetic (#5497); one-element array writes and tests no longer scale
+  with the array (#5180); costs that grow with shell state and script length
+  removed (#5184).
+- mapfile: small literal producers run in-process for `-n` and `-C` (#5471);
+  read: stack buffer and raw ASCII delimiter fast path (#5490), NUL-record
+  chunk scanning on seekable files (#5138).
+- declare/typeset/eval cluster at a 0.82× median of GNU across 113 cases
+  (#5020); eval fast lanes expanded (#5505); sourced-script parsing caches
+  parsed groups and skips no-op cloning (#5522); printf reuses parsed format
+  programs (#5151).
+- Loop plans: compiled simple-command loop bodies with typed hot state and
+  counter fast-forward for canonical for/until loops (#4715, #4737, #4931,
+  #4959); pattern substitution and glob removal zero-alloc fast paths (#5049,
+  #5058, #5149); descriptor-table walks reduced (#5202, #5216).
+
+### Internal
+
+- 212 refactor/split PRs continued the #4208 module-splitting program and the
+  #4202/#4203 test-file consolidation (behavior-preserving, line-multiset
+  audited); the rubash::api host surface was completed and its Phase 1
+  migration verified (#5458, #5462); new shellbench benchmark families were
+  added for function listings, NUL pipes, here-strings, time zones, and
+  mapfile callbacks (#5262–#5268, #5276).
+
 ## [1.5.9] - 2026-12-25
 
 自 v1.5.8（2026-12-18）至本版冻结头 `3ce1b40d`，共合入 338 张 PR（不含 v1.5.8 的 bump PR #4738 本身），按类归纳如下。
