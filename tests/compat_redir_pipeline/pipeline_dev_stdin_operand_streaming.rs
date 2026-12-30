@@ -23,6 +23,20 @@
 //! file redirect keeps the #5461 Fix 2b path delivery (the S5 guard
 //! below).
 //!
+//! Rework (captain adjudication of the CodeRabbit Major on #5569): on
+//! the pipeline-feed face, OwnStream is now class-gated. A consumer
+//! whose class resolves the literal (WinuxCmd runtime, POSIX-layer
+//! programs — `consumer_resolves_dev_stdin`) keeps the stream; a
+//! native consumer with no such layer cannot open the literal at all,
+//! so it receives a bounded spool of the feed as a temp path
+//! (`DevOperandStdin::Spooled`, cap `PIPELINE_FEED_SPOOL_CAP`) — the
+//! delivery base gave it — and an unbounded feed fails the stage
+//! loudly instead of draining forever. The spool logic is
+//! unit-tested in `dev_fd_operands::tests`; the finite-feed shape is
+//! pinned below with a resolving consumer, and the non-resolving
+//! consumer's Windows face is pending the captain's X299
+//! re-verification, like the rest of this file.
+//!
 //! Caliber: these pins are GREEN on Linux main (the Unix spawner never
 //! drained) and RED on Windows main — the captain's X299 A/B measured
 //! main hanging the full timeout on the first case (12.7 s at an 18.8
@@ -162,6 +176,19 @@ fn pipestatus_for_pipeline_feed_stdin_operand() {
         "y\ny\ny\nps=141 141 0\n",
         "stderr: {err}"
     );
+}
+
+// The CodeRabbit shape on #5569: a FINITE pipeline feed read through
+// the operand must deliver its bytes, not a failed open. The consumer
+// here resolves the literal; the non-resolving class takes the
+// bounded spool to the same bytes (unit-tested, Windows face pending
+// X299 re-verification).
+#[test]
+fn pipeline_feed_stdin_operand_finite_feed() {
+    let s = Scratch::new("finitefeed");
+    let (out, err, rc) = run(&s, "printf '1\\n2\\n3\\n' | cat /dev/stdin");
+    assert_eq!(rc, 0, "stderr: {err}");
+    assert_eq!(out, b"1\n2\n3\n");
 }
 
 // S5 guard (#5461 Fix 2b): a regular-file redirect still delivers the

@@ -1,7 +1,10 @@
 use super::{
-    dev_operand_fd, procsub_operand_delivery, split_fd_dir_operand, DevOperandStdin,
-    DevOperandStdout, Executor, ProcsubOperandDelivery, PROCSUB_FIFO_MARKER_PROOF_ENV,
+    dev_operand_fd, procsub_operand_delivery, split_fd_dir_operand, spool_handle_to_temp,
+    DevOperandStdin, DevOperandStdout, Executor, ProcsubOperandDelivery, SpoolFeedError,
+    PROCSUB_FIFO_MARKER_PROOF_ENV,
 };
+#[cfg(windows)]
+use super::consumer_resolves_dev_stdin;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -215,4 +218,75 @@ fn issue2225_procsub_operand_delivery_falls_to_drain() {
         procsub_operand_delivery(Some(findstr), &proof),
         ProcsubOperandDelivery::DrainToTemp
     );
+}
+
+/// The handle a spool source is read through, in the fd module's
+/// platform spelling.
+#[cfg(unix)]
+fn read_handle(file: &std::fs::File) -> crate::fd::HANDLE {
+    use std::os::unix::io::AsRawFd;
+    file.as_raw_fd()
+}
+
+/// The handle a spool source is read through, in the fd module's
+/// platform spelling.
+#[cfg(windows)]
+fn read_handle(file: &std::fs::File) -> crate::fd::HANDLE {
+    use std::os::windows::io::AsRawHandle;
+    file.as_raw_handle() as crate::fd::HANDLE
+}
+
+fn spool_source(bytes: &[u8]) -> (PathBuf, std::fs::File) {
+    let path = std::env::temp_dir().join(format!(
+        "rubash-spool-src-{}-{}",
+        std::process::id(),
+        bytes.len()
+    ));
+    std::fs::write(&path, bytes).unwrap();
+    let file = std::fs::File::open(&path).unwrap();
+    (path, file)
+}
+
+/// rubash#5569: the bounded spool streams a finite feed into the
+/// temp byte-for-byte — the path delivery a consumer with no /dev
+/// layer used to get from the unbounded Reader drain.
+#[test]
+fn spool_handle_to_temp_copies_finite_feed() {
+    let (source_path, file) = spool_source(b"1\n2\n3\n");
+    let spooled = spool_handle_to_temp(read_handle(&file), 8 * 1024 * 1024).unwrap();
+    assert_eq!(std::fs::read(&spooled).unwrap(), b"1\n2\n3\n");
+    let _ = std::fs::remove_file(&spooled);
+    let _ = std::fs::remove_file(&source_path);
+}
+
+/// rubash#5569: a feed past the cap fails as Overflow instead of
+/// draining on or handing over a truncated operand, and the spool
+/// machinery is left usable for the next stage.
+#[test]
+fn spool_handle_to_temp_overflow_fails_loudly() {
+    let (source_path, file) = spool_source(&[b'x'; 4096]);
+    let outcome = spool_handle_to_temp(read_handle(&file), 1024);
+    assert!(matches!(outcome, Err(SpoolFeedError::Overflow)));
+    let (source_path2, file2) = spool_source(b"ok\n");
+    let spooled = spool_handle_to_temp(read_handle(&file2), 1024).unwrap();
+    assert_eq!(std::fs::read(&spooled).unwrap(), b"ok\n");
+    let _ = std::fs::remove_file(&spooled);
+    let _ = std::fs::remove_file(&source_path);
+    let _ = std::fs::remove_file(&source_path2);
+}
+
+/// rubash#5569: a plain native program is the canonical
+/// non-resolving consumer — neither the WinuxCmd runtime class nor
+/// any POSIX-layer class claims it, so it takes the spool. The
+/// positive classes need a real WinuxCmd tree / MSYS directory and
+/// are covered by the path layer's own tests; the composed
+/// predicate's Windows face is captain-verified on X299.
+#[cfg(windows)]
+#[test]
+fn consumer_resolves_dev_stdin_native_program_is_not_resolving() {
+    let env: HashMap<String, String> = HashMap::new();
+    assert!(!consumer_resolves_dev_stdin(
+        Path::new(r"C:\Windows\System32\findstr.exe"),
+        &env
+    ));
 }

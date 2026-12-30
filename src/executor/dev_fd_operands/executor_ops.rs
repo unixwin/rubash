@@ -195,6 +195,18 @@ impl Executor {
                         }
                         DevOperandStdin::Path(path) => Some(path.to_string_lossy().into_owned()),
                         DevOperandStdin::OwnStream => None,
+                        DevOperandStdin::Spooled(path) => {
+                            // The spawn site created the spool outside
+                            // any materialization record; adopt it so
+                            // it is removed with the other operand
+                            // temps. Several fd-0 operands share the
+                            // one spool (they name the one stream), so
+                            // the adoption happens once.
+                            if !m.temps.contains(path) {
+                                m.temps.push(path.clone());
+                            }
+                            Some(path.to_string_lossy().into_owned())
+                        }
                         DevOperandStdin::FdTable => {
                             self.dev_fd_table_operand(fd, &mut m, consumer_program)
                         }

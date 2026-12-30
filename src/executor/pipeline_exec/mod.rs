@@ -3947,17 +3947,64 @@ impl Executor {
                     )
                 }
             } else {
-                match before.last().and_then(|pipe| pipe.0.as_ref()) {
-                    // The incoming reader becomes the child's own fd 0
-                    // at spawn below, so an fd-0 operand stays literal
-                    // and the child resolves it against that descriptor
-                    // (OwnStream). The retired Reader arm drained the
-                    // reader into a temp first, which ran the upstream
-                    // producer to EOF before the child existed — an
-                    // unbounded producer never reaches it
-                    // (`yes | cat /dev/stdin | head`).
-                    Some(_) => crate::executor::dev_fd_operands::DevOperandStdin::OwnStream,
+                // The incoming reader becomes the child's own fd 0 at
+                // spawn below. Whether an fd-0 operand may stay literal
+                // against it depends on the consumer's class (rubash
+                // #5569, the captain's adjudication of the CR Major):
+                // a class that resolves the literal against its own
+                // fd 0 keeps OwnStream — the stream is never drained,
+                // so an unbounded producer still dies of SIGPIPE when
+                // the consumer exits (`yes | cat /dev/stdin | head`).
+                // A consumer with no such layer cannot open the
+                // literal at all; it receives a bounded spool of the
+                // feed as a temp path, the delivery the retired Reader
+                // arm gave every consumer — except the spool is
+                // capped, so an unbounded feed fails this stage loudly
+                // here instead of running the producer to an EOF that
+                // never comes. The reader itself stays in place for
+                // the fd-0 wiring below (at EOF after a spool, exactly
+                // as the Reader arm left it).
+                let incoming_handle =
+                    before
+                        .last()
+                        .and_then(|pipe| pipe.0.as_ref())
+                        .map(|reader| {
+                            use std::os::windows::io::AsRawHandle;
+                            reader.as_raw_handle() as crate::fd::HANDLE
+                        });
+                match incoming_handle {
                     None => crate::executor::dev_fd_operands::DevOperandStdin::FdTable,
+                    Some(_)
+                        if internal_pipeline_program_name(program).is_some()
+                            || !args.iter().any(|arg| {
+                                crate::executor::dev_fd_operands::dev_operand_targets_fd(arg, 0)
+                            })
+                            || crate::executor::dev_fd_operands::consumer_resolves_dev_stdin(
+                                program,
+                                &self.shell_state.env_vars,
+                            ) =>
+                    {
+                        crate::executor::dev_fd_operands::DevOperandStdin::OwnStream
+                    }
+                    Some(handle) => match crate::executor::dev_fd_operands::spool_handle_to_temp(
+                        handle,
+                        crate::executor::dev_fd_operands::PIPELINE_FEED_SPOOL_CAP,
+                    ) {
+                        Ok(path) => {
+                            crate::executor::dev_fd_operands::DevOperandStdin::Spooled(path)
+                        }
+                        Err(crate::executor::dev_fd_operands::SpoolFeedError::Overflow) => {
+                            return Err(ExecuteError::IoError(std::io::Error::other(format!(
+                                "pipeline feed for `{expanded_name}` exceeds the {}-byte \
+                                     /dev/stdin spool for a consumer with no /dev layer; \
+                                     refusing to drain an unbounded stream",
+                                crate::executor::dev_fd_operands::PIPELINE_FEED_SPOOL_CAP,
+                            ))));
+                        }
+                        Err(crate::executor::dev_fd_operands::SpoolFeedError::Io(error)) => {
+                            return Err(ExecuteError::IoError(error));
+                        }
+                    },
                 }
             };
             let dev_stdout = if index + 1 < commands.len()

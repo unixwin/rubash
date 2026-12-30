@@ -15,7 +15,12 @@
 //! redirect, the incoming pipeline feed) is never drained either
 //! (`DevOperandStdin::OwnStream`): the word stays literal and the child
 //! resolves it against the descriptor it already owns, because draining
-//! an unbounded device is the niubash#1497 hang one level up. The
+//! an unbounded device is the niubash#1497 hang one level up. The one
+//! exception is a pipeline-feed consumer whose class has no layer to
+//! resolve the literal (see `consumer_resolves_dev_stdin`): it receives
+//! a bounded spool of the feed instead (`DevOperandStdin::Spooled`) —
+//! the path delivery every consumer used to get, with the drain capped
+//! so an unbounded producer fails the stage instead of hanging it. The
 //! inherited process stdin is likewise never drained (niubash#1147):
 //! a file stdin hands over its reopen path,
 //! and a pipe/console stdin declines, because draining the live handle
@@ -57,6 +62,15 @@ pub(in crate::executor) enum DevOperandStdin {
     /// the shell.
     #[cfg_attr(not(windows), allow(dead_code))]
     OwnStream,
+    /// fd 0 is a live stream the spawn site spooled into this temp
+    /// file under `PIPELINE_FEED_SPOOL_CAP` (the pipeline-feed arm for
+    /// a consumer whose class cannot resolve the literal — see
+    /// `consumer_resolves_dev_stdin`). The operand rewrites to the
+    /// temp path, the delivery the retired Reader arm gave finite
+    /// feeds; the materialization record removes the temp with the
+    /// other operand temps.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    Spooled(PathBuf),
 }
 
 /// How the child's fd 1 is wired when it does not come from the fd table.
@@ -519,16 +533,129 @@ fn redirect_input_kind(kind: &RedirectKind) -> bool {
     )
 }
 
-fn dev_operand_temp(bytes: &[u8], m: &mut DevOperandMaterialization) -> Option<String> {
+fn dev_operand_temp_path() -> PathBuf {
     static SEQ: AtomicU32 = AtomicU32::new(0);
-    let path = std::env::temp_dir().join(format!(
+    std::env::temp_dir().join(format!(
         "rubash-devfd-{}-{}",
         std::process::id(),
         SEQ.fetch_add(1, Ordering::Relaxed)
-    ));
+    ))
+}
+
+fn dev_operand_temp(bytes: &[u8], m: &mut DevOperandMaterialization) -> Option<String> {
+    let path = dev_operand_temp_path();
     std::fs::write(&path, bytes).ok()?;
     m.temps.push(path.clone());
     Some(path.to_string_lossy().into_owned())
+}
+
+/// rubash#5569: the cap on the pipeline-feed spool. The retired Reader
+/// arm drained the incoming pipe without bound before the consumer
+/// existed — the niubash#1497 hang for an unbounded producer. The
+/// spool that replaces it (for a consumer with no layer to resolve
+/// the literal `/dev/stdin`) streams through to the temp file and
+/// stops at this cap: 8 MiB is far past any finite feed a
+/// path-needing consumer is handed in practice (generated file
+/// lists, captured tables), while an unbounded producer trips it
+/// after a bounded slice instead of running toward an EOF that
+/// never comes.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(in crate::executor) const PIPELINE_FEED_SPOOL_CAP: usize = 8 * 1024 * 1024;
+
+/// Why a bounded feed spool produced no operand path.
+#[derive(Debug)]
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(in crate::executor) enum SpoolFeedError {
+    /// The feed ran past the cap: it is not a finite feed. The
+    /// partial temp is removed rather than handed over — a truncated
+    /// operand would be silent byte corruption, the one outcome
+    /// worse than the stage failing loudly.
+    Overflow,
+    /// The temp file itself could not be created or written.
+    Io(std::io::Error),
+}
+
+/// rubash#5569: spool a live stream handle into a temp file, bounded
+/// by `cap` — the bounded successor of `drain_handle_to_temp` for the
+/// pipeline-feed arm. Chunks stream through a fixed buffer (the feed
+/// is never held in memory). The caller keeps ownership of `handle`
+/// and of the returned path until the path is handed to a
+/// `DevOperandStdin::Spooled`, whose materialization record removes
+/// it with the other operand temps.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(in crate::executor) fn spool_handle_to_temp(
+    handle: crate::fd::HANDLE,
+    cap: usize,
+) -> Result<PathBuf, SpoolFeedError> {
+    use std::io::Write;
+    let path = dev_operand_temp_path();
+    let mut file = std::fs::File::create(&path).map_err(SpoolFeedError::Io)?;
+    let mut total: usize = 0;
+    let outcome = loop {
+        match crate::fd::read_some(handle, 65536) {
+            Ok(chunk) if chunk.is_empty() => break Ok(()),
+            Ok(chunk) => {
+                total = total.saturating_add(chunk.len());
+                if total > cap {
+                    break Err(SpoolFeedError::Overflow);
+                }
+                if let Err(error) = file.write_all(&chunk) {
+                    break Err(SpoolFeedError::Io(error));
+                }
+            }
+            // A read error ends the feed, as in drain_handle_to_temp:
+            // a producer that died mid-feed leaves the bytes it sent.
+            Err(_) => break Ok(()),
+        }
+    };
+    match outcome {
+        Ok(()) => Ok(path),
+        Err(error) => {
+            drop(file);
+            let _ = std::fs::remove_file(&path);
+            Err(error)
+        }
+    }
+}
+
+/// rubash#5569: whether a pipeline stage's consumer resolves a
+/// literal `/dev/stdin` operand against the fd 0 it inherits, so the
+/// incoming feed may stay that literal stream
+/// (`DevOperandStdin::OwnStream`). The class is the composition of
+/// the two existing child-class policies, not a new axis:
+///
+/// - the WinuxCmd runtime class (`posix_aware_child`): its file
+///   layer serves the /dev faces against the child's own
+///   descriptors;
+/// - the synthetic-/proc class (`child_resolves_synthetic_proc`):
+///   MSYS2/Cygwin-hosted tools (their runtime serves /dev/stdin as
+///   the alias of their own fd 0), scripts a POSIX-layer shell
+///   interprets (the interpreter owns the namespace), and namespace
+///   bridges (the argv is interpreted in another namespace entirely,
+///   where a local temp path would name nothing).
+///
+/// Every other consumer — a native program with no such layer —
+/// cannot open the literal at all and takes the bounded spool
+/// instead; a wrong verdict in that direction costs the streaming
+/// shape, never bytes. Off Windows the question is empty (the
+/// kernel serves the spelling to every child), so the answer is
+/// true and the Windows spawner's spool arm stays inert there.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(in crate::executor) fn consumer_resolves_dev_stdin<S: BuildHasher>(
+    program: &Path,
+    env_vars: &HashMap<String, String, S>,
+) -> bool {
+    #[cfg(windows)]
+    {
+        super::path::posix_aware_child(program, env_vars)
+            || super::path::child_resolves_synthetic_proc(program)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = program;
+        let _ = env_vars;
+        true
+    }
 }
 
 fn drain_handle_to_temp(
