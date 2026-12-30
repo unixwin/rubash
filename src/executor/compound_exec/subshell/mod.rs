@@ -433,6 +433,10 @@ impl Executor {
                         | Err(ExecuteError::ExpansionFailure(code))
                         | Err(ExecuteError::FatalFunctionError(code))
                         | Err(ExecuteError::Return(code)) => code,
+                        // rubash#5558: catch SIGPIPE death at the subshell
+                        // boundary with status 141 and still run any EXIT trap
+                        // registered inside the subshell (matching GNU bash).
+                        Err(ExecuteError::BrokenPipe) => 141,
                         Err(error) => return Err(error),
                     };
                     body_status = Some(status);
@@ -520,6 +524,7 @@ impl Executor {
         };
         let status = match trap_result {
             Some(Ok(trap_status)) => trap_status,
+            Some(Err(ExecuteError::BrokenPipe)) => 141,
             Some(Err(error)) => {
                 if let Some(saved) = saved_fork_collapse {
                     self.subshell_fork_collapse.set(saved);

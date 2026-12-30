@@ -363,7 +363,7 @@ impl Executor {
             // niubash#345: the stage's fd-1 write hit a broken pipe (the
             // downstream consumer exited): the element is SIGPIPE-killed, so
             // report 141 rather than unwinding the whole pipeline.
-            (Err(ExecuteError::BrokenPipe), Ok(_)) => 141,
+            (Err(ExecuteError::BrokenPipe), Ok(_)) | (_, Err(ExecuteError::BrokenPipe)) => 141,
             (_, Err(error)) | (Err(error), _) => return Err(error),
         };
         // The subshell's FUNCTION_STDIN cursor is the element's fd-0

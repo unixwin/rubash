@@ -75,8 +75,36 @@ impl Executor {
         // semantics): the Stdout arm inside write_fd_endpoint resolves to
         // the active capture or raw stdio, and a `1>&2` binding correctly
         // follows fd 2 instead.
-        self.write_fd_endpoint(1, output)?;
-        Ok(())
+        match self.write_fd_endpoint(1, output) {
+            Ok(()) => Ok(()),
+            Err(ExecuteError::IoError(error))
+                if super::stdout_capture_budget_armed()
+                    && super::is_broken_pipe_error(&error)
+                    && (self.respawned_child_broken_pipe_dies()
+                        || self.fork_child_broken_pipe_dies()) =>
+            {
+                // rubash#5558: a dead-pipe stage arms the capture budget
+                // so a producer body whose downstream never reads fails
+                // its writes with the budget's Broken pipe error once
+                // the pipe capacity is spent -- the in-process
+                // reconstruction of the reader closing the pipe. The
+                // streamed sink maps that failure to the SIGPIPE death
+                // (stdout_capture_write_mapped), but the sequential
+                // buffered sink surfaced it as a plain io error, which
+                // the list executor reports per command and continues
+                // on: an unbounded producer loop sprayed the diagnostic
+                // forever and the stage never died. Convert it here, at
+                // the one sink every buffered builtin's plain-stdout
+                // write funnels through, so the stage unwinds with the
+                // SIGPIPE death exactly like the streamed path. The
+                // budget gate leaves under-capacity writes and every
+                // non-stage capture untouched; the disposition gate
+                // leaves an ignored or trapped SIGPIPE a per-command
+                // write error, as GNU surfaces it.
+                Err(ExecuteError::BrokenPipe)
+            }
+            Err(error) => Err(error),
+        }
     }
 
     pub(in crate::executor) fn write_default_stderr(
