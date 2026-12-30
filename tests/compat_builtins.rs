@@ -84,6 +84,9 @@ mod pipeline_stderr_redirect_streaming;
 #[path = "compat_redir_pipeline/pipeline_streaming_regressions.rs"]
 mod pipeline_streaming_regressions;
 
+#[path = "compat_redir_pipeline/stage0_shared_stdin.rs"]
+mod stage0_shared_stdin;
+
 #[path = "compat_redir_pipeline/stdin_mirror_record_regressions.rs"]
 mod stdin_mirror_record_regressions;
 

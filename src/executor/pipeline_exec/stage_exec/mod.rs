@@ -633,7 +633,17 @@ impl Executor {
         // failure. Builtin arms are unaffected.
         // The pre-check set is the registry's PIPELINE_PRECHECK
         // projection (rubash#2036 S4): the non-builtin stage claims.
-        if pipeline_precheck_claims(name) && self.emulated_external_stands_down(name) {
+        // The arms that serve stdin only from `input` also stand down when
+        // the element shares the shell's fd 0: there is no payload then
+        // (GNU's child reads the descriptor, execute_cmd.c:2620
+        // execute_pipeline).
+        let reads_payload_only = matches!(
+            pipeline_stage_slot(name),
+            Some(PipelineSlot::Head | PipelineSlot::Grep | PipelineSlot::Tr | PipelineSlot::Wc)
+        );
+        if (live_stdin && reads_payload_only)
+            || (pipeline_precheck_claims(name) && self.emulated_external_stands_down(name))
+        {
             return self.execute_external_pipeline_stage(
                 command,
                 input,
