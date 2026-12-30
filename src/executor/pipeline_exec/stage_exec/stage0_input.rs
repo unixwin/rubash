@@ -216,6 +216,52 @@ impl Executor {
         }
     }
 
+    /// rubash#5543: true when element 0's winning fd-0 redirect is a plain
+    /// file/read-write redirect targeting an existing FIFO (Unix FIFO or
+    /// WinuxCmd FIFO marker on Windows). A FIFO open carries rendezvous
+    /// semantics — GNU opens a redirect target once inside the element
+    /// (redir.c do_redirection_internal). Calling `initial_pipeline_input`
+    /// would open and drain the FIFO in the parent, consuming the sole writer
+    /// rendezvous before the element's own redirect bind opens it a second
+    /// time and deadlocks.
+    pub(in crate::executor::pipeline_exec) fn stage0_fd0_redirects_fifo(
+        &self,
+        command: &CommandNode,
+    ) -> bool {
+        let Some((_, redirect)) = self.stage0_fd0_winner(command) else {
+            return false;
+        };
+        if !matches!(
+            redirect.kind,
+            crate::parser::RedirectKind::Input | crate::parser::RedirectKind::ReadWrite
+        ) {
+            return false;
+        }
+        let target = self.expand_redirect_target(redirect);
+        if target.is_empty()
+            || crate::executor::is_closed_redirect_target(&target)
+            || crate::executor::redirect_target_fd(&target).is_some()
+            || crate::special_paths::is_net_redirect_target(&target)
+        {
+            return false;
+        }
+        let path = self.session_path(crate::executor::path::windows_operand_file_path(
+            shell_path_to_windows(&target, &self.shell_state.env_vars),
+            &self.shell_state.env_vars,
+        ));
+        if crate::executor::shell_options::redirect_path_is_fifo(&path) {
+            return true;
+        }
+        #[cfg(unix)]
+        {
+            let fs_operand = self.redirect_target_filesystem_path(&target);
+            if fs_operand.is_relative() && self.anchor_operand_is_fifo(&fs_operand) == Some(true) {
+                return true;
+            }
+        }
+        false
+    }
+
     /// Computes the first pipeline element's fd-0 payload. GNU gives every
     /// element the same open file description (execute_cmd.c execute_pipeline):
     /// the shared FUNCTION_STDIN cursor may move only when the element

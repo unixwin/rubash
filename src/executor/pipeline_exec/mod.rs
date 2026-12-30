@@ -1315,6 +1315,13 @@ impl Executor {
                         }
                         None => true,
                     };
+                } else if self.stage0_fd0_redirects_fifo(stage) {
+                    // rubash#5543: do not pre-slurp a stage-0 FIFO redirect
+                    // before the element opens it (would consume the sole
+                    // writer rendezvous and deadlock on the element's open).
+                    self.apply_comsub_stdin_writeback();
+                    stage0_stdin_live = true;
+                    stage0_stdin_inherit = false;
                 } else {
                     let mut stage0_heredoc_death = None;
                     let (stage_input, base, alias_fold) =
@@ -3076,7 +3083,8 @@ impl Executor {
         // rubash#1873: same stage-0 classification as the sequential
         // driver — a producer whose fd 0 is the shell's live fd 0 gets
         // no payload (computing one would drain a file endpoint).
-        let stage0_stdin_live = self.pipeline_stage0_stdin_live(commands[0]);
+        let stage0_stdin_live = self.pipeline_stage0_stdin_live(commands[0])
+            || self.stage0_fd0_redirects_fifo(commands[0]);
         // rubash#2029: this path's stage 0 is a compound shell-side writer
         // whose funnel binds its fd 0 to the materialized alias endpoint
         // (#2003), so its consumption moves the shared cursor directly and
