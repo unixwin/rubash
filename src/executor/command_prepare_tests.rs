@@ -909,3 +909,33 @@ fn for_list_plain_scalar_skips_walker_and_refusals_use_it() {
         .insert("IFS".into(), ":".into());
     assert_eq!(run(&mut executor, "$FL_L").1, 1);
 }
+
+#[test]
+fn literal_argv_preserves_unexpanded_stdin() {
+    let executor = super::Executor::new();
+    for source in ["read -r x <<< \"$v\"", "read x <<EOF\n$v\nEOF\n"] {
+        let ast = crate::parser::parse(&crate::lexer::tokenize(source));
+        let cmd = &ast.commands[0];
+        executor
+            .pipeline_stage_word_memo
+            .replace(Some(std::collections::HashMap::new()));
+        let expanded = executor.try_expand_literal_words_command(cmd).unwrap();
+        assert!(executor.pipeline_stage_word_memo.borrow().is_none());
+        assert_eq!(expanded.words, cmd.words);
+        assert_eq!(expanded.here_string, cmd.here_string);
+        assert_eq!(expanded.heredoc, cmd.heredoc);
+        assert_eq!(expanded.heredoc_delimiter, cmd.heredoc_delimiter);
+        assert_eq!(expanded.redirects.len(), cmd.redirects.len());
+        assert_eq!(
+            expanded.heredoc_redirects.len(),
+            cmd.heredoc_redirects.len()
+        );
+        assert_eq!(expanded.first_element_redirect, cmd.first_element_redirect);
+    }
+    for source in ["read $name <<< x", "IFS=: read x <<< a:b"] {
+        let ast = crate::parser::parse(&crate::lexer::tokenize(source));
+        assert!(executor
+            .try_expand_literal_words_command(&ast.commands[0])
+            .is_none());
+    }
+}
