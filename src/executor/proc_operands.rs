@@ -275,7 +275,7 @@ impl Executor {
         &self,
         cmd: &CommandNode,
         args: &[String],
-        stdin: DevOperandStdin<'_>,
+        stdin: DevOperandStdin,
         stdout: DevOperandStdout,
     ) -> (Vec<String>, DevOperandMaterialization, ProcMaterialization) {
         let program = cmd

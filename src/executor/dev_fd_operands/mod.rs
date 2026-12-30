@@ -11,8 +11,13 @@
 //! concrete path: a bound file endpoint yields its real path, buffered
 //! input is drained into a temp file, and a write-only std
 //! endpoint becomes a temp file whose bytes flush into the endpoint after
-//! the child exits. The inherited process stdin is the one input that is
-//! never drained (niubash#1147): a file stdin hands over its reopen path,
+//! the child exits. A live stream that IS the child's own fd 0 (a device
+//! redirect, the incoming pipeline feed) is never drained either
+//! (`DevOperandStdin::OwnStream`): the word stays literal and the child
+//! resolves it against the descriptor it already owns, because draining
+//! an unbounded device is the niubash#1497 hang one level up. The
+//! inherited process stdin is likewise never drained (niubash#1147):
+//! a file stdin hands over its reopen path,
 //! and a pipe/console stdin declines, because draining the live handle
 //! reads to an EOF a held-open writer never delivers — the spawn wedged
 //! before the child existed. The fd DIRECTORY as an operand
@@ -21,7 +26,6 @@
 
 use std::collections::HashMap;
 use std::hash::BuildHasher;
-use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -34,19 +38,25 @@ use super::{is_closed_redirect_target, redirect_target_fd, FUNCTION_STDIN, FUNCT
 use crate::parser::{CommandNode, Redirect, RedirectKind};
 
 /// How the child's fd 0 is wired when it does not come from the fd table
-/// (pipeline stages receive a buffered payload or a live pipe reader).
-pub(in crate::executor) enum DevOperandStdin<'a> {
+/// (pipeline stages receive a buffered payload or own a live stream).
+pub(in crate::executor) enum DevOperandStdin {
     FdTable,
     /// fd 0 is this buffered payload (sequential pipeline stage input);
     /// consumed by the first fd-0 operand, like GNU's shared offset.
     Payload(Vec<u8>),
     /// fd 0 is a real file the caller already opened for the child.
     Path(PathBuf),
-    /// fd 0 is a live pipeline reader destined for the child; an fd-0
-    /// operand drains it into a temp file (upstream runs to EOF first,
-    /// same bytes the child's dup'd fd 0 would have delivered).
+    /// fd 0 is a live stream the spawn site wires as the child's own
+    /// descriptor (a device redirect, the incoming pipeline feed). The
+    /// operand word stays literal: the child resolves `/dev/stdin`
+    /// against the fd 0 it already owns — the same stream the GNU child
+    /// reads, since shell_execve passes argv unchanged. The stream is
+    /// never drained into a temp file: draining an unbounded device is
+    /// the niubash#1497 hang one level up, and a child with no layer to
+    /// resolve the literal fails loudly at open instead of hanging
+    /// the shell.
     #[cfg_attr(not(windows), allow(dead_code))]
-    Reader(&'a mut dyn Read),
+    OwnStream,
 }
 
 /// How the child's fd 1 is wired when it does not come from the fd table.
@@ -533,15 +543,6 @@ fn drain_handle_to_temp(
             Err(_) => break,
         }
     }
-    dev_operand_temp(&bytes, m)
-}
-
-fn drain_reader_to_temp(
-    reader: &mut dyn Read,
-    m: &mut DevOperandMaterialization,
-) -> Option<String> {
-    let mut bytes = Vec::new();
-    let _ = reader.read_to_end(&mut bytes);
     dev_operand_temp(&bytes, m)
 }
 

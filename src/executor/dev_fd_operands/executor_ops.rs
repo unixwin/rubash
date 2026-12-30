@@ -16,7 +16,7 @@ impl Executor {
     pub(in crate::executor) fn materialize_dev_fd_operands(
         &self,
         args: &[String],
-        mut stdin: DevOperandStdin<'_>,
+        mut stdin: DevOperandStdin,
         stdout: DevOperandStdout,
         consumer_program: Option<&Path>,
     ) -> (Vec<String>, DevOperandMaterialization) {
@@ -194,7 +194,7 @@ impl Executor {
                             dev_operand_temp(&std::mem::take(bytes), &mut m)
                         }
                         DevOperandStdin::Path(path) => Some(path.to_string_lossy().into_owned()),
-                        DevOperandStdin::Reader(reader) => drain_reader_to_temp(*reader, &mut m),
+                        DevOperandStdin::OwnStream => None,
                         DevOperandStdin::FdTable => {
                             self.dev_fd_table_operand(fd, &mut m, consumer_program)
                         }

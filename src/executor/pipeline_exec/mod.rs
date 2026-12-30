@@ -3809,23 +3809,13 @@ impl Executor {
             return Ok(None);
         };
         // A redirected device stream has no path a child could reopen,
-        // and DevOperandStdin::Reader would drain it into a temp file
-        // before spawn -- for an unbounded device that is the
-        // niubash#1497 hang itself, one level up. When a member names
-        // its own fd 0 through a /dev/stdin-style operand, keep the
-        // sequential driver for the whole pipeline.
-        for &(index, target) in inputs {
-            if !matches!(
-                crate::special_paths::classify_special_path(target),
-                crate::special_paths::SpecialPathClass::Filesystem
-            ) && specs[index]
-                .2
-                .iter()
-                .any(|arg| crate::executor::dev_fd_operands::dev_operand_targets_fd(arg, 0))
-            {
-                return Ok(None);
-            }
-        }
+        // but it needs no sequential-driver fallback either: the stage's
+        // fd-0 operand stays literal (DevOperandStdin::OwnStream) and
+        // the child resolves it against the fd 0 wired from the
+        // pre-opened handle below. The retired Fix 2a fallback declined
+        // the whole pipeline to the backpressure-free sequential driver
+        // for exactly this shape — the niubash#1497 hang itself, one
+        // level up.
         let (stage0_input, stage0_stdin_base, _alias_fold) = if redirected.contains_key(&0) {
             (String::new(), None, None)
         } else {
@@ -3896,9 +3886,10 @@ impl Executor {
         let current_exe = std::env::current_exe()?;
         for (index, (program, expanded_name, args)) in specs.iter().enumerate() {
             // The stage's fd 0/1 are OS pipes owned by this loop, not fd
-            // table endpoints — a `/dev/stdin` operand drains the incoming
-            // reader into a temp file and a `/dev/stdout` operand flushes
-            // its temp into a dup of the outgoing writer after exit.
+            // table endpoints — a `/dev/stdin` operand keeps its literal
+            // spelling and resolves against the fd 0 wired below, and a
+            // `/dev/stdout` operand flushes its temp into a dup of the
+            // outgoing writer after exit.
             // split_at_mut keeps the incoming reader (pipes[index-1].0) and
             // the outgoing writer (pipes[index].1) borrowable at once.
             // Snapshot the outgoing pipe handle for a `2>&1` member before
@@ -3913,17 +3904,18 @@ impl Executor {
                 None
             };
             let (before, current) = pipes.split_at_mut(index);
-            let mut input = redirected.remove(&index);
-            let dev_stdin = if let Some(file) = input.as_mut() {
+            let input = redirected.remove(&index);
+            let dev_stdin = if input.is_some() {
                 // No other reader may keep the upstream writer alive.
                 if let Some((reader, _)) = before.last_mut() {
                     drop(reader.take());
                 }
                 match inputs.iter().find(|(i, _)| *i == index) {
                     // A real file: an fd-0 operand rewrites to the path
-                    // and the child reopens it. Draining the pre-opened
-                    // handle into a temp (the Reader arm) would consume
-                    // it to EOF and hand the child a spent fd 0.
+                    // and the child reopens it (the #5461 Fix 2b arm,
+                    // unchanged). Draining the pre-opened handle into a
+                    // temp would consume it to EOF and hand the child a
+                    // spent fd 0.
                     Some((_, target))
                         if matches!(
                             crate::special_paths::classify_special_path(*target),
@@ -3934,7 +3926,13 @@ impl Executor {
                             self.session_path(self.redirect_target_filesystem_path(*target)),
                         )
                     }
-                    _ => crate::executor::dev_fd_operands::DevOperandStdin::Reader(file),
+                    // Any other target is a live stream with no path a
+                    // child could reopen (a device): the operand stays
+                    // literal and the child resolves it against the
+                    // fd 0 wired from the pre-opened handle at spawn
+                    // (OwnStream). Draining it into a temp first is
+                    // the niubash#1497 hang for an unbounded device.
+                    _ => crate::executor::dev_fd_operands::DevOperandStdin::OwnStream,
                 }
             } else if index == 0 {
                 if stage0_inherits {
@@ -3949,10 +3947,16 @@ impl Executor {
                     )
                 }
             } else {
-                match before.last_mut().and_then(|pipe| pipe.0.as_mut()) {
-                    Some(reader) => {
-                        crate::executor::dev_fd_operands::DevOperandStdin::Reader(reader)
-                    }
+                match before.last().and_then(|pipe| pipe.0.as_ref()) {
+                    // The incoming reader becomes the child's own fd 0
+                    // at spawn below, so an fd-0 operand stays literal
+                    // and the child resolves it against that descriptor
+                    // (OwnStream). The retired Reader arm drained the
+                    // reader into a temp first, which ran the upstream
+                    // producer to EOF before the child existed — an
+                    // unbounded producer never reaches it
+                    // (`yes | cat /dev/stdin | head`).
+                    Some(_) => crate::executor::dev_fd_operands::DevOperandStdin::OwnStream,
                     None => crate::executor::dev_fd_operands::DevOperandStdin::FdTable,
                 }
             };
