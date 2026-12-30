@@ -206,3 +206,51 @@ fn middle_input_redirect_replaces_pipe_and_releases_upstream_writer() {
     assert_eq!(rc, 0, "stderr: {err}");
     assert_eq!(out, "bbb");
 }
+
+// niubash#1497 follow-up pins: PIPESTATUS shape of the streamed shapes
+// (measured against GNU bash; the middle-stage value 141 0 0 is the one
+// pinned in the PR verification notes).
+#[test]
+fn pipestatus_for_redirected_device_producer() {
+    let s = Scratch::new("psdev");
+    let (out, err, rc) = run(
+        &s,
+        "tr -dc a-z0-9 < /dev/urandom | head -c 6\necho \"ps=${PIPESTATUS[*]}\"",
+    );
+    assert_eq!(rc, 0, "stderr: {err}");
+    assert!(out.ends_with("ps=141 0\n"), "stdout: {out:?}");
+    assert!(out[..6]
+        .bytes()
+        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()));
+}
+
+#[test]
+fn pipestatus_for_explicit_zero_stream() {
+    let s = Scratch::new("pszero");
+    let (out, err, rc) = run(
+        &s,
+        "tr a b 0</dev/zero | head -c 8 | wc -c\necho \"ps=${PIPESTATUS[*]}\"",
+    );
+    assert_eq!(rc, 0, "stderr: {err}");
+    assert_eq!(out, "8\nps=141 0 0\n");
+}
+
+#[test]
+fn pipestatus_for_middle_input_redirect() {
+    let s = Scratch::new("psmid");
+    fs::write(s.path().join("input.txt"), b"aaa").unwrap();
+    let (out, err, rc) = run(
+        &s,
+        "yes | tr a b < input.txt | head -c 3\necho \"ps=${PIPESTATUS[*]}\"",
+    );
+    assert_eq!(rc, 0, "stderr: {err}");
+    assert_eq!(out, "bbbps=141 0 0\n");
+}
+
+#[test]
+fn producer_with_null_input_redirect_stops_when_head_exits() {
+    let s = Scratch::new("nullin");
+    let (out, err, rc) = run(&s, "yes < /dev/null | head -c 6");
+    assert_eq!(rc, 0, "stderr: {err}");
+    assert_eq!(out, "y\ny\ny\n");
+}
