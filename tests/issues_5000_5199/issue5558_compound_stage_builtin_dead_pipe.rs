@@ -194,3 +194,22 @@ fn issue5558_stage_exit_trap_broken_pipe_does_not_abort_parent_script() {
         "parent script should still run echo after"
     );
 }
+
+#[test]
+fn issue5558_nested_subshell_runs_exit_trap_on_broken_pipe() {
+    let script = "{ ( trap 'echo cleanup >&2' EXIT; i=0; while [ $i -lt 40000 ]; do echo y; i=$((i+1)); done ); echo sub_rc=$? >&2; } | true";
+    let (_stdout, stderr, status) = run_rubash_with_timeout(script, Duration::from_secs(15));
+    assert_eq!(
+        status,
+        Some(0),
+        "pipeline exit status should be true's 0; stderr={stderr:?}"
+    );
+    assert!(
+        stderr.contains("cleanup"),
+        "nested subshell should run its installed EXIT trap on BrokenPipe; stderr={stderr:?}"
+    );
+    assert!(
+        stderr.contains("sub_rc=141"),
+        "nested subshell should report status 141 after running EXIT trap; stderr={stderr:?}"
+    );
+}
