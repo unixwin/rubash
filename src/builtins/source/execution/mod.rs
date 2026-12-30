@@ -1,5 +1,31 @@
 use crate::executor::{ExecuteError, Executor};
-use crate::parser::CommandNode;
+use crate::parser::{Ast, CommandNode};
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::sync::Arc;
+
+const SOURCE_GROUPS_CACHE_MAX_BYTES: usize = 65_536;
+const SOURCE_GROUPS_CACHE_MAX_ENTRIES: usize = 64;
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct SourceGroupsKey {
+    source: String,
+    posix_mode: bool,
+    extglob_gate: bool,
+    aliases_enabled: bool,
+    alias_generation: u64,
+}
+
+struct CachedSourceGroup {
+    start_line: usize,
+    next_line_index: usize,
+    ast: Ast,
+}
+
+thread_local! {
+    static SOURCE_GROUPS_CACHE: RefCell<HashMap<SourceGroupsKey, Arc<Vec<CachedSourceGroup>>>> =
+        RefCell::new(HashMap::new());
+}
 
 mod with_args;
 
@@ -24,7 +50,21 @@ pub(super) fn execute_text_maybe_redirected(
     redirect_cmd: Option<&CommandNode>,
     source_name: Option<&str>,
 ) -> Result<(), ExecuteError> {
-    let result = if let Some(redirect_cmd) = redirect_cmd {
+    let has_redirects = redirect_cmd.is_some_and(|cmd| {
+        !cmd.redirects.is_empty()
+            || cmd.redirect_in.is_some()
+            || cmd.redirect_out.is_some()
+            || cmd.append.is_some()
+            || cmd.redirect_err.is_some()
+            || cmd.redirect_err_append.is_some()
+            || cmd.heredoc.is_some()
+            || cmd.heredoc_body.is_some()
+            || cmd.here_string.is_some()
+            || cmd.here_string_carrier.is_some()
+            || !cmd.heredoc_redirects.is_empty()
+    });
+    let result = if has_redirects {
+        let redirect_cmd = redirect_cmd.expect("checked above");
         // GNU execute_cmd.c applies the command's redirections once for the
         // whole sourced text (redir.c do_redirection_internal). The outer
         // scope opens/anchors the targets; each executed group then carries
@@ -69,9 +109,150 @@ pub(super) fn run_source_groups(
     source: &str,
     redirect_cmd: Option<&CommandNode>,
 ) -> Result<(), ExecuteError> {
-    let raw_lines: Vec<&str> = source.split_inclusive('\n').collect();
+    let entry_parse_posix = executor.get_env("__RUBASH_POSIX_MODE") == Some("1");
+    let entry_extglob = crate::lexer::parse_extended_glob();
+    let (_, _, entry_aliases_enabled, entry_alias_generation) = executor.runtime_parse_state();
     let mut index = 0usize;
     let mut ran_any = false;
+
+    // Fast path: reuse pre-grouped, pre-parsed ASTs for repeated `source` calls
+    // with identical file contents and parser state, skipping line splitting,
+    // streaming group gathering, and re-lexing. If parser state changes between
+    // groups (e.g., an inline `alias`, `shopt`, or `set -o posix`), resume the
+    // slow group reader cleanly at the exact next line index.
+    // Alias generations are local to an executor, but this cache is shared
+    // by every executor on the thread. When aliases can expand, let the
+    // reader consult this shell's table (GNU parse.y:3249 alias_expand_token).
+    let use_cache = source.len() <= SOURCE_GROUPS_CACHE_MAX_BYTES && executor.aliases_inactive();
+    let cached_groups = if use_cache {
+        SOURCE_GROUPS_CACHE.with(|cache| {
+            let cache = cache.borrow();
+            cache
+                .iter()
+                .find(|(k, _)| {
+                    k.posix_mode == entry_parse_posix
+                        && k.extglob_gate == entry_extglob
+                        && k.aliases_enabled == entry_aliases_enabled
+                        && k.alias_generation == entry_alias_generation
+                        && k.source == source
+                })
+                .map(|(_, v)| Arc::clone(v))
+        })
+    } else {
+        None
+    };
+
+    if let Some(groups) = cached_groups {
+        let mut fell_back = false;
+        for (g_idx, group) in groups.iter().enumerate() {
+            if g_idx > 0 {
+                let cur_posix = executor.get_env("__RUBASH_POSIX_MODE") == Some("1");
+                let cur_extglob = crate::lexer::parse_extended_glob();
+                let (_, _, cur_aliases_enabled, cur_alias_gen) = executor.runtime_parse_state();
+                if cur_posix != entry_parse_posix
+                    || cur_extglob != entry_extglob
+                    || cur_aliases_enabled != entry_aliases_enabled
+                    || cur_alias_gen != entry_alias_generation
+                {
+                    fell_back = true;
+                    break;
+                }
+            }
+            let ast_owned;
+            let ast_ref: &Ast = if let Some(cmd) = redirect_cmd {
+                let mut cloned = group.ast.clone();
+                executor.apply_inherited_command_output_redirects(cmd, &mut cloned)?;
+                ast_owned = cloned;
+                &ast_owned
+            } else {
+                &group.ast
+            };
+            let old_streamed = executor
+                .shell_state
+                .env_vars
+                .get("__RUBASH_ALIAS_STREAMED")
+                .cloned();
+            executor
+                .shell_state
+                .env_vars
+                .insert("__RUBASH_ALIAS_STREAMED".to_string(), "1".to_string());
+            let saved_list_boundary = executor.enter_discard_boundary_list();
+            if let Some(file) = executor.shell_state.bash_source_stack.first().cloned() {
+                executor.debugger_register_syntax(&file, ast_ref);
+            }
+            let group_result =
+                executor.with_xtrace_indirection(|executor| executor.execute_ast(ast_ref));
+            executor.leave_discard_boundary_list(saved_list_boundary);
+            executor.absorb_failglob_discard();
+            match old_streamed {
+                Some(value) => executor
+                    .shell_state
+                    .env_vars
+                    .insert("__RUBASH_ALIAS_STREAMED".to_string(), value),
+                None => executor
+                    .shell_state
+                    .env_vars
+                    .remove("__RUBASH_ALIAS_STREAMED"),
+            };
+            ran_any = true;
+            index = group.next_line_index;
+            let parse_error = executor.take_parse_error();
+            match group_result {
+                Ok(()) if !parse_error => {}
+                Ok(()) => {
+                    executor.debugger_note_exception_site(
+                        crate::debugger::ExceptionKind::ParseError,
+                        2,
+                        executor.shell_state.bash_source_stack.first().map(|file| {
+                            crate::debugger::SourceLocation::new(
+                                file.clone(),
+                                group.start_line as u32,
+                            )
+                        }),
+                    )?;
+                    executor.set_exit_code(2);
+                    executor.take_exit_jump_pending();
+                    if executor.evalstring_syntax_error_exits() {
+                        return Err(ExecuteError::ExitCode(2));
+                    }
+                    return Ok(());
+                }
+                Err(ExecuteError::ExitCode(code)) if parse_error => {
+                    executor.debugger_note_exception_site(
+                        crate::debugger::ExceptionKind::ParseError,
+                        code,
+                        executor.shell_state.bash_source_stack.first().map(|file| {
+                            crate::debugger::SourceLocation::new(
+                                file.clone(),
+                                group.start_line as u32,
+                            )
+                        }),
+                    )?;
+                    executor.set_exit_code(code);
+                    executor.take_exit_jump_pending();
+                    if executor.evalstring_syntax_error_exits() {
+                        executor.set_exit_code(2);
+                        return Err(ExecuteError::ExitCode(2));
+                    }
+                    return Ok(());
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        if !fell_back {
+            if let Some(file) = executor.shell_state.bash_source_stack.first().cloned() {
+                executor.debugger_note_syntax_complete(&file);
+            }
+            if !ran_any {
+                executor.set_exit_code(0);
+            }
+            return Ok(());
+        }
+    }
+
+    let raw_lines: Vec<&str> = source.split_inclusive('\n').collect();
+    let mut cacheable = index == 0 && use_cache;
+    let mut recorded_groups: Vec<CachedSourceGroup> = Vec::new();
     while let Some((pending, start_line, _group_lines, feeder_tokens, gather_info)) =
         crate::script_driver::read_next_source_group(executor, &raw_lines, &mut index)
     {
@@ -133,6 +314,7 @@ pub(super) fn run_source_groups(
         let group_complete = gatherer_certified
             || (!gather_info.known_incomplete && index_complete_group(&exec_text, parse_posix));
         if !group_complete {
+            cacheable = false;
             // The incomplete group's text is still the output of
             // expand_group_aliases above — aliases already ran at stream
             // level (parse.y:3249 alias_expand_token fires while reading,
@@ -361,13 +543,34 @@ pub(super) fn run_source_groups(
                 ast
             }
         };
-        if let Some(cmd) = redirect_cmd {
-            executor.apply_inherited_command_output_redirects(cmd, &mut ast)?;
-        }
         // rubash#1138: a gathered group is one GNU reader unit — a
         // syntax error anywhere in it voids the whole group
         // (evalstring.c parse_and_execute parses before executing).
         crate::script_driver::apply_parse_error_unit_voiding(&mut ast);
+        if cacheable {
+            if exec_text != pre_alias_text
+                || parse_posix != entry_parse_posix
+                || gather_info.entry_extended_glob != entry_extglob
+                || aliases_enabled != entry_aliases_enabled
+                || alias_generation != entry_alias_generation
+                || ast
+                    .commands
+                    .iter()
+                    .any(crate::script_driver::command_tree_has_parse_error)
+            {
+                cacheable = false;
+                recorded_groups.clear();
+            } else {
+                recorded_groups.push(CachedSourceGroup {
+                    start_line,
+                    next_line_index: index,
+                    ast: ast.clone(),
+                });
+            }
+        }
+        if let Some(cmd) = redirect_cmd {
+            executor.apply_inherited_command_output_redirects(cmd, &mut ast)?;
+        }
         // The group's words are final: executor-level alias expansion would
         // expand them a second time (run_history_group precedent). Save the
         // marker so a nested `.` inside an already-streamed context restores
@@ -468,6 +671,33 @@ pub(super) fn run_source_groups(
     // parse aborts — skip this on purpose: that text was not read
     // to its end.) The stack top is still this file here; the
     // caller pops it after this returns.
+    if cacheable && !recorded_groups.is_empty() {
+        let end_posix = executor.get_env("__RUBASH_POSIX_MODE") == Some("1");
+        let end_extglob = crate::lexer::parse_extended_glob();
+        let (_, _, end_aliases_enabled, end_alias_gen) = executor.runtime_parse_state();
+        if end_posix == entry_parse_posix
+            && end_extglob == entry_extglob
+            && end_aliases_enabled == entry_aliases_enabled
+            && end_alias_gen == entry_alias_generation
+        {
+            SOURCE_GROUPS_CACHE.with(|cache| {
+                let mut cache = cache.borrow_mut();
+                if cache.len() >= SOURCE_GROUPS_CACHE_MAX_ENTRIES {
+                    cache.clear();
+                }
+                cache.insert(
+                    SourceGroupsKey {
+                        source: source.to_string(),
+                        posix_mode: entry_parse_posix,
+                        extglob_gate: entry_extglob,
+                        aliases_enabled: entry_aliases_enabled,
+                        alias_generation: entry_alias_generation,
+                    },
+                    Arc::new(recorded_groups),
+                );
+            });
+        }
+    }
     if let Some(file) = executor.shell_state.bash_source_stack.first().cloned() {
         executor.debugger_note_syntax_complete(&file);
     }
@@ -486,4 +716,22 @@ pub(super) fn run_source_groups(
 fn index_complete_group(text: &str, posix: bool) -> bool {
     !crate::lexer::has_unclosed_input_syntax_posix(text, posix)
         && !crate::script_driver::stdin_source_needs_more_posix(text, posix)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn source_cache_respects_independent_alias_tables() {
+        // parse.y:3249 alias_expand_token consults the current shell's aliases.
+        // Two executors can have the same generation but different aliases.
+        for (alias, status) in [("other", 0), ("true", 1)] {
+            let mut executor = Executor::new();
+            execute_text(&mut executor, "shopt -s expand_aliases\n").unwrap();
+            execute_text(&mut executor, &format!("alias {alias}=false\n")).unwrap();
+            execute_text(&mut executor, "true\n").unwrap();
+            assert_eq!(executor.last_exit_code(), status, "alias {alias}");
+        }
+    }
 }
