@@ -318,9 +318,9 @@ impl FdTable {
     /// add_undo_redirect for the dup case); the dup2 clears CLOEXEC
     /// and the table's discipline is restored after.
     ///
-    /// The table arms stay the caller's clones: a kernel-backed source
-    /// (File/Coproc) keeps sharing the source's Rc (the dup shares one
-    /// open file description; the Rc share models that exactly), and a
+    /// A kernel-backed source (File/Coproc) comes back as arms naming the
+    /// placed number: the kernel already shares the open file description,
+    /// and the slot must own its descriptor for a close to reach it. A
     /// symbolic stdio source keeps its MARKER arm - the fd-fact marks
     /// (rubash#3432: FD_TARGET/ACCESS/STAT) are minted per endpoint
     /// kind, and a marker slot's fact faces answer from the access
@@ -408,6 +408,42 @@ impl FdTable {
         unsafe {
             libc::fcntl(to, libc::F_SETFD, libc::FD_CLOEXEC);
         }
+        // The slot owns the descriptor just placed: rebuild the arms
+        // that named the source on the new number, so closing the slot
+        // closes it (redir.c:1267 close_buffered_fd). One FileFd serves
+        // both arms, because it is one kernel descriptor.
+        let mut placed: Option<Rc<FileFd>> = None;
+        let mut own = |file: Rc<FileFd>| {
+            if file.handle != source {
+                return file;
+            }
+            placed
+                .get_or_insert_with(|| {
+                    Rc::new(FileFd {
+                        handle: to,
+                        closed: std::cell::Cell::new(false),
+                        adopted: false,
+                        path: file.path.clone(),
+                        is_socket: file.is_socket,
+                        datagram_buf: Default::default(),
+                    })
+                })
+                .clone()
+        };
+        let read = read.map(|arm| match arm {
+            FdReadEndpoint::File(f) => FdReadEndpoint::File(own(f)),
+            FdReadEndpoint::CoprocStdout { pid, fd } => {
+                FdReadEndpoint::CoprocStdout { pid, fd: own(fd) }
+            }
+            other => other,
+        });
+        let write = write.map(|arm| match arm {
+            FdWriteEndpoint::File(f) => FdWriteEndpoint::File(own(f)),
+            FdWriteEndpoint::CoprocStdin { pid, fd } => {
+                FdWriteEndpoint::CoprocStdin { pid, fd: own(fd) }
+            }
+            other => other,
+        });
         (read, write, true)
     }
 
