@@ -90,6 +90,8 @@ impl Executor {
                 "-sp" | "-ps" => Some((Some(true), true)),
                 "-up" | "-pu" => Some((Some(false), true)),
                 "-q" => {
+                    self.latch_extdebug_bash_argv();
+                    self.latch_extdebug_bash_argv();
                     self.write_buffered_builtin_output(cmd, &[], &[])?;
                     return Ok(0);
                 }
@@ -116,6 +118,7 @@ impl Executor {
                     )?;
                 }
             }
+            self.latch_extdebug_bash_argv();
             self.write_buffered_builtin_output(cmd, &stdout, &[])?;
             return Ok(0);
         }
@@ -126,6 +129,7 @@ impl Executor {
                         &self.shell_state.env_vars,
                         &args[1],
                     ));
+                    self.latch_extdebug_bash_argv();
                     self.write_buffered_builtin_output(cmd, &[], &[])?;
                     return Ok(status);
                 }
@@ -216,9 +220,7 @@ impl Executor {
         // pure `set_option` (which has no executor state): by the time
         // a script runs `shopt`, the positional window is settled,
         // which is what makes the latched frame correct.
-        if crate::builtins::shopt::option_enabled(&self.shell_state.env_vars, "extdebug") {
-            self.init_bash_argv();
-        }
+        self.latch_extdebug_bash_argv();
         self.sync_shopt_rebound_var();
         self.write_buffered_builtin_output_chunks(cmd, &log)?;
         Ok(status)
@@ -232,6 +234,12 @@ impl Executor {
     /// while `declare -p` showed 44). Re-sync the rebound name after every
     /// shopt invocation (the unset_arrays dual-store precedent); a missing
     /// typed cell needs nothing (expansion falls back to the mirror).
+    fn latch_extdebug_bash_argv(&mut self) {
+        if crate::builtins::shopt::option_enabled(&self.shell_state.env_vars, "extdebug") {
+            self.init_bash_argv();
+        }
+    }
+
     pub(in crate::executor) fn sync_shopt_rebound_var(&mut self) {
         if self.shell_state.variables.get("BASH_COMPAT").is_none() {
             return;
