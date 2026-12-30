@@ -543,7 +543,7 @@ pub(in crate::executor::path) fn is_namespace_bridge_program(program: &Path) -> 
 /// (or fd's silent empty result). Those members now classify as native
 /// and take the engine translation funnel.
 #[cfg(windows)]
-pub(in crate::executor::path) fn posix_aware_child<S: BuildHasher>(
+pub(in crate::executor) fn posix_aware_child<S: BuildHasher>(
     program: &Path,
     env_vars: &HashMap<String, String, S>,
 ) -> bool {

@@ -43,6 +43,8 @@ use command_spawn::argv_dialect_legacy;
 pub(crate) use command_spawn::file_identity;
 #[cfg(windows)]
 pub(crate) use command_spawn::orphan_console_creation_flags;
+#[cfg(windows)]
+pub(in crate::executor) use command_spawn::posix_aware_child;
 #[cfg(all(test, windows))]
 use command_spawn::push_external_args;
 #[cfg(windows)]
@@ -65,7 +67,7 @@ use command_spawn::{
     find_winuxcmd_absolute_command, find_winuxcmd_dispatcher, winuxcmd_has_command_cached,
 };
 #[cfg(all(test, windows))]
-use command_spawn::{path_starts_with_ignore_case, posix_aware_child, under_winuxcmd_tree};
+use command_spawn::{path_starts_with_ignore_case, under_winuxcmd_tree};
 use shell_root_map::configured_shell_root;
 #[cfg(windows)]
 pub(crate) use shell_root_map::pin_startup_tools_dir_source;

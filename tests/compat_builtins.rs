@@ -72,6 +72,9 @@ mod parser_heredoc_fifo;
 #[path = "compat_redir_pipeline/parser_redirection_tests.rs"]
 mod parser_redirection_tests;
 
+#[path = "compat_redir_pipeline/pipeline_dev_stdin_operand_streaming.rs"]
+mod pipeline_dev_stdin_operand_streaming;
+
 #[path = "compat_redir_pipeline/pipeline_escaped_blank_operand_regressions.rs"]
 mod pipeline_escaped_blank_operand_regressions;
 
