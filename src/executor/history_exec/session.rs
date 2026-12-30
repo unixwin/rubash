@@ -223,7 +223,7 @@ pub(in crate::executor) fn execute_history_session(
                     parse_pos(text)
                 }
             };
-            if let Some(arg) = delete_offset.as_deref() {
+            if let Some(arg) = delete_offset {
                 let search_from = if arg.starts_with('-') { 1 } else { 0 };
                 let range_pos = arg[search_from..].find('-').map(|pos| pos + search_from);
                 let ok = if let Some(pos) = range_pos {
