@@ -2211,12 +2211,16 @@ impl Executor {
             {
                 return Ok(false);
             }
+            let fs_path = self.session_path(self.redirect_target_filesystem_path(&r.target));
             match classify_special_path(&r.target) {
                 RandomDevice | ZeroDevice | FullDevice | NullDevice => {}
+                // A WinuxCmd FIFO marker is a regular file on disk, but
+                // opening it rendezvous-blocks until a writer arrives; a
+                // speculative pre-open here would deadlock the whole
+                // pipeline before any child starts (niubash#1497).
                 Filesystem
-                    if self
-                        .session_path(self.redirect_target_filesystem_path(&r.target))
-                        .is_file() => {}
+                    if fs_path.is_file()
+                        && !crate::winuxcmd_fifo::path_is_winuxcmd_fifo(&fs_path) => {}
                 _ => return Ok(false),
             }
             inputs.push((index, r.target.as_str()));
@@ -3796,6 +3800,24 @@ impl Executor {
         let Some(mut redirected) = self.open_concurrent_inputs(inputs) else {
             return Ok(None);
         };
+        // A redirected device stream has no path a child could reopen,
+        // and DevOperandStdin::Reader would drain it into a temp file
+        // before spawn -- for an unbounded device that is the
+        // niubash#1497 hang itself, one level up. When a member names
+        // its own fd 0 through a /dev/stdin-style operand, keep the
+        // sequential driver for the whole pipeline.
+        for &(index, target) in inputs {
+            if !matches!(
+                crate::special_paths::classify_special_path(target),
+                crate::special_paths::SpecialPathClass::Filesystem
+            ) && specs[index]
+                .2
+                .iter()
+                .any(|arg| crate::executor::dev_fd_operands::dev_operand_targets_fd(arg, 0))
+            {
+                return Ok(None);
+            }
+        }
         let (stage0_input, stage0_stdin_base, _alias_fold) = if redirected.contains_key(&0) {
             (String::new(), None, None)
         } else {
@@ -3889,7 +3911,23 @@ impl Executor {
                 if let Some((reader, _)) = before.last_mut() {
                     drop(reader.take());
                 }
-                crate::executor::dev_fd_operands::DevOperandStdin::Reader(file)
+                match inputs.iter().find(|(i, _)| *i == index) {
+                    // A real file: an fd-0 operand rewrites to the path
+                    // and the child reopens it. Draining the pre-opened
+                    // handle into a temp (the Reader arm) would consume
+                    // it to EOF and hand the child a spent fd 0.
+                    Some((_, target))
+                        if matches!(
+                            crate::special_paths::classify_special_path(*target),
+                            crate::special_paths::SpecialPathClass::Filesystem
+                        ) =>
+                    {
+                        crate::executor::dev_fd_operands::DevOperandStdin::Path(
+                            self.session_path(self.redirect_target_filesystem_path(*target)),
+                        )
+                    }
+                    _ => crate::executor::dev_fd_operands::DevOperandStdin::Reader(file),
+                }
             } else if index == 0 {
                 if stage0_inherits {
                     // fd 0 is the live inherited process stdin — an fd-0
