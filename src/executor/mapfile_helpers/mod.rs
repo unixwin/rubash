@@ -676,13 +676,13 @@ impl Executor {
                 // the driver's records, instead of the shell's
                 // ambient stdin.
                 let input_fd = read_fd.unwrap_or(0);
-                // Snapshot of the array's mirror value: an exact copy, so
-                // "unchanged" below is a byte comparison, never a guess
-                // (VarTable's write epochs cover only tracked cells).
-                let before = self.shell_state.env_vars.get(name).cloned();
+                // Every write to the array's mirror value moves this stamp,
+                // so "unchanged" below needs no copy of the value.
+                let before = self.shell_state.env_vars.watch_writes(name);
                 let share = source.begin_callback_share(self, input_fd);
                 let callback_result = self.execute_mapfile_callback(callback, target, &record, cmd);
                 source.end_callback_share(self, input_fd, share);
+                let after = self.shell_state.env_vars.end_write_watch(name);
                 if let Err(error) = callback_result {
                     source.unstage_mirror(self);
                     return Err(error);
@@ -696,10 +696,10 @@ impl Executor {
                 // The re-read is a full parse of the rendered array (a
                 // BTreeMap rebuild), so doing it after every callback made
                 // `mapfile -C cb -c 1` O(n^2) in allocations (~100x GNU at
-                // 5000 lines). When the mirror value is byte-identical to
-                // the snapshot taken before the callback, the re-read
-                // would return exactly the driver's map: skip it.
-                if before.is_none() || self.shell_state.env_vars.get(name) != before.as_ref() {
+                // 5000 lines). When nothing wrote the mirror value during the
+                // callback, the re-read would return exactly the driver's
+                // map: skip it.
+                if before.is_none() || after != before {
                     entries = self
                         .shell_state
                         .env_vars
@@ -772,6 +772,7 @@ impl Executor {
                 format_indexed_array_storage(entries.clone()),
             );
         }
+        self.note_typed_cell_synced(name);
     }
 
     /// Install `endpoint` as the read arm of `fd` for one mapfile
