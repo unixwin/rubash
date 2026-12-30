@@ -4654,7 +4654,6 @@ impl Executor {
         if commands.len() == 2
             && crate::builtins::exec::process_replacement_enabled()
             && self.host_external_command_handler.is_none()
-            && !self.lastpipe_enabled()
             && !self.shell_state.job_control.get()
             && commands.iter().all(|cmd| {
                 pipeline_streaming_plain_external(cmd)
@@ -4711,7 +4710,6 @@ impl Executor {
         if tail_index == 1
             && self.real_shell_children_apply()
             && self.host_external_command_handler.is_none()
-            && !self.lastpipe_enabled()
             && !self.shell_state.job_control.get()
             && pipeline_streaming_plain_stage(writer)
             && (writer.brace_group.is_some()
@@ -4960,6 +4958,24 @@ impl Executor {
         self.finish_streaming_tail(tail, reader, processes, statuses, prefix_stderr_drains)
     }
 
+    /// Run a pipeline's last element with fd 0 already bound to the live pipe,
+    /// and say whether it ran in the current shell. GNU
+    /// execute_cmd.c:2735-2754: under lastpipe it does, so its variables,
+    /// `exit`, `return` and `cd` take effect here.
+    #[cfg(any(windows, unix))]
+    fn run_streaming_shell_tail(
+        &mut self,
+        tail: &CommandNode,
+    ) -> (bool, Result<Option<(String, String, i32)>, ExecuteError>) {
+        // Read the option first: the element may change it.
+        if self.lastpipe_enabled() {
+            (true, self.execute_lastpipe_stage(tail, "").map(Some))
+        } else {
+            let result = self.execute_pipeline_stage(tail, "", false, false, true);
+            (false, result)
+        }
+    }
+
     #[cfg(any(windows, unix))]
     fn finish_streaming_tail(
         &mut self,
@@ -4985,7 +5001,7 @@ impl Executor {
         let saved_final_stage = self.pipeline_final_stage.get();
         self.pipeline_final_stage.set(true);
         self.set_current_command(tail);
-        let tail_result = self.execute_pipeline_stage(tail, "", false, false, true);
+        let (in_shell_tail, tail_result) = self.run_streaming_shell_tail(tail);
         self.pipeline_final_stage.set(saved_final_stage);
         self.pipeline_stdin_stream = saved_stdin_stream;
         // Restoring fd 0 drops the File endpoint's read handle (FileFd::drop
@@ -5058,7 +5074,10 @@ impl Executor {
         let stage_bad_sub_discarded = self
             .pipeline_stage_bad_substitution_discarded
             .replace(false);
-        if command_is_compound_pipeline_stage(tail)
+        // A lastpipe tail ran through execute_command, which applied its
+        // redirections.
+        if in_shell_tail
+            || command_is_compound_pipeline_stage(tail)
             || stage_fds_pre_wired
             || stage_restricted_refused
             || stage_bad_sub_discarded
@@ -5567,7 +5586,11 @@ impl Executor {
         let saved_stderr_live = self.pipeline_stage_stderr_live;
         self.pipeline_stage_stderr_live = self.pipeline_stage_stderr_may_stream(shell_command);
         self.set_current_command(shell_command);
-        let stage_result = self.execute_pipeline_stage(shell_command, "", false, false, true);
+        let stage_result = if shell_index == last_index {
+            self.run_streaming_shell_tail(shell_command).1
+        } else {
+            self.execute_pipeline_stage(shell_command, "", false, false, true)
+        };
         self.pipeline_stage_stderr_live = saved_stderr_live;
         self.pipeline_final_stage.set(saved_final_stage);
         self.pipeline_stdout_stream = saved_stdout_stream;
