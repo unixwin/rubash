@@ -227,7 +227,7 @@ where
     } else {
         (action, &args[index..])
     };
-    let signals = normalized_signals(operands, env_vars, stderr)?;
+    let signals = normalized_signals(operands, platform, env_vars, stderr)?;
     if action == "-" {
         for signal in signals.signals {
             remove_trap(env_vars, &signal);
@@ -277,6 +277,7 @@ struct NormalizedSignals {
 
 fn normalized_signals<E, S: BuildHasher>(
     args: &[String],
+    platform: Platform,
     env_vars: &HashMap<String, String, S>,
     stderr: &mut E,
 ) -> io::Result<NormalizedSignals>
@@ -287,7 +288,7 @@ where
     let mut signals = Vec::new();
     let mut invalid = false;
     for arg in args {
-        match normalize_signal(arg) {
+        match normalize_signal_for_platform(arg, platform) {
             Some(signal) => signals.push(signal),
             None => {
                 invalid = true;
