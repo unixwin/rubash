@@ -1,0 +1,503 @@
+{
+  "base_file": "results.json",
+  "base_sha256": "ce775cdbab1e5085fbbf96bdd80649777a20f4229c8adfe7c83a362c7b0c100a",
+  "replay_sha256": "8f8912d40a249745ac4b8fcc79d1fe5f053b7a97b99267c1f449350bfd3df587",
+  "c85": {
+    "distinct": 2000,
+    "verdicts": {
+      "MATCH": 1787,
+      "DIVERGENCE": 213
+    },
+    "differing_fields": {
+      "stderr": 164,
+      "stdout": 135,
+      "status": 84
+    },
+    "combinations": {
+      "none": 1787,
+      "stderr": 78,
+      "stdout+stderr+status": 84,
+      "stdout": 49,
+      "stdout+stderr": 2
+    }
+  },
+  "c106": {
+    "distinct": 2000,
+    "verdicts": {
+      "MATCH": 1787,
+      "DIVERGENCE": 213
+    },
+    "differing_fields": {
+      "stderr": 163,
+      "stdout": 136,
+      "status": 84
+    },
+    "combinations": {
+      "none": 1787,
+      "stderr": 77,
+      "stdout+stderr+status": 84,
+      "stdout": 50,
+      "stdout+stderr": 2
+    }
+  },
+  "unchanged_rows": 1981,
+  "replacement_runs": [
+    {
+      "seed": 600028,
+      "sha256": "8fa830ecc05ff12fc2214a4d52def7c3da1f9695f8f21cf6e266d75993c6b43c",
+      "grammar": [
+        "trap",
+        "case",
+        "function",
+        "branch",
+        "capture",
+        "job"
+      ],
+      "verdict": "MATCH",
+      "diff": [],
+      "rubash": {
+        "stdout": "pipe:wait:0\npipe:0\nfn:0:b\nalso:0:b\nother:b\n",
+        "stderr": "DEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\n<74:0:b>\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\n",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "pipe:wait:0\npipe:0\nfn:0:b\nalso:0:b\nother:b\n",
+        "stderr": "DEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\n<74:0:b>\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\n",
+        "status": 0
+      }
+    },
+    {
+      "seed": 600244,
+      "sha256": "628c14891a6e84ff41c5a175351a7da7a7a265a0f3af1baf87f4931fd0923988",
+      "grammar": [
+        "function",
+        "branch",
+        "trap",
+        "capture",
+        "job"
+      ],
+      "verdict": "DIVERGENCE",
+      "diff": [
+        "stderr"
+      ],
+      "rubash": {
+        "stdout": "pipe:65:0:abz wait:0\npipe:0\nfn:0:ab\nend:0:a\n",
+        "stderr": "DEBUG:0:ab\nDEBUG:0:ab\nDEBUG:0:ab\nDEBUG:0:abz\nDEBUG:0:abz\nDEBUG:0:abz\nDEBUG:0:ab\nDEBUG:0:ab\nDEBUG:0:ab\nDEBUG:0:ab\nDEBUG:0:ab\nDEBUG:0:ab\n",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "pipe:65:0:abz wait:0\npipe:0\nfn:0:ab\nend:0:a\n",
+        "stderr": "DEBUG:0:ab\nDEBUG:0:ab\nDEBUG:0:ab\nDEBUG:0:ab\nDEBUG:0:abz\nDEBUG:0:abz\nDEBUG:0:abz\nDEBUG:0:ab\nDEBUG:0:ab\nDEBUG:0:ab\nDEBUG:0:ab\nDEBUG:0:ab\n",
+        "status": 0
+      }
+    },
+    {
+      "seed": 600247,
+      "sha256": "cb216910d58740784b9aaca4fda45bfe425825a046d7517c3db143d4e4b58178",
+      "grammar": [
+        "redirect",
+        "capture",
+        "case",
+        "branch"
+      ],
+      "verdict": "MATCH",
+      "diff": [],
+      "rubash": {
+        "stdout": "fd:0\nerr:a\npipe:56:a::\npipe:0\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "fd:0\nerr:a\npipe:56:a::\npipe:0\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    {
+      "seed": 600634,
+      "sha256": "cbee0d44e94edff7a8f723607da39d650599c3f913352924c017e72d013ccc77",
+      "grammar": [
+        "trap",
+        "capture",
+        "loop",
+        "case",
+        "branch"
+      ],
+      "verdict": "DIVERGENCE",
+      "diff": [
+        "stderr"
+      ],
+      "rubash": {
+        "stdout": "pipe:other:ax\npipe:other:axa\npipe:other:axaa\npipe:other:axaaa\npipe:other:axaaaa\npipe:other:axaaaaa\npipe:0\nend:0:ax\n",
+        "stderr": "DEBUG:0:ax\nDEBUG:0:ax\nDEBUG:1:ax\nDEBUG:0:ax\nDEBUG:0:ax\nDEBUG:0:ax\nDEBUG:0:ax\nDEBUG:0:ax\nDEBUG:0:axa\nDEBUG:0:axa\nDEBUG:0:axa\nDEBUG:0:axa\nDEBUG:0:axa\nDEBUG:0:axaa\nDEBUG:1:axaa\nDEBUG:0:axaa\nDEBUG:0:axaa\nDEBUG:0:axaa\nDEBUG:0:axaa\nDEBUG:0:axaa\nDEBUG:0:axaaa\nDEBUG:0:axaaa\nDEBUG:0:axaaa\nDEBUG:0:axaaa\nDEBUG:0:axaaa\nDEBUG:0:axaaaa\nDEBUG:1:axaaaa\nDEBUG:0:axaaaa\nDEBUG:0:axaaaa\nDEBUG:0:axaaaa\nDEBUG:0:axaaaa\nDEBUG:0:axaaaa\nDEBUG:0:axaaaaa\nDEBUG:0:axaaaaa\nDEBUG:0:axaaaaa\nDEBUG:0:axaaaaa\nDEBUG:0:axaaaaa\nDEBUG:0:axaaaaaa\nDEBUG:0:ax\nDEBUG:0:ax\nDEBUG:0:ax\nDEBUG:0:ax\nDEBUG:0:ax\nDEBUG:0:ax\nDEBUG:0:ax\nDEBUG:0:ax\nDEBUG:0:ax\nDEBUG:0:ax\nDEBUG:0:ax\nDEBUG:0:ax\nDEBUG:0:ax\nDEBUG:0:ax\nDEBUG:0:ax\n",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "pipe:other:ax\npipe:other:axa\npipe:other:axaa\npipe:other:axaaa\npipe:other:axaaaa\npipe:other:axaaaaa\npipe:0\nend:0:ax\n",
+        "stderr": "DEBUG:0:ax\nDEBUG:0:ax\nDEBUG:1:ax\nDEBUG:0:ax\nDEBUG:0:ax\nDEBUG:0:ax\nDEBUG:0:ax\nDEBUG:0:ax\nDEBUG:0:axa\nDEBUG:0:axa\nDEBUG:0:axa\nDEBUG:0:axa\nDEBUG:0:axa\nDEBUG:0:ax\nDEBUG:0:ax\nDEBUG:0:ax\nDEBUG:0:ax\nDEBUG:0:ax\nDEBUG:0:axaa\nDEBUG:1:axaa\nDEBUG:0:axaa\nDEBUG:0:axaa\nDEBUG:0:axaa\nDEBUG:0:axaa\nDEBUG:0:ax\nDEBUG:0:ax\nDEBUG:0:axaa\nDEBUG:0:axaaa\nDEBUG:0:axaaa\nDEBUG:0:axaaa\nDEBUG:0:axaaa\nDEBUG:0:axaaa\nDEBUG:0:axaaaa\nDEBUG:1:axaaaa\nDEBUG:0:axaaaa\nDEBUG:0:axaaaa\nDEBUG:0:axaaaa\nDEBUG:0:axaaaa\nDEBUG:0:axaaaa\nDEBUG:0:axaaaaa\nDEBUG:0:axaaaaa\nDEBUG:0:axaaaaa\nDEBUG:0:axaaaaa\nDEBUG:0:axaaaaa\nDEBUG:0:axaaaaaa\nDEBUG:0:ax\nDEBUG:0:ax\nDEBUG:0:ax\nDEBUG:0:ax\nDEBUG:0:ax\nDEBUG:0:ax\nDEBUG:0:ax\nDEBUG:0:ax\n",
+        "status": 0
+      }
+    },
+    {
+      "seed": 600649,
+      "sha256": "f80b2041ba2e5ed65b1f8a79ffcea94dd81af796c06aeb45c0ddab51365c2c94",
+      "grammar": [
+        "redirect",
+        "capture",
+        "trap"
+      ],
+      "verdict": "DIVERGENCE",
+      "diff": [
+        "stdout"
+      ],
+      "rubash": {
+        "stdout": "ERR:1:ab\ncase.sh: line 9: warning: command substitution: ignored null byte in input\nfd:0\nfile:sub:0:97:ab\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "case.sh: line 9: warning: command substitution: ignored null byte in input\nERR:1:ab\nfd:0\nfile:sub:0:97:ab\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    {
+      "seed": 600759,
+      "sha256": "dbe657841a9a8fcb44cf9778b8a238eb1e3e294f2655a196f801c29ecc375048",
+      "grammar": [
+        "job",
+        "trap",
+        "redirect",
+        "function",
+        "capture"
+      ],
+      "verdict": "DIVERGENCE",
+      "diff": [
+        "stdout"
+      ],
+      "rubash": {
+        "stdout": "fd:0\nfile:DEBUG:0:b\nfile:DEBUG:0:b\nfile:DEBUG:0:b\nfile:DEBUG:0:b\nfile:DEBUG:0:ab\nfile:DEBUG:0:ab\nfile:DEBUG:0:ab\nfile:DEBUG:0:ab\nfile:DEBUG:0:ab\nfile:DEBUG:0:abz\nfile:DEBUG:0:abz\nfile:DEBUG:0:ab\nfile:DEBUG:0:ab\nfile:pipe:4:abz:ab\nfile:DEBUG:0:ab\nfile:DEBUG:4:ab\nfile:pipe:4\nfile:DEBUG:1:ab\nfile:fn:1:ab\nwait:0\n",
+        "stderr": "DEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\n",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "fd:0\nfile:DEBUG:0:b\nfile:DEBUG:0:b\nfile:DEBUG:0:b\nfile:DEBUG:0:b\nfile:DEBUG:0:ab\nfile:DEBUG:0:ab\nfile:DEBUG:0:ab\nfile:DEBUG:0:ab\nfile:DEBUG:0:ab\nfile:DEBUG:0:ab\nfile:DEBUG:0:abz\nfile:DEBUG:0:abz\nfile:DEBUG:0:ab\nfile:pipe:4:abz:ab\nfile:DEBUG:0:ab\nfile:DEBUG:4:ab\nfile:pipe:4\nfile:DEBUG:1:ab\nfile:fn:1:ab\nwait:0\n",
+        "stderr": "DEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\n",
+        "status": 0
+      }
+    },
+    {
+      "seed": 600868,
+      "sha256": "8cafea346dae6058acdcdbd7fe0a16eeed018e93154cdc88f579710fc2f7197a",
+      "grammar": [
+        "capture",
+        "loop",
+        "branch",
+        "function",
+        "job"
+      ],
+      "verdict": "DIVERGENCE",
+      "diff": [
+        "stderr"
+      ],
+      "rubash": {
+        "stdout": "sub:0:iter:0:1\n45:azwait:0\nyes:bx\nfn:0:bx\niter:0:2\n45:azwait:0\nyes:bx\nfn:0:bx\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "sub:0:iter:0:1\n45:azwait:0\nyes:bx\nfn:0:bx\niter:0:2\n45:azwait:0\nyes:bx\nfn:0:bx\n",
+        "stderr": "case.sh: line 32: warning: command substitution: ignored null byte in input\n[1]+  Done                    ( x+=z; printf '%s\\0' \"45:$x\"; false; exit 0 )\n[1]+  Done                    ( x+=z; printf '%s\\0' \"45:$x\"; false; exit 0 )\n",
+        "status": 0
+      }
+    },
+    {
+      "seed": 600945,
+      "sha256": "8bbee8dbd52d4346e37bc2fc1254a81998219c01061075cb6992ea650c01a47b",
+      "grammar": [
+        "trap",
+        "loop",
+        "job",
+        "function",
+        "case",
+        "redirect"
+      ],
+      "verdict": "MATCH",
+      "diff": [],
+      "rubash": {
+        "stdout": "also:0:ab\ncaught:3\nfn:0:ab\nwait:0\nalso:0:ab\ncaught:3\nfn:0:ab\nwait:0\nalso:0:ab\ncaught:3\nfn:0:ab\nwait:0\n",
+        "stderr": "DEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:ab\nDEBUG:0:ab\nDEBUG:0:ab\nDEBUG:0:ab\nDEBUG:0:ab\nDEBUG:0:ab\nDEBUG:3:ab\nDEBUG:0:ab\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:ab\nDEBUG:0:ab\nDEBUG:0:ab\nDEBUG:0:ab\nDEBUG:0:ab\nDEBUG:0:ab\nDEBUG:3:ab\nDEBUG:0:ab\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:ab\nDEBUG:0:ab\nDEBUG:0:ab\nDEBUG:0:ab\nDEBUG:0:ab\nDEBUG:0:ab\nDEBUG:3:ab\nDEBUG:0:ab\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\n",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "also:0:ab\ncaught:3\nfn:0:ab\nwait:0\nalso:0:ab\ncaught:3\nfn:0:ab\nwait:0\nalso:0:ab\ncaught:3\nfn:0:ab\nwait:0\n",
+        "stderr": "DEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:ab\nDEBUG:0:ab\nDEBUG:0:ab\nDEBUG:0:ab\nDEBUG:0:ab\nDEBUG:0:ab\nDEBUG:3:ab\nDEBUG:0:ab\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:ab\nDEBUG:0:ab\nDEBUG:0:ab\nDEBUG:0:ab\nDEBUG:0:ab\nDEBUG:0:ab\nDEBUG:3:ab\nDEBUG:0:ab\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:ab\nDEBUG:0:ab\nDEBUG:0:ab\nDEBUG:0:ab\nDEBUG:0:ab\nDEBUG:0:ab\nDEBUG:3:ab\nDEBUG:0:ab\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\n",
+        "status": 0
+      }
+    },
+    {
+      "seed": 600947,
+      "sha256": "83837a29e107aafa5b16137289f2f2edb887e62e91992f82ae1d9c3f35cef57d",
+      "grammar": [
+        "trap",
+        "loop",
+        "job",
+        "branch"
+      ],
+      "verdict": "DIVERGENCE",
+      "diff": [
+        "stdout"
+      ],
+      "rubash": {
+        "stdout": "DEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\niter:0:1\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\n<95:0:b>\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:3:b\nwait:3\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\niter:0:1\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\n<95:0:b>\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:3:b\nwait:3\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\niter:0:2\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\n<95:0:b>\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:3:b\nwait:3\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "DEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\niter:0:1\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\n<95:0:b>\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:3:b\nwait:3\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\niter:0:1\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\n<95:0:b>\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:3:b\nwait:3\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\niter:0:2\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\n<95:0:b>\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:3:b\nwait:3\nDEBUG:0:b\nDEBUG:0:b\nDEBUG:0:b\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    {
+      "seed": 601091,
+      "sha256": "dc8b9baa76f1b14e4a7ff050f6010055f2d6dfdc9d697333d4d5b52d69c55b26",
+      "grammar": [
+        "loop",
+        "capture",
+        "job"
+      ],
+      "verdict": "DIVERGENCE",
+      "diff": [
+        "stderr"
+      ],
+      "rubash": {
+        "stdout": "sub:0:34:axwait:0\nend:0:ax\n",
+        "stderr": "err:ax\n",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "sub:0:34:axwait:0\nend:0:ax\n",
+        "stderr": "err:ax\ncase.sh: line 14: warning: command substitution: ignored null byte in input\n[1]+  Done                    ( printf '%s\\0' \"34:$x\"; echo \"err:$x\" 1>&2 )\n",
+        "status": 0
+      }
+    },
+    {
+      "seed": 601424,
+      "sha256": "f3d1a67b1e6672d4687b91b35d7c52dc97739039ffcffee39d135c9048a70b54",
+      "grammar": [
+        "trap",
+        "loop",
+        "capture",
+        "case"
+      ],
+      "verdict": "MATCH",
+      "diff": [],
+      "rubash": {
+        "stdout": "pipe:also:0:az\npipe:other:az\npipe:0\niter:0:1\npipe:also:0:az\npipe:other:az\npipe:0\niter:0:2\npipe:also:0:az\npipe:other:az\npipe:0\niter:0:3\n",
+        "stderr": "DEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:az\n35:az::0 DEBUG:0:az\nerr:az\nDEBUG:0:az\nDEBUG:0:az\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:az\n35:az::0 DEBUG:0:az\nerr:az\nDEBUG:0:az\nDEBUG:0:az\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:az\n35:az::0 DEBUG:0:az\nerr:az\nDEBUG:0:az\nDEBUG:0:az\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\n",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "pipe:also:0:az\npipe:other:az\npipe:0\niter:0:1\npipe:also:0:az\npipe:other:az\npipe:0\niter:0:2\npipe:also:0:az\npipe:other:az\npipe:0\niter:0:3\n",
+        "stderr": "DEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:az\n35:az::0 DEBUG:0:az\nerr:az\nDEBUG:0:az\nDEBUG:0:az\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:az\n35:az::0 DEBUG:0:az\nerr:az\nDEBUG:0:az\nDEBUG:0:az\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:az\n35:az::0 DEBUG:0:az\nerr:az\nDEBUG:0:az\nDEBUG:0:az\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\n",
+        "status": 0
+      }
+    },
+    {
+      "seed": 601577,
+      "sha256": "b86ab43e808219fa5b24305b2e0ebf87ecdc264ed43eb4d7e35d4c817f9765be",
+      "grammar": [
+        "trap",
+        "job",
+        "capture",
+        "function",
+        "loop"
+      ],
+      "verdict": "DIVERGENCE",
+      "diff": [
+        "stderr"
+      ],
+      "rubash": {
+        "stdout": "pipe:93:a:a:2\npipe:93:a:a:2\npipe:fn:0:a\npipe:0\nwait:0\n",
+        "stderr": "DEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:1:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:1:a\nDEBUG:0:a\nDEBUG:1:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:1:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\n",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "pipe:93:a:a:2\npipe:93:a:a:2\npipe:fn:0:a\npipe:0\nwait:0\n",
+        "stderr": "DEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:1:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:1:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:1:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:1:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\n",
+        "status": 0
+      }
+    },
+    {
+      "seed": 601625,
+      "sha256": "0a140af11e833499d3c567a2ef4b32a066b256c5c6759832a87143ecd761fc13",
+      "grammar": [
+        "capture",
+        "trap",
+        "loop",
+        "job"
+      ],
+      "verdict": "MATCH",
+      "diff": [],
+      "rubash": {
+        "stdout": "sub:0:DEBUG:0:a\nDEBUG:0:a\nDEBUG:1:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\n<12:a:1:>\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nwait:0\nDEBUG:0:a\niter:0:1\nDEBUG:0:a\nDEBUG:1:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\n<12:a:2:>\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nwait:0\nDEBUG:0:a\niter:0:2\nDEBUG:0:a\nDEBUG:1:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\n<12:a:3:>\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nwait:0\nDEBUG:0:a\niter:0:3\nDEBUG:0:a\nDEBUG:0:a\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "sub:0:DEBUG:0:a\nDEBUG:0:a\nDEBUG:1:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\n<12:a:1:>\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nwait:0\nDEBUG:0:a\niter:0:1\nDEBUG:0:a\nDEBUG:1:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\n<12:a:2:>\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nwait:0\nDEBUG:0:a\niter:0:2\nDEBUG:0:a\nDEBUG:1:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\n<12:a:3:>\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nwait:0\nDEBUG:0:a\niter:0:3\nDEBUG:0:a\nDEBUG:0:a\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    {
+      "seed": 601664,
+      "sha256": "15cd564b4ce8c235f7ed60115005098d72ef12f25dafe90f7a194600ff34966b",
+      "grammar": [
+        "redirect",
+        "trap",
+        "capture",
+        "branch"
+      ],
+      "verdict": "MATCH",
+      "diff": [],
+      "rubash": {
+        "stdout": "fd:0\nfile:DEBUG:0:ax\nfile:err:ax\nfile:DEBUG:0:ax\nfile:DEBUG:0:ax\nfile:pipe:DEBUG:0:ax\nfile:DEBUG:0:ax\nfile:DEBUG:0:ax\nfile:pipe:DEBUG:0:ax\nfile:DEBUG:0:ax\nfile:DEBUG:0:ax\nfile:pipe:50:ax:in-axDEBUG:0:ax\nfile:DEBUG:0:ax\nfile:DEBUG:0:ax\nfile:pipe:0\nfile:DEBUG:0:ax\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "fd:0\nfile:DEBUG:0:ax\nfile:err:ax\nfile:DEBUG:0:ax\nfile:DEBUG:0:ax\nfile:pipe:DEBUG:0:ax\nfile:DEBUG:0:ax\nfile:DEBUG:0:ax\nfile:pipe:DEBUG:0:ax\nfile:DEBUG:0:ax\nfile:DEBUG:0:ax\nfile:pipe:50:ax:in-axDEBUG:0:ax\nfile:DEBUG:0:ax\nfile:DEBUG:0:ax\nfile:pipe:0\nfile:DEBUG:0:ax\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    {
+      "seed": 601709,
+      "sha256": "f7766f5d92edfd0b5b1cdefa1757e4d6c036748bc6e1bf4be1f263090653e614",
+      "grammar": [
+        "trap",
+        "function",
+        "loop",
+        "capture",
+        "branch"
+      ],
+      "verdict": "DIVERGENCE",
+      "diff": [
+        "stderr"
+      ],
+      "rubash": {
+        "stdout": "pipe:27:a:a:2 fallback:3\npipe:0\npipe:27:a:a:2 fallback:3\npipe:0\nfn:1:a\n",
+        "stderr": "DEBUG:0:ab\nDEBUG:0:ab\nDEBUG:0:ab\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:3:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:3:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:1:a\nDEBUG:0:ab\n",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "pipe:27:a:a:2 fallback:3\npipe:0\npipe:27:a:a:2 fallback:3\npipe:0\nfn:1:a\n",
+        "stderr": "DEBUG:0:ab\nDEBUG:0:ab\nDEBUG:0:ab\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:3:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:3:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:1:a\nDEBUG:0:ab\n",
+        "status": 0
+      }
+    },
+    {
+      "seed": 601808,
+      "sha256": "59e9f07c0f84c72804631f4392304abf4846e33be5a65a06df7fd7bdbc08db04",
+      "grammar": [
+        "function",
+        "case",
+        "loop",
+        "capture",
+        "trap"
+      ],
+      "verdict": "DIVERGENCE",
+      "diff": [
+        "stderr"
+      ],
+      "rubash": {
+        "stdout": "iter:0:1\nsub:0:60:a\niter:0:1\nsub:0:60:a\niter:0:2\nsub:0:60:a\niter:0:3\nsub:0:60:a\niter:0:3\nsub:0:60:a\nalso:0:a\nfn:1:a\n",
+        "stderr": "ERR:1:a\nERR:1:a\nERR:1:a\nERR:1:a\nERR:1:a\n",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "iter:0:1\nsub:0:60:a\niter:0:1\nsub:0:60:a\niter:0:2\nsub:0:60:a\niter:0:3\nsub:0:60:a\niter:0:3\nsub:0:60:a\nalso:0:a\nfn:1:a\n",
+        "stderr": "case.sh: line 16: warning: command substitution: ignored null byte in input\nERR:1:a\ncase.sh: line 16: warning: command substitution: ignored null byte in input\nERR:1:a\ncase.sh: line 16: warning: command substitution: ignored null byte in input\nERR:1:a\ncase.sh: line 16: warning: command substitution: ignored null byte in input\nERR:1:a\ncase.sh: line 16: warning: command substitution: ignored null byte in input\nERR:1:a\n",
+        "status": 0
+      }
+    },
+    {
+      "seed": 601819,
+      "sha256": "8c198cab25556c76100084c942346426549d3153f72d9e847605446e7154ef60",
+      "grammar": [
+        "redirect",
+        "capture",
+        "loop",
+        "trap",
+        "branch"
+      ],
+      "verdict": "DIVERGENCE",
+      "diff": [
+        "stdout"
+      ],
+      "rubash": {
+        "stdout": "fd:0\nfile:pipe:DEBUG:0:a\nfile:pipe:DEBUG:0:a\nfile:pipe:DEBUG:0:az\nfile:pipe:<27:az:>\nfile:pipe:DEBUG:0:az\nfile:err:az\nfile:pipe:DEBUG:0:az\nfile:pipe:DEBUG:0:az\nfile:pipe:DEBUG:0:az\nfile:pipe:DEBUG:0:azz\nfile:pipe:<27:azz:>\nfile:pipe:DEBUG:0:azz\nfile:err:azz\nfile:pipe:DEBUG:0:azz\nfile:pipe:DEBUG:0:azz\nfile:pipe:DEBUG:0:azz\nfile:pipe:DEBUG:0:azzz\nfile:err:azzz\nfile:pipe:<27:azzz:>\nfile:err:azzzz\nfile:pipe:DEBUG:0:azzz\nfile:pipe:DEBUG:0:azzz\nfile:pipe:DEBUG:0:azzz\nfile:pipe:DEBUG:0:azzz\nfile:pipe:DEBUG:0:azzzz\nfile:pipe:<27:azzzz:>\nfile:pipe:DEBUG:0:azzzz\nfile:pipe:DEBUG:0:azzzz\nfile:pipe:0\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "fd:0\nfile:err:az\nfile:err:azz\nfile:err:azzz\nfile:err:azzzz\nfile:pipe:DEBUG:0:a\nfile:pipe:DEBUG:0:a\nfile:pipe:DEBUG:0:az\nfile:pipe:<27:az:>\nfile:pipe:DEBUG:0:az\nfile:pipe:DEBUG:0:az\nfile:pipe:DEBUG:0:az\nfile:pipe:DEBUG:0:az\nfile:pipe:DEBUG:0:azz\nfile:pipe:<27:azz:>\nfile:pipe:DEBUG:0:azz\nfile:pipe:DEBUG:0:azz\nfile:pipe:DEBUG:0:azz\nfile:pipe:DEBUG:0:azz\nfile:pipe:DEBUG:0:azzz\nfile:pipe:<27:azzz:>\nfile:pipe:DEBUG:0:azzz\nfile:pipe:DEBUG:0:azzz\nfile:pipe:DEBUG:0:azzz\nfile:pipe:DEBUG:0:azzz\nfile:pipe:DEBUG:0:azzzz\nfile:pipe:<27:azzzz:>\nfile:pipe:DEBUG:0:azzzz\nfile:pipe:DEBUG:0:azzzz\nfile:pipe:0\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    {
+      "seed": 601846,
+      "sha256": "bf8a10066ee320293e16c20eed8a3b9c0d17771c31b70cd6b03a208ae3c82e50",
+      "grammar": [
+        "trap",
+        "function",
+        "job",
+        "case",
+        "redirect"
+      ],
+      "verdict": "DIVERGENCE",
+      "diff": [
+        "stdout"
+      ],
+      "rubash": {
+        "stdout": "DEBUG:0:by\nDEBUG:0:by\nDEBUG:0:by\nDEBUG:0:ab\nDEBUG:0:ab\nDEBUG:0:ab\nDEBUG:0:ab\nDEBUG:0:ab\nDEBUG:0:abz\nfd:0\nDEBUG:0:abz\nDEBUG:0:ab\nDEBUG:0:abz\n63:abz::\nDEBUG:0:abz\nerr:abz\nDEBUG:0:abz\nalso:0:abz\nDEBUG:0:abz\nother:abz\nDEBUG:0:ab\nwait:0:set\nDEBUG:0:ab\nDEBUG:3:ab\nfn:3:ab\nDEBUG:0:by\nend:0:by\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "DEBUG:0:by\nDEBUG:0:by\nDEBUG:0:by\nDEBUG:0:ab\nDEBUG:0:ab\nDEBUG:0:ab\nDEBUG:0:ab\nDEBUG:0:abz\nfd:0\nDEBUG:0:abz\nDEBUG:0:ab\nDEBUG:0:ab\nDEBUG:0:abz\n63:abz::\nDEBUG:0:abz\nerr:abz\nDEBUG:0:abz\nalso:0:abz\nDEBUG:0:abz\nother:abz\nDEBUG:0:ab\nwait:0:set\nDEBUG:0:ab\nDEBUG:3:ab\nfn:3:ab\nDEBUG:0:by\nend:0:by\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    {
+      "seed": 601964,
+      "sha256": "97e907811bb5d3c2926339c4ea5e891e847d14d2419cf4af3b84d97271fa6f93",
+      "grammar": [
+        "loop",
+        "trap",
+        "job",
+        "function",
+        "capture",
+        "case"
+      ],
+      "verdict": "DIVERGENCE",
+      "diff": [
+        "stderr"
+      ],
+      "rubash": {
+        "stdout": "iter:0:1\npipe:0\nfn:0:ab\nwait:0\niter:0:2\npipe:0\nfn:0:ab\nwait:0\niter:0:3\npipe:0\nfn:0:ab\nwait:0\n",
+        "stderr": "DEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:ab\nDEBUG:0:ab\nDEBUG:0:ab\nDEBUG:0:ab\nDEBUG:0:ab\nDEBUG:0:ab\nDEBUG:0:abz\n<8:abz:>\nDEBUG:0:a\nDEBUG:0:abz\nDEBUG:0:ab\nDEBUG:0:ab\nDEBUG:0:ab\nDEBUG:0:ab\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:ab\nDEBUG:0:ab\nDEBUG:0:ab\nDEBUG:0:ab\nDEBUG:0:ab\nDEBUG:0:ab\nDEBUG:0:abz\n<8:abz:>\nDEBUG:0:abz\nDEBUG:0:ab\nDEBUG:0:ab\nDEBUG:0:ab\nDEBUG:0:ab\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:ab\nDEBUG:0:ab\nDEBUG:0:ab\nDEBUG:0:ab\nDEBUG:0:ab\nDEBUG:0:ab\nDEBUG:0:abz\n<8:abz:>\nDEBUG:0:abz\nDEBUG:0:ab\nDEBUG:0:ab\nDEBUG:0:ab\nDEBUG:0:ab\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\n",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "iter:0:1\npipe:0\nfn:0:ab\nwait:0\niter:0:2\npipe:0\nfn:0:ab\nwait:0\niter:0:3\npipe:0\nfn:0:ab\nwait:0\n",
+        "stderr": "DEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:ab\nDEBUG:0:ab\nDEBUG:0:ab\nDEBUG:0:ab\nDEBUG:0:ab\nDEBUG:0:ab\nDEBUG:0:abz\n<8:abz:>\nDEBUG:0:ab\nDEBUG:0:abz\nDEBUG:0:ab\nDEBUG:0:ab\nDEBUG:0:ab\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:ab\nDEBUG:0:ab\nDEBUG:0:ab\nDEBUG:0:ab\nDEBUG:0:ab\nDEBUG:0:ab\nDEBUG:0:abz\n<8:abz:>\nDEBUG:0:ab\nDEBUG:0:abz\nDEBUG:0:ab\nDEBUG:0:ab\nDEBUG:0:ab\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:ab\nDEBUG:0:ab\nDEBUG:0:ab\nDEBUG:0:ab\nDEBUG:0:ab\nDEBUG:0:ab\nDEBUG:0:abz\n<8:abz:>\nDEBUG:0:ab\nDEBUG:0:abz\nDEBUG:0:ab\nDEBUG:0:ab\nDEBUG:0:ab\nDEBUG:0:a\nDEBUG:0:a\nDEBUG:0:a\n",
+        "status": 0
+      }
+    }
+  ]
+}
