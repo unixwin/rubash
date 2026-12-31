@@ -21,27 +21,45 @@ def observe(label, p):
 def fixture_cases(root):
     suites = json.loads((OUT / "six.json").read_text())["rust-suites"]
 
-    def test(binary, name):
+    def test(binary, name, **env):
         suite = suites["rubash::" + binary]
         assert name in suite["testcases"]
         result = run([suite["binary-path"], "--exact", name],
-                     env=dict(os.environ, TMPDIR=str(root)))
+                     env=dict(os.environ, **env))
         assert b"running 1 test" in result.stdout
         observe(name, result)
+
+    # Replay concrete failures singly, outside nextest's parallel schedule.
+    for binary, name in [
+        ("issues_0001_0399", "issue381_empty_case_stray_delimiter_regressions::"
+         "newline_empty_case_then_stray_paren_errors"),
+        ("issues_0001_0399", "issue423_interactive_cd_child_cwd_regressions::"
+         "interactive_cd_and_child_on_one_line_reports_new_dir"),
+        ("issues_1000_1299", "issue1496_write_error_diag_regressions::write_errors_name_the_command"),
+        ("issues_1000_1299", "issue705_error_branding::issue705_exit_too_many_c_mode_stops_with_prolog"),
+        ("issues_2000_2299", "issue2246_compound_redirect_entry_binding_regressions::"
+         "if_redirect_failure_not_flipped"),
+        ("issues_2700_2799", "issue2750_conditional_followon_attribution_regressions::"
+         "issue2750_glued_semicolon_follower"),
+        ("issues_2700_2799", "issue2662_read_high_byte_delimiter::"
+         "read_d_high_byte_delimiter_file_redirect_control"),
+        ("compat_expand", "oils_spec_bracket_shift_regressions::test_dash_ef"),
+    ]:
+        test(binary, name)
 
     # This file would change the result of [a b]* in the shared cwd.
     old = root / "issue391-probe"
     old.mkdir()
     (old / "a").write_bytes(b"sentinel")
     test("issues_0001_0399", "issue391_compound_bracket_elements_regressions::"
-         "no_match_bracket_pattern_stays_one_literal_element")
+         "no_match_bracket_pattern_stays_one_literal_element", TMPDIR=str(root))
     print("legacy cwd contents", sorted(p.name for p in old.iterdir()))
 
     # Detect clobber even if the read assertion itself passes.
     external = root / "delim.bin"
     external.write_bytes(b"sentinel")
     test("issues_2700_2799", "issue2662_read_high_byte_delimiter::"
-         "read_d_high_byte_delimiter_file_redirect_control")
+         "read_d_high_byte_delimiter_file_redirect_control", TMPDIR=str(root))
     print("parent delim.bin", external.read_bytes())
     print("remaining entries", sorted(p.name for p in root.iterdir()))
 
