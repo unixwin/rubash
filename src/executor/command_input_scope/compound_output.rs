@@ -76,6 +76,10 @@ impl Executor {
     /// same-exe script face's segmented walk binds outputs segment
     /// by segment so an output-side `{var}` entry observes the
     /// command's own earlier output binds at its list position.
+    ///
+    /// Apply `path_error` only to raw open errors here. `set_fd_output_file`
+    /// already names the target, including for network redirects (GNU
+    /// redir.c:223 `redirection_error`).
     pub(in crate::executor) fn open_compound_output_redirects_in(
         &mut self,
         cmd: &CommandNode,
@@ -315,8 +319,7 @@ impl Executor {
                                 ),
                                 None => self.set_fd_output_file(1, path.to_string(), false, false),
                             }
-                        }
-                        .map_err(|error| crate::posix_errors::path_error(path, error))?;
+                        }?;
                         self.save_compound_output_fd(saved, 2)?;
                         self.share_fd_output_file(1, 2, path, false);
                     }
@@ -372,8 +375,7 @@ impl Executor {
                             self.set_fd_output_file_from_file(1, target.clone(), false, file)
                         }
                         None => self.set_fd_output_file(1, target.clone(), false, append),
-                    }
-                    .map_err(|error| crate::posix_errors::path_error(&target, error))?;
+                    }?;
                     self.share_fd_output_file(1, 2, &target, false);
                 }
                 // Output | Append | ClobberOutput
@@ -551,8 +553,7 @@ impl Executor {
                             self.set_fd_output_file_from_file(fd, target.clone(), fd >= 10, file)
                         }
                         None => self.set_fd_output_file(fd, target.clone(), fd >= 10, append),
-                    }
-                    .map_err(|error| crate::posix_errors::path_error(&target, error))?;
+                    }?;
                 }
             }
         }
