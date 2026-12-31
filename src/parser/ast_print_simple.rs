@@ -216,6 +216,6 @@ impl Printer {
         while text.starts_with(' ') {
             text.remove(0);
         }
-        format!("$({text})")
+        super::command_substitution_text(&text)
     }
 }

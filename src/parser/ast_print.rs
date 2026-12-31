@@ -28,7 +28,6 @@ mod ast_print_redirects;
 #[path = "ast_print_simple.rs"]
 mod ast_print_simple;
 
-use ast_print_helpers::{classify_cond_token, CondToken};
 pub(crate) use ast_print_helpers::{
     heredoc_body_text, heredoc_header, heredoc_redirect_info, print_redirection_text,
 };
@@ -45,36 +44,50 @@ pub(crate) fn arithmetic_command_text(command: &ArithmeticCommand) -> String {
     format!("(({word}))")
 }
 
-/// GNU parse.y:5176 cond_term makes a bare word an implicit unary test.
-/// Classify the rendered words so quoted operators remain operands. Both
-/// the function printer and BASH_COMMAND keep their own word rendering.
+/// GNU parse.y:5080 cond_term and print_cmd.c:881 print_cond_node.
+/// A single word between term boundaries has an implicit -n, even when
+/// that word could be a binary operator elsewhere. Use rendered words so
+/// quotes distinguish literal operands from syntax.
 pub(crate) fn conditional_command_text(words: impl Iterator<Item = String>) -> String {
     let mut text = String::from("[[");
     let mut words = words.peekable();
-    let mut previous = None;
+    let mut term_start = true;
+    let mut inverted = false;
     while let Some(word) = words.next() {
-        let kind = classify_cond_token(Some(&word));
-        if kind == CondToken::Term
+        // The parser usually includes the final delimiter in the arg list.
+        if word == "]]" && words.peek().is_none() {
+            break;
+        }
+        if term_start && word == "!" {
+            // Negation toggles a flag on the following term (parse.y:5123).
+            inverted = !inverted;
+            continue;
+        }
+        if inverted {
+            text.push_str(" !");
+            inverted = false;
+        }
+        if term_start
             && matches!(
-                previous,
-                None | Some(CondToken::Lpar | CondToken::And | CondToken::Or | CondToken::Not)
-            )
-            && matches!(
-                classify_cond_token(words.peek().map(String::as_str)),
-                CondToken::End | CondToken::Rpar | CondToken::And | CondToken::Or
+                words.peek().map(String::as_str),
+                None | Some("]]" | ")" | "&&" | "||")
             )
         {
             text.push_str(" -n");
         }
         text.push(' ');
         text.push_str(&word);
-        previous = Some(kind);
+        term_start = matches!(word.as_str(), "(" | "&&" | "||");
     }
-    // The parser normally includes the closing delimiter as the final word.
-    if previous != Some(CondToken::End) {
-        text.push_str(" ]]");
-    }
+    text.push_str(" ]]");
     text
+}
+
+/// GNU parse.y:4636 parse_comsub separates a leading parenthesis from
+/// the opener so an arithmetic command cannot turn into an expansion.
+pub(crate) fn command_substitution_text(body: &str) -> String {
+    let separator = if body.starts_with('(') { " " } else { "" };
+    format!("$({separator}{body})")
 }
 
 const INDENTATION_AMOUNT: i32 = 4;

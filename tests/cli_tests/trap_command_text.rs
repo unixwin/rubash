@@ -85,3 +85,41 @@ fn err_sees_the_same_arithmetic_spelling_without_changing_status() {
         1,
     );
 }
+
+#[test]
+fn extdebug_skips_only_the_two_space_command() {
+    let trap = r#"shopt -s extdebug
+trap '[[ "$BASH_COMMAND" != "((  ))" ]]' DEBUG"#;
+    check(&format!("{trap}\n((  ))"), "", 0);
+    check(&format!("{trap}\n(())"), "", 1);
+}
+
+#[test]
+fn debug_preserves_trailing_tabs_in_arithmetic_for_sections() {
+    check(
+        &format!("{DEBUG}for ((\ti=\"0\"\t;\ti<1\t;\ti++\t)); do :; done"),
+        "<((i=0\t))>\n<((i<1\t))>\n<:>\n<((i++\t))>\n<((i<1\t))>\n",
+        0,
+    );
+}
+
+#[test]
+fn debug_distinguishes_bare_words_from_operators_by_position() {
+    check(
+        &format!("{DEBUG}[[ ! ! == && a == ! || ! -eq ]]"),
+        "<[[ -n == && a == ! || ! -n -eq ]]>\n",
+        1,
+    );
+}
+
+#[test]
+fn debug_renders_arithmetic_and_conditions_nested_in_substitutions() {
+    check(
+        &format!(
+            r#"{DEBUG}echo "$( [[ x ]] && echo yes )"
+echo "$( ((  )) || echo no )""#
+        ),
+        "<echo \"$([[ -n x ]] && echo yes)\">\nyes\n<echo \"$( ((  )) || echo no)\">\nno\n",
+        0,
+    );
+}

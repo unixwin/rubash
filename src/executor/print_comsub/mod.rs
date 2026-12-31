@@ -58,6 +58,9 @@
 //! DEBUG-trap `$BASH_COMMAND` exposure.
 
 use super::*;
+use crate::parser::ast_print::{
+    arithmetic_command_text, command_substitution_text, conditional_command_text,
+};
 
 mod constructs;
 
@@ -119,7 +122,11 @@ pub(in crate::executor) fn canonicalize_comsub_spans(text: &str) -> String {
         if canonical.is_empty() {
             continue;
         }
-        out = out.replacen(&substitution.text, &format!("$({canonical})"), 1);
+        out = out.replacen(
+            &substitution.text,
+            &command_substitution_text(&canonical),
+            1,
+        );
     }
     out
 }
@@ -442,38 +449,15 @@ impl ComsubPrinter {
             return;
         }
         if let Some(arithmetic) = &command.arithmetic_command {
-            self.cprintf(&crate::parser::ast_print::arithmetic_command_text(
-                arithmetic,
-            ));
+            self.cprintf(&arithmetic_command_text(arithmetic));
             self.print_redirects_of(command);
             return;
         }
         if let Some(conditional) = &command.conditional_command {
-            // print_cmd.c print_cond_command prints the [[ ]] expression
-            // tree; the raw arg sequence carries the operator text.
-            let text = conditional
-                .arg_metadata
-                .iter()
-                .enumerate()
-                .map(|(index, metadata)| {
-                    Self::word_source_text(
-                        conditional
-                            .args
-                            .get(index)
-                            .map(String::as_str)
-                            .unwrap_or(""),
-                        Some(metadata),
-                    )
-                })
-                .collect::<Vec<_>>()
-                .join(" ");
-            // The closing `]]` is kept in the argument list; adding it again
-            // printed `]] ]]`, which does not re-parse.
-            if conditional.args.last().map(String::as_str) == Some("]]") {
-                self.cprintf(&format!("[[ {text}"));
-            } else {
-                self.cprintf(&format!("[[ {text} ]]"));
-            }
+            let words = conditional.args.iter().enumerate().map(|(index, word)| {
+                Self::word_source_text(word, conditional.arg_metadata.get(index))
+            });
+            self.cprintf(&conditional_command_text(words));
             self.print_redirects_of(command);
             return;
         }

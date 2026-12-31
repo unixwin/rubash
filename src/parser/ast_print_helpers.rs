@@ -1,4 +1,4 @@
-//! Redirection/heredoc text helpers, conditional token classification,
+//! Redirection/heredoc text helpers,
 //! ANSI-C span decoding, and top-level `--pretty-print` loop.
 
 use super::*;
@@ -227,105 +227,6 @@ pub(super) fn render_assignment_value(value: &str) -> String {
     } else {
         format!("'{quoted_value}'")
     }
-}
-
-/// Token classes of the flat `[[ ... ]]` argument list used to reproduce
-/// parse.y's bare-term `-n` wrap at print time (see
-/// print_conditional_command). Operator membership follows the exact GNU
-/// tables: test.c:760 test_unop and test.c:707 test_binop.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum CondToken {
-    Lpar,
-    Rpar,
-    And,
-    Or,
-    Not,
-    Unary,
-    Binary,
-    /// The parser keeps the closing `]]` as the final argument.
-    End,
-    Term,
-}
-
-pub(super) fn classify_cond_token(word: Option<&str>) -> CondToken {
-    let Some(word) = word else {
-        return CondToken::End;
-    };
-    match word {
-        "(" => CondToken::Lpar,
-        ")" => CondToken::Rpar,
-        "]]" => CondToken::End,
-        "&&" => CondToken::And,
-        "||" => CondToken::Or,
-        "!" => CondToken::Not,
-        _ => {
-            if cond_test_unop(word) {
-                CondToken::Unary
-            } else if cond_test_binop(word) {
-                CondToken::Binary
-            } else {
-                CondToken::Term
-            }
-        }
-    }
-}
-
-/// test.c:760 test_unop: `-` + one of the test unary letters (two chars).
-fn cond_test_unop(op: &str) -> bool {
-    let bytes = op.as_bytes();
-    bytes.len() == 2
-        && bytes[0] == b'-'
-        && matches!(
-            bytes[1],
-            b'a' | b'b'
-                | b'c'
-                | b'd'
-                | b'e'
-                | b'f'
-                | b'g'
-                | b'h'
-                | b'k'
-                | b'n'
-                | b'o'
-                | b'p'
-                | b'r'
-                | b's'
-                | b't'
-                | b'u'
-                | b'v'
-                | b'w'
-                | b'x'
-                | b'z'
-                | b'G'
-                | b'L'
-                | b'O'
-                | b'S'
-                | b'N'
-                | b'R'
-        )
-}
-
-/// test.c:707 test_binop: `=`, `<`, `>`, `==`, `!=`, `=~`, `!~` plus the
-/// four-letter forms -nt -ot -lt -gt -eq -ef -ne -ge -le.
-fn cond_test_binop(op: &str) -> bool {
-    matches!(
-        op,
-        "=" | "<"
-            | ">"
-            | "=="
-            | "!="
-            | "=~"
-            | "!~"
-            | "-nt"
-            | "-ot"
-            | "-lt"
-            | "-gt"
-            | "-eq"
-            | "-ef"
-            | "-ne"
-            | "-ge"
-            | "-le"
-    )
 }
 
 /// GNU parse.y read_token_word (5566-5575, sh_single_quote) decodes an

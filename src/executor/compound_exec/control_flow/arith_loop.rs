@@ -48,35 +48,40 @@ impl Executor {
         // omitted sections. execute_cmd.c:3163 eval_arith_for_expr prints
         // each reached section as ((word)) before its DEBUG trap. Recheck
         // the trap on every visit, since the body can install or remove it.
-        let debug_section = |executor: &mut Executor, seam, expression: &str| {
-            let active = crate::builtins::trap::has_active_trap_action(
-                &executor.shell_state.env_vars,
-                "DEBUG",
-                "__RUBASH_TRAP_DEBUG",
-            );
-            if !((active && executor.debug_trap_in_scope()) || executor.debugger_session_here()) {
-                return Ok(false);
-            }
-            restore_for_line(executor);
-            let word = if expression.is_empty() {
-                "1"
-            } else {
-                expression
-            };
-            // Under extdebug a skipped section evaluates to zero. On an
-            // unwind, balance the loop's entry increment (#1911).
-            match executor.run_debug_trap(seam, &format!("(({word}))")) {
-                Ok(outcome) => Ok(outcome.is_some()),
-                Err(error) => {
-                    executor.shell_state.loop_depth -= 1;
-                    Err(error)
+        let debug_section =
+            |executor: &mut Executor, seam, raw: &str| {
+                let active = crate::builtins::trap::has_active_trap_action(
+                    &executor.shell_state.env_vars,
+                    "DEBUG",
+                    "__RUBASH_TRAP_DEBUG",
+                );
+                if !((active && executor.debug_trap_in_scope()) || executor.debugger_session_here())
+                {
+                    return Ok(false);
                 }
-            }
-        };
+                restore_for_line(executor);
+                // make_cmd.c:254 skips only leading blanks. The evaluator's
+                // input has already lost tabs, so start from the raw section.
+                // Use the quote-removal arm of subst.c:3981 expand_arith_string
+                // without executing substitutions a second time for display.
+                let section = raw.trim_start_matches([' ', '\t']);
+                let word = crate::executor::arithmetic::arith_string_quote_removal(
+                    if section.is_empty() { "1" } else { section },
+                );
+                // Under extdebug a skipped section evaluates to zero. On an
+                // unwind, balance the loop's entry increment (#1911).
+                match executor.run_debug_trap(seam, &format!("(({word}))")) {
+                    Ok(outcome) => Ok(outcome.is_some()),
+                    Err(error) => {
+                        executor.shell_state.loop_depth -= 1;
+                        Err(error)
+                    }
+                }
+            };
         let init_skipped = debug_section(
             self,
             crate::debugger::SeamKind::ArithForInit,
-            &arithmetic.init,
+            &arithmetic.init_metadata.expression,
         )?;
         if !init_skipped && arithmetic.init.trim().is_empty() {
             // GNU eval_arith_for_expr is called for an empty init word too,
@@ -134,7 +139,7 @@ impl Executor {
             let test_skipped = debug_section(
                 self,
                 crate::debugger::SeamKind::ArithForTest,
-                &arithmetic.test,
+                &arithmetic.test_metadata.expression,
             )?;
             // rubash#2838: GNU execute_cmd.c:3252-3256
             // execute_arith_for_command — a stop in the test set
@@ -280,7 +285,7 @@ impl Executor {
             let update_skipped = debug_section(
                 self,
                 crate::debugger::SeamKind::ArithForUpdate,
-                &arithmetic.update,
+                &arithmetic.update_metadata.expression,
             )?;
             if !update_skipped && update_empty {
                 // GNU calls eval_arith_for_expr for the empty step word too;
