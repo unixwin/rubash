@@ -1,0 +1,199 @@
+case,revision,repeat,exit,stdout,stderr,file_out
+bare,main,1,0,b'',b'',None
+bare,head,1,0,b'',b'',None
+bare,main,2,0,b'',b'',None
+bare,head,2,0,b'',b'',None
+bare,main,3,0,b'',b'',None
+bare,head,3,0,b'',b'',None
+long,main,1,0,b'',b'',None
+long,head,1,0,b'',b'',None
+long,main,2,0,b'',b'',None
+long,head,2,0,b'',b'',None
+long,main,3,0,b'',b'',None
+long,head,3,0,b'',b'',None
+pid,main,1,0,b'',b'',None
+pid,head,1,0,b'',b'',None
+pid,main,2,0,b'',b'',None
+pid,head,2,0,b'',b'',None
+pid,main,3,0,b'',b'',None
+pid,head,3,0,b'',b'',None
+running,main,1,0,b'',b'',None
+running,head,1,0,b'',b'',None
+running,main,2,0,b'',b'',None
+running,head,2,0,b'',b'',None
+running,main,3,0,b'',b'',None
+running,head,3,0,b'',b'',None
+stopped,main,1,0,b'',b'',None
+stopped,head,1,0,b'',b'',None
+stopped,main,2,0,b'',b'',None
+stopped,head,2,0,b'',b'',None
+stopped,main,3,0,b'',b'',None
+stopped,head,3,0,b'',b'',None
+changed,main,1,0,b'',b'',None
+changed,head,1,0,b'',b'',None
+changed,main,2,0,b'',b'',None
+changed,head,2,0,b'',b'',None
+changed,main,3,0,b'',b'',None
+changed,head,3,0,b'',b'',None
+cluster,main,1,0,b'',b'',None
+cluster,head,1,0,b'',b'',None
+cluster,main,2,0,b'',b'',None
+cluster,head,2,0,b'',b'',None
+cluster,main,3,0,b'',b'',None
+cluster,head,3,0,b'',b'',None
+split,main,1,0,b'',b'',None
+split,head,1,0,b'',b'',None
+split,main,2,0,b'',b'',None
+split,head,2,0,b'',b'',None
+split,main,3,0,b'',b'',None
+split,head,3,0,b'',b'',None
+invalid,main,1,2,b'',b'case.sh: line 1: jobs: -z: invalid option\njobs: usage: jobs [-lnprs] [jobspec ...] or jobs -x command [args]\n',None
+invalid,head,1,2,b'',b'case.sh: line 1: jobs: -z: invalid option\njobs: usage: jobs [-lnprs] [jobspec ...] or jobs -x command [args]\n',None
+invalid,main,2,2,b'',b'case.sh: line 1: jobs: -z: invalid option\njobs: usage: jobs [-lnprs] [jobspec ...] or jobs -x command [args]\n',None
+invalid,head,2,2,b'',b'case.sh: line 1: jobs: -z: invalid option\njobs: usage: jobs [-lnprs] [jobspec ...] or jobs -x command [args]\n',None
+invalid,main,3,2,b'',b'case.sh: line 1: jobs: -z: invalid option\njobs: usage: jobs [-lnprs] [jobspec ...] or jobs -x command [args]\n',None
+invalid,head,3,2,b'',b'case.sh: line 1: jobs: -z: invalid option\njobs: usage: jobs [-lnprs] [jobspec ...] or jobs -x command [args]\n',None
+missing,main,1,1,b'',b'case.sh: line 1: jobs: %99: no such job\n',None
+missing,head,1,1,b'',b'case.sh: line 1: jobs: %99: no such job\n',None
+missing,main,2,1,b'',b'case.sh: line 1: jobs: %99: no such job\n',None
+missing,head,2,1,b'',b'case.sh: line 1: jobs: %99: no such job\n',None
+missing,main,3,1,b'',b'case.sh: line 1: jobs: %99: no such job\n',None
+missing,head,3,1,b'',b'case.sh: line 1: jobs: %99: no such job\n',None
+execute,main,1,0,b'ok\n',b'',None
+execute,head,1,0,b'ok\n',b'',None
+execute,main,2,0,b'ok\n',b'',None
+execute,head,2,0,b'ok\n',b'',None
+execute,main,3,0,b'ok\n',b'',None
+execute,head,3,0,b'ok\n',b'',None
+endopts,main,1,0,b'',b'',None
+endopts,head,1,0,b'',b'',None
+endopts,main,2,0,b'',b'',None
+endopts,head,2,0,b'',b'',None
+endopts,main,3,0,b'',b'',None
+endopts,head,3,0,b'',b'',None
+devnull,main,1,0,b'',b'',None
+devnull,head,1,0,b'',b'',None
+devnull,main,2,0,b'',b'',None
+devnull,head,2,0,b'',b'',None
+devnull,main,3,0,b'',b'',None
+devnull,head,3,0,b'',b'',None
+live,main,1,0,b'found\n',b'',None
+live,head,1,0,b'found\n',b'',None
+live,main,2,0,b'found\n',b'',None
+live,head,2,0,b'found\n',b'',None
+live,main,3,0,b'found\n',b'',None
+live,head,3,0,b'found\n',b'',None
+reaped,main,1,0,b'',b'',None
+reaped,head,1,0,b'',b'',None
+reaped,main,2,0,b'',b'',None
+reaped,head,2,0,b'',b'',None
+reaped,main,3,0,b'',b'',None
+reaped,head,3,0,b'',b'',None
+via_args,main,1,0,b'',b'',None
+via_args,head,1,0,b'',b'',None
+via_args,main,2,0,b'',b'',None
+via_args,head,2,0,b'',b'',None
+via_args,main,3,0,b'',b'',None
+via_args,head,3,0,b'',b'',None
+shadow,main,1,0,b'shadow\n',b'',None
+shadow,head,1,0,b'shadow\n',b'',None
+shadow,main,2,0,b'shadow\n',b'',None
+shadow,head,2,0,b'shadow\n',b'',None
+shadow,main,3,0,b'shadow\n',b'',None
+shadow,head,3,0,b'shadow\n',b'',None
+errexit,main,1,0,b'continued\n',b'',None
+errexit,head,1,0,b'continued\n',b'',None
+errexit,main,2,0,b'continued\n',b'',None
+errexit,head,2,0,b'continued\n',b'',None
+errexit,main,3,0,b'continued\n',b'',None
+errexit,head,3,0,b'continued\n',b'',None
+pipeline,main,1,0,b'0 1\n',b'',None
+pipeline,head,1,0,b'0 1\n',b'',None
+pipeline,main,2,0,b'0 1\n',b'',None
+pipeline,head,2,0,b'0 1\n',b'',None
+pipeline,main,3,0,b'0 1\n',b'',None
+pipeline,head,3,0,b'0 1\n',b'',None
+subshell,main,1,0,b'child\n',b'',None
+subshell,head,1,0,b'child\n',b'',None
+subshell,main,2,0,b'child\n',b'',None
+subshell,head,2,0,b'child\n',b'',None
+subshell,main,3,0,b'child\n',b'',None
+subshell,head,3,0,b'child\n',b'',None
+truncate,main,1,0,b'',b'',b''
+truncate,head,1,0,b'',b'',b''
+truncate,main,2,0,b'',b'',b''
+truncate,head,2,0,b'',b'',b''
+truncate,main,3,0,b'',b'',b''
+truncate,head,3,0,b'',b'',b''
+append,main,1,0,b'',b'',b'seed'
+append,head,1,0,b'',b'',b'seed'
+append,main,2,0,b'',b'',b'seed'
+append,head,2,0,b'',b'',b'seed'
+append,main,3,0,b'',b'',b'seed'
+append,head,3,0,b'',b'',b'seed'
+noclobber,main,1,1,b'',b'case.sh: line 1: out: cannot overwrite existing file\n',b'seed'
+noclobber,head,1,1,b'',b'case.sh: line 1: out: cannot overwrite existing file\n',b'seed'
+noclobber,main,2,1,b'',b'case.sh: line 1: out: cannot overwrite existing file\n',b'seed'
+noclobber,head,2,1,b'',b'case.sh: line 1: out: cannot overwrite existing file\n',b'seed'
+noclobber,main,3,1,b'',b'case.sh: line 1: out: cannot overwrite existing file\n',b'seed'
+noclobber,head,3,1,b'',b'case.sh: line 1: out: cannot overwrite existing file\n',b'seed'
+bad_sink,main,1,1,b'',b'case.sh: line 1: missing/out: No such file or directory\n',None
+bad_sink,head,1,1,b'',b'case.sh: line 1: missing/out: No such file or directory\n',None
+bad_sink,main,2,1,b'',b'case.sh: line 1: missing/out: No such file or directory\n',None
+bad_sink,head,2,1,b'',b'case.sh: line 1: missing/out: No such file or directory\n',None
+bad_sink,main,3,1,b'',b'case.sh: line 1: missing/out: No such file or directory\n',None
+bad_sink,head,3,1,b'',b'case.sh: line 1: missing/out: No such file or directory\n',None
+closed,main,1,0,b'',b'',None
+closed,head,1,0,b'',b'',None
+closed,main,2,0,b'',b'',None
+closed,head,2,0,b'',b'',None
+closed,main,3,0,b'',b'',None
+closed,head,3,0,b'',b'',None
+bad_form,main,1,1,b'',"b""case.sh: line 1: jobs: no other options allowed with `-x'\n""",None
+bad_form,head,1,1,b'',"b""case.sh: line 1: jobs: no other options allowed with `-x'\n""",None
+bad_form,main,2,1,b'',"b""case.sh: line 1: jobs: no other options allowed with `-x'\n""",None
+bad_form,head,2,1,b'',"b""case.sh: line 1: jobs: no other options allowed with `-x'\n""",None
+bad_form,main,3,1,b'',"b""case.sh: line 1: jobs: no other options allowed with `-x'\n""",None
+bad_form,head,3,1,b'',"b""case.sh: line 1: jobs: no other options allowed with `-x'\n""",None
+x_first,main,1,0,b'ok\n',b'',None
+x_first,head,1,0,b'ok\n',b'',None
+x_first,main,2,0,b'ok\n',b'',None
+x_first,head,2,0,b'ok\n',b'',None
+x_first,main,3,0,b'ok\n',b'',None
+x_first,head,3,0,b'ok\n',b'',None
+after_end,main,1,1,b'',"b""case.sh: line 1: jobs: warning: -r: job specification requires leading `%'\ncase.sh: line 1: jobs: -r: no such job\n""",None
+after_end,head,1,1,b'',"b""case.sh: line 1: jobs: warning: -r: job specification requires leading `%'\ncase.sh: line 1: jobs: -r: no such job\n""",None
+after_end,main,2,1,b'',"b""case.sh: line 1: jobs: warning: -r: job specification requires leading `%'\ncase.sh: line 1: jobs: -r: no such job\n""",None
+after_end,head,2,1,b'',"b""case.sh: line 1: jobs: warning: -r: job specification requires leading `%'\ncase.sh: line 1: jobs: -r: no such job\n""",None
+after_end,main,3,1,b'',"b""case.sh: line 1: jobs: warning: -r: job specification requires leading `%'\ncase.sh: line 1: jobs: -r: no such job\n""",None
+after_end,head,3,1,b'',"b""case.sh: line 1: jobs: warning: -r: job specification requires leading `%'\ncase.sh: line 1: jobs: -r: no such job\n""",None
+bare_dash,main,1,1,b'',"b""case.sh: line 1: jobs: warning: -: job specification requires leading `%'\ncase.sh: line 1: jobs: -: no such job\n""",None
+bare_dash,head,1,1,b'',"b""case.sh: line 1: jobs: warning: -: job specification requires leading `%'\ncase.sh: line 1: jobs: -: no such job\n""",None
+bare_dash,main,2,1,b'',"b""case.sh: line 1: jobs: warning: -: job specification requires leading `%'\ncase.sh: line 1: jobs: -: no such job\n""",None
+bare_dash,head,2,1,b'',"b""case.sh: line 1: jobs: warning: -: job specification requires leading `%'\ncase.sh: line 1: jobs: -: no such job\n""",None
+bare_dash,main,3,1,b'',"b""case.sh: line 1: jobs: warning: -: job specification requires leading `%'\ncase.sh: line 1: jobs: -: no such job\n""",None
+bare_dash,head,3,1,b'',"b""case.sh: line 1: jobs: warning: -: job specification requires leading `%'\ncase.sh: line 1: jobs: -: no such job\n""",None
+empty_arg,main,1,1,b'',"b""case.sh: line 1: jobs: warning: : job specification requires leading `%'\ncase.sh: line 1: jobs: : no such job\n""",None
+empty_arg,head,1,1,b'',"b""case.sh: line 1: jobs: warning: : job specification requires leading `%'\ncase.sh: line 1: jobs: : no such job\n""",None
+empty_arg,main,2,1,b'',"b""case.sh: line 1: jobs: warning: : job specification requires leading `%'\ncase.sh: line 1: jobs: : no such job\n""",None
+empty_arg,head,2,1,b'',"b""case.sh: line 1: jobs: warning: : job specification requires leading `%'\ncase.sh: line 1: jobs: : no such job\n""",None
+empty_arg,main,3,1,b'',"b""case.sh: line 1: jobs: warning: : job specification requires leading `%'\ncase.sh: line 1: jobs: : no such job\n""",None
+empty_arg,head,3,1,b'',"b""case.sh: line 1: jobs: warning: : job specification requires leading `%'\ncase.sh: line 1: jobs: : no such job\n""",None
+help,main,1,2,"b""jobs: jobs [-lnprs] [jobspec ...] or jobs -x command [args]\n    Display status of jobs.\n    \n    Lists the active jobs.  JOBSPEC restricts output to that job.\n    Without options, the status of all active jobs is displayed.\n    \n    Options:\n      -l\tlists process IDs in addition to the normal information\n      -n\tlists only processes that have changed status since the last\n    \t\tnotification\n      -p\tlists process IDs only\n      -r\trestrict output to running jobs\n      -s\trestrict output to stopped jobs\n    \n    If -x is supplied, COMMAND is run after all job specifications that\n    appear in ARGS have been replaced with the process ID of that job's\n    process group leader.\n    \n    Exit Status:\n    Returns success unless an invalid option is given or an error occurs.\n    If -x is used, returns the exit status of COMMAND.\n""",b'',None
+help,head,1,2,"b""jobs: jobs [-lnprs] [jobspec ...] or jobs -x command [args]\n    Display status of jobs.\n    \n    Lists the active jobs.  JOBSPEC restricts output to that job.\n    Without options, the status of all active jobs is displayed.\n    \n    Options:\n      -l\tlists process IDs in addition to the normal information\n      -n\tlists only processes that have changed status since the last\n    \t\tnotification\n      -p\tlists process IDs only\n      -r\trestrict output to running jobs\n      -s\trestrict output to stopped jobs\n    \n    If -x is supplied, COMMAND is run after all job specifications that\n    appear in ARGS have been replaced with the process ID of that job's\n    process group leader.\n    \n    Exit Status:\n    Returns success unless an invalid option is given or an error occurs.\n    If -x is used, returns the exit status of COMMAND.\n""",b'',None
+help,main,2,2,"b""jobs: jobs [-lnprs] [jobspec ...] or jobs -x command [args]\n    Display status of jobs.\n    \n    Lists the active jobs.  JOBSPEC restricts output to that job.\n    Without options, the status of all active jobs is displayed.\n    \n    Options:\n      -l\tlists process IDs in addition to the normal information\n      -n\tlists only processes that have changed status since the last\n    \t\tnotification\n      -p\tlists process IDs only\n      -r\trestrict output to running jobs\n      -s\trestrict output to stopped jobs\n    \n    If -x is supplied, COMMAND is run after all job specifications that\n    appear in ARGS have been replaced with the process ID of that job's\n    process group leader.\n    \n    Exit Status:\n    Returns success unless an invalid option is given or an error occurs.\n    If -x is used, returns the exit status of COMMAND.\n""",b'',None
+help,head,2,2,"b""jobs: jobs [-lnprs] [jobspec ...] or jobs -x command [args]\n    Display status of jobs.\n    \n    Lists the active jobs.  JOBSPEC restricts output to that job.\n    Without options, the status of all active jobs is displayed.\n    \n    Options:\n      -l\tlists process IDs in addition to the normal information\n      -n\tlists only processes that have changed status since the last\n    \t\tnotification\n      -p\tlists process IDs only\n      -r\trestrict output to running jobs\n      -s\trestrict output to stopped jobs\n    \n    If -x is supplied, COMMAND is run after all job specifications that\n    appear in ARGS have been replaced with the process ID of that job's\n    process group leader.\n    \n    Exit Status:\n    Returns success unless an invalid option is given or an error occurs.\n    If -x is used, returns the exit status of COMMAND.\n""",b'',None
+help,main,3,2,"b""jobs: jobs [-lnprs] [jobspec ...] or jobs -x command [args]\n    Display status of jobs.\n    \n    Lists the active jobs.  JOBSPEC restricts output to that job.\n    Without options, the status of all active jobs is displayed.\n    \n    Options:\n      -l\tlists process IDs in addition to the normal information\n      -n\tlists only processes that have changed status since the last\n    \t\tnotification\n      -p\tlists process IDs only\n      -r\trestrict output to running jobs\n      -s\trestrict output to stopped jobs\n    \n    If -x is supplied, COMMAND is run after all job specifications that\n    appear in ARGS have been replaced with the process ID of that job's\n    process group leader.\n    \n    Exit Status:\n    Returns success unless an invalid option is given or an error occurs.\n    If -x is used, returns the exit status of COMMAND.\n""",b'',None
+help,head,3,2,"b""jobs: jobs [-lnprs] [jobspec ...] or jobs -x command [args]\n    Display status of jobs.\n    \n    Lists the active jobs.  JOBSPEC restricts output to that job.\n    Without options, the status of all active jobs is displayed.\n    \n    Options:\n      -l\tlists process IDs in addition to the normal information\n      -n\tlists only processes that have changed status since the last\n    \t\tnotification\n      -p\tlists process IDs only\n      -r\trestrict output to running jobs\n      -s\trestrict output to stopped jobs\n    \n    If -x is supplied, COMMAND is run after all job specifications that\n    appear in ARGS have been replaced with the process ID of that job's\n    process group leader.\n    \n    Exit Status:\n    Returns success unless an invalid option is given or an error occurs.\n    If -x is used, returns the exit status of COMMAND.\n""",b'',None
+retired,main,1,127,b'[1]+  Done                       sleep 0.02\n',b'case.sh: line 5: wait: %1: no such job\n',None
+retired,head,1,127,b'[1]+  Done                       sleep 0.02\n',b'case.sh: line 5: wait: %1: no such job\n',None
+retired,main,2,127,b'[1]+  Done                       sleep 0.02\n',b'case.sh: line 5: wait: %1: no such job\n',None
+retired,head,2,127,b'[1]+  Done                       sleep 0.02\n',b'case.sh: line 5: wait: %1: no such job\n',None
+retired,main,3,127,b'[1]+  Done                       sleep 0.02\n',b'case.sh: line 5: wait: %1: no such job\n',None
+retired,head,3,127,b'[1]+  Done                       sleep 0.02\n',b'case.sh: line 5: wait: %1: no such job\n',None
+coproc_eof,main,1,0,b'read=0:data\nwait=0\n',b'',None
+coproc_eof,head,1,0,b'read=0:data\nwait=0\n',b'',None
+coproc_eof,main,2,0,b'read=0:data\nwait=0\n',b'',None
+coproc_eof,head,2,0,b'read=0:data\nwait=0\n',b'',None
+coproc_eof,main,3,0,b'read=0:data\nwait=0\n',b'',None
+coproc_eof,head,3,0,b'read=0:data\nwait=0\n',b'',None

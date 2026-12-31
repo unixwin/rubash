@@ -4,6 +4,7 @@ import argparse
 import csv
 import itertools
 import random
+import resource
 import statistics
 import subprocess
 import sys
@@ -30,8 +31,9 @@ CASES = {
 }
 
 
-def shell_file(name):
+def shell_file(name, scale):
     count, body = CASES[name]
+    count *= scale
     loop = f'for i in {{1..{count}}}; do {body}; done\nrc=$?\n'
     if name == "live":
         # Report the expected PID, then require every listing to reproduce it.
@@ -43,21 +45,28 @@ def shell_file(name):
     return loop + f'[[ $i == {count} ]] || exit 92\nexit "$rc"\n'
 
 
-def measure(binary, name, directory):
+def measure(binary, name, directory, scale):
     env = {"HOME": directory, "PATH": "/usr/bin:/bin", "LC_ALL": "C"}
+    if scale > 1:
+        before = resource.getrusage(resource.RUSAGE_CHILDREN)
     start = time.perf_counter_ns()
     p = subprocess.run([binary, name + ".sh"], cwd=directory, env=env,
                        stdin=subprocess.DEVNULL, capture_output=True, timeout=15)
     elapsed = time.perf_counter_ns() - start
+    timings = [elapsed]
+    if scale > 1:
+        after = resource.getrusage(resource.RUSAGE_CHILDREN)
+        cpu = (after.ru_utime - before.ru_utime) + (after.ru_stime - before.ru_stime)
+        timings.append(round(cpu * 1e9))
     expected = b""
     if name == "live":
         pid = p.stdout.partition(b"\n")[0]
         if not pid.isdigit() or int(pid) <= 0:
             raise ValueError((name, p))
-        expected = (pid + b"\n") * (1 + CASES[name][0])
+        expected = (pid + b"\n") * (1 + scale * CASES[name][0])
     if p.returncode or p.stderr or p.stdout != expected:
         raise ValueError((name, p))
-    return elapsed
+    return timings
 
 
 def main():
@@ -66,6 +75,8 @@ def main():
     parser.add_argument("--head", type=Path)
     parser.add_argument("--base", type=Path)
     parser.add_argument("--rounds", type=int, default=24)
+    parser.add_argument("--scale", type=int, choices=(1, 10), default=1,
+                        help="use 10 for longer loops and extra child CPU accounting")
     args = parser.parse_args()
     builds = {k: v.resolve(strict=True) for k, v in vars(args).items()
               if isinstance(v, Path)}
@@ -75,22 +86,25 @@ def main():
     samples = {(k, b): [] for k in CASES for b in builds}
     rng = random.Random(5538)
     writer = csv.writer(sys.stdout, lineterminator="\n")
-    writer.writerow(["case", "round", "position", "revision", "elapsed_ns"])
+    columns = ["case", "round", "position", "revision", "elapsed_ns"]
+    if args.scale > 1:
+        columns.append("cpu_ns")
+    writer.writerow(columns)
     with tempfile.TemporaryDirectory() as directory:
         for name in CASES:
-            (Path(directory) / (name + ".sh")).write_text(shell_file(name))
+            (Path(directory) / (name + ".sh")).write_text(shell_file(name, args.scale))
             for binary in builds.values():
                 for _ in range(2):
-                    measure(binary, name, directory)
+                    measure(binary, name, directory, args.scale)
         for i in range(args.rounds):
             names = list(CASES)
             rng.shuffle(names)
             for name in names:
                 order = orders[(i + list(CASES).index(name)) % len(orders)]
                 for slot, rev in enumerate(order, 1):
-                    ns = measure(builds[rev], name, directory)
-                    writer.writerow([name, i + 1, slot, rev, ns])
-                    samples[name, rev].append(ns)
+                    times = measure(builds[rev], name, directory, args.scale)
+                    writer.writerow([name, i + 1, slot, rev, *times])
+                    samples[name, rev].append(times[0])
             sys.stdout.flush()
     for name in CASES:
         ms = {b: round(statistics.median(samples[name, b]) / 1e6, 4) for b in builds}

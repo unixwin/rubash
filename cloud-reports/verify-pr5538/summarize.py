@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Recompute the report table from the interleaved timing CSV on stdin."""
+"""Check the balanced build orders and regenerate the Markdown timing tables."""
 import csv
 import sys
 from collections import Counter, defaultdict
@@ -9,18 +9,28 @@ from statistics import median
 from benchmark import CASES
 
 cases = defaultdict(dict)
-for row in csv.DictReader(sys.stdin):
+reader = csv.DictReader(sys.stdin)
+extended = "cpu_ns" in (reader.fieldnames or [])
+for row in reader:
     case = cases[row["case"]]
     key = int(row["round"]), row["revision"]
-    if key in case or int(row["elapsed_ns"]) <= 0:
+    times = [int(row["elapsed_ns"])]
+    if extended:
+        times.append(int(row["cpu_ns"]))
+    if key in case or min(times) <= 0:
         raise ValueError(row)
-    case[key] = int(row["position"]), int(row["elapsed_ns"])
+    case[key] = (int(row["position"]), *times)
 
 labels = ("main", "head", "base")
 if set(cases) != set(CASES):
     raise ValueError("Unexpected set of cases")
-print("| Loop body | Trips | Main ms | Head ms | Base ms | Main / head | Base / head | Wins vs main | Wins vs base |")
-print("|---|---:|---:|---:|---:|---:|---:|---:|---:|")
+if extended:
+    print("| Loop body | Trips | Main wall | Head wall | Base wall | Main CPU | Head CPU | Base CPU | CPU wins vs main | CPU wins vs base |")
+    print("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
+else:
+    print("| Loop body | Trips | Main ms | Head ms | Base ms | Main / head | Base / head | Wins vs main | Wins vs base |")
+    print("|---|---:|---:|---:|---:|---:|---:|---:|---:|")
+
 for name, (count, body) in CASES.items():
     rows = cases[name]
     rounds = range(1, max(r for r, rev in rows) + 1)
@@ -30,7 +40,13 @@ for name, (count, body) in CASES.items():
             or len(set(positions.values())) != 1):
         raise ValueError(f"Unbalanced build orders for {name}")
     main, head, base = (median(rows[r, rev][1] for r in rounds) / 1e6 for rev in labels)
-    wins = [sum(rows[r, "head"][1] < rows[r, rev][1] for r in rounds)
+    if extended:
+        count *= 10
+        extra = " | ".join(f"{median(rows[r, rev][2] for r in rounds) / 1e6:.3f}"
+                           for rev in labels)
+    else:
+        extra = f"{main/head:.3f}× | {base/head:.3f}×"
+    wins = [sum(rows[r, "head"][-1] < rows[r, rev][-1] for r in rounds)
             for rev in ("main", "base")]
-    print(f"| `{body}` | {count} | {main:.3f} | {head:.3f} | {base:.3f} | {main/head:.3f}× | "
-          f"{base/head:.3f}× | {wins[0]}/{len(rounds)} | {wins[1]}/{len(rounds)} |")
+    print(f"| `{body}` | {count} | {main:.3f} | {head:.3f} | {base:.3f} | {extra} | "
+          f"{wins[0]}/{len(rounds)} | {wins[1]}/{len(rounds)} |")
