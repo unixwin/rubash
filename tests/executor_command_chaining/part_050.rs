@@ -38,7 +38,7 @@ fn test_break_outside_loop_redirects_stderr() {
     assert_eq!(fs::read_to_string(output_path).unwrap(), "0\n");
     assert!(fs::read_to_string(error_path)
         .unwrap()
-        .contains("break: only meaningful in a `for', `while', or `until' loop"));
+        .contains("break: only meaningful in a `for', `while', `until', or `select' loop"));
     let _ = fs::remove_file(output_path);
     let _ = fs::remove_file(error_path);
 }

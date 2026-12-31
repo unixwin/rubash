@@ -5,6 +5,15 @@ enum SelectBodyFlow {
     BreakLoop,
 }
 
+// Only EOF moves the final newline to the menu stream (5.4-devel B43).
+// Keep timeouts and descriptor errors distinct even when REPLY is empty.
+#[derive(PartialEq, Eq)]
+enum SelectReadEnd {
+    Record,
+    Eof,
+    Failed,
+}
+
 impl Executor {
     pub(in crate::executor) fn execute_select_command(
         &mut self,
@@ -288,7 +297,7 @@ impl Executor {
             write!(&mut prompt, "{ps3}")?;
             self.write_default_stderr(&prompt)?;
 
-            let (input, at_eof) = self.read_select_line(has_stdin, &mut stdin_offset);
+            let (input, end) = self.read_select_line(has_stdin, &mut stdin_offset);
             // GNU builtins/read.def:987-1011 (no NAMEs, non-raw call from
             // select_query): every read attempt lands in REPLY verbatim —
             // no IFS strip — with backslash unescaping, including the
@@ -310,11 +319,13 @@ impl Executor {
                 return Ok(());
             }
             set_session_env("REPLY", &reply);
-            if at_eof {
-                // GNU zread/read.def: an unterminated tail still binds
-                // REPLY but fails the read, so the menu is done — stdout
-                // newline, status 1, no body run.
-                let _ = self.write_default_stdout(b"\n");
+            if end != SelectReadEnd::Record {
+                // An unterminated tail still binds REPLY before the query fails.
+                if end == SelectReadEnd::Eof {
+                    let _ = self.write_default_stderr(b"\n");
+                } else {
+                    let _ = self.write_default_stdout(b"\n");
+                }
                 self.exit_code = 1;
                 return Ok(());
             }
@@ -405,7 +416,11 @@ impl Executor {
         }
     }
 
-    fn read_select_line(&mut self, has_stdin: bool, stdin_offset: &mut usize) -> (String, bool) {
+    fn read_select_line(
+        &mut self,
+        has_stdin: bool,
+        stdin_offset: &mut usize,
+    ) -> (String, SelectReadEnd) {
         // Logical line for select_query's read_builtin(NULL) call: GNU
         // builtins/read.def:802-830 reads char-by-char (non-raw), so a
         // `\<newline>` pair vanishes and reading continues with the next
@@ -417,13 +432,10 @@ impl Executor {
         // whitespace intact.
         let mut logical = String::new();
         loop {
-            let (physical, at_eof) = match self.read_select_physical_line(has_stdin, stdin_offset) {
-                None => return (logical, true),
-                Some(pair) => pair,
-            };
+            let (physical, end) = self.read_select_physical_line(has_stdin, stdin_offset);
             logical.push_str(&physical);
-            if at_eof {
-                return (logical, true);
+            if end != SelectReadEnd::Record {
+                return (logical, end);
             }
             if trailing_backslash_run(&logical) % 2 == 1 {
                 // GNU backs up over the CTLESC: drop the continuating
@@ -431,7 +443,7 @@ impl Executor {
                 logical.pop();
                 continue;
             }
-            return (logical, false);
+            return (logical, end);
         }
     }
 
@@ -439,11 +451,12 @@ impl Executor {
         &mut self,
         has_stdin: bool,
         stdin_offset: &mut usize,
-    ) -> Option<(String, bool)> {
+    ) -> (String, SelectReadEnd) {
+        use SelectReadEnd::{Eof, Failed, Record};
         // GNU select_query's read_builtin zreads fd 0 exactly as bound
         // (read.def:294): a CLOSED fd 0 fails with EBADF and read.def
         // reports `0: read error: Bad file descriptor`, after which the
-        // read fails as EOF (REPLY empty, stdout newline, status 1).
+        // query fails (REPLY empty, stdout newline, status 1).
         // Rubash fell through to the raw process stdin — blocking on a
         // live pipe, or a silent EOF where the descriptor model lost
         // the closure (rubash#1299).
@@ -453,11 +466,9 @@ impl Executor {
                 self.diagnostic_prefix()
             );
             let _ = self.write_default_stderr(message.as_bytes());
-            return None;
+            return (String::new(), Failed);
         }
-        // Returns the raw physical line WITHOUT the trailing newline plus
-        // whether it is an unterminated EOF tail; None is clean EOF with
-        // no bytes.
+        // Return the raw physical line without its delimiter and how it ended.
         //
         // GNU do_redirections binds the compound's fd 0 before the select
         // loop runs and select_query's read_builtin consumes THAT
@@ -502,11 +513,11 @@ impl Executor {
             self.fd_table.read_deadline = saved_deadline;
             if self.fd_table.read_timed_out {
                 self.fd_table.read_timed_out = false;
-                return None;
+                return (String::new(), Failed);
             }
             return match line {
-                Some(line) => Some((line, self.fd_table.read_eof_no_delimiter)),
-                None => None,
+                Some(line) if !self.fd_table.read_eof_no_delimiter => (line, Record),
+                line => (line.unwrap_or_default(), Eof),
             };
         }
         if !has_stdin {
@@ -532,15 +543,14 @@ impl Executor {
                 .map(|s| std::time::Instant::now() + std::time::Duration::from_secs_f64(s));
             let mut line: Vec<u8> = Vec::new();
             const SLICE: std::time::Duration = std::time::Duration::from_millis(50);
-            let at_eof = loop {
+            let end = loop {
                 // rubash#2810: the token poll inside the query's wait —
-                // the acquisition abandons as EOF (the loop-top check
-                // above then raises the dedicated unwind). The wait is
+                // the acquisition stops on cancellation. The wait is
                 // sliced so an unbounded `read_some` cannot ride out a
                 // cancel; a ready fd falls through to the byte read
                 // exactly as before.
                 if self.host_cancel_requested() {
-                    break true;
+                    break Failed;
                 }
                 let wait = deadline
                     .and_then(|deadline| deadline.checked_duration_since(std::time::Instant::now()))
@@ -552,7 +562,7 @@ impl Executor {
                         }
                     });
                 match wait {
-                    None => break true,
+                    None => break Failed,
                     Some(slice)
                         if crate::fd::wait_readable(stdin_handle, slice)
                             == crate::fd::ReadWait::Timeout =>
@@ -560,30 +570,31 @@ impl Executor {
                         let expired =
                             deadline.is_some_and(|deadline| std::time::Instant::now() >= deadline);
                         if expired {
-                            break true;
+                            break Failed;
                         }
                         continue;
                     }
                     _ => {}
                 }
                 match crate::fd::read_some(stdin_handle, 1) {
-                    Ok(buf) if buf.is_empty() => break true,
+                    Ok(buf) if buf.is_empty() => break Eof,
                     Ok(buf) => {
                         line.push(buf[0]);
                         if buf[0] == b'\n' {
-                            break false;
+                            break Record;
                         }
                     }
                     Err(_) => {
+                        // Preserve the process-stdin retry as an empty record.
                         self.exit_code = 1;
-                        return Some((String::new(), false));
+                        return (String::new(), Record);
                     }
                 }
             };
             if line.last() == Some(&b'\n') {
                 line.pop();
             }
-            return Some((crate::executor::bytes_to_shell_text(&line), at_eof));
+            return (crate::executor::bytes_to_shell_text(&line), end);
         }
 
         let stdin_content = self
@@ -601,31 +612,36 @@ impl Executor {
         if *stdin_offset >= stdin_content.len() {
             if let Some(timing) = self.timed_stdin.clone() {
                 let mut timing = timing.borrow_mut();
-                if timing.matches_len(stdin_content.len()) {
-                    let _ = timing.judge(None, *stdin_offset, tmout_deadline(self));
+                if timing.matches_len(stdin_content.len())
+                    && matches!(
+                        timing.judge(None, *stdin_offset, tmout_deadline(self)),
+                        super::timed_input::TimedVerdict::Timeout { .. }
+                    )
+                {
+                    return (String::new(), Failed);
                 }
             }
-            return None;
+            return (String::new(), Eof);
         }
         let remaining = &stdin_content[*stdin_offset..];
-        let (input, at_eof, new_offset) = if let Some(newline_pos) = remaining.find('\n') {
+        let (input, end, new_offset) = if let Some(newline_pos) = remaining.find('\n') {
             (
                 remaining[..newline_pos].to_string(),
-                false,
+                Record,
                 *stdin_offset + newline_pos + 1,
             )
         } else {
-            (remaining.to_string(), true, stdin_content.len())
+            (remaining.to_string(), Eof, stdin_content.len())
         };
         if let Some(timing) = self.timed_stdin.clone() {
             let mut timing = timing.borrow_mut();
             if timing.matches_len(stdin_content.len()) {
-                let record_end = if at_eof { None } else { Some(new_offset) };
+                let record_end = (end == Record).then_some(new_offset);
                 if matches!(
                     timing.judge(record_end, *stdin_offset, tmout_deadline(self)),
                     super::timed_input::TimedVerdict::Timeout { .. }
                 ) {
-                    return None;
+                    return (String::new(), Failed);
                 }
             }
         }
@@ -633,7 +649,7 @@ impl Executor {
         self.shell_state
             .env_vars
             .insert(FUNCTION_STDIN_OFFSET.to_string(), stdin_offset.to_string());
-        Some((input, at_eof))
+        (input, end)
     }
 
     /// GNU general.c:1461 default_columns: COLUMNS when it parses to a

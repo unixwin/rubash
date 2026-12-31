@@ -1,5 +1,8 @@
 mod common;
 
+#[path = "compat_builtins/devel_diagnostics_quoting.rs"]
+mod devel_diagnostics_quoting;
+
 #[path = "compat_builtins/a3_f1_sparse_declare_order.rs"]
 mod a3_f1_sparse_declare_order;
 

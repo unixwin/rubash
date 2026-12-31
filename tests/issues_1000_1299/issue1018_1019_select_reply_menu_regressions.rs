@@ -14,8 +14,7 @@
 //!   C-locale whitespace skipped, optional sign, overflow fails — so
 //!   ` 2 ` selects 2 while `   ` (no digits) runs the body empty.
 //!
-//! Expectations byte-verified against GNU Bash 5.3.20 script-file probes
-//! (`printf .. | { select ..; }`, stdout vs stderr captured separately).
+//! GNU Bash 5.3.20 script-file probes with the 5.4-devel EOF newline on stderr.
 
 use std::process::Command;
 
@@ -101,12 +100,12 @@ fn select_body_clearing_reply_reprints_menu() {
 #[test]
 fn select_unterminated_tail_binds_reply_and_fails_without_body() {
     // GNU zread/read.def: the partial line still binds REPLY but fails
-    // the read — stdout newline, status 1, body never runs.
+    // the read — stderr newline, status 1, body never runs.
     let (stdout, stderr, code) = rubash(
         "printf '2' | { select ch in foo bar; do echo \"body ch=[$ch]\"; break; done; echo \"after rc=$? REPLY=[$REPLY]\"; }",
     );
-    assert_eq!(stdout, b"\nafter rc=1 REPLY=[2]\n");
-    assert_eq!(stderr, b"1) foo\n2) bar\n#? ");
+    assert_eq!(stdout, b"after rc=1 REPLY=[2]\n");
+    assert_eq!(stderr, b"1) foo\n2) bar\n#? \n");
     assert_eq!(code, Some(0));
 }
 
@@ -138,12 +137,12 @@ fn select_escaped_backslash_does_not_continue() {
 
 #[test]
 fn select_clean_eof_clears_reply_and_fails_without_body() {
-    // GNU: immediate EOF binds REPLY="" and fails — stdout newline,
+    // GNU: immediate EOF binds REPLY="" and fails — stderr newline,
     // status 1, body never runs.
     let (stdout, stderr, code) = rubash(
         "printf '' | { REPLY=sentinel; select ch in aa bb; do echo body; break; done; echo \"rc=$? REPLY=[$REPLY]\"; }",
     );
     assert_eq!(code, Some(0));
-    assert_eq!(stdout, b"\nrc=1 REPLY=[]\n");
-    assert_eq!(stderr, b"1) aa\n2) bb\n#? ");
+    assert_eq!(stdout, b"rc=1 REPLY=[]\n");
+    assert_eq!(stderr, b"1) aa\n2) bb\n#? \n");
 }

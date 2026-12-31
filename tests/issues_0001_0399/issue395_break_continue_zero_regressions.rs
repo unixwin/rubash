@@ -154,7 +154,7 @@ fn break_zero_inside_function_is_loop_local_noop() {
     assert!(
         outcome
             .stderr
-            .contains("break: only meaningful in a `for', `while', or `until' loop"),
+            .contains("break: only meaningful in a `for', `while', `until', or `select' loop"),
         "stderr: {}",
         outcome.stderr
     );

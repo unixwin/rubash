@@ -4,7 +4,7 @@
 //! `break` outside a loop and `break 0` keep their GNU diagnostics.
 //!
 //! Probe: clusters/z4/probes/final/1390.sh (+ gnu-1390.out/.err).
-//! Expectations verified against GNU bash 5.3.20 (script files).
+//! GNU Bash 5.3.20 expectations with the 5.4-devel out-of-loop break wording.
 
 use std::process::Command;
 
@@ -41,7 +41,7 @@ fn break_continue_beyond_depth_clamps() {
         "rc=0\nrc1b=0\nrc2=0\nrc3=0\nrc4=0\nrc5=0\nrc6=0\nrc7=0\ntop_break_rc=0\nrc8=1\nend\n"
     );
     assert!(
-        stderr.contains("break: only meaningful in a `for', `while', or `until' loop"),
+        stderr.contains("break: only meaningful in a `for', `while', `until', or `select' loop"),
         "stderr: {stderr}"
     );
     assert!(

@@ -102,9 +102,11 @@ impl Executor {
             // out-of-loop diagnostic is suppressed in posix mode; the status
             // stays zero either way (func5.sub posix testfunc `break`).
             if !self.posix_mode_enabled() {
-                diag.free(format_args!(
-                    "only meaningful in a `for', `while', or `until' loop"
-                ));
+                let loops = match kind {
+                    LoopControlKind::Break => "`for', `while', `until', or `select'",
+                    LoopControlKind::Continue => "`for', `while', or `until'",
+                };
+                diag.free(format_args!("only meaningful in a {loops} loop"));
                 diag.flush_with(|| self.diagnostic_prolog());
             }
             self.write_buffered_builtin_output(cmd, &[], &stderr)?;
