@@ -560,17 +560,14 @@ impl Executor {
         }
     }
 
-    /// variables.c sv_opterr: sh_opterr = OPTERR set and non-empty ?
-    /// atoi(OPTERR) : 1. A non-numeric value parses as 0 (suppressed).
+    /// Bash 5.4-devel variables.c sv_opterr: only a complete decimal zero
+    /// suppresses diagnostics. strtol skips leading space but leaves a suffix.
     fn getopts_opterr_enabled(&self) -> bool {
-        match self.shell_state.env_vars.get("OPTERR") {
-            Some(value) if !value.is_empty() => value
-                .trim()
-                .parse::<i64>()
-                .map(|parsed| parsed != 0)
-                .unwrap_or(false),
-            _ => true,
-        }
+        self.shell_state
+            .env_vars
+            .get("OPTERR")
+            .and_then(|value| value.trim_start().parse::<i64>().ok())
+            != Some(0)
     }
 
     /// getopts.def G_EOF: OPTARG is unbound, name is bound to "?" (invalid
