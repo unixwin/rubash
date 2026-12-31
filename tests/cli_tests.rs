@@ -25,6 +25,8 @@ mod fd_redirects;
 mod process_substitution;
 #[path = "cli_tests/scripts.rs"]
 mod scripts;
+#[path = "cli_tests/trap_command_text.rs"]
+mod trap_command_text;
 
 fn shell_test_path(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
