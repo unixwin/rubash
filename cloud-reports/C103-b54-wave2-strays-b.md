@@ -2,11 +2,13 @@
 
 **B50 and B52 already match T73. B59 is not applicable because rubash ships no `fltexpr` module.** Only this report changed. The shell, tests and pinned GNU Bash 5.3.20 source are unchanged.
 
-## Baseline
+## Probe setup
 
 I fetched `origin/main` at `305f14c0d43e6380fdd6825da6b3515f0367f0a2` and created `codex/c103-b54-wave2-strays-b` there. Before editing any tracked file I ran `cargo build --locked --bin rubash`, checked the build stamp (`305f14c0d`), and ran all three T73 scripts on that clean tree.
 
 Each probe used a fresh Linux `target/debug/rubash --noprofile --norc -c '<script>' p`, empty stdin, a fresh temporary `HOME`, `PATH=/usr/bin:/bin`, `LC_ALL=C`, `TZ=UTC` and `TERM=dumb`. The harness passed the script as a single argument. Results below use JSON `[stdout,stderr,exit]`. The 5.4-devel reference is the supplied ledger.
+
+The first branch build reused the main version stamp. I rebuilt `rubash-build-info`, confirmed `build: b15205ad3 (debug)` and repeated all probes and tests. The verified branch build returned the same stdout bytes, stderr bytes and exit status as main for every probe.
 
 ### B50 · `5e427bb1` · already-aligned
 
@@ -16,7 +18,7 @@ x=$(echo a
 echo b)
 ```
 
-Main returned `["","x=$(echo a\necho b)\n",0]`. Both physical lines appear exactly once. In `src/script_driver/mod.rs:1050`, `read_next_source_group` calls `echo_verbose_input_lines` when it consumes each line. The GNU 5.3.20 comparison points are `parse.y:2475 shell_getc` (the guard at line 2712) and `parse.y:4451 parse_comsub`.
+Both builds returned `["","x=$(echo a\necho b)\n",0]`, exactly matching T73. Both physical lines appear exactly once. In `src/script_driver/mod.rs:1050`, `read_next_source_group` calls `echo_verbose_input_lines` when it consumes each line. The GNU 5.3.20 comparison points are `parse.y:2475 shell_getc` (the guard at line 2712) and `parse.y:4451 parse_comsub`.
 
 ### B52 · `403b32fa` · already-aligned
 
@@ -24,7 +26,9 @@ Main returned `["","x=$(echo a\necho b)\n",0]`. Both physical lines appear exact
 TIMEFORMAT='%0R'; time sleep .65
 ```
 
-Main returned `["","1\n",0]` on all three runs. Wall times for the full invocations were 0.679, 0.675 and 0.674 seconds. In `src/executor/read_helpers/timing.rs:528`, `format_time_seconds` formats the fractional seconds directly at zero decimal places. GNU 5.3.20's `execute_cmd.c:1254 mkfmt` emits the integer seconds before processing the fraction.
+All three runs on each build returned `["","1\n",0]`, exactly matching T73. Wall times for the full invocations were 0.679, 0.675 and 0.674 seconds on main and 0.666, 0.694 and 0.688 seconds on the branch. All six fell inside the specified 0.5–1 second interval.
+
+In `src/executor/read_helpers/timing.rs:528`, `format_time_seconds` formats the fractional seconds directly at zero decimal places. GNU 5.3.20's `execute_cmd.c:1254 mkfmt` emits the integer seconds before processing the fraction.
 
 ### B59 · `80a8f650` · not-applicable
 
@@ -32,7 +36,7 @@ Main returned `["","1\n",0]` on all three runs. Wall times for the full invocati
 timeout 0.5 "$SH" -c 'enable -f "$M/fltexpr" fltexpr && fltexpr -p 1e400' p
 ```
 
-I set `SH=/workspace/rubash/target/debug/rubash` and `M=/workspace/rubash/third_party/bash/examples/loadables`, the directory containing GNU's example source. Main returned the following triple.
+I set `SH=/workspace/rubash/target/debug/rubash` and `M=/workspace/rubash/third_party/bash/examples/loadables`, the directory containing GNU's example source. Both builds returned the following triple.
 
 ```json
 ["","p: line 1: enable: cannot open shared object /workspace/rubash/third_party/bash/examples/loadables/fltexpr: /workspace/rubash/third_party/bash/examples/loadables/fltexpr: cannot open shared object file: No such file or directory\n",1]
@@ -46,7 +50,16 @@ The T73 5.4-devel result `["","",124]` records a wrapper timeout. It establishes
 
 ## Existing tests
 
-The focused run on main passed all 42 tests. The failure set was empty (`[]`).
+The same 42 existing tests passed on both builds. The main failure set was `[]` and the branch failure set was `[]`. No tests in this selection were ignored.
+
+| Integration test target | Main passed | Branch passed |
+| --- | ---: | ---: |
+| `cli_tests` | 8 | 8 |
+| `compat_builtins` | 10 | 10 |
+| `issues_0001_0399` | 7 | 7 |
+| `issues_2700_2799` | 17 | 17 |
+
+I used this command on both revisions.
 
 ```sh
 timeout 240s cargo test --locked --no-fail-fast \
