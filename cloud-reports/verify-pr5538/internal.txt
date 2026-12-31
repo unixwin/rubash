@@ -1,0 +1,74 @@
+305f14c0d43e6380fdd6825da6b3515f0367f0a2
+running 2 tests
+test executor::job_builtins::verify5538::count_calls_and_check_idle_marks ... jobs | alloc=0 realloc=0 bytes=0
+jobs -lr | alloc=0 realloc=0 bytes=0
+jobs -p | alloc=0 realloc=0 bytes=0
+jobs -l | alloc=0 realloc=0 bytes=0
+jobs -r | alloc=0 realloc=0 bytes=0
+jobs -s | alloc=0 realloc=0 bytes=0
+jobs -n | alloc=0 realloc=0 bytes=0
+jobs -ln -pr -s | alloc=0 realloc=0 bytes=0
+jobs -- | alloc=0 realloc=0 bytes=0
+jobs -x : | alloc=28000 realloc=0 bytes=632000
+ok
+test executor::job_builtins::verify5538::signal_with_no_job_row ... jobs | pending=1 -> 0
+jobs -p | pending=1 -> 0
+jobs -n | pending=1 -> 0
+jobs -r | pending=1 -> 1
+jobs -s | pending=1 -> 1
+ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 1720 filtered out; finished in 0.10s
+
+15014be0eadcf1f38400f40ca0b140de8f14b909
+running 2 tests
+test executor::job_builtins::verify5538::count_calls_and_check_idle_marks ... jobs | alloc=0 realloc=0 bytes=0
+jobs -lr | alloc=0 realloc=0 bytes=0
+jobs -p | alloc=0 realloc=0 bytes=0
+jobs -l | alloc=0 realloc=0 bytes=0
+jobs -r | alloc=0 realloc=0 bytes=0
+jobs -s | alloc=0 realloc=0 bytes=0
+jobs -n | alloc=0 realloc=0 bytes=0
+jobs -ln -pr -s | alloc=0 realloc=0 bytes=0
+jobs -- | alloc=0 realloc=0 bytes=0
+jobs -x : | alloc=28000 realloc=0 bytes=632000
+ok
+test executor::job_builtins::verify5538::signal_with_no_job_row ... jobs | pending=1 -> 0
+jobs -p | pending=1 -> 0
+jobs -n | pending=1 -> 0
+jobs -r | pending=1 -> 1
+jobs -s | pending=1 -> 1
+ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 1720 filtered out; finished in 0.07s
+
+825805fc66aa0f9ae68688267b37c805bf1dbcc7
+running 2 tests
+test executor::job_builtins::verify5538::count_calls_and_check_idle_marks ... jobs | alloc=0 realloc=0 bytes=0
+jobs -lr | alloc=0 realloc=0 bytes=0
+jobs -p | alloc=0 realloc=0 bytes=0
+jobs -l | alloc=0 realloc=0 bytes=0
+jobs -r | alloc=0 realloc=0 bytes=0
+jobs -s | alloc=0 realloc=0 bytes=0
+jobs -n | alloc=0 realloc=0 bytes=0
+jobs -ln -pr -s | alloc=0 realloc=0 bytes=0
+jobs -- | alloc=0 realloc=0 bytes=0
+jobs -x : | alloc=28000 realloc=0 bytes=632000
+ok
+test executor::job_builtins::verify5538::signal_with_no_job_row ... jobs | pending=1 -> 1
+
+thread 'executor::job_builtins::verify5538::signal_with_no_job_row' (13418) panicked at src/executor/job_builtins/mod.rs:3615:13:
+assertion `left == right` failed
+  left: 1
+ right: 0
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+
+failures:
+
+failures:
+    executor::job_builtins::verify5538::signal_with_no_job_row
+
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 1720 filtered out; finished in 0.07s
+
+error: test failed, to rerun pass `--lib`
