@@ -1,0 +1,4 @@
+reuse        UTC opens     0   fd 1 writes    17   bytes  28676
+lines        UTC opens     0   fd 1 writes  4097   bytes  28676
+dates        UTC opens  1024   fd 1 writes    17   bytes  19460
+dates-empty  UTC opens     0   fd 1 writes    17   bytes  19460

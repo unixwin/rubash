@@ -1,0 +1,129 @@
+Rubash 305f14c0d release, selected rows from profile.py --runs 10
+Counts and percentages of all sampled stacks per workload. Inclusive rows overlap.
+Nearest source maps each stack to the innermost frame under src/.
+
+lines: 10 runs, 2135 samples, 0 lost, 0 truncated
+inclusive
+   891  41.73% <rubash::executor::Executor>::execute_printf
+   840  39.34% <rubash::executor::Executor>::expand_command_words_unflagged
+   840  39.34% <rubash::executor::Executor>::expand_command_words
+   624  29.23% <rubash::executor::Executor>::write_buffered_builtin_output_chunks
+   562  26.32% <rubash::executor::Executor>::quoted_positional_at_word_values_with_raw
+   530  24.82% <rubash::executor::Executor>::route_builtin_buffered_output_chunks
+   393  18.41% rubash::executor::shell_options::capture_io::write_real_stdout_uncaptured
+   208   9.74% rubash::executor::external_setup::command_needs_process_substitution_materialization
+   152   7.12% <rubash::shell::state::ShellState>::positional_window_cloned
+   123   5.76% rubash::builtins::printf::render
+   122   5.71% rubash::builtins::printf::render_program
+nearest source
+   342  16.02% ('rubash::executor::shell_options::capture_io::write_real_stdout_uncaptured::{closure#0}', 'src/executor/shell_options/capture_io/mod.rs:56')
+   152   7.12% ('<rubash::shell::state::ShellState>::positional_window_cloned', 'src/shell/state/snapshot_and_clone.rs:238')
+   133   6.23% ('<rubash::executor::Executor>::execute_command_with_procsub_scope', 'src/executor/command_execute/dispatch.rs:967')
+   119   5.57% ('rubash::executor::external_setup::command_needs_process_substitution_materialization::{closure#2}', 'src/executor/external_setup.rs:406')
+    86   4.03% ('<rubash::executor::trap_stack_builtins::OrderedChunkWriter as core::io::write::Write>::write', 'src/executor/trap_stack_builtins.rs:151')
+    72   3.37% ('rubash::executor::command_substitution_values::segments::body_and_expand::expand_quoted_positional_at_segments::<<rubash::executor::Executor>::quoted_positional_at_word_values_with_raw::{closure#2}, <rubash::executor::Executor>::quoted_positional_at_word_values_with_raw::{closure#1}>', 'src/executor/command_substitution_values/segments/body_and_expand.rs:623')
+    66   3.09% ('<rubash::parser::nodes::words::WordMetadata as core::clone::Clone>::clone', 'src/parser/nodes/words.rs:227')
+    59   2.76% ('<rubash::executor::Executor>::write_buffered_builtin_output_chunks::{closure#1}', 'src/executor/trap_stack_builtins.rs:490')
+    56   2.62% ('<rubash::parser::nodes::words::WordMetadata as core::clone::Clone>::clone', 'src/parser/nodes/words.rs:226')
+    46   2.15% ('rubash::executor::shell_options::capture_io::write_real_stdout_uncaptured::{closure#0}', 'src/executor/shell_options/capture_io/mod.rs:57')
+
+index8: 10 runs, 1461 samples, 0 lost, 0 truncated
+inclusive
+   512  35.04% <rubash::executor::Executor>::execute_printf
+   431  29.50% <rubash::executor::Executor>::expand_command_words
+   423  28.95% <rubash::executor::Executor>::expand_command_words_unflagged
+   413  28.27% <rubash::executor::Executor>::try_printf_element
+   326  22.31% <rubash::executor::Executor>::store_plain_element
+   151  10.34% <rubash::executor::Executor>::eval_arithmetic_command_value_with_flags
+   138   9.45% <rubash::executor::Executor>::execute_array_element_assignment
+    68   4.65% rubash::executor::element_bind::indexed_segment
+    47   3.22% rubash::builtins::printf::render_element_value
+    34   2.33% rubash::builtins::printf::render
+nearest source
+    64   4.38% ('<rubash::shell::variables::VariableStore>::get', 'src/shell/variables.rs:190')
+    52   3.56% ('<rubash::shell::var_table::VarTable>::attr_of', 'src/shell/var_table/mod.rs:1487')
+    51   3.49% ('rubash::executor::command_prepare::word_shape::quote_and_null::raw_word_is_fully_single_quoted', 'src/executor/command_prepare/word_shape/quote_and_null.rs:17')
+    49   3.35% ('<rubash::executor::Executor>::execute_command_with_procsub_scope', 'src/executor/command_execute/dispatch.rs:967')
+    43   2.94% ('<rubash::executor::Executor>::expand_command_words_unflagged', 'src/executor/command_prepare/mod.rs:2814')
+    42   2.87% ('<rubash::executor::Executor>::execute_printf', 'src/executor/printf_path_builtins.rs:47')
+    28   1.92% ('<rubash::parser::nodes::words::WordMetadata as core::clone::Clone>::clone', 'src/parser/nodes/words.rs:226')
+    22   1.51% ('rubash::parser::process_substitution::raw_spans::raw_word_has_unquoted_process_substitution', 'src/parser/process_substitution/raw_spans.rs:167')
+    21   1.44% ('<rubash::executor::Executor>::expansion_node', 'src/executor/command_prepare/mod.rs:2520')
+    19   1.30% ('<rubash::executor::Executor>::store_plain_element', 'src/executor/element_bind.rs:198')
+
+reuse: 10 runs, 1009 samples, 0 lost, 0 truncated
+inclusive
+   665  65.91% <rubash::executor::Executor>::expand_command_words_unflagged
+   665  65.91% <rubash::executor::Executor>::expand_command_words
+   529  52.43% <rubash::executor::Executor>::quoted_positional_at_word_values_with_raw
+   211  20.91% <rubash::executor::Executor>::execute_printf
+   143  14.17% rubash::builtins::printf::render
+   141  13.97% rubash::builtins::printf::render_program
+    93   9.22% <rubash::shell::state::ShellState>::positional_window_cloned
+    42   4.16% <rubash::executor::Executor>::write_buffered_builtin_output_chunks
+    37   3.67% <rubash::executor::Executor>::route_builtin_buffered_output_chunks
+    20   1.98% rubash::executor::external_setup::command_needs_process_substitution_materialization
+nearest source
+    93   9.22% ('<rubash::shell::state::ShellState>::positional_window_cloned', 'src/shell/state/snapshot_and_clone.rs:238')
+    73   7.23% ('rubash::executor::command_substitution_values::segments::body_and_expand::expand_quoted_positional_at_segments::<<rubash::executor::Executor>::quoted_positional_at_word_values_with_raw::{closure#2}, <rubash::executor::Executor>::quoted_positional_at_word_values_with_raw::{closure#1}>', 'src/executor/command_substitution_values/segments/body_and_expand.rs:623')
+    65   6.44% ('<rubash::executor::Executor>::expand_command_words_unflagged', 'src/executor/command_prepare/mod.rs:2814')
+    47   4.66% ('rubash::executor::command_substitution_values::segments::body_and_expand::expand_quoted_positional_at_segments::<<rubash::executor::Executor>::quoted_positional_at_word_values_with_raw::{closure#2}, <rubash::executor::Executor>::quoted_positional_at_word_values_with_raw::{closure#1}>', 'src/executor/command_substitution_values/segments/body_and_expand.rs:627')
+    44   4.36% ('<rubash::executor::Executor>::execute_command_with_procsub_scope', 'src/executor/command_execute/dispatch.rs:967')
+    37   3.67% ('rubash::executor::arrays::split_ifs_whitespace', 'src/executor/arrays.rs:207')
+    33   3.27% ('rubash::executor::command_substitution_values::segments::body_and_expand::expand_quoted_positional_at_segments::<<rubash::executor::Executor>::quoted_positional_at_word_values_with_raw::{closure#2}, <rubash::executor::Executor>::quoted_positional_at_word_values_with_raw::{closure#1}>', 'src/executor/command_substitution_values/segments/body_and_expand.rs:666')
+    29   2.87% ('rubash::executor::arrays::split_ifs_whitespace', 'src/executor/arrays.rs:203')
+    25   2.48% ('rubash::executor::markers::protect_glob_chars', 'src/executor/markers.rs:1293')
+    24   2.38% ('rubash::executor::command_substitution_values::segments::body_and_expand::expand_quoted_positional_at_segments::<<rubash::executor::Executor>::quoted_positional_at_word_values_with_raw::{closure#2}, <rubash::executor::Executor>::quoted_positional_at_word_values_with_raw::{closure#1}>', 'src/executor/command_substitution_values/segments/body_and_expand.rs:586')
+
+index256: 10 runs, 1752 samples, 0 lost, 0 truncated
+inclusive
+   835  47.66% <rubash::executor::Executor>::execute_printf
+   732  41.78% <rubash::executor::Executor>::try_printf_element
+   651  37.16% <rubash::executor::Executor>::store_plain_element
+   416  23.74% <rubash::executor::Executor>::expand_command_words
+   407  23.23% <rubash::executor::Executor>::expand_command_words_unflagged
+   282  16.10% rubash::executor::element_bind::find_segment
+   133   7.59% <rubash::executor::Executor>::execute_array_element_assignment
+   124   7.08% <rubash::executor::Executor>::eval_arithmetic_command_value_with_flags
+    82   4.68% rubash::executor::element_bind::spelled_plainly
+    62   3.54% rubash::executor::element_bind::indexed_segment
+    50   2.85% rubash::builtins::printf::render_element_value
+    36   2.05% rubash::builtins::printf::render
+nearest source
+   240  13.70% ('rubash::executor::element_bind::find_segment', 'src/executor/element_bind.rs:74')
+    65   3.71% ('<rubash::shell::variables::VariableStore>::get', 'src/shell/variables.rs:190')
+    55   3.14% ('<rubash::executor::Executor>::execute_command_with_procsub_scope', 'src/executor/command_execute/dispatch.rs:967')
+    45   2.57% ('<rubash::executor::Executor>::expand_command_words_unflagged', 'src/executor/command_prepare/mod.rs:2814')
+    44   2.51% ('rubash::executor::element_bind::spelled_plainly', 'src/executor/element_bind.rs:38')
+    40   2.28% ('<rubash::executor::Executor>::execute_printf', 'src/executor/printf_path_builtins.rs:47')
+    37   2.11% ('rubash::executor::command_prepare::word_shape::quote_and_null::raw_word_is_fully_single_quoted', 'src/executor/command_prepare/word_shape/quote_and_null.rs:17')
+    36   2.05% ('<rubash::shell::var_table::VarTable>::attr_of', 'src/shell/var_table/mod.rs:1487')
+    35   2.00% ('rubash::executor::element_bind::find_segment', 'src/executor/element_bind.rs:71')
+    25   1.43% ('<rubash::parser::nodes::words::WordMetadata as core::clone::Clone>::clone', 'src/parser/nodes/words.rs:226')
+
+dates: 10 runs, 1699 samples, 0 lost, 0 truncated
+inclusive
+  1389  81.75% <rubash::executor::Executor>::execute_printf
+  1326  78.05% rubash::builtins::printf::render
+  1325  77.99% rubash::builtins::printf::render_program
+  1303  76.69% rubash::builtins::printf::time::format_time_value::<rustc_hash::FxBuildHasher>
+  1105  65.04% <rubash::builtins::printf::time::zone::TimeZoneRule>::from_env
+  1102  64.86% rubash::builtins::printf::time::zone::tzif::load_tzif
+   176  10.36% <rubash::executor::Executor>::expand_command_words
+   175  10.30% <rubash::executor::Executor>::expand_command_words_unflagged
+   148   8.71% rubash::builtins::printf::time::strftime::strftime_subset
+    94   5.53% <rubash::executor::Executor>::quoted_positional_at_word_values_with_raw
+    38   2.24% <rubash::executor::Executor>::write_buffered_builtin_output_chunks
+    34   2.00% <rubash::executor::Executor>::eval_arithmetic_command_value_with_flags
+    30   1.77% <rubash::executor::Executor>::route_builtin_buffered_output_chunks
+nearest source
+   927  54.56% ('rubash::builtins::printf::time::zone::tzif::load_tzif', 'src/builtins/printf/zone/tzif.rs:94')
+    82   4.83% ('rubash::builtins::printf::time::zone::tzif::load_tzif::{closure#2}', 'src/builtins/printf/zone/tzif.rs:90')
+    24   1.41% ('rubash::builtins::printf::time::strftime::strftime_subset', 'src/builtins/printf/strftime.rs:72')
+    23   1.35% ('rubash::builtins::printf::time::strftime::strftime_subset', 'src/builtins/printf/strftime.rs:?')
+    22   1.29% ('rubash::builtins::printf::time::strftime::strftime_subset', 'src/builtins/printf/strftime.rs:8')
+    21   1.24% ('rubash::builtins::printf::time::zone::tzif::load_tzif', 'src/builtins/printf/zone/tzif.rs:99')
+    18   1.06% ('rubash::builtins::printf::time::strftime::strftime_subset', 'src/builtins/printf/strftime.rs:60')
+    18   1.06% ('rubash::executor::command_substitution_values::segments::body_and_expand::expand_quoted_positional_at_segments::<<rubash::executor::Executor>::quoted_positional_at_word_values_with_raw::{closure#2}, <rubash::executor::Executor>::quoted_positional_at_word_values_with_raw::{closure#1}>', 'src/executor/command_substitution_values/segments/body_and_expand.rs:623')
+    17   1.00% ('rubash::builtins::printf::time::format_time_value::<rustc_hash::FxBuildHasher>', 'src/builtins/printf/time.rs:73')
+    16   0.94% ('rubash::builtins::printf::time::strftime::strftime_subset', 'src/builtins/printf/strftime.rs:71')
