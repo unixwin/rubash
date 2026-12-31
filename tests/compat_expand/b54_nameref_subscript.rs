@@ -24,6 +24,18 @@ fn declare_rejects_integer_nameref() {
         "p: line 1: declare: cannot use -n with -i\n",
         2,
     );
+    check(
+        "declare -i -n ref; echo $?; declare -p ref",
+        "2\n",
+        "p: line 1: declare: cannot use -n with -i\np: line 1: declare: ref: not found\n",
+        1,
+    );
+    check(
+        "declare -ni ref=1/0",
+        "",
+        "p: line 1: declare: 1/0: division by 0 (error token is \"0\")\n",
+        1,
+    );
 }
 
 #[test]

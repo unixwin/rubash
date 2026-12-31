@@ -157,6 +157,14 @@ impl Executor {
             match self.integer_assignment_eval(value) {
                 Ok(number) => evaluated.push(format!("{name}={number}")),
                 Err(message) => {
+                    // A failed -ni assignment creates no variable. Keep
+                    // its assignment spelling so the bare declaration
+                    // check does not add a second error after evalexp.
+                    if crate::builtins::declare::declare_nameref_flags(args).0 {
+                        evaluated.push(arg.clone());
+                        failure = Some(message);
+                        break;
+                    }
                     // GNU's word loop applied the attributes (and created the
                     // variable) before bind_variable_value's evalexp jumped:
                     // the failing name survives as a valueless declare operand
