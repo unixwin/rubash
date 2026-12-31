@@ -140,3 +140,49 @@ fn expanded_targets_are_expanded_for_each_pipeline() {
         "0 o1\n"
     );
 }
+
+/// `>o 2>&1` parks one handle for two descriptors; both must go with it.
+#[test]
+fn merged_stderr_target_is_truncated_every_time() {
+    let writer = "cat in | sh -c 'cat; echo err >&2' >o 2>&1";
+    let want = "line 1\nline 2\nline 3\nerr\n";
+    for rounds in 1..=4 {
+        let script = format!("for ((i = 0; i < {rounds}; i++)); do {writer}; done\ncat o\n");
+        assert_eq!(run("merged-loop", &script), want, "{rounds} rounds");
+    }
+    assert_eq!(
+        run("merged-seq", &format!("{writer}\n{writer}\ncat o\n")),
+        want
+    );
+}
+
+/// A truncating pipeline after an appending one starts the file over, and an
+/// appending one after a truncating one keeps what is there.
+#[test]
+fn truncating_and_appending_pipelines_can_share_a_target() {
+    for (tag, script, want) in [
+        ("append-first", "cat in | cat >>o\ncat in | cat >o\n", "3\n"),
+        (
+            "alternating",
+            "for i in 1 2; do cat in | cat >o; cat in | cat >>o; done\n",
+            "6\n",
+        ),
+        (
+            "runs-of-two",
+            "for i in 1 2; do cat in | cat >o; cat in | cat >o; cat in | cat >>o; cat in | cat >>o; done\n",
+            "9\n",
+        ),
+        (
+            "one-element",
+            "for i in 1 2; do cat in | cat >o >>o; done\n",
+            "3\n",
+        ),
+        (
+            "merged",
+            "cat in | cat >>o 2>&1\ncat in | cat >o 2>&1\n",
+            "3\n",
+        ),
+    ] {
+        assert_eq!(run(tag, &format!("{script}wc -l <o\n")), want, "{script}");
+    }
+}
