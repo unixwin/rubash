@@ -1,0 +1,124 @@
+{
+  "joined_words": {
+    "main": {
+      "status": 0,
+      "stdout": "    1    éclair  two  words -d 末\n    2  row1\nrow2\t\n",
+      "stderr": ""
+    },
+    "head": {
+      "status": 0,
+      "stdout": "    1    éclair  two  words -d 末\n    2  row1\nrow2\t\n",
+      "stderr": ""
+    }
+  },
+  "zero_recover": {
+    "main": {
+      "status": 0,
+      "stdout": "    4  back\n    5  again\n",
+      "stderr": ""
+    },
+    "head": {
+      "status": 0,
+      "stdout": "    4  back\n    5  again\n",
+      "stderr": ""
+    }
+  },
+  "read_new": {
+    "main": {
+      "status": 0,
+      "stdout": "    3  2009|c\n    4  2020|d\n    5  2024|e\n",
+      "stderr": ""
+    },
+    "head": {
+      "status": 0,
+      "stdout": "    3  2009|c\n    4  2020|d\n    5  2024|e\n",
+      "stderr": ""
+    }
+  },
+  "multiline_tail": {
+    "main": {
+      "status": 0,
+      "stdout": "    2  two\n\ncontinued\n    3  last\n    2  2001|two\n\ncontinued\n    3  2009|last\n    3  last\n",
+      "stderr": ""
+    },
+    "head": {
+      "status": 0,
+      "stdout": "    2  two\n\ncontinued\n    3  last\n    2  2001|two\n\ncontinued\n    3  2009|last\n    3  last\n",
+      "stderr": ""
+    }
+  },
+  "attached_range": {
+    "main": {
+      "status": 1,
+      "stdout": "    3  E\n    4  F\n    3  E\n    4  F\n",
+      "stderr": "probe.sh: line 5: history: 2: history position out of range\nprobe.sh: line 7: history: 1: history position out of range\n"
+    },
+    "head": {
+      "status": 1,
+      "stdout": "    3  E\n    4  F\n    3  E\n    4  F\n",
+      "stderr": "probe.sh: line 5: history: 2: history position out of range\nprobe.sh: line 7: history: 1: history position out of range\n"
+    }
+  },
+  "custom_expansion": {
+    "main": {
+      "status": 1,
+      "stdout": "echo apple\nend\napple\n",
+      "stderr": "probe.sh: line 3: history: @9999: history expansion failed\n"
+    },
+    "head": {
+      "status": 1,
+      "stdout": "echo apple\nend\napple\n",
+      "stderr": "probe.sh: line 3: history: @9999: history expansion failed\n"
+    }
+  },
+  "combined_filters": {
+    "main": {
+      "status": 0,
+      "stdout": "    1  \tkept\n    2  \tkept\n",
+      "stderr": ""
+    },
+    "head": {
+      "status": 0,
+      "stdout": "    1  \tkept\n    2  \tkept\n",
+      "stderr": ""
+    }
+  },
+  "timestamp_drain": {
+    "main": {
+      "status": 0,
+      "stdout": "    3  2001|c\n    4  2009|d\n    5  2024|e\n",
+      "stderr": "",
+      "saved": "#1000000000\nc\n#1234567890\nd\n#1704067200\ne\n"
+    },
+    "head": {
+      "status": 0,
+      "stdout": "    3  2001|c\n    4  2009|d\n    5  2024|e\n",
+      "stderr": "",
+      "saved": "#1000000000\nc\n#1234567890\nd\n#1704067200\ne\n"
+    }
+  },
+  "six_digit_boundary": {
+    "main": {
+      "status": 0,
+      "stdout": "99999  under\n100000  edge\n100001  over\n",
+      "stderr": ""
+    },
+    "head": {
+      "status": 0,
+      "stdout": "99999  under\n100000  edge\n100001  over\n",
+      "stderr": ""
+    }
+  },
+  "fc_after_shrink": {
+    "main": {
+      "status": 0,
+      "stdout": "\t five\n\t six\n\t seven\n    6  six\n    7  seven\n",
+      "stderr": ""
+    },
+    "head": {
+      "status": 0,
+      "stdout": "\t five\n\t six\n\t seven\n    6  six\n    7  seven\n",
+      "stderr": ""
+    }
+  }
+}

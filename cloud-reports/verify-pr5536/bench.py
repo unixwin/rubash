@@ -96,10 +96,12 @@ def run(binary, directory, *, capture=False, counter=False):
     return result.stdout if capture else elapsed
 
 
-def timings(binaries, rounds, writer):
+def timings(binaries, rounds, writer, controls):
     orders = list(itertools.permutations(binaries))
     writer.writerow(["case", "round", "position", "revision", "elapsed_ns"])
     for case, (script, files, expected, *check) in cases():
+        if controls and case not in {"load20004", "push500", "push_unlimited", "delete200"}:
+            continue
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp)
             # Observe mutations without timing an extra history listing.
@@ -147,14 +149,16 @@ def main():
     parser.add_argument("head", type=Path, nargs="?")
     parser.add_argument("base", type=Path, nargs="?")
     parser.add_argument("--rounds", type=int, default=12, help="0 checks outputs only")
-    parser.add_argument("--alloc", action="store_true", help="requires --features alloc-counter")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--controls", action="store_true", help="run just the load, push and delete cases")
+    mode.add_argument("--alloc", action="store_true", help="requires --features alloc-counter")
     args = parser.parse_args()
     binaries = {k: v.resolve() for k, v in vars(args).items() if isinstance(v, Path)}
     writer = csv.writer(sys.stdout, lineterminator="\n")
     if args.alloc:
         allocations(binaries, writer)
     else:
-        timings(binaries, args.rounds, writer)
+        timings(binaries, args.rounds, writer, args.controls)
 
 
 if __name__ == "__main__":
