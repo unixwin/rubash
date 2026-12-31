@@ -516,66 +516,50 @@ pub(in crate::executor) fn execute_history_session(
             // (rubash#1669).
             let write_ts = write_timestamps_of(executor);
             let outcome = match mode {
-                HistoryMode::Append => shell.append_file(&fs_path, write_ts).map(|_| 0),
-                // GNU builtins/history.def WFLAG branch: write_history
-                // does NOT reset history_lines_this_session — only -a
-                // (maybe_append_history) consumes the session counter.
-                // Resetting here starved the exit-time append in
-                // finish_shell of lines already written by -w
-                // (rubash#1049: GNU re-appends them at exit).
-                HistoryMode::Write => shell.write_file(&fs_path, write_ts).map(|_| 0),
-                HistoryMode::Read => shell
-                    .read_file_with_arming(
-                        &fs_path,
-                        histsize,
-                        write_ts,
-                        comment_char_armed_of(executor),
-                    )
-                    .map(|_| 0),
-                HistoryMode::ReadNew => shell
-                    .read_new_file_with_arming(
-                        &fs_path,
-                        histsize,
-                        write_ts,
-                        comment_char_armed_of(executor),
-                    )
-                    .map(|_| 0),
+                HistoryMode::Append => shell.append_pending(&fs_path, write_ts),
+                HistoryMode::Write => shell.write_file(&fs_path, write_ts),
+                HistoryMode::Read => shell.read_file_with_arming(
+                    &fs_path,
+                    histsize,
+                    write_ts,
+                    comment_char_armed_of(executor),
+                ),
+                HistoryMode::ReadNew => shell.read_new_file_with_arming(
+                    &fs_path,
+                    histsize,
+                    write_ts,
+                    comment_char_armed_of(executor),
+                ),
                 _ => Ok(0),
             };
-            if let Err(err) = outcome {
-                // GNU's diagnostic surface for history file errors
-                // is narrow (rubash#1289, verified on GNU bash
-                // 5.3.20): -w failures are silent; -a prints exactly
-                // one `cannot create' line and only when the target
-                // does not exist — bashhist.c:450 maybe_append_history
-                // runs its pre-create open exactly on the stat-ENOENT
-                // branch, and every later append failure (a directory
-                // target, EISDIR) stays silent. The portable form of
-                // that condition is the error's NotFound kind: std
-                // maps both ENOENT and Windows' ERROR_PATH_NOT_FOUND
-                // to it, and posix_errors renders both with the same
-                // GNU text — the old raw_os_error()==2 gate dropped
-                // the line on Windows (rubash#1830). Read modes (-r
-                // and -n) are silent too: builtins/history.def wraps
-                // the read-error report in `#if 0' in both the RFLAG
-                // branch (history.def:303) and the NFLAG branch
-                // (history.def:322), so a failed read returns
-                // EXECUTION_FAILURE with no diagnostic at all
-                // (rubash#1852 — this supersedes the #1289-era
-                // `cannot open' report the read modes used to keep).
-                match mode {
-                    HistoryMode::Write => {}
-                    HistoryMode::Append if err.kind() == std::io::ErrorKind::NotFound => {
-                        let _ = writeln!(
-                            stderr,
-                            "{}history: {path}: cannot create: {}",
-                            executor.diagnostic_prefix(),
-                            crate::posix_errors::message(&err)
-                        );
-                    }
-                    _ => {}
+            let n = match outcome {
+                Ok(n) => n,
+                Err(err) => {
+                    use std::io::ErrorKind;
+                    // Retain the 5.3 implicit-file and interactive diagnostics.
+                    // -a has its own pre-create failure (bashhist.c:450).
+                    let explicit = !from_histfile && !executor.interactive_reader_session();
+                    let action = match (mode, err.kind()) {
+                        (HistoryMode::Append, ErrorKind::NotFound) => "cannot create",
+                        (HistoryMode::Read, ErrorKind::NotFound) if explicit => "read error",
+                        (HistoryMode::Write, ErrorKind::IsADirectory) if explicit => "write error",
+                        _ => return Ok(1),
+                    };
+                    writeln!(
+                        stderr,
+                        "{}history: {path}: {action}: {}",
+                        executor.diagnostic_prefix(),
+                        crate::posix_errors::message(&err)
+                    )?;
+                    return Ok(1);
                 }
-                return Ok(1);
+            };
+            // history.def history_builtin uses the presence of a filename
+            // operand, even when it names the same file as HISTFILE.
+            match (mode, from_histfile) {
+                (HistoryMode::Read, false) => shell.lines_this_session += n,
+                (HistoryMode::Append | HistoryMode::Write, true) => shell.lines_this_session = 0,
+                _ => {}
             }
         }
         HistoryMode::List => {

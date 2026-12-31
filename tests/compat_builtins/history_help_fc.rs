@@ -66,6 +66,56 @@ fn history_ranges_preserve_original_numbers() {
 }
 
 #[test]
+fn history_explicit_file_errors() {
+    check(
+        "B54",
+        "history -r missing; history -w .",
+        "",
+        "p: line 1: history: missing: read error: No such file or directory\np: line 1: history: .: write error: Is a directory\n",
+        1,
+    );
+}
+
+#[test]
+fn history_pending_entries_follow_the_filename_operand() {
+    check(
+        "B55",
+        r#"printf "one\n" >entries; history -r entries; history -a /dev/stdout"#,
+        "one\n",
+        "",
+        0,
+    );
+    check(
+        "B56",
+        "history -s x; history -a /dev/null; history -a /dev/stdout",
+        "x\n",
+        "",
+        0,
+    );
+    check(
+        "B57",
+        "history -s x; HISTFILE=/dev/null; history -w; history -a /dev/stdout",
+        "",
+        "",
+        0,
+    );
+    check(
+        "implicit-read",
+        r"printf 'one\n' >h; HISTFILE=h; history -r; history -a /dev/stdout",
+        "",
+        "",
+        0,
+    );
+    check(
+        "explicit-write",
+        "history -s x; HISTFILE=/dev/null; history -w /dev/null; history -a /dev/stdout",
+        "x\n",
+        "",
+        0,
+    );
+}
+
+#[test]
 fn fc_deletes_only_the_successfully_edited_selection() {
     check(
         "F07",

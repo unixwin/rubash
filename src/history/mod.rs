@@ -221,7 +221,7 @@ pub struct SessionHistory {
     pub timestamps: Vec<String>,
     /// history_base: the list number of entries[0].
     pub base: usize,
-    /// history_lines_this_session: lines added via the recording path.
+    /// Entries pending for HISTFILE, including explicit `history -r` imports.
     pub lines_this_session: usize,
     /// hist_last_line_added: the line currently executing added an entry.
     pub last_line_added: bool,
@@ -526,6 +526,13 @@ impl SessionHistory {
     /// entries (the ones added since the session baseline) and reset the
     /// session counter on success.
     pub fn append_file(&mut self, path: &str, write_timestamps: bool) -> io::Result<usize> {
+        let n = self.append_pending(path, write_timestamps)?;
+        self.lines_this_session = 0;
+        Ok(n)
+    }
+
+    /// An explicit append copies the pending tail without consuming it.
+    pub(crate) fn append_pending(&self, path: &str, write_timestamps: bool) -> io::Result<usize> {
         use std::io::Write;
         let n = self.lines_this_session.min(self.entries.len());
         let start = self.entries.len() - n;
@@ -547,7 +554,6 @@ impl SessionHistory {
                 writeln!(file, "{}", self.entries[i])?;
             }
         }
-        self.lines_this_session = 0;
         Ok(n)
     }
 
