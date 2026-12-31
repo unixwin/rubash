@@ -41,3 +41,25 @@ fn subshell_still_loses_the_coproc_descriptor_itself() {
         "refused\n",
     );
 }
+
+/// A File endpoint made from a coproc end keeps a label where other files
+/// keep their path; `test` used to stat that label and answer false.
+#[test]
+fn file_tests_on_the_copies_see_a_pipe() {
+    check(
+        "coproc C { cat; }; p=$!; exec 4>&${C[1]} 5<&${C[0]}; \
+         for n in 4 5; do for f in -e -p -w -r -f; do \
+         [ $f /dev/fd/$n ]; printf '%s ' $f$?; done; \
+         [[ -p /dev/fd/$n ]]; echo $?; done; kill $p",
+        "-e0 -p0 -w0 -r0 -f1 0\n-e0 -p0 -w0 -r0 -f1 0\n",
+    );
+}
+
+#[test]
+fn function_redirected_to_the_coproc_sees_a_pipe_on_stdout() {
+    check(
+        "coproc C { cat; }; p=$!; f() { [ -p /dev/stdout ]; echo $?; }; \
+         f >&${C[1]}; read -r -t 5 x <&${C[0]}; echo \"[$x]\"; kill $p",
+        "[0]\n",
+    );
+}
