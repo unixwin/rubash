@@ -1,0 +1,107 @@
+{
+  "g01-kill": {
+    "stdout": "parent=137\n",
+    "stderr": "g01-kill.sh: line 1: 10348 Killed                     ( trap 'echo unexpected' EXIT; kill -KILL \"$BASHPID\" )\n",
+    "status": 0
+  },
+  "g02-quit": {
+    "stdout": "parent=131\n",
+    "stderr": "g02-quit.sh: line 1: 10350 Quit                       ( trap 'echo unexpected' EXIT; kill -QUIT \"$BASHPID\" )\n",
+    "status": 0
+  },
+  "n01-explicit-exit": {
+    "stdout": "regular=143\nparent=3\n",
+    "stderr": "",
+    "status": 0
+  },
+  "n02-ignore": {
+    "stdout": "alive=0\ncleanup=6\nparent=6\n",
+    "stderr": "",
+    "status": 0
+  },
+  "n03-handle": {
+    "stdout": "caught=0\nalive\ncleanup=4\nparent=4\n",
+    "stderr": "",
+    "status": 0
+  },
+  "n04-clear": {
+    "stdout": "parent=143\n",
+    "stderr": "Terminated                 ( trap 'echo stale' EXIT; trap - EXIT; kill -TERM \"$BASHPID\"; echo unreachable )\n",
+    "status": 0
+  },
+  "n05-parent-only": {
+    "stdout": "parent=129\nouter=0\n",
+    "stderr": "n05-parent-only.sh: line 2: 10360 Hangup                     ( kill -HUP \"$BASHPID\" )\n",
+    "status": 0
+  },
+  "n06-prof": {
+    "stdout": "parent=155\n",
+    "stderr": "n06-prof.sh: line 1: 10362 Profiling timer expired    ( trap 'echo prof=$?' EXIT; kill -PROF \"$BASHPID\"; echo unreachable )\n",
+    "status": 0
+  },
+  "n07-stkflt": {
+    "stdout": "parent=144\n",
+    "stderr": "n07-stkflt.sh: line 1: 10364 Stack fault                ( trap 'echo stkflt=$?' EXIT; kill -STKFLT \"$BASHPID\"; echo unreachable )\n",
+    "status": 0
+  },
+  "p01-term": {
+    "stdout": "X\n143\n",
+    "stderr": "Terminated                 ( trap 'echo X' EXIT; kill -TERM $BASHPID )\n",
+    "status": 0
+  },
+  "p02-hup": {
+    "stdout": "hup=0\nparent=129\n",
+    "stderr": "p02-hup.sh: line 1: 10368 Hangup                     ( trap 'echo hup=$?' EXIT; false; kill -HUP \"$BASHPID\"; echo unreachable )\n",
+    "status": 0
+  },
+  "p03-int": {
+    "stdout": "parent=130\n",
+    "stderr": "int=0",
+    "status": 0
+  },
+  "p04-usr1-exit": {
+    "stdout": "usr1=0\nparent=138\n",
+    "stderr": "p04-usr1-exit.sh: line 1: 10372 User defined signal 1      ( trap 'echo usr1=$?; exit 3' EXIT; kill -USR1 \"$BASHPID\" )\n",
+    "status": 0
+  },
+  "p05-term-return": {
+    "stdout": "term=0\nfunction=143\nparent=0\n",
+    "stderr": "p05-term-return.sh: line 1: return: can only `return' from a function or sourced script\nTerminated                 ( trap 'echo term=$?; return 7' EXIT; kill -TERM \"$BASHPID\" )\n",
+    "status": 0
+  },
+  "p06-term-scope": {
+    "stdout": "inner exit=0\nouter saw=143\nouter exit=0\n",
+    "stderr": "Terminated                 ( tag=inner; trap 'echo \"$tag exit=$?\"' EXIT; kill -TERM \"$BASHPID\"; echo unreachable )\n",
+    "status": 0
+  },
+  "p07-usr2-redirect": {
+    "stdout": "parent=140\n",
+    "stderr": "body\ncleanup=0\np07-usr2-redirect.sh: line 1: 10378 User defined signal 2      ( trap 'echo cleanup=$?' EXIT; echo body; kill -USR2 \"$BASHPID\" ) 1>&2\n",
+    "status": 0
+  },
+  "p08-alrm": {
+    "stdout": "alarm=0\nparent=142\n",
+    "stderr": "p08-alrm.sh: line 1: 10380 Alarm clock                ( trap 'echo alarm=$?' EXIT; kill -ALRM \"$BASHPID\"; echo unreachable )\n",
+    "status": 142
+  },
+  "p09-pipe": {
+    "stdout": "pipe=0\nparent=141\n",
+    "stderr": "",
+    "status": 0
+  },
+  "p10-nested": {
+    "stdout": "inner=0\nobserved=143\nouter=8\nparent=8\n",
+    "stderr": "Terminated                 ( trap 'echo inner=$?' EXIT; kill -15 \"$BASHPID\" )\n",
+    "status": 0
+  },
+  "p11-return-tail": {
+    "stdout": "before=0\nafter=2\nfunction=143\nparent=0\n",
+    "stderr": "p11-return-tail.sh: line 1: return: can only `return' from a function or sourced script\nTerminated                 ( trap 'echo before=$?; return 7; echo after=$?' EXIT; kill -TERM \"$BASHPID\" )\n",
+    "status": 0
+  },
+  "p12-nounset": {
+    "stdout": "start=0\nparent=143\n",
+    "stderr": "p12-nounset.sh: line 1: missing: unbound variable\nTerminated                 ( set -u; trap 'echo start=$?; echo \"$missing\"; echo unreachable' EXIT; kill -TERM \"$BASHPID\" )\n",
+    "status": 0
+  }
+}
