@@ -7,7 +7,7 @@ fn is_indexed_cell(value: &ShellValue) -> bool {
     matches!(value, ShellValue::IndexedArray(_))
 }
 
-use super::{ArithEvalDiag, ArithLValue, ConditionalArithParser, SubscriptIndex};
+use super::{ArithEntry, ArithEvalDiag, ArithLValue, ConditionalArithParser, SubscriptIndex};
 use crate::executor::arithmetic::element_write;
 use crate::executor::arithmetic::{
     bash_arith, eval_mutable_arith_value_with_random, strip_arith_double_quotes,
@@ -370,7 +370,7 @@ impl ConditionalArithParser<'_> {
         // of the blanks yields 0 (`(( b[ $undef ]++ ))` binds b[0]).
         let stripped = match super::super::decode_arithmetic_assoc_key(subscript) {
             Some(decoded) => {
-                if decoded.is_empty() && self.expanded_entry {
+                if decoded.is_empty() && self.entry != ArithEntry::Verbatim {
                     return Some(SubscriptIndex::Empty);
                 }
                 decoded
@@ -794,7 +794,7 @@ impl ConditionalArithParser<'_> {
             // Variable-value recursion: the value text reaches subexpr
             // verbatim (expr.c:1241), so a non-empty bracket span there
             // never diagnoses on expansion (rubash#3252).
-            expanded_entry: false,
+            entry: ArithEntry::Verbatim,
             error: None,
             last_tok_start: 0,
             last_tok_operand: false,

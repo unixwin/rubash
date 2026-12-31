@@ -1,7 +1,7 @@
 #[path = "lvalue/assoc_and_names.rs"]
 mod assoc_and_names;
 
-use super::{ArithLValue, ConditionalArithParser, SubscriptIndex};
+use super::{ArithEntry, ArithLValue, ConditionalArithParser, SubscriptIndex};
 use crate::executor::arithmetic::{assignment_operator_at, skip_arith_ws};
 use crate::executor::{is_marked_var, ASSOC_VARS};
 
@@ -232,6 +232,14 @@ impl ConditionalArithParser<'_> {
         }
         self.pos += 1;
 
+        // B15 (expr.c readtok): an empty bracket pair in an arithmetic
+        // expansion fails at the start of the name, before either lookup.
+        // Assignment targets use parse_lvalue_for_assignment instead.
+        if self.entry == ArithEntry::WordExpansion && self.noeval == 0 && self.peek() == Some(b']')
+        {
+            self.fail("bad array subscript", start);
+            return None;
+        }
         let resolved_name = self.resolved_lvalue_name(name);
         if is_marked_var(self.env_vars, ASSOC_VARS, &resolved_name) {
             match self.parse_assoc_subscript(&resolved_name, false)? {

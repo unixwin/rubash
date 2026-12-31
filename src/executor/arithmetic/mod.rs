@@ -9,7 +9,7 @@ mod pure;
 pub(in crate::executor) use parser::compiled::PureSubscript;
 pub(in crate::executor) use pure::plain_text;
 
-use parser::ConditionalArithParser;
+use parser::{ArithEntry, ConditionalArithParser};
 pub(crate) use parser::{ArithEvalDiag, ArithEvalError};
 
 use super::Executor;
@@ -2298,6 +2298,7 @@ impl Executor {
         } else {
             arith_string_quote_removal(&with_assoc_keys).into_owned()
         };
+        let original = expression;
         let expression = normalize_arithmetic_quotes(&expanded);
         *self.arithmetic_last_eval_input.borrow_mut() = expression.to_string();
         if self.shell_state.arithmetic_fatal_error.get() {
@@ -2340,17 +2341,19 @@ impl Executor {
         // null_window = false and inherit the caller's label.
         let (value, category) = {
             let _arith_label = null_window.then(|| arith_eval_label_scope(None));
-            eval_mutable_arith_value_with_random_flags(
+            eval_mutable_arith_result(
                 &expression,
                 &mut self.shell_state.env_vars,
                 Some(&self.shell_state.random_state),
                 Some(&dynamic_values),
                 true,
-                // `$(( ))` runs expand_arith_string before evalexp
-                // (subst.c:3981 via the expansion pass above), so an
-                // empty subscript expansion is the empty-bracket token
-                // (rubash#3252).
-                true,
+                // Keep the 5.3 rules for an empty index produced by
+                // expansion or quote removal and for substring offsets.
+                if null_window && original == expression {
+                    ArithEntry::WordExpansion
+                } else {
+                    ArithEntry::Expanded
+                },
                 Some(&self.shell_state.variables),
             )
         };
@@ -3015,8 +3018,15 @@ pub(crate) fn arithmetic_expansion_is_fatal(expression: &str) -> bool {
 
 pub(crate) fn arithmetic_error_category(expression: &str) -> Option<ArithmeticErrorCategory> {
     let mut env_vars = crate::shell::var_table::VarTable::default();
-    let (_, category) =
-        eval_mutable_arith_result(expression, &mut env_vars, None, None, false, false, None);
+    let (_, category) = eval_mutable_arith_result(
+        expression,
+        &mut env_vars,
+        None,
+        None,
+        false,
+        ArithEntry::Verbatim,
+        None,
+    );
     category
 }
 
@@ -3050,7 +3060,7 @@ pub(in crate::executor) fn trailing_input_token(
         cells: None,
         error_category: None,
         // Probe-only parse: no evaluation, no empty-subscript verdict.
-        expanded_entry: false,
+        entry: ArithEntry::Verbatim,
         error: None,
         last_tok_start: 0,
         last_tok_operand: false,
@@ -3104,7 +3114,7 @@ fn indexed_noexpand_error_token(resolved: &str) -> String {
         cells: None,
         error_category: None,
         // Probe-only parse: no evaluation, no empty-subscript verdict.
-        expanded_entry: false,
+        entry: ArithEntry::Verbatim,
         error: None,
         last_tok_start: 0,
         last_tok_operand: false,
@@ -3382,8 +3392,15 @@ pub(crate) fn eval_conditional_arith_value_categorized_with_writes(
         }
     }
     let mut cloned = seed_arith_scratch_env(value, env_vars);
-    let (result, category) =
-        eval_mutable_arith_result(value, &mut cloned, None, None, false, false, None);
+    let (result, category) = eval_mutable_arith_result(
+        value,
+        &mut cloned,
+        None,
+        None,
+        false,
+        ArithEntry::Verbatim,
+        None,
+    );
     let writes = cloned
         .iter()
         .filter(|(name, _)| name.as_str() != "__RUBASH_ARITH_SUBSCRIPT_EXPR")
@@ -3474,8 +3491,15 @@ pub(in crate::executor) fn arith_body_nounset_verdict(
     let saved_name = take_arith_unbound_name();
     // Seeded, not cloned: the cost must not follow the variable count.
     let mut scratch = seed_arith_scratch_env(body, env_vars);
-    let (_, category) =
-        eval_mutable_arith_result(body, &mut scratch, None, None, true, false, None);
+    let (_, category) = eval_mutable_arith_result(
+        body,
+        &mut scratch,
+        None,
+        None,
+        true,
+        ArithEntry::Verbatim,
+        None,
+    );
     let trapped = take_arith_unbound_name();
     ARITH_EVAL_ERROR.with(|slot| *slot.borrow_mut() = saved_error);
     ARITH_EVAL_EVENTS.with(|slot| *slot.borrow_mut() = saved_events);
@@ -5202,7 +5226,11 @@ pub(super) fn eval_mutable_arith_value_with_random_flags(
         random_state,
         dynamic_values,
         no_expand,
-        expanded_entry,
+        if expanded_entry {
+            ArithEntry::Expanded
+        } else {
+            ArithEntry::Verbatim
+        },
         cells,
     )
 }
@@ -5213,7 +5241,7 @@ fn eval_mutable_arith_result(
     random_state: Option<&RandomGen>,
     dynamic_values: Option<&super::dynamic_arrays::ArithDynamicContext>,
     no_expand: bool,
-    expanded_entry: bool,
+    entry: ArithEntry,
     cells: Option<&crate::shell::VariableStore>,
 ) -> (Option<i128>, Option<ArithmeticErrorCategory>) {
     // Fresh evaluation: a stale error record from an earlier
@@ -5252,7 +5280,7 @@ fn eval_mutable_arith_result(
         dynamic_values,
         cells,
         error_category: None,
-        expanded_entry,
+        entry,
         error: None,
         last_tok_start: 0,
         last_tok_operand: false,

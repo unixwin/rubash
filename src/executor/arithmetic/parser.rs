@@ -146,6 +146,15 @@ pub(super) fn de_carrier_arith_text(text: &str) -> std::borrow::Cow<'_, str> {
     std::borrow::Cow::Owned(output)
 }
 
+/// How the current expression reached evalexp. Only arithmetic word
+/// expansion rejects a literal empty subscript on read (T73 B15).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum ArithEntry {
+    Verbatim,
+    Expanded,
+    WordExpansion,
+}
+
 pub(super) struct ConditionalArithParser<'a> {
     pub(super) input: &'a [u8],
     pub(super) pos: usize,
@@ -186,7 +195,7 @@ pub(super) struct ConditionalArithParser<'a> {
     /// (variable-value recursion, subscript evalexp) always run false:
     /// their input text reaches subexpr verbatim (expr.c:1241), so a
     /// non-empty bracket span there never diagnoses on expansion.
-    pub(super) expanded_entry: bool,
+    pub(super) entry: ArithEntry,
     /// The first recorded evalerror — GNU longjmps on the first failure, so
     /// later diagnostics never overwrite it.
     pub(super) error: Option<ArithEvalError>,

@@ -73,3 +73,37 @@ fn local_nameref_survives_temporary_assignment_cleanup() {
         0,
     );
 }
+
+#[test]
+fn arith_empty_index_aborts_word_expansion() {
+    check(
+        "echo $((a[]))",
+        "",
+        "p: line 1: a[]: bad array subscript (error token is \"a[]\")\n",
+        1,
+    );
+    check("echo $((a[ ]))", "0\n", "", 0);
+    check(
+        "echo $((a[$empty]))",
+        "0\n",
+        "p: line 1: a[]: bad array subscript\np: line 1: a[]: bad array subscript\n",
+        0,
+    );
+}
+
+#[test]
+fn array_negative_read_warns_and_still_expands() {
+    check(
+        r#"a=(x); echo "${a[-2]}""#,
+        "\n",
+        "p: line 1: warning: a: bad array subscript\n",
+        0,
+    );
+    check(r#"a=(x); echo "${a[-1]}""#, "x\n", "", 0);
+    check(
+        "a=(x); a[-2]=v",
+        "",
+        "p: line 1: a[-2]: bad array subscript\n",
+        1,
+    );
+}

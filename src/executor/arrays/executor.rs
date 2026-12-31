@@ -1112,7 +1112,18 @@ impl Executor {
             return None;
         }
         let Some(index) = resolve_indexed_array_subscript(&storage, index) else {
-            eprintln!("{}{}: bad array subscript", self.error_prefix(), array_name);
+            // B16: a negative read past the start of a populated indexed
+            // array warns but still expands to an absent element. A declared
+            // array with no elements has no maximum index to count from.
+            let severity = if index < 0 && !indexed_array_entries_cached(&storage).is_empty() {
+                "warning: "
+            } else {
+                ""
+            };
+            eprintln!(
+                "{}{severity}{array_name}: bad array subscript",
+                self.error_prefix()
+            );
             return None;
         };
 
