@@ -1,0 +1,1 @@
+ulimit -Sp 8

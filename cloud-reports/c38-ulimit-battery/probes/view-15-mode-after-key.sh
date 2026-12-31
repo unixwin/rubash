@@ -1,0 +1,1 @@
+ulimit -c -s -H

@@ -1,0 +1,1 @@
+ulimit -Sf 'soft limit'
