@@ -31,3 +31,20 @@ status. A failure is retained and returns a nonzero driver status. The corpus
 itself ends loops with `unset __bs_i`, so the measurements alone **cannot**
 certify intermediate commands, PID identity or job status. Add a separate
 observable differential probe specific to any proposed optimization.
+
+## Recorded Linux run
+
+- [Timings](linux-jobs2.csv): baseline is a preliminary GNU/base run.
+  For comparisons use the three-arm paired series, not baseline versus
+  candidate across separate time windows. Repeat is a second independent
+  series for two of the cases. The sample column contains nanoseconds
+  in observation order, with one space between observations.
+- [Behavior](linux-jobs2-parity.csv): separate short runs (loop count 3;
+  script iteration argument 200). Each matched row records the shared
+  stdout/stderr digests and exit status. The 40 omitted signal, long-sleep,
+  disown and monitor cases are explicitly marked, not counted as passes.
+
+The base is 305f14c0d43e6380fdd6825da6b3515f0367f0a2; the candidate code
+is b860b3757ac18a9a81d14692364b57f1e6237e94. The reference is a Linux build
+of GNU Bash 5.3 with patches 001 through 020. This experiment does not
+certify all of Bash or establish a cluster-wide speedup.
