@@ -165,6 +165,10 @@ def main():
             if case in reduced:
                 mini = reduced[case]
                 record['reduced'] = compare(mini['script'].encode(), mini)
+                if 'isolated_keys' in mini:
+                    # Also test whether the editor bell differs with no shopt setup.
+                    keys = mini['isolated_keys']
+                    record['isolated'] = compare(b'', dict(mode='interactive', keys=keys))
             data['probes'][case] = record
             try:
                 while os.waitpid(-1, os.WNOHANG)[0]:

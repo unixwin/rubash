@@ -1,0 +1,257 @@
+{
+  "default-array_expand_once": {
+    "script": "shopt -p array_expand_once\n",
+    "observation": "Both queries exit 1. Rubash prints an off state while Bash diagnoses the name."
+  },
+  "set-array_expand_once": {
+    "script": "shopt -s array_expand_once\n",
+    "observation": "The setter alone isolates option recognition. The enabled Rubash run also retains the keyed element."
+  },
+  "unset-array_expand_once": {
+    "script": "shopt -u array_expand_once\n",
+    "observation": "Only Bash diagnoses the unset request. The following operation masks its status."
+  },
+  "default-bash_source_fullpath": {
+    "script": "shopt -p bash_source_fullpath\n",
+    "observation": "Both queries exit 1. Rubash prints an off state while Bash diagnoses the name."
+  },
+  "set-bash_source_fullpath": {
+    "script": "shopt -s bash_source_fullpath\n",
+    "observation": "The setter alone isolates option recognition. The enabled Rubash run also reports an absolute source name."
+  },
+  "unset-bash_source_fullpath": {
+    "script": "shopt -u bash_source_fullpath\n",
+    "observation": "Only Bash diagnoses the unset request. The following operation masks its status."
+  },
+  "set-cdspell": {
+    "script": "shopt -s cdspell\n",
+    "mode": "interactive",
+    "keys": "cd sk\n",
+    "observation": "Bash changes to sky and prints the correction. Rubash reports a missing directory. A single missing letter also triggers it."
+  },
+  "unset-checkhash": {
+    "script": "hash -p /x uname\nuname\n",
+    "observation": "Bash attempts the stale absolute path. Rubash runs the named command. The default off state suffices."
+  },
+  "set-checkjobs": {
+    "script": "shopt -s checkjobs\n{ sleep .4& } 2>z\n",
+    "mode": "interactive",
+    "keys": "exit\n",
+    "observation": "Both defer exit and report the running job. The spacing after Running differs. The redirection keeps the launch PID out of the observation."
+  },
+  "set-checkwinsize": {
+    "script": "/bin/true\necho $LINES\n",
+    "mode": "window",
+    "observation": "After an external command Bash reads the terminal dimensions. Rubash retains the stale values. One initially unset dimension suffices with the default enabled."
+  },
+  "set-complete_fullquote": {
+    "script": "D=sky\n",
+    "mode": "interactive",
+    "keys": "echo $D/t\t\n",
+    "observation": "Only Bash completes through the directory variable. The dollar in the inserted name then undergoes expansion. The default on state suffices."
+  },
+  "unset-complete_fullquote": {
+    "script": "shopt -u complete_fullquote\nD=sky\n",
+    "mode": "interactive",
+    "keys": "echo $D/t\t\nshopt -q complete_fullquote\n",
+    "observation": "Only Bash completes the word. The following query also finds the flag back on in Bash and still off in Rubash."
+  },
+  "set-direxpand": {
+    "script": "shopt -s direxpand\nD=/proc/self/cwd/sky\n",
+    "mode": "interactive",
+    "keys": "echo $D/d\t\n",
+    "observation": "Bash rewrites the variable reference to its path and completes the filename. Rubash retains the partial input."
+  },
+  "unset-direxpand": {
+    "script": "D=sky\n",
+    "mode": "interactive",
+    "keys": "echo $D/d\t\n",
+    "observation": "Bash retains the variable reference while completing the name. Rubash leaves the prefix alone. This is also visible with the default off state."
+  },
+  "set-dirspell": {
+    "script": "shopt -s dirspell direxpand\n",
+    "mode": "interactive",
+    "keys": "echo /proc/self/cwd/sk/d\t\n",
+    "observation": "Bash corrects the directory and completes the filename. Rubash echoes the original partial path."
+  },
+  "unset-dirspell": {
+    "script": "",
+    "mode": "interactive",
+    "keys": ": sk/d\t\n",
+    "observation": "Neither completes the misspelled path. Only Bash emits BEL. The default spelling setting and a shorter relative path suffice.",
+    "isolated_keys": "\t"
+  },
+  "set-force_fignore": {
+    "script": "FIGNORE=.bak\n",
+    "mode": "interactive",
+    "keys": ": sky/d\t\n",
+    "observation": "Both leave the ignored candidate incomplete. Only Bash emits BEL. The default on state suffices.",
+    "isolated_keys": "\t"
+  },
+  "unset-force_fignore": {
+    "script": "shopt -u force_fignore\nFIGNORE=.bak\n",
+    "mode": "interactive",
+    "keys": "echo sky/d\t\n",
+    "observation": "Only Bash supplies the sole candidate with an ignored suffix."
+  },
+  "unset-globasciiranges": {
+    "script": "shopt -u globasciiranges\nLC_ALL=en_US\n[[ b = [A-C] ]]\n",
+    "observation": "Only Bash accepts b in the range under this locale. The streams are empty. The result is entirely in the exit status."
+  },
+  "set-histreedit": {
+    "script": "shopt -s histreedit\n",
+    "mode": "interactive",
+    "keys": "!x\n\u0015",
+    "observation": "Bash redraws the failed history substitution before Ctrl-U erases it. Rubash goes directly to the next input."
+  },
+  "unset-histreedit": {
+    "script": "",
+    "mode": "interactive",
+    "keys": "!x\n\u0015",
+    "observation": "After the failed search, Ctrl-U at an empty prompt emits BEL only in Bash. The default off state suffices.",
+    "isolated_keys": "\u0015"
+  },
+  "set-histverify": {
+    "script": "shopt -s histverify\n",
+    "mode": "interactive",
+    "keys": "echo\n!!\n x\n",
+    "observation": "Bash appends the next input to the recalled echo. Rubash attempts the suffix as a separate command."
+  },
+  "set-hostcomplete": {
+    "script": "HOSTFILE=hosts\n",
+    "mode": "interactive",
+    "keys": "echo @b\t\n",
+    "observation": "Only Bash inserts the hostname supplied by the fixture. The default on state suffices."
+  },
+  "unset-hostcomplete": {
+    "script": "shopt -u hostcomplete\n",
+    "mode": "interactive",
+    "keys": ": @b\t\n",
+    "observation": "Neither shell completes the hostname. Only Bash emits BEL.",
+    "isolated_keys": "\t"
+  },
+  "unset-interactive_comments": {
+    "script": "shopt -u interactive_comments\n",
+    "mode": "interactive",
+    "keys": "echo #\n",
+    "observation": "Bash includes the hash in the arguments. Rubash still drops the comment."
+  },
+  "set-mailwarn": {
+    "script": "shopt -s mailwarn\nMAILCHECK=0 MAIL=/proc/self/cwd/box\n",
+    "mode": "interactive",
+    "keys": "touch -ad tomorrow box\n",
+    "observation": "Only Bash announces a read after the mailbox access time advances."
+  },
+  "set-no_empty_cmd_completion": {
+    "script": "shopt -s no_empty_cmd_completion\n",
+    "mode": "interactive",
+    "keys": "\t\t",
+    "observation": "Both suppress the list on double Tab. Only Bash emits BEL.",
+    "isolated_keys": "\t"
+  },
+  "unset-no_empty_cmd_completion": {
+    "script": "PATH=sky\n",
+    "mode": "interactive",
+    "keys": "\t\t",
+    "observation": "Both render a command list. BEL, the first dot entry and trailing spaces differ. The default off state suffices."
+  },
+  "set-noexpand_translation": {
+    "script": "shopt -s noexpand_translation\nLC_ALL=en_US TEXTDOMAIN=grove TEXTDOMAINDIR=messages\necho $\"sapling\"\n",
+    "observation": "Bash prints the translated parameter reference literally. Rubash prints the untranslated message ID."
+  },
+  "unset-noexpand_translation": {
+    "script": "LC_ALL=en_US TEXTDOMAIN=grove TEXTDOMAINDIR=messages\necho $\"sapling\"\n",
+    "observation": "Bash expands the translated parameter reference. The unset variable in the reduction expands to empty. Rubash prints the untranslated message ID."
+  },
+  "unset-progcomp": {
+    "script": "shopt -u progcomp\ncomplete -W ga :\n",
+    "mode": "interactive",
+    "keys": ": g\t\n",
+    "observation": "Neither inserts the registered word while programmable completion is disabled. Only Bash emits BEL.",
+    "isolated_keys": "\t"
+  },
+  "unset-progcomp_alias": {
+    "script": "alias e=:\ncomplete -W ga :\n",
+    "mode": "interactive",
+    "keys": "e g\t\n",
+    "observation": "Neither follows the alias to the registered word with the flag off. Only Bash emits BEL. The default off state suffices.",
+    "isolated_keys": "\t"
+  },
+  "edge-escaped-s": {
+    "script": "declare -A a\n((a[\\$k]++))\necho ${!a[@]}\n",
+    "observation": "Bash retains the dollar and key name. Rubash retains a backslash and uses the expanded value. The split persists with the option at default and the key variable unset."
+  },
+  "edge-escaped-u": {
+    "script": "declare -A a\n((a[\\$k]++))\necho ${!a[@]}\n",
+    "observation": "Bash retains the dollar and key name. Rubash retains a backslash and uses the expanded value. The split persists with the option at default and the key variable unset."
+  },
+  "edge-history-u": {
+    "script": "PS1= HISTFILE=book ./shell -i <<E\nhistory -c\nhistory -s a\nE\ncat book\n",
+    "mode": "history",
+    "observation": "After clearing and inserting history, only Bash retains the preexisting entry. The default off state and end of input suffice."
+  },
+  "form-all": {
+    "script": "shopt\n",
+    "observation": "The complete listings differ in name set, ordering and padding before the tab."
+  },
+  "form-reusable": {
+    "script": "shopt -p\n",
+    "observation": "The reusable listings differ in name set and ordering."
+  },
+  "form-enabled": {
+    "script": "shopt -s\n",
+    "observation": "The enabled names agree. The padding before the tab differs."
+  },
+  "form-disabled": {
+    "script": "shopt -u\n",
+    "observation": "The disabled listings differ in name set, ordering and padding."
+  },
+  "form-disabled-reusable": {
+    "script": "shopt -pu\n",
+    "observation": "The unset commands differ in name set and ordering."
+  },
+  "form-names": {
+    "script": "shopt dotglob\n",
+    "observation": "One named row already exposes the difference in column padding."
+  },
+  "form-shell": {
+    "script": "shopt -o nounset\n",
+    "observation": "One row in the set -o namespace exposes the same padding difference."
+  },
+  "form-alias": {
+    "script": "shopt -s assoc_expand_once\nshopt -p array_expand_once\n",
+    "observation": "Rubash shows the other spelling as enabled. Bash rejects that name. The second query operand is unnecessary."
+  },
+  "invalid-plus": {
+    "script": "shopt +s dotglob\n",
+    "observation": "Both treat +s as an invalid name and continue. The difference is in the valid row’s padding. Removing that row loses the difference."
+  },
+  "cube-001-hit": {
+    "script": "shopt -s nullglob\necho ${a-@(bin)}\n",
+    "observation": "With extglob off, Bash drops the word while Rubash prints the pattern literally."
+  },
+  "cube-001-miss": {
+    "script": "shopt -s nullglob\necho ${a-@()}\n",
+    "observation": "With extglob off, Bash drops the word while Rubash prints the pattern literally."
+  },
+  "cube-010-hit": {
+    "script": "shopt -s failglob\necho ${a-@(bin)}\n",
+    "observation": "With extglob off, Bash rejects the expansion while Rubash prints the pattern literally."
+  },
+  "cube-010-miss": {
+    "script": "shopt -s failglob\necho ${a-@()}\n",
+    "observation": "With extglob off, Bash rejects the expansion while Rubash prints the pattern literally."
+  },
+  "cube-011-hit": {
+    "script": "shopt -s failglob\necho ${a-@(bin)}\n",
+    "observation": "With extglob off, Bash rejects the expansion while Rubash prints the pattern literally. The failure also occurs without nullglob."
+  },
+  "cube-011-miss": {
+    "script": "shopt -s failglob\necho ${a-@()}\n",
+    "observation": "With extglob off, Bash rejects the expansion while Rubash prints the pattern literally. The failure also occurs without nullglob."
+  },
+  "depth-bounded": {
+    "script": "shopt -s globstar\necho */j*/**\n",
+    "observation": "Bash descends through the wildcard-selected jump symlink. Rubash omits those paths. Isolating that branch leaves the literal pattern in Rubash."
+  }
+}

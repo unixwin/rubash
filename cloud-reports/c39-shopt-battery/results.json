@@ -1,0 +1,4191 @@
+{
+  "comparison": "GNU bash, version 5.2.37(1)-release (x86_64-pc-linux-gnu) UNCALIBRATED",
+  "probes": {
+    "default-array_expand_once": {
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "shopt -u array_expand_once\n",
+        "stderr": "",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": "case.sh: line 1: shopt: array_expand_once: invalid shell option name\n",
+        "status": 1
+      },
+      "reduced": {
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "shopt -u array_expand_once\n",
+          "stderr": "",
+          "status": 1
+        },
+        "bash": {
+          "stdout": "",
+          "stderr": "case.sh: line 1: shopt: array_expand_once: invalid shell option name\n",
+          "status": 1
+        }
+      }
+    },
+    "set-array_expand_once": {
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "declare -A bins=([red]=\"5\" )\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "declare -A bins=()\n",
+        "stderr": "case.sh: line 1: shopt: array_expand_once: invalid shell option name\n",
+        "status": 0
+      },
+      "reduced": {
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "",
+          "stderr": "",
+          "status": 0
+        },
+        "bash": {
+          "stdout": "",
+          "stderr": "case.sh: line 1: shopt: array_expand_once: invalid shell option name\n",
+          "status": 1
+        }
+      }
+    },
+    "unset-array_expand_once": {
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "declare -A bins=()\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "declare -A bins=()\n",
+        "stderr": "case.sh: line 1: shopt: array_expand_once: invalid shell option name\n",
+        "status": 0
+      },
+      "reduced": {
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "",
+          "stderr": "",
+          "status": 0
+        },
+        "bash": {
+          "stdout": "",
+          "stderr": "case.sh: line 1: shopt: array_expand_once: invalid shell option name\n",
+          "status": 1
+        }
+      }
+    },
+    "default-assoc_expand_once": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "shopt -u assoc_expand_once\n",
+        "stderr": "",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "shopt -u assoc_expand_once\n",
+        "stderr": "",
+        "status": 1
+      }
+    },
+    "set-assoc_expand_once": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "3\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "3\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "unset-assoc_expand_once": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "4\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "4\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "default-autocd": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "shopt -u autocd\n",
+        "stderr": "",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "shopt -u autocd\n",
+        "stderr": "",
+        "status": 1
+      }
+    },
+    "set-autocd": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "",
+        "stderr": ". case.sh\nsky\ncd -- sky\n[[ $PWD == */sky ]]\nexit\nexit\n",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": ". case.sh\nsky\ncd -- sky\n[[ $PWD == */sky ]]\nexit\nexit\n",
+        "status": 0
+      }
+    },
+    "unset-autocd": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "",
+        "stderr": ". case.sh\nsky\nshell: sky: command not found\n[[ $PWD == */sky ]]\nexit\nexit\n",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": ". case.sh\nsky\nshell: sky: command not found\n[[ $PWD == */sky ]]\nexit\nexit\n",
+        "status": 1
+      }
+    },
+    "default-bash_source_fullpath": {
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "shopt -u bash_source_fullpath\n",
+        "stderr": "",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": "case.sh: line 1: shopt: bash_source_fullpath: invalid shell option name\n",
+        "status": 1
+      },
+      "reduced": {
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "shopt -u bash_source_fullpath\n",
+          "stderr": "",
+          "status": 1
+        },
+        "bash": {
+          "stdout": "",
+          "stderr": "case.sh: line 1: shopt: bash_source_fullpath: invalid shell option name\n",
+          "status": 1
+        }
+      }
+    },
+    "set-bash_source_fullpath": {
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "absolute\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "relative\n",
+        "stderr": "case.sh: line 1: shopt: bash_source_fullpath: invalid shell option name\n",
+        "status": 0
+      },
+      "reduced": {
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "",
+          "stderr": "",
+          "status": 0
+        },
+        "bash": {
+          "stdout": "",
+          "stderr": "case.sh: line 1: shopt: bash_source_fullpath: invalid shell option name\n",
+          "status": 1
+        }
+      }
+    },
+    "unset-bash_source_fullpath": {
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "relative\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "relative\n",
+        "stderr": "case.sh: line 1: shopt: bash_source_fullpath: invalid shell option name\n",
+        "status": 0
+      },
+      "reduced": {
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "",
+          "stderr": "",
+          "status": 0
+        },
+        "bash": {
+          "stdout": "",
+          "stderr": "case.sh: line 1: shopt: bash_source_fullpath: invalid shell option name\n",
+          "status": 1
+        }
+      }
+    },
+    "default-cdable_vars": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "shopt -u cdable_vars\n",
+        "stderr": "",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "shopt -u cdable_vars\n",
+        "stderr": "",
+        "status": 1
+      }
+    },
+    "set-cdable_vars": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "sky\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "sky\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "unset-cdable_vars": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "",
+        "stderr": "case.sh: line 3: cd: place: No such file or directory\n",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": "case.sh: line 3: cd: place: No such file or directory\n",
+        "status": 1
+      }
+    },
+    "default-cdspell": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "shopt -u cdspell\n",
+        "stderr": "",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "shopt -u cdspell\n",
+        "stderr": "",
+        "status": 1
+      }
+    },
+    "set-cdspell": {
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "",
+        "stderr": ". case.sh\ncd syk\nshell: cd: syk: No such file or directory\nexit\nexit\n",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "sky\n",
+        "stderr": ". case.sh\ncd syk\nexit\nexit\n",
+        "status": 0
+      },
+      "reduced": {
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "",
+          "stderr": ". case.sh\ncd sk\nshell: cd: sk: No such file or directory\nexit\nexit\n",
+          "status": 1
+        },
+        "bash": {
+          "stdout": "sky\n",
+          "stderr": ". case.sh\ncd sk\nexit\nexit\n",
+          "status": 0
+        }
+      }
+    },
+    "unset-cdspell": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "",
+        "stderr": ". case.sh\ncd syk\nshell: cd: syk: No such file or directory\nexit\nexit\n",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": ". case.sh\ncd syk\nshell: cd: syk: No such file or directory\nexit\nexit\n",
+        "status": 1
+      }
+    },
+    "default-checkhash": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "shopt -u checkhash\n",
+        "stderr": "",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "shopt -u checkhash\n",
+        "stderr": "",
+        "status": 1
+      }
+    },
+    "set-checkhash": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "b\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "b\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "unset-checkhash": {
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "b\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": "case.sh: line 3: /proc/self/cwd/gone: No such file or directory\n",
+        "status": 127
+      },
+      "reduced": {
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "Linux\n",
+          "stderr": "",
+          "status": 0
+        },
+        "bash": {
+          "stdout": "",
+          "stderr": "case.sh: line 2: /x: No such file or directory\n",
+          "status": 127
+        }
+      }
+    },
+    "default-checkjobs": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "shopt -u checkjobs\n",
+        "stderr": "",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "shopt -u checkjobs\n",
+        "stderr": "",
+        "status": 1
+      }
+    },
+    "set-checkjobs": {
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "[1]+  Running                    sleep 0.4 &\n",
+        "stderr": ". case.sh\nexit\nexit\nThere are running jobs.\nexit\nexit\n",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "[1]+  Running                 sleep 0.4 &\n",
+        "stderr": ". case.sh\nexit\nexit\nThere are running jobs.\nexit\nexit\n",
+        "status": 1
+      },
+      "reduced": {
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "[1]+  Running                    sleep .4 &\n",
+          "stderr": ". case.sh\nexit\nexit\nThere are running jobs.\nexit\nexit\n",
+          "status": 1
+        },
+        "bash": {
+          "stdout": "[1]+  Running                 sleep .4 &\n",
+          "stderr": ". case.sh\nexit\nexit\nThere are running jobs.\nexit\nexit\n",
+          "status": 1
+        }
+      }
+    },
+    "unset-checkjobs": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "",
+        "stderr": ". case.sh\nexit\nexit\n",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": ". case.sh\nexit\nexit\n",
+        "status": 0
+      }
+    },
+    "default-checkwinsize": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "shopt -s checkwinsize\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "shopt -s checkwinsize\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "set-checkwinsize": {
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "3 7\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "23 92\n",
+        "stderr": "",
+        "status": 0
+      },
+      "reduced": {
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "\n",
+          "stderr": "",
+          "status": 0
+        },
+        "bash": {
+          "stdout": "23\n",
+          "stderr": "",
+          "status": 0
+        }
+      }
+    },
+    "unset-checkwinsize": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "3 7\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "3 7\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "default-cmdhist": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "shopt -s cmdhist\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "shopt -s cmdhist\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "set-cmdhist": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "sun\n    1  if true; then   echo sun; fi\n    2  history\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "sun\n    1  if true; then   echo sun; fi\n    2  history\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "unset-cmdhist": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "sun\n    1  if true\n    2  then\n    3    echo sun\n    4  fi\n    5  history\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "sun\n    1  if true\n    2  then\n    3    echo sun\n    4  fi\n    5  history\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "default-compat31": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "shopt -u compat31\n",
+        "stderr": "",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "shopt -u compat31\n",
+        "stderr": "",
+        "status": 1
+      }
+    },
+    "set-compat31": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "unset-compat31": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "",
+        "stderr": "",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": "",
+        "status": 1
+      }
+    },
+    "default-compat32": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "shopt -u compat32\n",
+        "stderr": "",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "shopt -u compat32\n",
+        "stderr": "",
+        "status": 1
+      }
+    },
+    "set-compat32": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "",
+        "stderr": "",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": "",
+        "status": 1
+      }
+    },
+    "unset-compat32": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "default-compat40": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "shopt -u compat40\n",
+        "stderr": "",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "shopt -u compat40\n",
+        "stderr": "",
+        "status": 1
+      }
+    },
+    "set-compat40": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "unset-compat40": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "",
+        "stderr": "",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": "",
+        "status": 1
+      }
+    },
+    "default-compat41": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "shopt -u compat41\n",
+        "stderr": "",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "shopt -u compat41\n",
+        "stderr": "",
+        "status": 1
+      }
+    },
+    "set-compat41": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "'}'\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "'}'\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "unset-compat41": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "''}\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "''}\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "default-compat42": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "shopt -u compat42\n",
+        "stderr": "",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "shopt -u compat42\n",
+        "stderr": "",
+        "status": 1
+      }
+    },
+    "set-compat42": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "a'w'e\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "a'w'e\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "unset-compat42": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "awe\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "awe\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "default-compat43": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "shopt -u compat43\n",
+        "stderr": "",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "shopt -u compat43\n",
+        "stderr": "",
+        "status": 1
+      }
+    },
+    "set-compat43": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "unset-compat43": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "1\n2\n",
+        "stderr": "case.sh: line 2: break: only meaningful in a `for', `while', or `until' loop\ncase.sh: line 2: break: only meaningful in a `for', `while', or `until' loop\n",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "1\n2\n",
+        "stderr": "case.sh: line 2: break: only meaningful in a `for', `while', or `until' loop\ncase.sh: line 2: break: only meaningful in a `for', `while', or `until' loop\n",
+        "status": 0
+      }
+    },
+    "default-compat44": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "shopt -u compat44\n",
+        "stderr": "",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "shopt -u compat44\n",
+        "stderr": "",
+        "status": 1
+      }
+    },
+    "set-compat44": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "unset-compat44": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "inside\n",
+        "stderr": "case.sh: line 2: break: only meaningful in a `for', `while', or `until' loop\n",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "inside\n",
+        "stderr": "case.sh: line 2: break: only meaningful in a `for', `while', or `until' loop\n",
+        "status": 0
+      }
+    },
+    "default-complete_fullquote": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "shopt -s complete_fullquote\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "shopt -s complete_fullquote\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "set-complete_fullquote": {
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "sky/te\nshopt -s complete_fullquote\n",
+        "stderr": ". case.sh\necho $D/te\nshopt -p complete_fullquote\nexit\nexit\n",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "sky/test\nshopt -s complete_fullquote\n",
+        "stderr": ". case.sh\necho $D/test$coin \nshopt -p complete_fullquote\nexit\nexit\n",
+        "status": 0
+      },
+      "reduced": {
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "sky/t\n",
+          "stderr": ". case.sh\necho $D/t\nexit\nexit\n",
+          "status": 0
+        },
+        "bash": {
+          "stdout": "sky/test\n",
+          "stderr": ". case.sh\necho $D/test$coin \nexit\nexit\n",
+          "status": 0
+        }
+      }
+    },
+    "unset-complete_fullquote": {
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "sky/te\nshopt -u complete_fullquote\n",
+        "stderr": ". case.sh\necho $D/te\nshopt -p complete_fullquote\nexit\nexit\n",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "sky/test\nshopt -s complete_fullquote\n",
+        "stderr": ". case.sh\necho $D/test$coin \nshopt -p complete_fullquote\nexit\nexit\n",
+        "status": 0
+      },
+      "reduced": {
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "sky/t\n",
+          "stderr": ". case.sh\necho $D/t\nshopt -q complete_fullquote\nexit\nexit\n",
+          "status": 1
+        },
+        "bash": {
+          "stdout": "sky/test\n",
+          "stderr": ". case.sh\necho $D/test$coin \nshopt -q complete_fullquote\nexit\nexit\n",
+          "status": 0
+        }
+      }
+    },
+    "default-direxpand": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "shopt -u direxpand\n",
+        "stderr": "",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "shopt -u direxpand\n",
+        "stderr": "",
+        "status": 1
+      }
+    },
+    "set-direxpand": {
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "/proc/self/cwd/sky/do\n",
+        "stderr": ". case.sh\necho $D/do\nexit\nexit\n",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "/proc/self/cwd/sky/down.bak\n",
+        "stderr": ". case.sh\necho $D/do\b\b\b\b\b/proc/self/cwd/sky/down.bak \nexit\nexit\n",
+        "status": 0
+      },
+      "reduced": {
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "/proc/self/cwd/sky/d\n",
+          "stderr": ". case.sh\necho $D/d\nexit\nexit\n",
+          "status": 0
+        },
+        "bash": {
+          "stdout": "/proc/self/cwd/sky/down.bak\n",
+          "stderr": ". case.sh\necho $D/d\b\b\b\b/proc/self/cwd/sky/down.bak \nexit\nexit\n",
+          "status": 0
+        }
+      }
+    },
+    "unset-direxpand": {
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "/proc/self/cwd/sky/do\n",
+        "stderr": ". case.sh\necho $D/do\nexit\nexit\n",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "/proc/self/cwd/sky/down.bak\n",
+        "stderr": ". case.sh\necho $D/down.bak \nexit\nexit\n",
+        "status": 0
+      },
+      "reduced": {
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "sky/d\n",
+          "stderr": ". case.sh\necho $D/d\nexit\nexit\n",
+          "status": 0
+        },
+        "bash": {
+          "stdout": "sky/down.bak\n",
+          "stderr": ". case.sh\necho $D/down.bak \nexit\nexit\n",
+          "status": 0
+        }
+      }
+    },
+    "default-dirspell": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "shopt -u dirspell\n",
+        "stderr": "",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "shopt -u dirspell\n",
+        "stderr": "",
+        "status": 1
+      }
+    },
+    "set-dirspell": {
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "/proc/self/cwd/syk/do\n",
+        "stderr": ". case.sh\necho /proc/self/cwd/syk/do\nexit\nexit\n",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "/proc/self/cwd/sky/down.bak\n",
+        "stderr": ". case.sh\necho /proc/self/cwd/syk/do\b\b\b\b\bky/down.bak \nexit\nexit\n",
+        "status": 0
+      },
+      "reduced": {
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "/proc/self/cwd/sk/d\n",
+          "stderr": ". case.sh\necho /proc/self/cwd/sk/d\nexit\nexit\n",
+          "status": 0
+        },
+        "bash": {
+          "stdout": "/proc/self/cwd/sky/down.bak\n",
+          "stderr": ". case.sh\necho /proc/self/cwd/sk/d\b\by/down.bak \nexit\nexit\n",
+          "status": 0
+        }
+      }
+    },
+    "unset-dirspell": {
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "/proc/self/cwd/syk/do\n",
+        "stderr": ". case.sh\necho /proc/self/cwd/syk/do\nexit\nexit\n",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "/proc/self/cwd/syk/do\n",
+        "stderr": ". case.sh\necho /proc/self/cwd/syk/do\u0007\nexit\nexit\n",
+        "status": 0
+      },
+      "reduced": {
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "",
+          "stderr": ": sk/d\nexit\nexit\n",
+          "status": 0
+        },
+        "bash": {
+          "stdout": "",
+          "stderr": ": sk/d\u0007\nexit\nexit\n",
+          "status": 0
+        }
+      },
+      "isolated": {
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "",
+          "stderr": "exit\nexit\n",
+          "status": 0
+        },
+        "bash": {
+          "stdout": "",
+          "stderr": "\u0007exit\nexit\n",
+          "status": 0
+        }
+      }
+    },
+    "default-dotglob": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "shopt -u dotglob\n",
+        "stderr": "",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "shopt -u dotglob\n",
+        "stderr": "",
+        "status": 1
+      }
+    },
+    "set-dotglob": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "words/.twig words/tan words/tin\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "words/.twig words/tan words/tin\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "unset-dotglob": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "words/tan words/tin\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "words/tan words/tin\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "default-execfail": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "shopt -u execfail\n",
+        "stderr": "",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "shopt -u execfail\n",
+        "stderr": "",
+        "status": 1
+      }
+    },
+    "set-execfail": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "survived\n",
+        "stderr": "case.sh: line 2: exec: absent: not found\n",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "survived\n",
+        "stderr": "case.sh: line 2: exec: absent: not found\n",
+        "status": 0
+      }
+    },
+    "unset-execfail": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "",
+        "stderr": "case.sh: line 2: exec: absent: not found\n",
+        "status": 127
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": "case.sh: line 2: exec: absent: not found\n",
+        "status": 127
+      }
+    },
+    "default-expand_aliases": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "shopt -u expand_aliases\n",
+        "stderr": "",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "shopt -u expand_aliases\n",
+        "stderr": "",
+        "status": 1
+      }
+    },
+    "set-expand_aliases": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "found\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "found\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "unset-expand_aliases": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "",
+        "stderr": "case.sh: line 3: call: command not found\n",
+        "status": 127
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": "case.sh: line 3: call: command not found\n",
+        "status": 127
+      }
+    },
+    "default-extdebug": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "shopt -u extdebug\n",
+        "stderr": "",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "shopt -u extdebug\n",
+        "stderr": "",
+        "status": 1
+      }
+    },
+    "set-extdebug": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "bark 2 case.sh\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "bark 2 case.sh\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "unset-extdebug": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "bark\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "bark\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "default-extglob": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "shopt -u extglob\n",
+        "stderr": "",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "shopt -u extglob\n",
+        "stderr": "",
+        "status": 1
+      }
+    },
+    "set-extglob": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "words/tan words/tin\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "words/tan words/tin\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "unset-extglob": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "words/@(tin|tan)\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "words/@(tin|tan)\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "default-extquote": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "shopt -s extquote\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "shopt -s extquote\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "set-extquote": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "sea\tfoam\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "sea\tfoam\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "unset-extquote": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "$'sea\\tfoam'\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "$'sea\\tfoam'\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "default-failglob": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "shopt -u failglob\n",
+        "stderr": "",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "shopt -u failglob\n",
+        "stderr": "",
+        "status": 1
+      }
+    },
+    "set-failglob": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "",
+        "stderr": "case.sh: line 2: no match: words/*.none\n",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": "case.sh: line 2: no match: words/*.none\n",
+        "status": 1
+      }
+    },
+    "unset-failglob": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "before words/*.none after\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "before words/*.none after\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "default-force_fignore": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "shopt -s force_fignore\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "shopt -s force_fignore\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "set-force_fignore": {
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "sky/do\n",
+        "stderr": ". case.sh\necho sky/do\nexit\nexit\n",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "sky/do\n",
+        "stderr": ". case.sh\necho sky/do\u0007\nexit\nexit\n",
+        "status": 0
+      },
+      "reduced": {
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "",
+          "stderr": ". case.sh\n: sky/d\nexit\nexit\n",
+          "status": 0
+        },
+        "bash": {
+          "stdout": "",
+          "stderr": ". case.sh\n: sky/d\u0007\nexit\nexit\n",
+          "status": 0
+        }
+      },
+      "isolated": {
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "",
+          "stderr": "exit\nexit\n",
+          "status": 0
+        },
+        "bash": {
+          "stdout": "",
+          "stderr": "\u0007exit\nexit\n",
+          "status": 0
+        }
+      }
+    },
+    "unset-force_fignore": {
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "sky/do\n",
+        "stderr": ". case.sh\necho sky/do\nexit\nexit\n",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "sky/down.bak\n",
+        "stderr": ". case.sh\necho sky/down.bak \nexit\nexit\n",
+        "status": 0
+      },
+      "reduced": {
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "sky/d\n",
+          "stderr": ". case.sh\necho sky/d\nexit\nexit\n",
+          "status": 0
+        },
+        "bash": {
+          "stdout": "sky/down.bak\n",
+          "stderr": ". case.sh\necho sky/down.bak \nexit\nexit\n",
+          "status": 0
+        }
+      }
+    },
+    "default-globasciiranges": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "shopt -s globasciiranges\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "shopt -s globasciiranges\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "set-globasciiranges": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "",
+        "stderr": "",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": "",
+        "status": 1
+      }
+    },
+    "unset-globasciiranges": {
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "",
+        "stderr": "",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": "",
+        "status": 0
+      },
+      "reduced": {
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "",
+          "stderr": "",
+          "status": 1
+        },
+        "bash": {
+          "stdout": "",
+          "stderr": "",
+          "status": 0
+        }
+      }
+    },
+    "default-globskipdots": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "shopt -s globskipdots\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "shopt -s globskipdots\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "set-globskipdots": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "words/.twig\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "words/.twig\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "unset-globskipdots": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "words/. words/.. words/.twig\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "words/. words/.. words/.twig\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "default-globstar": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "shopt -u globstar\n",
+        "stderr": "",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "shopt -u globstar\n",
+        "stderr": "",
+        "status": 1
+      }
+    },
+    "set-globstar": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "tree/a/b/c/three.k tree/a/b/two.k tree/a/one.k tree/jump/one.k tree/root.k tree/z/other.k\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "tree/a/b/c/three.k tree/a/b/two.k tree/a/one.k tree/jump/one.k tree/root.k tree/z/other.k\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "unset-globstar": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "tree/a/one.k tree/jump/one.k tree/z/other.k\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "tree/a/one.k tree/jump/one.k tree/z/other.k\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "default-gnu_errfmt": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "shopt -u gnu_errfmt\n",
+        "stderr": "",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "shopt -u gnu_errfmt\n",
+        "stderr": "",
+        "status": 1
+      }
+    },
+    "set-gnu_errfmt": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "",
+        "stderr": "case.sh:2: missing: command not found\n",
+        "status": 127
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": "case.sh:2: missing: command not found\n",
+        "status": 127
+      }
+    },
+    "unset-gnu_errfmt": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "",
+        "stderr": "case.sh: line 2: missing: command not found\n",
+        "status": 127
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": "case.sh: line 2: missing: command not found\n",
+        "status": 127
+      }
+    },
+    "default-histappend": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "shopt -u histappend\n",
+        "stderr": "",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "shopt -u histappend\n",
+        "stderr": "",
+        "status": 1
+      }
+    },
+    "set-histappend": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "before\n: leaf\nexit\n",
+        "stderr": "shopt -s histappend\n: amber\n: leaf\nexit\nexit\n",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "before\n: leaf\nexit\n",
+        "stderr": "shopt -s histappend\n: amber\n: leaf\nexit\nexit\n",
+        "status": 0
+      }
+    },
+    "unset-histappend": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": ": leaf\nexit\n",
+        "stderr": "shopt -u histappend\n: amber\n: leaf\nexit\nexit\n",
+        "status": 0
+      },
+      "bash": {
+        "stdout": ": leaf\nexit\n",
+        "stderr": "shopt -u histappend\n: amber\n: leaf\nexit\nexit\n",
+        "status": 0
+      }
+    },
+    "default-histreedit": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "shopt -u histreedit\n",
+        "stderr": "",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "shopt -u histreedit\n",
+        "stderr": "",
+        "status": 1
+      }
+    },
+    "set-histreedit": {
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "",
+        "stderr": ". case.sh\n!missing\nshell: !missing: event not found\n:\nexit\nexit\n",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": ". case.sh\n!missing\nshell: !missing: event not found\n!missing\r        \r:\nexit\nexit\n",
+        "status": 0
+      },
+      "reduced": {
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "",
+          "stderr": ". case.sh\n!x\nshell: !x: event not found\nexit\nexit\n",
+          "status": 0
+        },
+        "bash": {
+          "stdout": "",
+          "stderr": ". case.sh\n!x\nshell: !x: event not found\n!x\r  \rexit\nexit\n",
+          "status": 0
+        }
+      }
+    },
+    "unset-histreedit": {
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "",
+        "stderr": ". case.sh\n!missing\nshell: !missing: event not found\n:\nexit\nexit\n",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": ". case.sh\n!missing\nshell: !missing: event not found\n\u0007:\nexit\nexit\n",
+        "status": 0
+      },
+      "reduced": {
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "",
+          "stderr": "!x\nshell: !x: event not found\nexit\nexit\n",
+          "status": 0
+        },
+        "bash": {
+          "stdout": "",
+          "stderr": "!x\nshell: !x: event not found\n\u0007exit\nexit\n",
+          "status": 0
+        }
+      },
+      "isolated": {
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "",
+          "stderr": "exit\nexit\n",
+          "status": 0
+        },
+        "bash": {
+          "stdout": "",
+          "stderr": "\u0007exit\nexit\n",
+          "status": 0
+        }
+      }
+    },
+    "default-histverify": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "shopt -u histverify\n",
+        "stderr": "",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "shopt -u histverify\n",
+        "stderr": "",
+        "status": 1
+      }
+    },
+    "set-histverify": {
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "elm\n",
+        "stderr": ". case.sh\necho elm\n!!\ns\nshell: s: command not found\nexit\nexit\n",
+        "status": 127
+      },
+      "bash": {
+        "stdout": "elm\nelms\n",
+        "stderr": ". case.sh\necho elm\n!!\necho elms\nexit\nexit\n",
+        "status": 0
+      },
+      "reduced": {
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "\n",
+          "stderr": ". case.sh\necho\n!!\n x\nshell: x: command not found\nexit\nexit\n",
+          "status": 127
+        },
+        "bash": {
+          "stdout": "\nx\n",
+          "stderr": ". case.sh\necho\n!!\necho x\nexit\nexit\n",
+          "status": 0
+        }
+      }
+    },
+    "unset-histverify": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "elm\nelm\n",
+        "stderr": ". case.sh\necho elm\n!!\necho elm\ns\nshell: s: command not found\nexit\nexit\n",
+        "status": 127
+      },
+      "bash": {
+        "stdout": "elm\nelm\n",
+        "stderr": ". case.sh\necho elm\n!!\necho elm\ns\nshell: s: command not found\nexit\nexit\n",
+        "status": 127
+      }
+    },
+    "default-hostcomplete": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "shopt -s hostcomplete\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "shopt -s hostcomplete\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "set-hostcomplete": {
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "@birch\n",
+        "stderr": ". case.sh\necho @birch\nexit\nexit\n",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "@birchgrove\n",
+        "stderr": ". case.sh\necho @birchgrove \nexit\nexit\n",
+        "status": 0
+      },
+      "reduced": {
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "@b\n",
+          "stderr": ". case.sh\necho @b\nexit\nexit\n",
+          "status": 0
+        },
+        "bash": {
+          "stdout": "@birchgrove\n",
+          "stderr": ". case.sh\necho @birchgrove \nexit\nexit\n",
+          "status": 0
+        }
+      }
+    },
+    "unset-hostcomplete": {
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "@birch\n",
+        "stderr": ". case.sh\necho @birch\nexit\nexit\n",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "@birch\n",
+        "stderr": ". case.sh\necho @birch\u0007\nexit\nexit\n",
+        "status": 0
+      },
+      "reduced": {
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "",
+          "stderr": ". case.sh\n: @b\nexit\nexit\n",
+          "status": 0
+        },
+        "bash": {
+          "stdout": "",
+          "stderr": ". case.sh\n: @b\u0007\nexit\nexit\n",
+          "status": 0
+        }
+      },
+      "isolated": {
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "",
+          "stderr": "exit\nexit\n",
+          "status": 0
+        },
+        "bash": {
+          "stdout": "",
+          "stderr": "\u0007exit\nexit\n",
+          "status": 0
+        }
+      }
+    },
+    "default-huponexit": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "shopt -u huponexit\n",
+        "stderr": "",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "shopt -u huponexit\n",
+        "stderr": "",
+        "status": 1
+      }
+    },
+    "set-huponexit": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "HUP\n",
+        "stderr": ". case.sh\nexit\nlogout\n",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "HUP\n",
+        "stderr": ". case.sh\nexit\nlogout\n",
+        "status": 0
+      }
+    },
+    "unset-huponexit": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "no HUP\n",
+        "stderr": ". case.sh\nexit\nlogout\n",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "no HUP\n",
+        "stderr": ". case.sh\nexit\nlogout\n",
+        "status": 0
+      }
+    },
+    "default-inherit_errexit": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "shopt -u inherit_errexit\n",
+        "stderr": "",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "shopt -u inherit_errexit\n",
+        "stderr": "",
+        "status": 1
+      }
+    },
+    "set-inherit_errexit": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "",
+        "stderr": "",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": "",
+        "status": 1
+      }
+    },
+    "unset-inherit_errexit": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "alive\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "alive\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "default-interactive_comments": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "shopt -s interactive_comments\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "shopt -s interactive_comments\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "set-interactive_comments": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "red\n",
+        "stderr": ". case.sh\necho red # blue\nexit\nexit\n",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "red\n",
+        "stderr": ". case.sh\necho red # blue\nexit\nexit\n",
+        "status": 0
+      }
+    },
+    "unset-interactive_comments": {
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "red\n",
+        "stderr": ". case.sh\necho red # blue\nexit\nexit\n",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "red # blue\n",
+        "stderr": ". case.sh\necho red # blue\nexit\nexit\n",
+        "status": 0
+      },
+      "reduced": {
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "\n",
+          "stderr": ". case.sh\necho #\nexit\nexit\n",
+          "status": 0
+        },
+        "bash": {
+          "stdout": "#\n",
+          "stderr": ". case.sh\necho #\nexit\nexit\n",
+          "status": 0
+        }
+      }
+    },
+    "default-lastpipe": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "shopt -u lastpipe\n",
+        "stderr": "",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "shopt -u lastpipe\n",
+        "stderr": "",
+        "status": 1
+      }
+    },
+    "set-lastpipe": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "wet\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "wet\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "unset-lastpipe": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "dry\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "dry\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "default-lithist": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "shopt -u lithist\n",
+        "stderr": "",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "shopt -u lithist\n",
+        "stderr": "",
+        "status": 1
+      }
+    },
+    "set-lithist": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "leaf\n    1  for v in leaf; do\n  echo \"$v\"\ndone\n    2  history\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "leaf\n    1  for v in leaf; do\n  echo \"$v\"\ndone\n    2  history\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "unset-lithist": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "leaf\n    1  for v in leaf; do   echo \"$v\"; done\n    2  history\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "leaf\n    1  for v in leaf; do   echo \"$v\"; done\n    2  history\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "default-localvar_inherit": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "shopt -u localvar_inherit\n",
+        "stderr": "",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "shopt -u localvar_inherit\n",
+        "stderr": "",
+        "status": 1
+      }
+    },
+    "set-localvar_inherit": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "seed\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "seed\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "unset-localvar_inherit": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "empty\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "empty\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "default-localvar_unset": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "shopt -u localvar_unset\n",
+        "stderr": "",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "shopt -u localvar_unset\n",
+        "stderr": "",
+        "status": 1
+      }
+    },
+    "set-localvar_unset": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "gone\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "gone\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "unset-localvar_unset": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "outer\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "outer\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "default-login_shell": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "shopt -u login_shell\n",
+        "stderr": "",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "shopt -u login_shell\n",
+        "stderr": "",
+        "status": 1
+      }
+    },
+    "set-login_shell": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "",
+        "stderr": "",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": "",
+        "status": 1
+      }
+    },
+    "unset-login_shell": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "",
+        "stderr": "",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": "",
+        "status": 1
+      }
+    },
+    "default-mailwarn": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "shopt -u mailwarn\n",
+        "stderr": "",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "shopt -u mailwarn\n",
+        "stderr": "",
+        "status": 1
+      }
+    },
+    "set-mailwarn": {
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "",
+        "stderr": ". case.sh\ntouch -a -d 2040-01-01 box\nexit\nexit\n",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "The mail in /proc/self/cwd/box has been read\n",
+        "stderr": ". case.sh\ntouch -a -d 2040-01-01 box\nexit\nexit\n",
+        "status": 0
+      },
+      "reduced": {
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "",
+          "stderr": ". case.sh\ntouch -ad tomorrow box\nexit\nexit\n",
+          "status": 0
+        },
+        "bash": {
+          "stdout": "The mail in /proc/self/cwd/box has been read\n",
+          "stderr": ". case.sh\ntouch -ad tomorrow box\nexit\nexit\n",
+          "status": 0
+        }
+      }
+    },
+    "unset-mailwarn": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "",
+        "stderr": ". case.sh\ntouch -a -d 2040-01-01 box\nexit\nexit\n",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": ". case.sh\ntouch -a -d 2040-01-01 box\nexit\nexit\n",
+        "status": 0
+      }
+    },
+    "default-no_empty_cmd_completion": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "shopt -u no_empty_cmd_completion\n",
+        "stderr": "",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "shopt -u no_empty_cmd_completion\n",
+        "stderr": "",
+        "status": 1
+      }
+    },
+    "set-no_empty_cmd_completion": {
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "",
+        "stderr": ". case.sh\n:\nexit\nexit\n",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": ". case.sh\n\u0007\u0007:\nexit\nexit\n",
+        "status": 0
+      },
+      "reduced": {
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "",
+          "stderr": ". case.sh\nexit\nexit\n",
+          "status": 0
+        },
+        "bash": {
+          "stdout": "",
+          "stderr": ". case.sh\n\u0007\u0007exit\nexit\n",
+          "status": 0
+        }
+      },
+      "isolated": {
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "",
+          "stderr": "exit\nexit\n",
+          "status": 0
+        },
+        "bash": {
+          "stdout": "",
+          "stderr": "\u0007exit\nexit\n",
+          "status": 0
+        }
+      }
+    },
+    "unset-no_empty_cmd_completion": {
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "",
+        "stderr": ". case.sh\n\n!          caller     disown     export     if         pwd        test       unset\n.          case       do         false      in         read       then       until\n:          cd         done       fc         jobs       readarray  time       wait\n[          command    echo       fg         kill       readonly   times      while\n[[         compgen    elif       fi         let        return     trap       {\n]]         complete   else       for        local      select     true       }\nalias      compopt    enable     function   logout     set        type\nbg         continue   esac       getopts    mapfile    shift      typeset\nbind       coproc     eval       hash       popd       shopt      ulimit\nbreak      declare    exec       help       printf     source     umask\nbuiltin    dirs       exit       history    pushd      suspend    unalias\n:\nexit\nexit\n",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": ". case.sh\n\u0007\n!          caller     disown     export     if         pwd        test       unset\n./         case       do         false      in         read       then       until\n:          cd         done       fc         jobs       readarray  time       wait\n[          command    echo       fg         kill       readonly   times      while\n[[         compgen    elif       fi         let        return     trap       {\n]]         complete   else       for        local      select     true       }\nalias      compopt    enable     function   logout     set        type       \nbg         continue   esac       getopts    mapfile    shift      typeset    \nbind       coproc     eval       hash       popd       shopt      ulimit     \nbreak      declare    exec       help       printf     source     umask      \nbuiltin    dirs       exit       history    pushd      suspend    unalias    \n:\nexit\nexit\n",
+        "status": 0
+      },
+      "reduced": {
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "",
+          "stderr": ". case.sh\n\n!          caller     disown     export     if         pwd        test       unset\n.          case       do         false      in         read       then       until\n:          cd         done       fc         jobs       readarray  time       wait\n[          command    echo       fg         kill       readonly   times      while\n[[         compgen    elif       fi         let        return     trap       {\n]]         complete   else       for        local      select     true       }\nalias      compopt    enable     function   logout     set        type\nbg         continue   esac       getopts    mapfile    shift      typeset\nbind       coproc     eval       hash       popd       shopt      ulimit\nbreak      declare    exec       help       printf     source     umask\nbuiltin    dirs       exit       history    pushd      suspend    unalias\nexit\nexit\n",
+          "status": 0
+        },
+        "bash": {
+          "stdout": "",
+          "stderr": ". case.sh\n\u0007\n!          caller     disown     export     if         pwd        test       unset\n./         case       do         false      in         read       then       until\n:          cd         done       fc         jobs       readarray  time       wait\n[          command    echo       fg         kill       readonly   times      while\n[[         compgen    elif       fi         let        return     trap       {\n]]         complete   else       for        local      select     true       }\nalias      compopt    enable     function   logout     set        type       \nbg         continue   esac       getopts    mapfile    shift      typeset    \nbind       coproc     eval       hash       popd       shopt      ulimit     \nbreak      declare    exec       help       printf     source     umask      \nbuiltin    dirs       exit       history    pushd      suspend    unalias    \nexit\nexit\n",
+          "status": 0
+        }
+      }
+    },
+    "default-nocaseglob": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "shopt -u nocaseglob\n",
+        "stderr": "",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "shopt -u nocaseglob\n",
+        "stderr": "",
+        "status": 1
+      }
+    },
+    "set-nocaseglob": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "words/tan words/tin\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "words/tan words/tin\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "unset-nocaseglob": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "words/T*\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "words/T*\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "default-nocasematch": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "shopt -u nocasematch\n",
+        "stderr": "",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "shopt -u nocasematch\n",
+        "stderr": "",
+        "status": 1
+      }
+    },
+    "set-nocasematch": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "yes\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "yes\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "unset-nocasematch": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "no\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "no\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "default-noexpand_translation": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "shopt -u noexpand_translation\n",
+        "stderr": "",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "shopt -u noexpand_translation\n",
+        "stderr": "",
+        "status": 1
+      }
+    },
+    "set-noexpand_translation": {
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "sapling\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "$v\n",
+        "stderr": "",
+        "status": 0
+      },
+      "reduced": {
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "sapling\n",
+          "stderr": "",
+          "status": 0
+        },
+        "bash": {
+          "stdout": "$v\n",
+          "stderr": "",
+          "status": 0
+        }
+      }
+    },
+    "unset-noexpand_translation": {
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "sapling\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "oak\n",
+        "stderr": "",
+        "status": 0
+      },
+      "reduced": {
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "sapling\n",
+          "stderr": "",
+          "status": 0
+        },
+        "bash": {
+          "stdout": "\n",
+          "stderr": "",
+          "status": 0
+        }
+      }
+    },
+    "default-nullglob": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "shopt -u nullglob\n",
+        "stderr": "",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "shopt -u nullglob\n",
+        "stderr": "",
+        "status": 1
+      }
+    },
+    "set-nullglob": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "0\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "0\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "unset-nullglob": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "1\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "1\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "default-patsub_replacement": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "shopt -s patsub_replacement\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "shopt -s patsub_replacement\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "set-patsub_replacement": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "a[t]om\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "a[t]om\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "unset-patsub_replacement": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "a[&]om\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "a[&]om\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "default-progcomp": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "shopt -s progcomp\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "shopt -s progcomp\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "set-progcomp": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "glacier\n",
+        "stderr": ". case.sh\necho glacier \nexit\nexit\n",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "glacier\n",
+        "stderr": ". case.sh\necho glacier \nexit\nexit\n",
+        "status": 0
+      }
+    },
+    "unset-progcomp": {
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "gl\n",
+        "stderr": ". case.sh\necho gl\nexit\nexit\n",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "gl\n",
+        "stderr": ". case.sh\necho gl\u0007\nexit\nexit\n",
+        "status": 0
+      },
+      "reduced": {
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "",
+          "stderr": ". case.sh\n: g\nexit\nexit\n",
+          "status": 0
+        },
+        "bash": {
+          "stdout": "",
+          "stderr": ". case.sh\n: g\u0007\nexit\nexit\n",
+          "status": 0
+        }
+      },
+      "isolated": {
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "",
+          "stderr": "exit\nexit\n",
+          "status": 0
+        },
+        "bash": {
+          "stdout": "",
+          "stderr": "\u0007exit\nexit\n",
+          "status": 0
+        }
+      }
+    },
+    "default-progcomp_alias": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "shopt -u progcomp_alias\n",
+        "stderr": "",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "shopt -u progcomp_alias\n",
+        "stderr": "",
+        "status": 1
+      }
+    },
+    "set-progcomp_alias": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "glacier\n",
+        "stderr": ". case.sh\ne glacier \nexit\nexit\n",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "glacier\n",
+        "stderr": ". case.sh\ne glacier \nexit\nexit\n",
+        "status": 0
+      }
+    },
+    "unset-progcomp_alias": {
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "gl\n",
+        "stderr": ". case.sh\ne gl\nexit\nexit\n",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "gl\n",
+        "stderr": ". case.sh\ne gl\u0007\nexit\nexit\n",
+        "status": 0
+      },
+      "reduced": {
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "",
+          "stderr": ". case.sh\ne g\nexit\nexit\n",
+          "status": 0
+        },
+        "bash": {
+          "stdout": "",
+          "stderr": ". case.sh\ne g\u0007\nexit\nexit\n",
+          "status": 0
+        }
+      },
+      "isolated": {
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "",
+          "stderr": "exit\nexit\n",
+          "status": 0
+        },
+        "bash": {
+          "stdout": "",
+          "stderr": "\u0007exit\nexit\n",
+          "status": 0
+        }
+      }
+    },
+    "default-promptvars": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "shopt -s promptvars\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "shopt -s promptvars\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "set-promptvars": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "ash\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "ash\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "unset-promptvars": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "$v\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "$v\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "default-restricted_shell": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "shopt -u restricted_shell\n",
+        "stderr": "",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "shopt -u restricted_shell\n",
+        "stderr": "",
+        "status": 1
+      }
+    },
+    "set-restricted_shell": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "shopt -u restricted_shell\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "shopt -u restricted_shell\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "unset-restricted_shell": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "shopt -u restricted_shell\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "shopt -u restricted_shell\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "default-shift_verbose": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "shopt -u shift_verbose\n",
+        "stderr": "",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "shopt -u shift_verbose\n",
+        "stderr": "",
+        "status": 1
+      }
+    },
+    "set-shift_verbose": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "",
+        "stderr": "case.sh: line 2: shift: 2: shift count out of range\n",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": "case.sh: line 2: shift: 2: shift count out of range\n",
+        "status": 1
+      }
+    },
+    "unset-shift_verbose": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "",
+        "stderr": "",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": "",
+        "status": 1
+      }
+    },
+    "default-sourcepath": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "shopt -s sourcepath\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "shopt -s sourcepath\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "set-sourcepath": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "sprout\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "sprout\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "unset-sourcepath": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "",
+        "stderr": "case.sh: line 3: seed: No such file or directory\n",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": "case.sh: line 3: seed: No such file or directory\n",
+        "status": 1
+      }
+    },
+    "default-varredir_close": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "shopt -u varredir_close\n",
+        "stderr": "",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "shopt -u varredir_close\n",
+        "stderr": "",
+        "status": 1
+      }
+    },
+    "set-varredir_close": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "",
+        "stderr": "case.sh: line 3: \"$fd\": Bad file descriptor\n",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": "case.sh: line 3: \"$fd\": Bad file descriptor\n",
+        "status": 0
+      }
+    },
+    "unset-varredir_close": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "ink\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "ink\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "default-xpg_echo": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "shopt -u xpg_echo\n",
+        "stderr": "",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "shopt -u xpg_echo\n",
+        "stderr": "",
+        "status": 1
+      }
+    },
+    "set-xpg_echo": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "one\ttwo\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "one\ttwo\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "unset-xpg_echo": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "one\\ttwo\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "one\\ttwo\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "edge-escaped-s": {
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "declare -A jar=([\"\\\\plum\"]=\"1\" )\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "declare -A jar=([\"\\$key\"]=\"1\" )\n",
+        "stderr": "",
+        "status": 0
+      },
+      "reduced": {
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "\\\n",
+          "stderr": "",
+          "status": 0
+        },
+        "bash": {
+          "stdout": "$k\n",
+          "stderr": "",
+          "status": 0
+        }
+      }
+    },
+    "edge-history-s": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "before\namber\nexit\n",
+        "stderr": "shopt -s histappend\nhistory -c\nhistory -s amber\nexit\nexit\n",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "before\namber\nexit\n",
+        "stderr": "shopt -s histappend\nhistory -c\nhistory -s amber\nexit\nexit\n",
+        "status": 0
+      }
+    },
+    "edge-escaped-u": {
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "declare -A jar=([\"\\\\plum\"]=\"1\" )\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "declare -A jar=([\"\\$key\"]=\"1\" )\n",
+        "stderr": "",
+        "status": 0
+      },
+      "reduced": {
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "\\\n",
+          "stderr": "",
+          "status": 0
+        },
+        "bash": {
+          "stdout": "$k\n",
+          "stderr": "",
+          "status": 0
+        }
+      }
+    },
+    "edge-history-u": {
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "amber\nexit\n",
+        "stderr": "shopt -u histappend\nhistory -c\nhistory -s amber\nexit\nexit\n",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "before\namber\nexit\n",
+        "stderr": "shopt -u histappend\nhistory -c\nhistory -s amber\nexit\nexit\n",
+        "status": 0
+      },
+      "reduced": {
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "a\n",
+          "stderr": "history -c\nhistory -s a\nexit\n",
+          "status": 0
+        },
+        "bash": {
+          "stdout": "before\na\n",
+          "stderr": "history -c\nhistory -s a\nexit\n",
+          "status": 0
+        }
+      }
+    },
+    "edge-login": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "shopt -s login_shell\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "shopt -s login_shell\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "edge-restricted": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "shopt -s restricted_shell\nshopt -s restricted_shell\n",
+        "stderr": "case.sh: line 4: cd: restricted\n",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "shopt -s restricted_shell\nshopt -s restricted_shell\n",
+        "stderr": "case.sh: line 4: cd: restricted\n",
+        "status": 1
+      }
+    },
+    "form-all": {
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "array_expand_once   \toff\nassoc_expand_once   \toff\nautocd              \toff\nbash_source_fullpath\toff\ncdable_vars         \toff\ncdspell             \toff\ncheckhash           \toff\ncheckjobs           \toff\ncheckwinsize        \ton\ncmdhist             \ton\ncompat31            \toff\ncompat32            \toff\ncompat40            \toff\ncompat41            \toff\ncompat42            \toff\ncompat43            \toff\ncompat44            \toff\ncomplete_fullquote  \ton\ndirexpand           \toff\ndirspell            \toff\ndotglob             \toff\nexecfail            \toff\nexpand_aliases      \toff\nextdebug            \toff\nextglob             \toff\nextquote            \ton\nfailglob            \toff\nforce_fignore       \ton\nglobasciiranges     \ton\nglobskipdots        \ton\nglobstar            \toff\ngnu_errfmt          \toff\nhistappend          \toff\nhistreedit          \toff\nhistverify          \toff\nhostcomplete        \ton\nhuponexit           \toff\ninherit_errexit     \toff\ninteractive_comments\ton\nlastpipe            \toff\nlithist             \toff\nlocalvar_inherit    \toff\nlocalvar_unset      \toff\nlogin_shell         \toff\nmailwarn            \toff\nno_empty_cmd_completion\toff\nnocaseglob          \toff\nnocasematch         \toff\nnoexpand_translation\toff\nnullglob            \toff\npatsub_replacement  \ton\nprogcomp            \ton\nprogcomp_alias      \toff\npromptvars          \ton\nrestricted_shell    \toff\nshift_verbose       \toff\nsourcepath          \ton\nvarredir_close      \toff\nxpg_echo            \toff\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "autocd         \toff\nassoc_expand_once\toff\ncdable_vars    \toff\ncdspell        \toff\ncheckhash      \toff\ncheckjobs      \toff\ncheckwinsize   \ton\ncmdhist        \ton\ncompat31       \toff\ncompat32       \toff\ncompat40       \toff\ncompat41       \toff\ncompat42       \toff\ncompat43       \toff\ncompat44       \toff\ncomplete_fullquote\ton\ndirexpand      \toff\ndirspell       \toff\ndotglob        \toff\nexecfail       \toff\nexpand_aliases \toff\nextdebug       \toff\nextglob        \toff\nextquote       \ton\nfailglob       \toff\nforce_fignore  \ton\nglobasciiranges\ton\nglobskipdots   \ton\nglobstar       \toff\ngnu_errfmt     \toff\nhistappend     \toff\nhistreedit     \toff\nhistverify     \toff\nhostcomplete   \ton\nhuponexit      \toff\ninherit_errexit\toff\ninteractive_comments\ton\nlastpipe       \toff\nlithist        \toff\nlocalvar_inherit\toff\nlocalvar_unset \toff\nlogin_shell    \toff\nmailwarn       \toff\nno_empty_cmd_completion\toff\nnocaseglob     \toff\nnocasematch    \toff\nnoexpand_translation\toff\nnullglob       \toff\npatsub_replacement\ton\nprogcomp       \ton\nprogcomp_alias \toff\npromptvars     \ton\nrestricted_shell\toff\nshift_verbose  \toff\nsourcepath     \ton\nvarredir_close \toff\nxpg_echo       \toff\n",
+        "stderr": "",
+        "status": 0
+      },
+      "reduced": {
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "array_expand_once   \toff\nassoc_expand_once   \toff\nautocd              \toff\nbash_source_fullpath\toff\ncdable_vars         \toff\ncdspell             \toff\ncheckhash           \toff\ncheckjobs           \toff\ncheckwinsize        \ton\ncmdhist             \ton\ncompat31            \toff\ncompat32            \toff\ncompat40            \toff\ncompat41            \toff\ncompat42            \toff\ncompat43            \toff\ncompat44            \toff\ncomplete_fullquote  \ton\ndirexpand           \toff\ndirspell            \toff\ndotglob             \toff\nexecfail            \toff\nexpand_aliases      \toff\nextdebug            \toff\nextglob             \toff\nextquote            \ton\nfailglob            \toff\nforce_fignore       \ton\nglobasciiranges     \ton\nglobskipdots        \ton\nglobstar            \toff\ngnu_errfmt          \toff\nhistappend          \toff\nhistreedit          \toff\nhistverify          \toff\nhostcomplete        \ton\nhuponexit           \toff\ninherit_errexit     \toff\ninteractive_comments\ton\nlastpipe            \toff\nlithist             \toff\nlocalvar_inherit    \toff\nlocalvar_unset      \toff\nlogin_shell         \toff\nmailwarn            \toff\nno_empty_cmd_completion\toff\nnocaseglob          \toff\nnocasematch         \toff\nnoexpand_translation\toff\nnullglob            \toff\npatsub_replacement  \ton\nprogcomp            \ton\nprogcomp_alias      \toff\npromptvars          \ton\nrestricted_shell    \toff\nshift_verbose       \toff\nsourcepath          \ton\nvarredir_close      \toff\nxpg_echo            \toff\n",
+          "stderr": "",
+          "status": 0
+        },
+        "bash": {
+          "stdout": "autocd         \toff\nassoc_expand_once\toff\ncdable_vars    \toff\ncdspell        \toff\ncheckhash      \toff\ncheckjobs      \toff\ncheckwinsize   \ton\ncmdhist        \ton\ncompat31       \toff\ncompat32       \toff\ncompat40       \toff\ncompat41       \toff\ncompat42       \toff\ncompat43       \toff\ncompat44       \toff\ncomplete_fullquote\ton\ndirexpand      \toff\ndirspell       \toff\ndotglob        \toff\nexecfail       \toff\nexpand_aliases \toff\nextdebug       \toff\nextglob        \toff\nextquote       \ton\nfailglob       \toff\nforce_fignore  \ton\nglobasciiranges\ton\nglobskipdots   \ton\nglobstar       \toff\ngnu_errfmt     \toff\nhistappend     \toff\nhistreedit     \toff\nhistverify     \toff\nhostcomplete   \ton\nhuponexit      \toff\ninherit_errexit\toff\ninteractive_comments\ton\nlastpipe       \toff\nlithist        \toff\nlocalvar_inherit\toff\nlocalvar_unset \toff\nlogin_shell    \toff\nmailwarn       \toff\nno_empty_cmd_completion\toff\nnocaseglob     \toff\nnocasematch    \toff\nnoexpand_translation\toff\nnullglob       \toff\npatsub_replacement\ton\nprogcomp       \ton\nprogcomp_alias \toff\npromptvars     \ton\nrestricted_shell\toff\nshift_verbose  \toff\nsourcepath     \ton\nvarredir_close \toff\nxpg_echo       \toff\n",
+          "stderr": "",
+          "status": 0
+        }
+      }
+    },
+    "form-reusable": {
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "shopt -u array_expand_once\nshopt -u assoc_expand_once\nshopt -u autocd\nshopt -u bash_source_fullpath\nshopt -u cdable_vars\nshopt -u cdspell\nshopt -u checkhash\nshopt -u checkjobs\nshopt -s checkwinsize\nshopt -s cmdhist\nshopt -u compat31\nshopt -u compat32\nshopt -u compat40\nshopt -u compat41\nshopt -u compat42\nshopt -u compat43\nshopt -u compat44\nshopt -s complete_fullquote\nshopt -u direxpand\nshopt -u dirspell\nshopt -u dotglob\nshopt -u execfail\nshopt -u expand_aliases\nshopt -u extdebug\nshopt -u extglob\nshopt -s extquote\nshopt -u failglob\nshopt -s force_fignore\nshopt -s globasciiranges\nshopt -s globskipdots\nshopt -u globstar\nshopt -u gnu_errfmt\nshopt -u histappend\nshopt -u histreedit\nshopt -u histverify\nshopt -s hostcomplete\nshopt -u huponexit\nshopt -u inherit_errexit\nshopt -s interactive_comments\nshopt -u lastpipe\nshopt -u lithist\nshopt -u localvar_inherit\nshopt -u localvar_unset\nshopt -u login_shell\nshopt -u mailwarn\nshopt -u no_empty_cmd_completion\nshopt -u nocaseglob\nshopt -u nocasematch\nshopt -u noexpand_translation\nshopt -u nullglob\nshopt -s patsub_replacement\nshopt -s progcomp\nshopt -u progcomp_alias\nshopt -s promptvars\nshopt -u restricted_shell\nshopt -u shift_verbose\nshopt -s sourcepath\nshopt -u varredir_close\nshopt -u xpg_echo\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "shopt -u autocd\nshopt -u assoc_expand_once\nshopt -u cdable_vars\nshopt -u cdspell\nshopt -u checkhash\nshopt -u checkjobs\nshopt -s checkwinsize\nshopt -s cmdhist\nshopt -u compat31\nshopt -u compat32\nshopt -u compat40\nshopt -u compat41\nshopt -u compat42\nshopt -u compat43\nshopt -u compat44\nshopt -s complete_fullquote\nshopt -u direxpand\nshopt -u dirspell\nshopt -u dotglob\nshopt -u execfail\nshopt -u expand_aliases\nshopt -u extdebug\nshopt -u extglob\nshopt -s extquote\nshopt -u failglob\nshopt -s force_fignore\nshopt -s globasciiranges\nshopt -s globskipdots\nshopt -u globstar\nshopt -u gnu_errfmt\nshopt -u histappend\nshopt -u histreedit\nshopt -u histverify\nshopt -s hostcomplete\nshopt -u huponexit\nshopt -u inherit_errexit\nshopt -s interactive_comments\nshopt -u lastpipe\nshopt -u lithist\nshopt -u localvar_inherit\nshopt -u localvar_unset\nshopt -u login_shell\nshopt -u mailwarn\nshopt -u no_empty_cmd_completion\nshopt -u nocaseglob\nshopt -u nocasematch\nshopt -u noexpand_translation\nshopt -u nullglob\nshopt -s patsub_replacement\nshopt -s progcomp\nshopt -u progcomp_alias\nshopt -s promptvars\nshopt -u restricted_shell\nshopt -u shift_verbose\nshopt -s sourcepath\nshopt -u varredir_close\nshopt -u xpg_echo\n",
+        "stderr": "",
+        "status": 0
+      },
+      "reduced": {
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "shopt -u array_expand_once\nshopt -u assoc_expand_once\nshopt -u autocd\nshopt -u bash_source_fullpath\nshopt -u cdable_vars\nshopt -u cdspell\nshopt -u checkhash\nshopt -u checkjobs\nshopt -s checkwinsize\nshopt -s cmdhist\nshopt -u compat31\nshopt -u compat32\nshopt -u compat40\nshopt -u compat41\nshopt -u compat42\nshopt -u compat43\nshopt -u compat44\nshopt -s complete_fullquote\nshopt -u direxpand\nshopt -u dirspell\nshopt -u dotglob\nshopt -u execfail\nshopt -u expand_aliases\nshopt -u extdebug\nshopt -u extglob\nshopt -s extquote\nshopt -u failglob\nshopt -s force_fignore\nshopt -s globasciiranges\nshopt -s globskipdots\nshopt -u globstar\nshopt -u gnu_errfmt\nshopt -u histappend\nshopt -u histreedit\nshopt -u histverify\nshopt -s hostcomplete\nshopt -u huponexit\nshopt -u inherit_errexit\nshopt -s interactive_comments\nshopt -u lastpipe\nshopt -u lithist\nshopt -u localvar_inherit\nshopt -u localvar_unset\nshopt -u login_shell\nshopt -u mailwarn\nshopt -u no_empty_cmd_completion\nshopt -u nocaseglob\nshopt -u nocasematch\nshopt -u noexpand_translation\nshopt -u nullglob\nshopt -s patsub_replacement\nshopt -s progcomp\nshopt -u progcomp_alias\nshopt -s promptvars\nshopt -u restricted_shell\nshopt -u shift_verbose\nshopt -s sourcepath\nshopt -u varredir_close\nshopt -u xpg_echo\n",
+          "stderr": "",
+          "status": 0
+        },
+        "bash": {
+          "stdout": "shopt -u autocd\nshopt -u assoc_expand_once\nshopt -u cdable_vars\nshopt -u cdspell\nshopt -u checkhash\nshopt -u checkjobs\nshopt -s checkwinsize\nshopt -s cmdhist\nshopt -u compat31\nshopt -u compat32\nshopt -u compat40\nshopt -u compat41\nshopt -u compat42\nshopt -u compat43\nshopt -u compat44\nshopt -s complete_fullquote\nshopt -u direxpand\nshopt -u dirspell\nshopt -u dotglob\nshopt -u execfail\nshopt -u expand_aliases\nshopt -u extdebug\nshopt -u extglob\nshopt -s extquote\nshopt -u failglob\nshopt -s force_fignore\nshopt -s globasciiranges\nshopt -s globskipdots\nshopt -u globstar\nshopt -u gnu_errfmt\nshopt -u histappend\nshopt -u histreedit\nshopt -u histverify\nshopt -s hostcomplete\nshopt -u huponexit\nshopt -u inherit_errexit\nshopt -s interactive_comments\nshopt -u lastpipe\nshopt -u lithist\nshopt -u localvar_inherit\nshopt -u localvar_unset\nshopt -u login_shell\nshopt -u mailwarn\nshopt -u no_empty_cmd_completion\nshopt -u nocaseglob\nshopt -u nocasematch\nshopt -u noexpand_translation\nshopt -u nullglob\nshopt -s patsub_replacement\nshopt -s progcomp\nshopt -u progcomp_alias\nshopt -s promptvars\nshopt -u restricted_shell\nshopt -u shift_verbose\nshopt -s sourcepath\nshopt -u varredir_close\nshopt -u xpg_echo\n",
+          "stderr": "",
+          "status": 0
+        }
+      }
+    },
+    "form-enabled": {
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "checkwinsize        \ton\ncmdhist             \ton\ncomplete_fullquote  \ton\nextquote            \ton\nforce_fignore       \ton\nglobasciiranges     \ton\nglobskipdots        \ton\nhostcomplete        \ton\ninteractive_comments\ton\npatsub_replacement  \ton\nprogcomp            \ton\npromptvars          \ton\nsourcepath          \ton\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "checkwinsize   \ton\ncmdhist        \ton\ncomplete_fullquote\ton\nextquote       \ton\nforce_fignore  \ton\nglobasciiranges\ton\nglobskipdots   \ton\nhostcomplete   \ton\ninteractive_comments\ton\npatsub_replacement\ton\nprogcomp       \ton\npromptvars     \ton\nsourcepath     \ton\n",
+        "stderr": "",
+        "status": 0
+      },
+      "reduced": {
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "checkwinsize        \ton\ncmdhist             \ton\ncomplete_fullquote  \ton\nextquote            \ton\nforce_fignore       \ton\nglobasciiranges     \ton\nglobskipdots        \ton\nhostcomplete        \ton\ninteractive_comments\ton\npatsub_replacement  \ton\nprogcomp            \ton\npromptvars          \ton\nsourcepath          \ton\n",
+          "stderr": "",
+          "status": 0
+        },
+        "bash": {
+          "stdout": "checkwinsize   \ton\ncmdhist        \ton\ncomplete_fullquote\ton\nextquote       \ton\nforce_fignore  \ton\nglobasciiranges\ton\nglobskipdots   \ton\nhostcomplete   \ton\ninteractive_comments\ton\npatsub_replacement\ton\nprogcomp       \ton\npromptvars     \ton\nsourcepath     \ton\n",
+          "stderr": "",
+          "status": 0
+        }
+      }
+    },
+    "form-disabled": {
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "array_expand_once   \toff\nassoc_expand_once   \toff\nautocd              \toff\nbash_source_fullpath\toff\ncdable_vars         \toff\ncdspell             \toff\ncheckhash           \toff\ncheckjobs           \toff\ncompat31            \toff\ncompat32            \toff\ncompat40            \toff\ncompat41            \toff\ncompat42            \toff\ncompat43            \toff\ncompat44            \toff\ndirexpand           \toff\ndirspell            \toff\ndotglob             \toff\nexecfail            \toff\nexpand_aliases      \toff\nextdebug            \toff\nextglob             \toff\nfailglob            \toff\nglobstar            \toff\ngnu_errfmt          \toff\nhistappend          \toff\nhistreedit          \toff\nhistverify          \toff\nhuponexit           \toff\ninherit_errexit     \toff\nlastpipe            \toff\nlithist             \toff\nlocalvar_inherit    \toff\nlocalvar_unset      \toff\nlogin_shell         \toff\nmailwarn            \toff\nno_empty_cmd_completion\toff\nnocaseglob          \toff\nnocasematch         \toff\nnoexpand_translation\toff\nnullglob            \toff\nprogcomp_alias      \toff\nrestricted_shell    \toff\nshift_verbose       \toff\nvarredir_close      \toff\nxpg_echo            \toff\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "autocd         \toff\nassoc_expand_once\toff\ncdable_vars    \toff\ncdspell        \toff\ncheckhash      \toff\ncheckjobs      \toff\ncompat31       \toff\ncompat32       \toff\ncompat40       \toff\ncompat41       \toff\ncompat42       \toff\ncompat43       \toff\ncompat44       \toff\ndirexpand      \toff\ndirspell       \toff\ndotglob        \toff\nexecfail       \toff\nexpand_aliases \toff\nextdebug       \toff\nextglob        \toff\nfailglob       \toff\nglobstar       \toff\ngnu_errfmt     \toff\nhistappend     \toff\nhistreedit     \toff\nhistverify     \toff\nhuponexit      \toff\ninherit_errexit\toff\nlastpipe       \toff\nlithist        \toff\nlocalvar_inherit\toff\nlocalvar_unset \toff\nlogin_shell    \toff\nmailwarn       \toff\nno_empty_cmd_completion\toff\nnocaseglob     \toff\nnocasematch    \toff\nnoexpand_translation\toff\nnullglob       \toff\nprogcomp_alias \toff\nrestricted_shell\toff\nshift_verbose  \toff\nvarredir_close \toff\nxpg_echo       \toff\n",
+        "stderr": "",
+        "status": 0
+      },
+      "reduced": {
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "array_expand_once   \toff\nassoc_expand_once   \toff\nautocd              \toff\nbash_source_fullpath\toff\ncdable_vars         \toff\ncdspell             \toff\ncheckhash           \toff\ncheckjobs           \toff\ncompat31            \toff\ncompat32            \toff\ncompat40            \toff\ncompat41            \toff\ncompat42            \toff\ncompat43            \toff\ncompat44            \toff\ndirexpand           \toff\ndirspell            \toff\ndotglob             \toff\nexecfail            \toff\nexpand_aliases      \toff\nextdebug            \toff\nextglob             \toff\nfailglob            \toff\nglobstar            \toff\ngnu_errfmt          \toff\nhistappend          \toff\nhistreedit          \toff\nhistverify          \toff\nhuponexit           \toff\ninherit_errexit     \toff\nlastpipe            \toff\nlithist             \toff\nlocalvar_inherit    \toff\nlocalvar_unset      \toff\nlogin_shell         \toff\nmailwarn            \toff\nno_empty_cmd_completion\toff\nnocaseglob          \toff\nnocasematch         \toff\nnoexpand_translation\toff\nnullglob            \toff\nprogcomp_alias      \toff\nrestricted_shell    \toff\nshift_verbose       \toff\nvarredir_close      \toff\nxpg_echo            \toff\n",
+          "stderr": "",
+          "status": 0
+        },
+        "bash": {
+          "stdout": "autocd         \toff\nassoc_expand_once\toff\ncdable_vars    \toff\ncdspell        \toff\ncheckhash      \toff\ncheckjobs      \toff\ncompat31       \toff\ncompat32       \toff\ncompat40       \toff\ncompat41       \toff\ncompat42       \toff\ncompat43       \toff\ncompat44       \toff\ndirexpand      \toff\ndirspell       \toff\ndotglob        \toff\nexecfail       \toff\nexpand_aliases \toff\nextdebug       \toff\nextglob        \toff\nfailglob       \toff\nglobstar       \toff\ngnu_errfmt     \toff\nhistappend     \toff\nhistreedit     \toff\nhistverify     \toff\nhuponexit      \toff\ninherit_errexit\toff\nlastpipe       \toff\nlithist        \toff\nlocalvar_inherit\toff\nlocalvar_unset \toff\nlogin_shell    \toff\nmailwarn       \toff\nno_empty_cmd_completion\toff\nnocaseglob     \toff\nnocasematch    \toff\nnoexpand_translation\toff\nnullglob       \toff\nprogcomp_alias \toff\nrestricted_shell\toff\nshift_verbose  \toff\nvarredir_close \toff\nxpg_echo       \toff\n",
+          "stderr": "",
+          "status": 0
+        }
+      }
+    },
+    "form-enabled-reusable": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "shopt -s checkwinsize\nshopt -s cmdhist\nshopt -s complete_fullquote\nshopt -s extquote\nshopt -s force_fignore\nshopt -s globasciiranges\nshopt -s globskipdots\nshopt -s hostcomplete\nshopt -s interactive_comments\nshopt -s patsub_replacement\nshopt -s progcomp\nshopt -s promptvars\nshopt -s sourcepath\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "shopt -s checkwinsize\nshopt -s cmdhist\nshopt -s complete_fullquote\nshopt -s extquote\nshopt -s force_fignore\nshopt -s globasciiranges\nshopt -s globskipdots\nshopt -s hostcomplete\nshopt -s interactive_comments\nshopt -s patsub_replacement\nshopt -s progcomp\nshopt -s promptvars\nshopt -s sourcepath\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "form-disabled-reusable": {
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "shopt -u array_expand_once\nshopt -u assoc_expand_once\nshopt -u autocd\nshopt -u bash_source_fullpath\nshopt -u cdable_vars\nshopt -u cdspell\nshopt -u checkhash\nshopt -u checkjobs\nshopt -u compat31\nshopt -u compat32\nshopt -u compat40\nshopt -u compat41\nshopt -u compat42\nshopt -u compat43\nshopt -u compat44\nshopt -u direxpand\nshopt -u dirspell\nshopt -u dotglob\nshopt -u execfail\nshopt -u expand_aliases\nshopt -u extdebug\nshopt -u extglob\nshopt -u failglob\nshopt -u globstar\nshopt -u gnu_errfmt\nshopt -u histappend\nshopt -u histreedit\nshopt -u histverify\nshopt -u huponexit\nshopt -u inherit_errexit\nshopt -u lastpipe\nshopt -u lithist\nshopt -u localvar_inherit\nshopt -u localvar_unset\nshopt -u login_shell\nshopt -u mailwarn\nshopt -u no_empty_cmd_completion\nshopt -u nocaseglob\nshopt -u nocasematch\nshopt -u noexpand_translation\nshopt -u nullglob\nshopt -u progcomp_alias\nshopt -u restricted_shell\nshopt -u shift_verbose\nshopt -u varredir_close\nshopt -u xpg_echo\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "shopt -u autocd\nshopt -u assoc_expand_once\nshopt -u cdable_vars\nshopt -u cdspell\nshopt -u checkhash\nshopt -u checkjobs\nshopt -u compat31\nshopt -u compat32\nshopt -u compat40\nshopt -u compat41\nshopt -u compat42\nshopt -u compat43\nshopt -u compat44\nshopt -u direxpand\nshopt -u dirspell\nshopt -u dotglob\nshopt -u execfail\nshopt -u expand_aliases\nshopt -u extdebug\nshopt -u extglob\nshopt -u failglob\nshopt -u globstar\nshopt -u gnu_errfmt\nshopt -u histappend\nshopt -u histreedit\nshopt -u histverify\nshopt -u huponexit\nshopt -u inherit_errexit\nshopt -u lastpipe\nshopt -u lithist\nshopt -u localvar_inherit\nshopt -u localvar_unset\nshopt -u login_shell\nshopt -u mailwarn\nshopt -u no_empty_cmd_completion\nshopt -u nocaseglob\nshopt -u nocasematch\nshopt -u noexpand_translation\nshopt -u nullglob\nshopt -u progcomp_alias\nshopt -u restricted_shell\nshopt -u shift_verbose\nshopt -u varredir_close\nshopt -u xpg_echo\n",
+        "stderr": "",
+        "status": 0
+      },
+      "reduced": {
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "shopt -u array_expand_once\nshopt -u assoc_expand_once\nshopt -u autocd\nshopt -u bash_source_fullpath\nshopt -u cdable_vars\nshopt -u cdspell\nshopt -u checkhash\nshopt -u checkjobs\nshopt -u compat31\nshopt -u compat32\nshopt -u compat40\nshopt -u compat41\nshopt -u compat42\nshopt -u compat43\nshopt -u compat44\nshopt -u direxpand\nshopt -u dirspell\nshopt -u dotglob\nshopt -u execfail\nshopt -u expand_aliases\nshopt -u extdebug\nshopt -u extglob\nshopt -u failglob\nshopt -u globstar\nshopt -u gnu_errfmt\nshopt -u histappend\nshopt -u histreedit\nshopt -u histverify\nshopt -u huponexit\nshopt -u inherit_errexit\nshopt -u lastpipe\nshopt -u lithist\nshopt -u localvar_inherit\nshopt -u localvar_unset\nshopt -u login_shell\nshopt -u mailwarn\nshopt -u no_empty_cmd_completion\nshopt -u nocaseglob\nshopt -u nocasematch\nshopt -u noexpand_translation\nshopt -u nullglob\nshopt -u progcomp_alias\nshopt -u restricted_shell\nshopt -u shift_verbose\nshopt -u varredir_close\nshopt -u xpg_echo\n",
+          "stderr": "",
+          "status": 0
+        },
+        "bash": {
+          "stdout": "shopt -u autocd\nshopt -u assoc_expand_once\nshopt -u cdable_vars\nshopt -u cdspell\nshopt -u checkhash\nshopt -u checkjobs\nshopt -u compat31\nshopt -u compat32\nshopt -u compat40\nshopt -u compat41\nshopt -u compat42\nshopt -u compat43\nshopt -u compat44\nshopt -u direxpand\nshopt -u dirspell\nshopt -u dotglob\nshopt -u execfail\nshopt -u expand_aliases\nshopt -u extdebug\nshopt -u extglob\nshopt -u failglob\nshopt -u globstar\nshopt -u gnu_errfmt\nshopt -u histappend\nshopt -u histreedit\nshopt -u histverify\nshopt -u huponexit\nshopt -u inherit_errexit\nshopt -u lastpipe\nshopt -u lithist\nshopt -u localvar_inherit\nshopt -u localvar_unset\nshopt -u login_shell\nshopt -u mailwarn\nshopt -u no_empty_cmd_completion\nshopt -u nocaseglob\nshopt -u nocasematch\nshopt -u noexpand_translation\nshopt -u nullglob\nshopt -u progcomp_alias\nshopt -u restricted_shell\nshopt -u shift_verbose\nshopt -u varredir_close\nshopt -u xpg_echo\n",
+          "stderr": "",
+          "status": 0
+        }
+      }
+    },
+    "form-quiet": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "form-quiet-on": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "form-quiet-off": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "",
+        "stderr": "",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": "",
+        "status": 1
+      }
+    },
+    "form-quiet-mixed": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "",
+        "stderr": "",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": "",
+        "status": 1
+      }
+    },
+    "form-quiet-print": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "",
+        "stderr": "",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": "",
+        "status": 1
+      }
+    },
+    "form-names": {
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "dotglob             \toff\ncmdhist             \ton\ndotglob             \toff\n",
+        "stderr": "",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "dotglob        \toff\ncmdhist        \ton\ndotglob        \toff\n",
+        "stderr": "",
+        "status": 1
+      },
+      "reduced": {
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "dotglob             \toff\n",
+          "stderr": "",
+          "status": 1
+        },
+        "bash": {
+          "stdout": "dotglob        \toff\n",
+          "stderr": "",
+          "status": 1
+        }
+      }
+    },
+    "form-reordered": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "shopt -u xpg_echo\nshopt -s cmdhist\nshopt -u dotglob\n",
+        "stderr": "",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "shopt -u xpg_echo\nshopt -s cmdhist\nshopt -u dotglob\n",
+        "stderr": "",
+        "status": 1
+      }
+    },
+    "form-enable": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "form-disable": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "form-print-set": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "form-print-unset": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "form-delimiter": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "shopt -u extglob\n",
+        "stderr": "",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "shopt -u extglob\n",
+        "stderr": "",
+        "status": 1
+      }
+    },
+    "form-shell": {
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "pipefail            \toff\nnounset             \toff\n",
+        "stderr": "",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "pipefail       \toff\nnounset        \toff\n",
+        "stderr": "",
+        "status": 1
+      },
+      "reduced": {
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "nounset             \toff\n",
+          "stderr": "",
+          "status": 1
+        },
+        "bash": {
+          "stdout": "nounset        \toff\n",
+          "stderr": "",
+          "status": 1
+        }
+      }
+    },
+    "form-shell-print": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "set +o errexit\nset -o braceexpand\n",
+        "stderr": "",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "set +o errexit\nset -o braceexpand\n",
+        "stderr": "",
+        "status": 1
+      }
+    },
+    "form-shell-quiet": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "form-dash": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "",
+        "stderr": "case.sh: line 1: shopt: -: invalid shell option name\n",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": "case.sh: line 1: shopt: -: invalid shell option name\n",
+        "status": 1
+      }
+    },
+    "form-restore": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "shopt -u nullglob\n",
+        "stderr": "",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "shopt -u nullglob\n",
+        "stderr": "",
+        "status": 1
+      }
+    },
+    "form-shell-toggle": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "1\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "1\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "form-scope": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "shopt -u dotglob\nshopt -s dotglob\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "shopt -u dotglob\nshopt -s dotglob\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "form-compat-switch": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "shopt -u compat31\nshopt -s compat43\n43\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "shopt -u compat31\nshopt -s compat43\n43\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "form-alias": {
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "shopt -s array_expand_once\nshopt -s assoc_expand_once\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "shopt -s assoc_expand_once\n",
+        "stderr": "case.sh: line 2: shopt: array_expand_once: invalid shell option name\n",
+        "status": 1
+      },
+      "reduced": {
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "shopt -s array_expand_once\n",
+          "stderr": "",
+          "status": 0
+        },
+        "bash": {
+          "stdout": "",
+          "stderr": "case.sh: line 2: shopt: array_expand_once: invalid shell option name\n",
+          "status": 1
+        }
+      }
+    },
+    "form-mirror": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "checkwinsize:cmdhist:complete_fullquote:dotglob:extglob:extquote:force_fignore:globasciiranges:globskipdots:hostcomplete:interactive_comments:patsub_replacement:progcomp:promptvars:sourcepath\ncheckwinsize:cmdhist:complete_fullquote:extglob:extquote:force_fignore:globasciiranges:globskipdots:hostcomplete:interactive_comments:patsub_replacement:progcomp:promptvars:sourcepath\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "checkwinsize:cmdhist:complete_fullquote:dotglob:extglob:extquote:force_fignore:globasciiranges:globskipdots:hostcomplete:interactive_comments:patsub_replacement:progcomp:promptvars:sourcepath\ncheckwinsize:cmdhist:complete_fullquote:extglob:extquote:force_fignore:globasciiranges:globskipdots:hostcomplete:interactive_comments:patsub_replacement:progcomp:promptvars:sourcepath\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "form-quiet-set": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "form-quiet-unset": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "",
+        "stderr": "",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": "",
+        "status": 1
+      }
+    },
+    "invalid-unknown": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "",
+        "stderr": "case.sh: line 1: shopt: drizzle: invalid shell option name\n",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": "case.sh: line 1: shopt: drizzle: invalid shell option name\n",
+        "status": 1
+      }
+    },
+    "invalid-query": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "",
+        "stderr": "case.sh: line 1: shopt: drizzle: invalid shell option name\n",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": "case.sh: line 1: shopt: drizzle: invalid shell option name\n",
+        "status": 1
+      }
+    },
+    "invalid-print": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "",
+        "stderr": "case.sh: line 1: shopt: drizzle: invalid shell option name\n",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": "case.sh: line 1: shopt: drizzle: invalid shell option name\n",
+        "status": 1
+      }
+    },
+    "invalid-set": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "",
+        "stderr": "case.sh: line 1: shopt: drizzle: invalid shell option name\n",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": "case.sh: line 1: shopt: drizzle: invalid shell option name\n",
+        "status": 1
+      }
+    },
+    "invalid-unset": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "",
+        "stderr": "case.sh: line 1: shopt: drizzle: invalid shell option name\n",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": "case.sh: line 1: shopt: drizzle: invalid shell option name\n",
+        "status": 1
+      }
+    },
+    "invalid-case": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "",
+        "stderr": "case.sh: line 1: shopt: DotGlob: invalid shell option name\n",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": "case.sh: line 1: shopt: DotGlob: invalid shell option name\n",
+        "status": 1
+      }
+    },
+    "invalid-empty": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "",
+        "stderr": "case.sh: line 1: shopt: : invalid shell option name\n",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": "case.sh: line 1: shopt: : invalid shell option name\n",
+        "status": 1
+      }
+    },
+    "invalid-end": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "",
+        "stderr": "case.sh: line 1: shopt: -x: invalid shell option name\n",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": "case.sh: line 1: shopt: -x: invalid shell option name\n",
+        "status": 1
+      }
+    },
+    "invalid-dash": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "",
+        "stderr": "case.sh: line 1: shopt: -z: invalid option\nshopt: usage: shopt [-pqsu] [-o] [optname ...]\n",
+        "status": 2
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": "case.sh: line 1: shopt: -z: invalid option\nshopt: usage: shopt [-pqsu] [-o] [optname ...]\n",
+        "status": 2
+      }
+    },
+    "invalid-cluster": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "",
+        "stderr": "case.sh: line 1: shopt: -z: invalid option\nshopt: usage: shopt [-pqsu] [-o] [optname ...]\n",
+        "status": 2
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": "case.sh: line 1: shopt: -z: invalid option\nshopt: usage: shopt [-pqsu] [-o] [optname ...]\n",
+        "status": 2
+      }
+    },
+    "invalid-conflict": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "",
+        "stderr": "case.sh: line 1: shopt: cannot set and unset shell options simultaneously\n",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": "case.sh: line 1: shopt: cannot set and unset shell options simultaneously\n",
+        "status": 1
+      }
+    },
+    "invalid-both": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "",
+        "stderr": "case.sh: line 1: shopt: cannot set and unset shell options simultaneously\n",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": "case.sh: line 1: shopt: cannot set and unset shell options simultaneously\n",
+        "status": 1
+      }
+    },
+    "invalid-shell-name": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "",
+        "stderr": "case.sh: line 1: shopt: dotglob: invalid option name\n",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": "case.sh: line 1: shopt: dotglob: invalid option name\n",
+        "status": 1
+      }
+    },
+    "invalid-wrong-namespace": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "",
+        "stderr": "case.sh: line 1: shopt: pipefail: invalid shell option name\n",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": "case.sh: line 1: shopt: pipefail: invalid shell option name\n",
+        "status": 1
+      }
+    },
+    "invalid-multi": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "shopt -s cmdhist\n",
+        "stderr": "case.sh: line 1: shopt: drizzle: invalid shell option name\ncase.sh: line 1: shopt: bogus: invalid shell option name\n",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "shopt -s cmdhist\n",
+        "stderr": "case.sh: line 1: shopt: drizzle: invalid shell option name\ncase.sh: line 1: shopt: bogus: invalid shell option name\n",
+        "status": 1
+      }
+    },
+    "invalid-leading-valid": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "",
+        "stderr": "case.sh: line 1: shopt: drizzle: invalid shell option name\n",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": "case.sh: line 1: shopt: drizzle: invalid shell option name\n",
+        "status": 1
+      }
+    },
+    "invalid-mixed": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "shopt -s dotglob\nshopt -s extglob\n",
+        "stderr": "case.sh: line 1: shopt: drizzle: invalid shell option name\n",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "shopt -s dotglob\nshopt -s extglob\n",
+        "stderr": "case.sh: line 1: shopt: drizzle: invalid shell option name\n",
+        "status": 0
+      }
+    },
+    "invalid-long": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "",
+        "stderr": "case.sh: line 1: shopt: --: invalid option\nshopt: usage: shopt [-pqsu] [-o] [optname ...]\n",
+        "status": 2
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": "case.sh: line 1: shopt: --: invalid option\nshopt: usage: shopt [-pqsu] [-o] [optname ...]\n",
+        "status": 2
+      }
+    },
+    "invalid-plus": {
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "dotglob             \toff\n",
+        "stderr": "case.sh: line 1: shopt: +s: invalid shell option name\n",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "dotglob        \toff\n",
+        "stderr": "case.sh: line 1: shopt: +s: invalid shell option name\n",
+        "status": 1
+      },
+      "reduced": {
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "dotglob             \toff\n",
+          "stderr": "case.sh: line 1: shopt: +s: invalid shell option name\n",
+          "status": 1
+        },
+        "bash": {
+          "stdout": "dotglob        \toff\n",
+          "stderr": "case.sh: line 1: shopt: +s: invalid shell option name\n",
+          "status": 1
+        }
+      }
+    },
+    "cube-000-hit": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "L words/@(tin|tan) R\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "L words/@(tin|tan) R\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "cube-000-miss": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "L words/@(oak|fir) R\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "L words/@(oak|fir) R\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "cube-001-hit": {
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "L words/@(tin|tan) R\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "L R\n",
+        "stderr": "",
+        "status": 0
+      },
+      "reduced": {
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "@(bin)\n",
+          "stderr": "",
+          "status": 0
+        },
+        "bash": {
+          "stdout": "\n",
+          "stderr": "",
+          "status": 0
+        }
+      }
+    },
+    "cube-001-miss": {
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "L words/@(oak|fir) R\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "L R\n",
+        "stderr": "",
+        "status": 0
+      },
+      "reduced": {
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "@()\n",
+          "stderr": "",
+          "status": 0
+        },
+        "bash": {
+          "stdout": "\n",
+          "stderr": "",
+          "status": 0
+        }
+      }
+    },
+    "cube-010-hit": {
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "L words/@(tin|tan) R\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": "case.sh: line 5: no match: words/@(tin|tan)\n",
+        "status": 1
+      },
+      "reduced": {
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "@(bin)\n",
+          "stderr": "",
+          "status": 0
+        },
+        "bash": {
+          "stdout": "",
+          "stderr": "case.sh: line 2: no match: @(bin)\n",
+          "status": 1
+        }
+      }
+    },
+    "cube-010-miss": {
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "L words/@(oak|fir) R\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": "case.sh: line 5: no match: words/@(oak|fir)\n",
+        "status": 1
+      },
+      "reduced": {
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "@()\n",
+          "stderr": "",
+          "status": 0
+        },
+        "bash": {
+          "stdout": "",
+          "stderr": "case.sh: line 2: no match: @()\n",
+          "status": 1
+        }
+      }
+    },
+    "cube-011-hit": {
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "L words/@(tin|tan) R\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": "case.sh: line 5: no match: words/@(tin|tan)\n",
+        "status": 1
+      },
+      "reduced": {
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "@(bin)\n",
+          "stderr": "",
+          "status": 0
+        },
+        "bash": {
+          "stdout": "",
+          "stderr": "case.sh: line 2: no match: @(bin)\n",
+          "status": 1
+        }
+      }
+    },
+    "cube-011-miss": {
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "L words/@(oak|fir) R\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": "case.sh: line 5: no match: words/@(oak|fir)\n",
+        "status": 1
+      },
+      "reduced": {
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "@()\n",
+          "stderr": "",
+          "status": 0
+        },
+        "bash": {
+          "stdout": "",
+          "stderr": "case.sh: line 2: no match: @()\n",
+          "status": 1
+        }
+      }
+    },
+    "cube-100-hit": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "L words/tan words/tin R\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "L words/tan words/tin R\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "cube-100-miss": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "L words/@(oak|fir) R\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "L words/@(oak|fir) R\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "cube-101-hit": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "L words/tan words/tin R\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "L words/tan words/tin R\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "cube-101-miss": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "L R\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "L R\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "cube-110-hit": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "L words/tan words/tin R\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "L words/tan words/tin R\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "cube-110-miss": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "",
+        "stderr": "case.sh: line 5: no match: words/@(oak|fir)\n",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": "case.sh: line 5: no match: words/@(oak|fir)\n",
+        "status": 1
+      }
+    },
+    "cube-111-hit": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "L words/tan words/tin R\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "L words/tan words/tin R\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "cube-111-miss": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "",
+        "stderr": "case.sh: line 5: no match: words/@(oak|fir)\n",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": "case.sh: line 5: no match: words/@(oak|fir)\n",
+        "status": 1
+      }
+    },
+    "depth-all": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "tree/ tree/a tree/a/b tree/a/b/c tree/a/b/c/three.k tree/a/b/two.k tree/a/one.k tree/empty tree/jump tree/root.k tree/z tree/z/other.k tree/z/sand\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "tree/ tree/a tree/a/b tree/a/b/c tree/a/b/c/three.k tree/a/b/two.k tree/a/one.k tree/empty tree/jump tree/root.k tree/z tree/z/other.k tree/z/sand\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "depth-dirs": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "tree/ tree/a/ tree/a/b/ tree/a/b/c/ tree/empty/ tree/jump/ tree/z/\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "tree/ tree/a/ tree/a/b/ tree/a/b/c/ tree/empty/ tree/jump/ tree/z/\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "depth-zero": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "tree/root.k\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "tree/root.k\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "depth-one": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "tree/a/one.k tree/jump/one.k\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "tree/a/one.k tree/jump/one.k\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "depth-two": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "tree/a/b/two.k\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "tree/a/b/two.k\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "depth-three": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "tree/a/b/c/three.k\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "tree/a/b/c/three.k\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "depth-repeated": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "tree/a/b/c/three.k tree/a/b/two.k tree/a/one.k tree/jump/one.k tree/root.k tree/z/other.k\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "tree/a/b/c/three.k tree/a/b/two.k tree/a/one.k tree/jump/one.k tree/root.k tree/z/other.k\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "depth-bounded": {
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "tree/a/b/c/three.k tree/a/b/two.k tree/a/one.k tree/z/other.k\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "tree/a/b/c/three.k tree/a/b/two.k tree/a/one.k tree/jump/b/c/three.k tree/jump/b/two.k tree/jump/one.k tree/z/other.k\n",
+        "stderr": "",
+        "status": 0
+      },
+      "reduced": {
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "*/j*/**\n",
+          "stderr": "",
+          "status": 0
+        },
+        "bash": {
+          "stdout": "tree/jump tree/jump/b tree/jump/b/c tree/jump/b/c/three.k tree/jump/b/two.k tree/jump/one.k\n",
+          "stderr": "",
+          "status": 0
+        }
+      }
+    },
+    "depth-mid": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "tree/a/b/two.k tree/jump/b/two.k\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "tree/a/b/two.k tree/jump/b/two.k\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "depth-hidden": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "tree/.shade/d/deep.k tree/.shade/dim.k tree/a/.bud.k tree/a/b/c/three.k tree/a/b/two.k tree/a/one.k tree/jump/.bud.k tree/jump/one.k tree/root.k tree/z/other.k\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "tree/.shade/d/deep.k tree/.shade/dim.k tree/a/.bud.k tree/a/b/c/three.k tree/a/b/two.k tree/a/one.k tree/jump/.bud.k tree/jump/one.k tree/root.k tree/z/other.k\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "depth-leaf": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "tree/a/b/c tree/a/b/c/three.k\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "tree/a/b/c tree/a/b/c/three.k\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "depth-link": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "tree/jump/b/c/three.k tree/jump/b/two.k tree/jump/one.k\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "tree/jump/b/c/three.k tree/jump/b/two.k tree/jump/one.k\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "depth-absent": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "depth-dotdirs": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "tree/ tree/.shade/ tree/.shade/d/ tree/a/ tree/a/b/ tree/a/b/c/ tree/empty/ tree/jump/ tree/z/\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "tree/ tree/.shade/ tree/.shade/d/ tree/a/ tree/a/b/ tree/a/b/c/ tree/empty/ tree/jump/ tree/z/\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "depth-ends": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "tree/a/b/ tree/a/b/c/ tree/jump/b/ tree/jump/b/c/\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "tree/a/b/ tree/a/b/c/ tree/jump/b/ tree/jump/b/c/\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "depth-suffix": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "tree/root.k\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "tree/root.k\n",
+        "stderr": "",
+        "status": 0
+      }
+    }
+  }
+}
