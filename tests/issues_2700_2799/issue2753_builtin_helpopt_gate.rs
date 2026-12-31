@@ -12,7 +12,7 @@
 //! (builtins/bashgetopt.c:61-192):
 //!
 //! * `--help` in option position (first word, or after no-arg
-//!   options) prints the builtin's long help to stdout, status 2,
+//!   options) prints the builtin's long help to stdout, status 2 (0 for cd),
 //!   empty stderr.
 //! * `--help` after `--`, after the first operand, after an invalid
 //!   option, or swallowed as another option's argument is NOT a
@@ -53,10 +53,12 @@ fn run_script(body: &str) -> Run {
     }
 }
 
-/// A help dispatch: status 2, the long help (synopsis line first)
-/// on stdout, nothing on stderr.
+/// B24 advances cd help to success. Other help keeps the 5.3 status.
+const CD: &str = "cd: cd [-L|[-P [-e]]] [-@] [dir]\n";
+
 fn assert_help(run: &Run, synopsis: &str) {
-    assert_eq!(run.status, 2, "stderr: {}", run.stderr);
+    let expected = if synopsis == CD { 0 } else { 2 };
+    assert_eq!(run.status, expected, "stderr: {}", run.stderr);
     assert!(run.stdout.starts_with(synopsis), "stdout: {}", run.stdout);
     assert!(run.stderr.is_empty(), "stderr: {}", run.stderr);
 }
@@ -72,14 +74,8 @@ fn assert_not_help(run: &Run, synopsis: &str) {
 
 #[test]
 fn cd_help_first_and_after_option() {
-    assert_help(
-        &run_script("cd --help\n"),
-        "cd: cd [-L|[-P [-e]]] [-@] [dir]\n",
-    );
-    assert_help(
-        &run_script("cd -L --help\n"),
-        "cd: cd [-L|[-P [-e]]] [-@] [dir]\n",
-    );
+    assert_help(&run_script("cd --help\n"), CD);
+    assert_help(&run_script("cd -L --help\n"), CD);
 }
 
 #[test]
@@ -363,19 +359,19 @@ fn no_help_entry_rows_unchanged() {
 fn gate_respects_redirection_and_capture() {
     let run = run_script("cd --help > help.txt\necho status=$?\n");
     assert_eq!(run.status, 0, "stderr: {}", run.stderr);
-    assert_eq!(run.stdout, "status=2\n");
+    assert_eq!(run.stdout, "status=0\n");
     let captured = std::fs::read_to_string(run.dir.join("help.txt")).expect("help.txt");
     assert!(
         captured.starts_with("cd: cd [-L|[-P [-e]]] [-@] [dir]\n"),
         "help.txt: {captured}"
     );
     // Command substitution captures the help text (a subshell — the
-    // cd must NOT happen) and sees status 2 inside.
+    // cd must NOT happen) and sees status 0 inside.
     let run = run_script(
         "out=$(cd --help)\nstatus=$?\nprintf 's=%s first=%.7s\\n' \"$status\" \"$out\"\n",
     );
     assert_eq!(run.status, 0, "stderr: {}", run.stderr);
-    assert_eq!(run.stdout, "s=2 first=cd: cd \n", "stdout: {}", run.stdout);
+    assert_eq!(run.stdout, "s=0 first=cd: cd \n", "stdout: {}", run.stdout);
 }
 
 #[test]
@@ -392,10 +388,7 @@ fn gate_loses_to_function_and_enable_disable() {
 
 #[test]
 fn gate_applies_through_builtin_and_pipeline() {
-    assert_help(
-        &run_script("builtin cd --help\n"),
-        "cd: cd [-L|[-P [-e]]] [-@] [dir]\n",
-    );
+    assert_help(&run_script("builtin cd --help\n"), CD);
     assert_help(
         &run_script("builtin kill --help\n"),
         "kill: kill [-s sigspec | -n signum | -sigspec] pid | jobspec ... or kill -l [sigspec]\n",

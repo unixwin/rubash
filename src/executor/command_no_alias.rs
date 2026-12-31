@@ -61,7 +61,7 @@ impl Executor {
 
         // rubash#3339: the named builtin's own CHECK_HELPOPT /
         // CASE_HELPOPT — `command cd --help` is cd's long help with
-        // status 2, exactly as a plain `cd --help` through the funnel
+        // status 0, exactly as a plain `cd --help` through the funnel
         // gate (this re-dispatch calls the handlers directly and
         // never re-enters the funnel, so the gate must be applied
         // here too; GNU reaches the same place by rebuilding a bare

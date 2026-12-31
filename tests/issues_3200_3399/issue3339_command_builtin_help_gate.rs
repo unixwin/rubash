@@ -16,11 +16,11 @@
 //!
 //! The fix reuses the one shared `help_opt_requested` decision on
 //! the `command` re-dispatch face — no per-builtin special cases.
-//! Every expectation below was probed against GNU bash 5.3.20
-//! (built from third_party/bash) before pinning:
+//! The baseline is GNU bash 5.3.20 (built from third_party/bash).
+//! T73 B24 advances the recognized cd help status to 0.
 //!
 //! * `--help` in option position prints the target's long help to
-//!   stdout, status 2, empty stderr.
+//!   stdout, status 2 (0 for cd), empty stderr.
 //! * `--help` after `--`, after the first operand, after an invalid
 //!   option, or swallowed as another option's argument is NOT a
 //!   help request.
@@ -60,10 +60,10 @@ fn run_script(body: &str) -> Run {
     }
 }
 
-/// A help dispatch: status 2, the long help (synopsis line first)
-/// on stdout, nothing on stderr.
+/// B24 advances cd help to success. Other help keeps the 5.3 status.
 fn assert_help(run: &Run, synopsis: &str) {
-    assert_eq!(run.status, 2, "stderr: {}", run.stderr);
+    let expected = if synopsis == CD { 0 } else { 2 };
+    assert_eq!(run.status, expected, "stderr: {}", run.stderr);
     assert!(run.stdout.starts_with(synopsis), "stdout: {}", run.stdout);
     assert!(run.stderr.is_empty(), "stderr: {}", run.stderr);
 }
@@ -219,7 +219,7 @@ fn command_cd_help_redirected() {
     let run = run_script(
         "command cd --help > out.txt\ns=$?\nprintf 'status=%s\\n' \"$s\"\nhead -1 out.txt\n",
     );
-    assert!(run.stdout.contains("status=2"), "stdout: {}", run.stdout);
+    assert!(run.stdout.contains("status=0"), "stdout: {}", run.stdout);
     assert!(run.stdout.contains(CD.trim_end()), "stdout: {}", run.stdout);
     assert!(run.stderr.is_empty(), "stderr: {}", run.stderr);
     // The script's own exit status is the last echo's; the file
@@ -231,7 +231,7 @@ fn command_cd_help_redirected() {
 #[test]
 fn command_cd_help_in_comsub() {
     let run = run_script("x=$(command cd --help)\ns=$?\nprintf 'status=%s\\n' \"$s\"\nprintf '%s\\n' \"$x\" | head -1\n");
-    assert!(run.stdout.contains("status=2"), "stdout: {}", run.stdout);
+    assert!(run.stdout.contains("status=0"), "stdout: {}", run.stdout);
     assert!(run.stdout.contains(CD.trim_end()), "stdout: {}", run.stdout);
     assert!(run.stderr.is_empty(), "stderr: {}", run.stderr);
 }

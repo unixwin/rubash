@@ -156,16 +156,10 @@ impl Executor {
     /// builtin: on a help word the long help goes to the command's
     /// stdout through the same buffered-output path every other
     /// builtin uses (so redirections and command substitution see
-    /// it), the status is EX_USAGE (user-visible 2), and a SPECIAL
-    /// builtin additionally takes the special_builtin_failed mark
-    /// its own EX_USAGE return would have produced
-    /// (execute_cmd.c:4886-4888; the loop-control arms set the same
-    /// mark by hand for their identical first-word path).
+    /// it). B24 advances recognized cd help to success. Other builtins
+    /// retain the 5.3 EX_USAGE status and special-builtin failure rules.
     ///
-    /// Handlers that already run the (row + BuiltinOpt + Diag)
-    /// triple reach the same verdict through their own scan — the
-    /// gate simply arrives first with the same text and status, so
-    /// the two layers cannot disagree; handlers with no scan at all
+    /// Handlers with no option scan of their own
     /// (the #2753 divergent set: cd, kill, trap, read, fc, bind,
     /// history, getopts, mapfile, pwd, the complete family, ...)
     /// are covered by this one site. The `--help` dispatch itself
@@ -190,7 +184,7 @@ impl Executor {
     /// Apply a `--help` dispatch for `row` under `cmd`: replay the
     /// builtin's pre-option-scan prologue first, then either emit
     /// the prologue's fatal diagnostic with its status and no help,
-    /// or the long help (status 2) with the prologue's stderr ahead
+    /// or the long help with the prologue's stderr ahead
     /// of it. The caller returns without running the handler either
     /// way. Shared by the funnel gate above and the `builtin`
     /// re-dispatch (builtin_direct_command.rs), which never
@@ -241,6 +235,12 @@ impl Executor {
             let _ = log.stdout_writer().write_all(&stdout);
         }
         self.write_buffered_builtin_output_chunks(cmd, &log)?;
+        // Only a recognized help request reaches this point. Invalid cd
+        // options still go through the ordinary usage-error path.
+        if row.handler == super::builtin_table::HandlerSlot::Cd {
+            self.exit_code = 0;
+            return Ok(());
+        }
         self.exit_code = 2;
         if row
             .flags
