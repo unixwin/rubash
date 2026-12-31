@@ -31,18 +31,26 @@ const EXECUTION_SUCCESS: i32 = 0;
 const EXECUTION_FAILURE: i32 = 1;
 const EX_USAGE: i32 = 2;
 
+#[derive(Debug, Clone, Copy, Default)]
+enum Argument {
+    #[default]
+    Next,
+    Numbered(usize),
+}
+
 #[derive(Debug, Clone, Default)]
 struct FormatSpec {
     raw: String,
+    argument: Argument,
     left_adjust: bool,
     zero_pad: bool,
     alternate_form: bool,
     explicit_sign: bool,
     leading_space_sign: bool,
     width: Option<usize>,
-    width_from_arg: bool,
+    width_from_arg: Option<Argument>,
     precision: Option<usize>,
-    precision_from_arg: bool,
+    precision_from_arg: Option<Argument>,
     time_format: Option<String>,
     specifier: char,
     /// GNU printf.def:472-477 `longform': the `l' length modifier was seen;
@@ -1083,6 +1091,47 @@ fn render(
     program::with_compiled(format, |ops| render_program(ops, args, env_vars, to_var))
 }
 
+// GNU printf.def (f27bf94a): numbered operands are relative to this
+// pass. They contribute to format reuse without moving the sequential
+// cursor. Keep both counters out of the cached format.
+#[derive(Default)]
+struct Arguments<'a> {
+    values: &'a [&'a str],
+    base: usize,
+    sequential: usize,
+    highest_numbered: usize,
+    warned_mixed: bool,
+}
+
+impl<'a> Arguments<'a> {
+    fn take(&mut self, argument: Argument) -> Option<&'a str> {
+        let number = match argument {
+            Argument::Next => {
+                self.sequential += 1;
+                self.sequential
+            }
+            Argument::Numbered(n) => {
+                self.highest_numbered = self.highest_numbered.max(n);
+                n
+            }
+        };
+        self.values[self.base..]
+            .get(number.checked_sub(1)?)
+            .copied()
+    }
+
+    fn advance_pass(&mut self) -> bool {
+        let used = self.sequential.max(self.highest_numbered);
+        if used == 0 || used >= self.values.len() - self.base {
+            return false;
+        }
+        self.base += used;
+        self.sequential = 0;
+        self.highest_numbered = 0;
+        true
+    }
+}
+
 fn render_program(
     ops: &[program::Op],
     args: &[&str],
@@ -1091,7 +1140,10 @@ fn render_program(
 ) -> RenderedPrintf {
     let mut out = PrintfOutput::new(to_var);
     let mut prefix = LazyPrefix(None);
-    let mut arg_index = 0;
+    let mut args = Arguments {
+        values: args,
+        ..Arguments::default()
+    };
     let mut stopped = None;
 
     // printf.def:825: at least one pass; repeat while arguments remain and
@@ -1101,13 +1153,12 @@ fn render_program(
     // failing pass and tell a printf log from an unmarked builtin's
     // (rubash#3453).
     loop {
-        let before_arg = arg_index;
         out.begin_pass();
-        if let Some(status) = run_pass(ops, args, &mut arg_index, &mut out, &mut prefix, env_vars) {
+        if let Some(status) = run_pass(ops, &mut args, &mut out, &mut prefix, env_vars) {
             stopped = Some(status);
             break;
         }
-        if arg_index >= args.len() || arg_index == before_arg {
+        if !args.advance_pass() {
             break;
         }
     }
@@ -1135,8 +1186,7 @@ fn render_program(
 /// (PRETURN), `None` finishes the pass normally.
 fn run_pass(
     ops: &[program::Op],
-    args: &[&str],
-    arg_index: &mut usize,
+    args: &mut Arguments<'_>,
     out: &mut PrintfOutput,
     prefix: &mut LazyPrefix,
     env_vars: &mut crate::shell::var_table::VarTable,
@@ -1160,13 +1210,45 @@ fn run_pass(
             program::Op::Conv(spec) => spec,
         };
 
+        let width = template
+            .width_from_arg
+            .map(|arg| args.take(arg).unwrap_or(""));
+        let precision = template
+            .precision_from_arg
+            .map(|arg| args.take(arg).unwrap_or(""));
+        let value = args.take(template.argument);
+        if args.highest_numbered != 0
+            && args.sequential != 0
+            && !args.warned_mixed
+            && env_vars.shell_option_enabled("posix")
+        {
+            let line = prefix.with(
+                env_vars,
+                "printf: warning: should not mix numbered and unnumbered conversions",
+            );
+            out.error(line);
+            args.warned_mixed = true;
+        }
+        if let Argument::Numbered(n) = template.argument {
+            // Check the operand number against the original list. On
+            // format reuse a short final group still gets missing values.
+            if n == 0 || (n > args.values.len() && env_vars.shell_option_enabled("posix")) {
+                let line = prefix.with(
+                    env_vars,
+                    &format!("printf: {n}: numbered conversion out of range"),
+                );
+                out.error(line);
+                return Some(EXECUTION_FAILURE);
+            }
+        }
+
         // Only a `*` width/precision mutates the spec; every other
         // conversion borrows the compiled one (the old path cloned the
         // whole spec, strings included, per conversion).
         let dynamic_spec;
-        let spec: &FormatSpec = if template.width_from_arg || template.precision_from_arg {
+        let spec: &FormatSpec = if width.is_some() || precision.is_some() {
             let mut owned = template.clone();
-            let dynamic = resolve_dynamic_format_args(&mut owned, args, arg_index);
+            let dynamic = resolve_dynamic_format_args(&mut owned, width, precision);
             // GNU getint/chk_converror: every diagnostic from a `*'
             // width/precision argument is a conversion error (rc 1),
             // but processing continues with the clamped fallback.
@@ -1222,7 +1304,7 @@ fn run_pass(
                 // written in the CURRENT pass (tw is reset at the top of
                 // every pass, printf.def:368); an operand that is not a
                 // valid identifier is sh_invalidid + PRETURN.
-                let name = next_arg(args, arg_index);
+                let name = value.unwrap_or("");
                 if name.is_empty() {
                     // `if (var && *var)': an empty operand binds nothing.
                 } else if valid_identifier(name) {
@@ -1250,11 +1332,7 @@ fn run_pass(
                 }
             }
             'T' => {
-                let value = if *arg_index < args.len() {
-                    next_arg(args, arg_index)
-                } else {
-                    "-1"
-                };
+                let value = value.unwrap_or("-1");
                 let (rendered, error) = format_time_value(value, spec, env_vars);
                 if let Some(error) = error {
                     // GNU getintmax + chk_converror: an invalid time
@@ -1270,8 +1348,8 @@ fn run_pass(
                 // GNU getstr/getintmax distinguish a MISSING argument
                 // (""/0 without complaint) from a PRESENT empty one
                 // (sh_invalidnum, value 0). printf.tests line 388.
-                let arg_present = *arg_index < args.len();
-                let value = next_arg(args, arg_index);
+                let arg_present = value.is_some();
+                let value = value.unwrap_or("");
                 let mut scratch = [0; 64];
                 let (rendered, stop_output, diagnostics) =
                     format_value(value, spec, arg_present, &mut scratch);
@@ -1291,12 +1369,6 @@ fn run_pass(
         }
     }
     None
-}
-
-fn next_arg<'a>(args: &'a [&str], arg_index: &mut usize) -> &'a str {
-    let value = args.get(*arg_index).copied().unwrap_or("");
-    *arg_index += 1;
-    value
 }
 
 #[cfg(test)]

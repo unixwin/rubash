@@ -2799,6 +2799,41 @@ fn c_command_exec_numeric_fd_copies_default_stderr() {
 }
 
 #[test]
+fn c_command_printf_numbered_arguments_reuse_the_format() {
+    for (script, expected) in [
+        ("printf '%2$s%1$s' a b c d", "badc"),
+        ("printf '<%3$*2$.*1$s>' 1 2 xy 2 3 abc", "< x>< ab>"),
+        // The width can be the highest operand in the group.
+        ("printf '<%1$*2$s>' a 2 b 3", "< a><  b>"),
+    ] {
+        let output = rubash_command()
+            .args(["--noprofile", "--norc", "-c", script, "p"])
+            .output()
+            .expect("run rubash");
+        assert_eq!(output.stdout, expected.as_bytes(), "{script}");
+        assert!(output.stderr.is_empty(), "{script}");
+        assert_eq!(output.status.code(), Some(0), "{script}");
+    }
+}
+
+#[test]
+fn c_command_printf_numbered_posix_diagnostics() {
+    let script = "set -o posix; printf '%s%2$s' a b; printf '%4$s' z";
+    let output = rubash_command()
+        .args(["--noprofile", "--norc", "-c", script, "p"])
+        .env("LC_ALL", "C")
+        .output()
+        .expect("run rubash");
+    assert_eq!(output.stdout, b"ab");
+    assert_eq!(
+        output.stderr,
+        b"p: line 1: printf: warning: should not mix numbered and unnumbered conversions\n\
+          p: line 1: printf: 4: numbered conversion out of range\n"
+    );
+    assert_eq!(output.status.code(), Some(1));
+}
+
+#[test]
 fn c_command_printf_uses_persistent_fd_copied_from_stdout() {
     let output = rubash_command()
         .arg("-c")

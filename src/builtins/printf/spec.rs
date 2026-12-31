@@ -1,17 +1,43 @@
 use super::number::{invalid_number_error, parse_i64};
-use super::{next_arg, FormatSpec, ParsedFormat, ParsedNumber};
+use super::{Argument, FormatSpec, ParsedFormat, ParsedNumber};
 
 #[path = "spec_raw.rs"]
 mod raw;
 
 use raw::{read_i32_or_overflow, StackRaw};
 
+// Only consume a complete N$ selector. Without the '$', leading digits
+// still belong to the flags and inline width (including overflow handling).
+fn parse_argument<I>(chars: &mut std::iter::Peekable<I>, raw: &mut StackRaw) -> Argument
+where
+    I: Iterator<Item = char> + Clone,
+{
+    if !chars.peek().is_some_and(char::is_ascii_digit)
+        || chars.clone().find(|ch| !ch.is_ascii_digit()) != Some('$')
+    {
+        return Argument::Next;
+    }
+    let mut number = 0usize;
+    while let Some(ch) = chars.next_if(char::is_ascii_digit) {
+        raw.push_char(ch);
+        number = number
+            .saturating_mul(10)
+            .saturating_add((ch as u8 - b'0') as usize);
+    }
+    chars.next();
+    raw.push_char('$');
+    Argument::Numbered(number)
+}
+
 pub(super) fn parse_format_spec<I>(chars: &mut std::iter::Peekable<I>) -> ParsedFormat
 where
-    I: Iterator<Item = char>,
+    I: Iterator<Item = char> + Clone,
 {
-    let mut spec = FormatSpec::default();
     let mut raw = StackRaw::new();
+    let mut spec = FormatSpec {
+        argument: parse_argument(chars, &mut raw),
+        ..FormatSpec::default()
+    };
 
     while let Some(flag) = chars.peek().copied() {
         match flag {
@@ -30,7 +56,7 @@ where
     if chars.peek() == Some(&'*') {
         chars.next();
         raw.push_char('*');
-        spec.width_from_arg = true;
+        spec.width_from_arg = Some(parse_argument(chars, &mut raw));
     } else {
         let (width, overflow_digits) = read_i32_or_overflow(chars, &mut raw);
         // GNU printf.def:897-901 decodeint(): inline field width is an
@@ -50,7 +76,7 @@ where
         if chars.peek() == Some(&'*') {
             chars.next();
             raw.push_char('*');
-            spec.precision_from_arg = true;
+            spec.precision_from_arg = Some(parse_argument(chars, &mut raw));
         } else {
             let (precision, overflow_digits) = read_i32_or_overflow(chars, &mut raw);
             // GNU printf.def:912-918 decodeint(): inline precision is an
@@ -146,12 +172,11 @@ where
 
 pub(super) fn resolve_dynamic_format_args(
     spec: &mut FormatSpec,
-    args: &[&str],
-    arg_index: &mut usize,
+    width_arg: Option<&str>,
+    precision_arg: Option<&str>,
 ) -> Vec<String> {
     let mut errors = Vec::new();
-    if spec.width_from_arg {
-        let raw = next_arg(args, arg_index);
+    if let Some(raw) = width_arg {
         let ParsedNumber {
             value: width,
             invalid,
@@ -185,8 +210,7 @@ pub(super) fn resolve_dynamic_format_args(
         }
     }
 
-    if spec.precision_from_arg {
-        let raw = next_arg(args, arg_index);
+    if let Some(raw) = precision_arg {
         let ParsedNumber {
             value: precision,
             invalid,
