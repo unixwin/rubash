@@ -21,10 +21,17 @@ def main():
         env = {"PATH": "/usr/bin:/bin", "LC_ALL": "C.UTF-8", "HOME": "/"}
         env.update(EXTRA_ENV.get(script.stem, {}))
         with tempfile.TemporaryDirectory() as cwd:
-            result = subprocess.run(
-                [shell, script], cwd=cwd, env=env, stdin=subprocess.DEVNULL,
-                capture_output=True, timeout=10, check=False,
-            )
+            options = dict(cwd=cwd, env=env, stdin=subprocess.DEVNULL,
+                           capture_output=True, timeout=10, check=False)
+            result = subprocess.run([shell, script], **options)
+            # The PR's regression test passes the command via -c.
+            if script.stem in {"24-first-command", "25-after-noop"}:
+                command = script.read_bytes().removesuffix(b"\n")
+                direct = subprocess.run([shell, "-c", command], **options)
+                if (direct.stdout, direct.stderr, direct.returncode) != (
+                    result.stdout, result.stderr, result.returncode
+                ):
+                    raise RuntimeError(f"{script.name}: -c differs from script: {direct!r}")
         # Bytes repr preserves empty output, trailing LF, and non-UTF-8 bytes.
         print(script.stem, repr(result.stdout), repr(result.stderr),
               result.returncode, sep="\t")
