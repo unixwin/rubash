@@ -16,7 +16,16 @@ An exact match requires identical stdout, stderr and exit status. The head corre
 
 ## Rust tests
 
+| Cargo target | Main passed / failed | Head passed / failed | Cargo exit (main / head) |
+| --- | ---: | ---: | ---: |
+| `--test heredoc_unterminated_brace` | 1 / 19 | 20 / 0 | 101 / 0 |
+| `--lib -- heredoc substitution parameter` | 178 / 0 | 178 / 0 | 0 / 0 |
+
 The only touched test file, [`tests/heredoc_unterminated_brace.rs`](https://github.com/unixwin/rubash/blob/a991d5dacdda881c7babaa5277ab283651682d2a/tests/heredoc_unterminated_brace.rs), is new. I copied just that file from the PR into the detached main test worktree after the clean build and first probes. Both copies had Git blob ID `6dbd69e7c5f3f81ad11a1a685d926b59c47b0fdf`. No product code was copied.
+
+Only `h11_escaped` passed on main. All 19 failing cases passed on head, and `h11_escaped` stayed green. Neither integration run ignored or filtered out any cases. On each revision I repeated all 25 probes after Cargo built the integration target. Both repeats exactly matched their respective initial captures.
+
+The additional library filter selected the same 178 test names on both Linux builds, with 0 ignored and 1,541 filtered out on each. Counts here come from the local runs. The source includes a Windows-only test matching `parameter` in `src/executor/path_tests/devices_and_tree.rs:3–5`.
 
 The runner also replayed the test file's literal scripts and assertions independently. The expected stdout, stderr and status matched GNU for all 20 cases. The standalone replay matched 1/20 on main and 20/20 on the PR head. These are the same 20 cases as the integration target and are separate from the 25 probes above.
 
