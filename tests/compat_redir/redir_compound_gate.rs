@@ -102,3 +102,37 @@ fn errexit_takes_a_rejected_compound() {
          s.sh: line 2: 9: Bad file descriptor\n"
     );
 }
+
+#[test]
+fn earlier_output_creates_target_for_later_input() {
+    let (out, err, files) = run(
+        "out_then_in",
+        "if true; then echo body; fi >fresh <fresh; echo $?; cat fresh
+",
+    );
+    assert_eq!(out, "0\nbody\n");
+    assert_eq!(err, "");
+    assert_eq!(files, vec!["fresh".to_string()]);
+}
+
+#[test]
+fn noclobber_checks_earlier_output_before_later_readwrite() {
+    let (out, err, files) = run(
+        "noclobber_rw",
+        "set -C\nif true; then echo ok; fi >fresh <>fresh; echo $?; cat fresh\n",
+    );
+    assert_eq!(out, "0\nok\n");
+    assert_eq!(err, "");
+    assert_eq!(files, vec!["fresh".to_string()]);
+}
+
+#[test]
+fn restrictive_umask_readwrite_opens_once_in_compound() {
+    let (out, err, files) = run(
+        "umask_rw",
+        "umask 0777\nif true; then echo body; fi 3<>fresh; echo $?\n",
+    );
+    assert_eq!(out, "body\n0\n");
+    assert_eq!(err, "");
+    assert_eq!(files, vec!["fresh".to_string()]);
+}

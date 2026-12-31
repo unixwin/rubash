@@ -1141,7 +1141,8 @@ impl Executor {
             .keys()
             .copied()
             .collect();
-        let rejection = self.reject_invalid_redirects(cmd, false, undoable_walk);
+        let rejection =
+            self.reject_invalid_redirects_with_options(cmd, false, undoable_walk, false);
         // The compound binder opens its own descriptors: a `<>` handle
         // this walk parked would hold a number the binder dup2's onto.
         self.pending_preopened_redirects

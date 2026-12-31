@@ -7,6 +7,21 @@ impl Executor {
         settle_superseded_net_outputs: bool,
         undoable_walk: bool,
     ) -> Result<Option<RedirectRejection>, ExecuteError> {
+        self.reject_invalid_redirects_with_options(
+            cmd,
+            settle_superseded_net_outputs,
+            undoable_walk,
+            true,
+        )
+    }
+
+    pub(in crate::executor) fn reject_invalid_redirects_with_options(
+        &mut self,
+        cmd: &CommandNode,
+        settle_superseded_net_outputs: bool,
+        undoable_walk: bool,
+        probe_readwrite_open: bool,
+    ) -> Result<Option<RedirectRejection>, ExecuteError> {
         // rubash#3828: this gate is an early redirect walk of the
         // command — retire pending preopened handles an earlier
         // command left behind, so a leftover can never bind this
@@ -57,6 +72,11 @@ impl Executor {
         // folded into `opened` so far (the records are stored in walk
         // order; see the fold at the top of the candidate loop).
         let mut folded_closes = 0usize;
+        // Filesystem paths targeted by an earlier output or read-write
+        // redirect in this same list. A later `< path` probe must not
+        // reject ENOENT before the earlier entry creates the file.
+        let mut earlier_creating_targets: std::collections::HashSet<std::path::PathBuf> =
+            std::collections::HashSet::new();
 
         // rubash#2098: for each candidate, whether a LATER candidate
         // also supplies fd 0 (the fd0_stdin_redirect_winner predicate:
@@ -870,7 +890,8 @@ impl Executor {
             // the missing file is part of the redirection, not a consumer
             // side effect (rubash#264). Other open failures (bad
             // directory, permission) abort like GNU's redir_open.
-            if redirect.kind == crate::parser::RedirectKind::ReadWrite
+            if probe_readwrite_open
+                && redirect.kind == crate::parser::RedirectKind::ReadWrite
                 && dev_stdio_redirect_fd(&target).is_none()
                 && !crate::special_paths::is_net_redirect_target(&target)
                 // rubash#1931: only a parser-recorded (unquoted) span
@@ -1033,15 +1054,49 @@ impl Executor {
                     );
                 }
                 if let Err(error) = probe_verdict {
-                    // posix_errors::path_error already renders the
-                    // `{target}: {errno text}` shape (same convention the
-                    // ReadWrite probe above consumes).
-                    let message = crate::posix_errors::path_error(&target, error);
-                    let text = crate::posix_errors::message(&message);
-                    return self
-                        .reject_redirect_at(cmd, index, &text)
-                        .map(|_| Some(RedirectRejection::Command));
+                    // An earlier output or `<>` redirect in this same list
+                    // creates `path` before this `< path` opens it (GNU
+                    // redir.c applies entries left to right). Defer ENOENT
+                    // to the ordered apply instead of rejecting early.
+                    let deferred_to_earlier_create = error.kind() == std::io::ErrorKind::NotFound
+                        && earlier_creating_targets.contains(&path);
+                    if !deferred_to_earlier_create {
+                        // posix_errors::path_error already renders the
+                        // `{target}: {errno text}` shape (same convention the
+                        // ReadWrite probe above consumes).
+                        let message = crate::posix_errors::path_error(&target, error);
+                        let text = crate::posix_errors::message(&message);
+                        return self
+                            .reject_redirect_at(cmd, index, &text)
+                            .map(|_| Some(RedirectRejection::Command));
+                    }
                 }
+            }
+            if matches!(
+                redirect.kind,
+                crate::parser::RedirectKind::Output
+                    | crate::parser::RedirectKind::Append
+                    | crate::parser::RedirectKind::ClobberOutput
+                    | crate::parser::RedirectKind::CombinedOutput
+                    | crate::parser::RedirectKind::CombinedAppend
+                    | crate::parser::RedirectKind::ReadWrite
+            ) && !target.is_empty()
+                && !is_closed_redirect_target(&target)
+                && dev_stdio_redirect_fd(&target).is_none()
+                && !crate::special_paths::is_net_redirect_target(&target)
+                && !super::external_setup::redirect_target_span_is_recorded(redirect)
+                && crate::special_paths::synthetic_proc_content(&target).is_none()
+                && !crate::special_paths::is_synthetic_link_path(&target)
+                && !crate::special_paths::is_zero_device(&target)
+                && !crate::special_paths::is_full_device(&target)
+                && !crate::special_paths::is_random_device(&target)
+            {
+                let created_path =
+                    self.session_path(crate::executor::path::windows_operand_file_path(
+                        shell_path_to_windows(&target, &self.shell_state.env_vars),
+                        &self.shell_state.env_vars,
+                    ));
+                earlier_creating_targets.insert(created_path);
             }
             // Checks passed — record this entry's ordered fd effect for
             // later dups in the same list: a plain file open binds its
