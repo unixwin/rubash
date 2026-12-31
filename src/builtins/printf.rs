@@ -77,7 +77,7 @@ enum PrintfSegment {
 }
 
 #[derive(Debug, Clone)]
-struct RenderedPrintf {
+pub(crate) struct RenderedPrintf {
     /// The rendering in production order: stdout flush units and
     /// diagnostics interleaved exactly as GNU emits them. GNU
     /// line-buffers stdout (shell.c:1921-1922 sh_setlinebuf), so a
@@ -87,19 +87,19 @@ struct RenderedPrintf {
     /// because nothing reached write(2) before the diagnostic.
     segments: Vec<PrintfSegment>,
     /// Stream bytes in production order. Flush segments index this buffer.
-    bytes: Vec<u8>,
+    pub(crate) bytes: Vec<u8>,
     /// `-v` mode: the converted text (shell-text transport). Stream mode
     /// leaves it empty.
     var_text: String,
     /// Exit status: EXECUTION_FAILURE when GNU printf.def's global
     /// `conversion_error' was set (printf.def:826-827) or an error-class
     /// stop fired; a %b \c stop alone keeps EXECUTION_SUCCESS.
-    status: i32,
+    pub(crate) status: i32,
     /// Arrays `%n` wrote an element of; their typed cells must follow.
     bound_arrays: Vec<String>,
     /// True when at least one `PrintfSegment::Error` was emitted and `segments`
     /// holds the full interleaved flush/error/pass-boundary stream.
-    has_error: bool,
+    pub(crate) has_error: bool,
 }
 
 impl RenderedPrintf {
@@ -272,10 +272,27 @@ where
     // the operand text so it never leaks into format/arguments.
     // take_arrayref_flag only strips a prefix, so borrow the operand
     // tails instead of copying every argument string.
-    let args: Vec<&str> = args
-        .into_iter()
-        .map(|arg| crate::builtins::arrayref::take_arrayref_flag(arg).1)
-        .collect();
+    let mut stack_args = [""; 16];
+    let mut stack_len = 0usize;
+    let mut heap_args: Vec<&str> = Vec::new();
+    for raw in args {
+        let stripped = crate::builtins::arrayref::take_arrayref_flag(raw).1;
+        if heap_args.is_empty() && stack_len < stack_args.len() {
+            stack_args[stack_len] = stripped;
+            stack_len += 1;
+        } else {
+            if heap_args.is_empty() {
+                heap_args.reserve(stack_len + 8);
+                heap_args.extend_from_slice(&stack_args[..stack_len]);
+            }
+            heap_args.push(stripped);
+        }
+    }
+    let args: &[&str] = if heap_args.is_empty() {
+        &stack_args[..stack_len]
+    } else {
+        &heap_args
+    };
     let mut output_var = None;
     let mut index = 0;
 
@@ -439,6 +456,157 @@ where
         }
     }
     Ok(rendered.status)
+}
+
+thread_local! {
+    static STREAM_BYTES_SCRATCH: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Render a non-`-v`, non-`--help` `printf` invocation directly into a
+/// recycled `Vec<u8>` buffer without allocating an `OrderedOutputLog`.
+/// Callers handle clean stdout directly when `!rendered.has_error`, or replay
+/// `rendered` via `flush_rendered_to_io` on diagnostics / write failure.
+pub(crate) fn render_direct_stdout_and_store(
+    words: &[String],
+    env_vars: &mut crate::shell::var_table::VarTable,
+    variables: Option<&mut VariableStore>,
+) -> RenderedPrintf {
+    let mut stack_args = [""; 16];
+    let mut stack_len = 0usize;
+    let mut heap_args: Vec<&str> = Vec::new();
+    for raw in words {
+        let stripped = crate::builtins::arrayref::take_arrayref_flag(raw).1;
+        if heap_args.is_empty() && stack_len < stack_args.len() {
+            stack_args[stack_len] = stripped;
+            stack_len += 1;
+        } else {
+            if heap_args.is_empty() {
+                heap_args.reserve(stack_len + 8);
+                heap_args.extend_from_slice(&stack_args[..stack_len]);
+            }
+            heap_args.push(stripped);
+        }
+    }
+    let args: &[&str] = if heap_args.is_empty() {
+        &stack_args[..stack_len]
+    } else {
+        &heap_args
+    };
+
+    let mut index = 0usize;
+    if let Some(&word) = args.get(index) {
+        if word == "--" {
+            index += 1;
+        } else if word.starts_with('-') && word != "-" {
+            let rest = &word[1..];
+            if let Some(option) = rest.chars().next() {
+                if option != 'v' {
+                    return RenderedPrintf {
+                        segments: vec![
+                            PrintfSegment::Error(format!(
+                                "{}printf: -{option}: invalid option",
+                                diagnostic_prefix(env_vars)
+                            )),
+                            PrintfSegment::Error(
+                                "printf: usage: printf [-v var] format [arguments]".to_string(),
+                            ),
+                        ],
+                        bytes: Vec::new(),
+                        var_text: String::new(),
+                        status: EX_USAGE,
+                        bound_arrays: Vec::new(),
+                        has_error: true,
+                    };
+                }
+            }
+        }
+    }
+
+    let Some(&format) = args.get(index) else {
+        return RenderedPrintf {
+            segments: vec![PrintfSegment::Error(
+                "printf: usage: printf [-v var] format [arguments]".to_string(),
+            )],
+            bytes: Vec::new(),
+            var_text: String::new(),
+            status: EX_USAGE,
+            bound_arrays: Vec::new(),
+            has_error: true,
+        };
+    };
+
+    let value_args = &args[index + 1..];
+    let _locale_guard = printf_needs_locale_guard(format, value_args, None, env_vars)
+        .then(|| crate::locale::ShellLocaleGuard::new(&*env_vars));
+    let reuse_buf = STREAM_BYTES_SCRATCH
+        .try_with(|cell| {
+            let mut slot = cell.try_borrow_mut().ok()?;
+            let mut buf = std::mem::take(&mut *slot);
+            buf.clear();
+            Some(buf)
+        })
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+    let rendered = render_with_bytes_buf(format, value_args, env_vars, false, reuse_buf);
+    if let Some(store) = variables {
+        for name in &rendered.bound_arrays {
+            if let Some(mirror) = env_vars.get(name) {
+                if is_marked(env_vars, "__RUBASH_ASSOC_VARS", name) {
+                    crate::executor::sync_typed_assoc_storage(store, name, mirror);
+                } else {
+                    crate::executor::sync_typed_indexed_storage(store, name, mirror);
+                }
+            }
+        }
+    }
+    rendered
+}
+
+pub(crate) fn recycle_stream_bytes_buf(mut buf: Vec<u8>) {
+    if buf.capacity() > 0 && buf.capacity() <= 4096 {
+        buf.clear();
+        let _ = STREAM_BYTES_SCRATCH.try_with(|cell| {
+            if let Ok(mut slot) = cell.try_borrow_mut() {
+                *slot = buf;
+            }
+        });
+    }
+}
+
+pub(crate) fn flush_rendered_to_io<W: Write, E: Write>(
+    rendered: &RenderedPrintf,
+    stdout: &mut W,
+    stderr: &mut E,
+    mut pass_boundary: Option<&mut dyn Write>,
+) -> io::Result<()> {
+    if !rendered.has_error {
+        if let Some(boundary) = pass_boundary.as_mut() {
+            let _ = boundary.write_all(&[0]);
+        }
+        for line in rendered.bytes.split_inclusive(|&byte| byte == b'\n') {
+            for block in line.chunks(STDIO_BUFSIZ) {
+                stdout.write_all(block)?;
+            }
+        }
+        return Ok(());
+    }
+    for segment in &rendered.segments {
+        match segment {
+            PrintfSegment::Bytes(range) => {
+                stdout.write_all(&rendered.bytes[range.clone()])?;
+            }
+            PrintfSegment::Error(body) => {
+                writeln!(stderr, "{body}")?;
+            }
+            PrintfSegment::PassBoundary => {
+                if let Some(boundary) = pass_boundary.as_mut() {
+                    let _ = boundary.write_all(&[0]);
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 /// GNU printf.c diagnostics go through builtin_error -> error_prolog, which
@@ -630,6 +798,47 @@ pub(crate) fn assign_printf_output(
         Some(pos) => output[..pos].to_string(),
         None => output,
     };
+
+    // Fast path for plain scalar identifiers with no special attributes:
+    // a single `attr_of` lookup replaces 10 separate attribute/marker checks,
+    // and `get_mut` updates an existing variable in place without cloning `name`.
+    if !name.contains('[') {
+        let attrs = env_vars.attr_of(name);
+        if !attrs.nameref
+            && !attrs.readonly
+            && !attrs.integer
+            && !attrs.uppercase
+            && !attrs.lowercase
+            && !attrs.array
+            && !attrs.assoc
+            && !matches!(
+                name,
+                "BASH_ARGC"
+                    | "BASH_ARGV"
+                    | "BASH_LINENO"
+                    | "BASH_SOURCE"
+                    | "FUNCNAME"
+                    | "GROUPS"
+                    | "PATH"
+            )
+            && !crate::locale::is_locale_family_name(name)
+            && !is_marked(env_vars, "__RUBASH_CAPCASE_VARS", name)
+        {
+            let output = printf_output_to_storage(output);
+            if let Some(store) = variables {
+                let _ = store.set_scalar(name, output.clone());
+            }
+            if let Some(slot) = env_vars.get_mut(name) {
+                *slot = output;
+            } else {
+                env_vars.insert(name.to_string(), output);
+            }
+            if attrs.declared_unset {
+                env_vars.unmark_name(crate::executor::DECLARED_UNSET_VARS, name);
+            }
+            return Ok(None);
+        }
+    }
     // GNU variables.c:2201-2204 find_variable_nameref_for_assignment ->
     // valid_nameref_value: binding a value into a valueless nameref stores
     // it as the new cell, so the output text is validated as a nameref
@@ -937,10 +1146,12 @@ struct PrintfOutput {
     /// Retain each byte once. A flush records its range without copying
     /// a line into another allocation or shifting the remaining bytes.
     bytes: Vec<u8>,
-    /// Deferred pass-boundary byte offsets recorded while `has_error` is false,
-    /// so the error-free hot path skips per-pass `PrintfSegment` allocation and
-    /// newline scanning while preserving exact replay on the first diagnostic.
+    /// Deferred pass-boundary byte offsets for pass 1+ recorded while
+    /// `has_error` is false (pass 0 always starts at offset 0 and is tracked
+    /// by `pass_count`), avoiding a `Vec<usize>` heap allocation on every
+    /// single-pass `printf`.
     pass_starts: Vec<usize>,
+    pass_count: usize,
     pending_start: usize,
     /// GNU `tw`: bytes produced in the current pass (printf.def:368 resets
     /// it per pass; PC adds 1 per byte, PF adds printf's byte count).
@@ -951,12 +1162,13 @@ struct PrintfOutput {
 }
 
 impl PrintfOutput {
-    fn new(to_var: bool) -> Self {
+    fn new_with_buf(to_var: bool, bytes: Vec<u8>, var_cap: usize) -> Self {
         PrintfOutput {
             segments: Vec::new(),
-            var: to_var.then(String::new),
-            bytes: Vec::new(),
+            var: to_var.then(|| String::with_capacity(var_cap)),
+            bytes,
             pass_starts: Vec::new(),
+            pass_count: 0,
             pending_start: 0,
             pass_bytes: 0,
             conversion_error: false,
@@ -971,7 +1183,10 @@ impl PrintfOutput {
             if self.has_error {
                 self.segments.push(PrintfSegment::PassBoundary);
             } else {
-                self.pass_starts.push(self.bytes.len());
+                if self.pass_count > 0 {
+                    self.pass_starts.push(self.bytes.len());
+                }
+                self.pass_count += 1;
             }
         }
     }
@@ -1046,11 +1261,18 @@ impl PrintfOutput {
         }
         let total = self.bytes.len();
         let starts = std::mem::take(&mut self.pass_starts);
-        for (i, &pass_start) in starts.iter().enumerate() {
+        if self.pass_count > 0 {
             self.segments.push(PrintfSegment::PassBoundary);
-            let pass_end = starts.get(i + 1).copied().unwrap_or(total);
-            if pass_end > pass_start {
-                self.settle_up_to(pass_start, pass_end);
+            let pass0_end = starts.first().copied().unwrap_or(total);
+            if pass0_end > 0 {
+                self.settle_up_to(0, pass0_end);
+            }
+            for (i, &pass_start) in starts.iter().enumerate() {
+                self.segments.push(PrintfSegment::PassBoundary);
+                let pass_end = starts.get(i + 1).copied().unwrap_or(total);
+                if pass_end > pass_start {
+                    self.settle_up_to(pass_start, pass_end);
+                }
             }
         }
     }
@@ -1076,11 +1298,32 @@ fn render(
     env_vars: &mut crate::shell::var_table::VarTable,
     to_var: bool,
 ) -> RenderedPrintf {
+    render_with_bytes_buf(format, args, env_vars, to_var, Vec::new())
+}
+
+fn render_with_bytes_buf(
+    format: &str,
+    args: &[&str],
+    env_vars: &mut crate::shell::var_table::VarTable,
+    to_var: bool,
+    bytes_buf: Vec<u8>,
+) -> RenderedPrintf {
+    let var_cap = if to_var { format.len().max(32) } else { 0 };
     // An empty format still starts one pass but has no ops to cache.
     if format.is_empty() {
-        return render_program(&[], args, env_vars, to_var);
+        return render_program(&[], args, env_vars, to_var, bytes_buf, 0);
     }
-    program::with_compiled(format, |ops| render_program(ops, args, env_vars, to_var))
+    let mut bytes_buf = Some(bytes_buf);
+    program::with_compiled(format, |ops| {
+        render_program(
+            ops,
+            args,
+            env_vars,
+            to_var,
+            bytes_buf.take().unwrap_or_default(),
+            var_cap,
+        )
+    })
 }
 
 fn render_program(
@@ -1088,8 +1331,10 @@ fn render_program(
     args: &[&str],
     env_vars: &mut crate::shell::var_table::VarTable,
     to_var: bool,
+    bytes_buf: Vec<u8>,
+    var_cap: usize,
 ) -> RenderedPrintf {
-    let mut out = PrintfOutput::new(to_var);
+    let mut out = PrintfOutput::new_with_buf(to_var, bytes_buf, var_cap);
     let mut prefix = LazyPrefix(None);
     let mut arg_index = 0;
     let mut stopped = None;
