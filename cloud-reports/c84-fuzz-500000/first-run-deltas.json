@@ -1,0 +1,34 @@
+{
+  "environment": {
+  "python": "3.12.14",
+  "timeout": 5,
+  "fixtures": [
+    "d/a1.txt",
+    "d/a2.txt",
+    "d/a b.txt",
+    "d/b1.txt",
+    "d/b2.dat",
+    "d/ab.txt",
+    "d/.a.txt",
+    "d/A1.txt",
+    "d/x",
+    "d/sub/a2.txt",
+    "d/sub/b1.txt",
+    "d/sub/.hidden",
+    "d/sub/deep/a1.txt"
+  ],
+  "rubash": {
+    "version": "GNU bash, version 5.3.20(1)-release (x86_64-pc-linux-gnu)\nCopyright (C) 2025 Free Software Foundation, Inc.\nLicense GPLv3+: GNU GPL version 3 or later <http://gnu.org/licenses/gpl.html>\n\nThis is free software; you are free to change and redistribute it.\nThere is NO WARRANTY, to the extent permitted by law.\nbuild: 305f14c0d (debug)\n",
+    "sha256": "41aa6cede8e5f1223aa1a0d9d9c79a5080039105efb7c1921d3c9622ea2a2cfe"
+  },
+  "bash": {
+    "version": "GNU bash, version 5.2.37(1)-release (x86_64-pc-linux-gnu)\nCopyright (C) 2022 Free Software Foundation, Inc.\nLicense GPLv3+: GNU GPL version 3 or later <http://gnu.org/licenses/gpl.html>\n\nThis is free software; you are free to change and redistribute it.\nThere is NO WARRANTY, to the extent permitted by law.\n",
+    "sha256": "223fe8564b60636bc738b6178d3ba9a50ef7d791266b0efae6363bb716e4c47f"
+  },
+  "comparison": "UNCALIBRATED GNU bash, version 5.2.37(1)-release (x86_64-pc-linux-gnu)"
+},
+  "cases": [
+    {"seed": 500454, "sha256": "27cd8eac3e665e46f35c9e7d92f4a04e33ce5ba9cfd40bf03f16f4fb9aa98e7f", "rubash": {"stdout": "<4>\n<1>\n", "stderr": "case.sh: line 3: %s: No such file or directory\ncat: '<(printf <%s>\\n d/*.txt d/*)': No such file or directory\n", "status": 1}, "bash": {"stdout": "<4>\n<1>\n<d/A1.txt>\n<d/a b.txt>\n<d/a1.txt>\n<d/a2.txt>\n<d/ab.txt>\n<d/b1.txt>\n<d/A1.txt>\n<d/a b.txt>\n<d/a1.txt>\n<d/a2.txt>\n<d/ab.txt>\n<d/b1.txt>\n<d/b2.dat>\n<d/sub>\n<d/x>\n", "stderr": "", "status": 0}, "verdict": "DIVERGENCE", "diff": ["stdout", "stderr", "status"]},
+    {"seed": 500626, "sha256": "5864a1f4f72beba3a0a1093123d7b05a06bc4af88741765b96be4aea5c071c68", "rubash": {"stdout": "", "stderr": "cat: '<(cat < ( printf <%s>\\n  A* A:A:A:Bb:c:B: d/[!x]*.* ))': No such file or directory\ncase.sh: line 4: %s: No such file or directory\ncat: '<(printf <%s>\\n  A* A:A:A:Bb:c:B: d/[!x]*.*)': No such file or directory\ncase.sh: line 4: %s: No such file or directory\n", "status": 1}, "bash": {"stdout": "< A* A:A:A:Bb:c:B:>\n<d/A1.txt>\n<d/a b.txt>\n<d/a1.txt>\n<d/a2.txt>\n<d/ab.txt>\n<d/b1.txt>\n<d/b2.dat>\n", "stderr": "", "status": 0}, "verdict": "DIVERGENCE", "diff": ["stdout", "stderr", "status"]}
+  ]
+}
