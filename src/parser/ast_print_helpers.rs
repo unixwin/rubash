@@ -249,7 +249,7 @@ pub(super) enum CondToken {
 
 pub(super) fn classify_cond_token(word: Option<&str>) -> CondToken {
     let Some(word) = word else {
-        return CondToken::Term;
+        return CondToken::End;
     };
     match word {
         "(" => CondToken::Lpar,

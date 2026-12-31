@@ -13,8 +13,8 @@
 //! `$( echo x )` prints as `$(echo x)`).
 
 use crate::parser::{
-    CommandNode, ConditionalCommand, CoprocCommand, ForCommand, HereDocRedirect, IfCommand,
-    LoopCommand, Redirect, RedirectKind, SelectCommand,
+    ArithmeticCommand, CommandNode, ConditionalCommand, CoprocCommand, ForCommand, HereDocRedirect,
+    IfCommand, LoopCommand, Redirect, RedirectKind, SelectCommand,
 };
 
 #[path = "ast_print_compound.rs"]
@@ -33,6 +33,49 @@ pub(crate) use ast_print_helpers::{
     heredoc_body_text, heredoc_header, heredoc_redirect_info, print_redirection_text,
 };
 pub use ast_print_helpers::{pretty_print_input, PrettyPrintOutcome};
+
+/// GNU parse.y:4963 parse_arith_cmd and print_cmd.c:871 print_arith_command.
+/// Even an all-blank word carries source text. Only nodes without a raw
+/// capture need the structured expression as a fallback.
+pub(crate) fn arithmetic_command_text(command: &ArithmeticCommand) -> String {
+    let word = command
+        .raw_expression
+        .as_deref()
+        .unwrap_or(&command.expression);
+    format!("(({word}))")
+}
+
+/// GNU parse.y:5176 cond_term makes a bare word an implicit unary test.
+/// Classify the rendered words so quoted operators remain operands. Both
+/// the function printer and BASH_COMMAND keep their own word rendering.
+pub(crate) fn conditional_command_text(words: impl Iterator<Item = String>) -> String {
+    let mut text = String::from("[[");
+    let mut words = words.peekable();
+    let mut previous = None;
+    while let Some(word) = words.next() {
+        let kind = classify_cond_token(Some(&word));
+        if kind == CondToken::Term
+            && matches!(
+                previous,
+                None | Some(CondToken::Lpar | CondToken::And | CondToken::Or | CondToken::Not)
+            )
+            && matches!(
+                classify_cond_token(words.peek().map(String::as_str)),
+                CondToken::End | CondToken::Rpar | CondToken::And | CondToken::Or
+            )
+        {
+            text.push_str(" -n");
+        }
+        text.push(' ');
+        text.push_str(&word);
+        previous = Some(kind);
+    }
+    // The parser normally includes the closing delimiter as the final word.
+    if previous != Some(CondToken::End) {
+        text.push_str(" ]]");
+    }
+    text
+}
 
 const INDENTATION_AMOUNT: i32 = 4;
 

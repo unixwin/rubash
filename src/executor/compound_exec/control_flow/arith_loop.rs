@@ -44,24 +44,40 @@ impl Executor {
                 executor.set_current_line_value(line);
             }
         };
-        // execute_cmd.c:3191-3199 (eval_arith_for_expr): a non-zero DEBUG
-        // status under debugging_mode makes the expression evaluate as 0
-        // with *okp = 1 — the evaluation is skipped, not failed.
-        let init_skipped = if self.debug_trap_in_scope() && !arithmetic.init.trim().is_empty() {
-            restore_for_line(self);
-            // An Err here unwinds past the loop: balance the ENTRY
-            // increment before returning (single-exit invariant,
-            // execute_cmd.c:3296; see the body match below, #1911).
-            match self.run_debug_trap(crate::debugger::SeamKind::ArithForInit, &arithmetic.init) {
-                Ok(outcome) => outcome.is_some(),
+        // GNU make_cmd.c:240 make_arith_for_command substitutes 1 for
+        // omitted sections. execute_cmd.c:3163 eval_arith_for_expr prints
+        // each reached section as ((word)) before its DEBUG trap. Recheck
+        // the trap on every visit, since the body can install or remove it.
+        let debug_section = |executor: &mut Executor, seam, expression: &str| {
+            let active = crate::builtins::trap::has_active_trap_action(
+                &executor.shell_state.env_vars,
+                "DEBUG",
+                "__RUBASH_TRAP_DEBUG",
+            );
+            if !((active && executor.debug_trap_in_scope()) || executor.debugger_session_here()) {
+                return Ok(false);
+            }
+            restore_for_line(executor);
+            let word = if expression.is_empty() {
+                "1"
+            } else {
+                expression
+            };
+            // Under extdebug a skipped section evaluates to zero. On an
+            // unwind, balance the loop's entry increment (#1911).
+            match executor.run_debug_trap(seam, &format!("(({word}))")) {
+                Ok(outcome) => Ok(outcome.is_some()),
                 Err(error) => {
-                    self.shell_state.loop_depth -= 1;
-                    return Err(error);
+                    executor.shell_state.loop_depth -= 1;
+                    Err(error)
                 }
             }
-        } else {
-            false
         };
+        let init_skipped = debug_section(
+            self,
+            crate::debugger::SeamKind::ArithForInit,
+            &arithmetic.init,
+        )?;
         if !init_skipped && arithmetic.init.trim().is_empty() {
             // GNU eval_arith_for_expr is called for an empty init word too,
             // so execute_cmd.c:3204 still installs the arithmetic label even
@@ -111,36 +127,15 @@ impl Executor {
             }
         }
         // Header strings are borrowed from the parsed node, so the body
-        // cannot mutate them: trim once per loop entry. GNU eval_arith_for_
-        // expr (execute_cmd.c:3163) consults the trap table per evaluation;
-        // the probe is its cheap gate (no DEBUG action means run_debug_trap
-        // returns None), re-probed after the body, which can change it.
+        // cannot mutate them: trim once per loop entry.
         let test_empty = arithmetic.test.trim().is_empty();
         let update_empty = arithmetic.update.trim().is_empty();
         while !arithmetic_failed {
-            // execute_cmd.c:3191-3199: the skipped test evaluates as 0 —
-            // the loop exits like any failing test (probe k2/m-series).
-            let mut debug_may_fire = crate::builtins::trap::has_active_trap_action(
-                &self.shell_state.env_vars,
-                "DEBUG",
-                "__RUBASH_TRAP_DEBUG",
-            );
-            let mut test_skipped = false;
-            if !test_empty
-                && ((debug_may_fire && self.debug_trap_in_scope()) || self.debugger_session_here())
-            {
-                restore_for_line(self);
-                // Balance the ENTRY increment on an unwinding Err
-                // (single-exit invariant, execute_cmd.c:3296; #1911).
-                match self.run_debug_trap(crate::debugger::SeamKind::ArithForTest, &arithmetic.test)
-                {
-                    Ok(outcome) => test_skipped = outcome.is_some(),
-                    Err(error) => {
-                        self.shell_state.loop_depth -= 1;
-                        return Err(error);
-                    }
-                }
-            }
+            let test_skipped = debug_section(
+                self,
+                crate::debugger::SeamKind::ArithForTest,
+                &arithmetic.test,
+            )?;
             // rubash#2838: GNU execute_cmd.c:3252-3256
             // execute_arith_for_command — a stop in the test set
             // `breaking`; consume one level and abandon the loop,
@@ -282,31 +277,11 @@ impl Executor {
             // execute_cmd.c:3191-3199: the skipped update evaluates as 0 —
             // the index variable keeps its value, so the next test sees the
             // unchanged index (probe k2: the body re-ran with the same `i`).
-            // Re-probe: the body above may have installed/removed the trap.
-            debug_may_fire = crate::builtins::trap::has_active_trap_action(
-                &self.shell_state.env_vars,
-                "DEBUG",
-                "__RUBASH_TRAP_DEBUG",
-            );
-            let update_skipped = if !update_empty
-                && ((debug_may_fire && self.debug_trap_in_scope()) || self.debugger_session_here())
-            {
-                restore_for_line(self);
-                // Balance the ENTRY increment on an unwinding Err
-                // (single-exit invariant, execute_cmd.c:3296; #1911).
-                match self.run_debug_trap(
-                    crate::debugger::SeamKind::ArithForUpdate,
-                    &arithmetic.update,
-                ) {
-                    Ok(outcome) => outcome.is_some(),
-                    Err(error) => {
-                        self.shell_state.loop_depth -= 1;
-                        return Err(error);
-                    }
-                }
-            } else {
-                false
-            };
+            let update_skipped = debug_section(
+                self,
+                crate::debugger::SeamKind::ArithForUpdate,
+                &arithmetic.update,
+            )?;
             if !update_skipped && update_empty {
                 // GNU calls eval_arith_for_expr for the empty step word too;
                 // execute_cmd.c:3204 reinstalls the label there even though

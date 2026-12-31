@@ -133,7 +133,7 @@ pub(super) fn inverted_command_source_text(inverted_command: &InvertedCommand) -
 }
 
 pub(super) fn arithmetic_command_source_text(arithmetic_command: &ArithmeticCommand) -> String {
-    format!("(( {} ))", arithmetic_command.expression)
+    crate::parser::ast_print::arithmetic_command_text(arithmetic_command)
 }
 
 pub(super) fn if_command_source_text(if_command: &IfCommand) -> String {
@@ -203,9 +203,10 @@ pub(super) fn conditional_command_source_text(conditional_command: &ConditionalC
         .args
         .iter()
         .enumerate()
-        .map(|(index, arg)| command_word_source_text(index, arg, &conditional_command.arg_metadata))
-        .collect::<Vec<_>>();
-    format!("[[ {}", rendered.join(" "))
+        .map(|(index, arg)| {
+            command_word_source_text(index, arg, &conditional_command.arg_metadata)
+        });
+    crate::parser::ast_print::conditional_command_text(rendered)
 }
 
 pub(super) fn subshell_command_source_text(subshell_command: &SubshellCommand) -> String {

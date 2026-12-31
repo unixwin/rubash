@@ -94,18 +94,7 @@ impl Printer {
         } else if let Some(if_command) = &cmd.if_command {
             self.print_if_command(if_command);
         } else if let Some(arithmetic) = &cmd.arithmetic_command {
-            // GNU print_cmd.c:871-876 print_arith_command: `((` + the
-            // expression's word text + `))`, joined with " " only BETWEEN
-            // word-list elements. The expression is one word carrying its
-            // source spacing, so `((NUM_JOBS++))`, `(( NUM_JOBS++ ))` and
-            // `((x = 1 + 2))` all reprint exactly as written — the old
-            // trim-and-repad normalized every form to `(( expr ))`
-            // (rubash#202 class 4).
-            let expression = match arithmetic.raw_expression.as_ref() {
-                Some(raw) if !raw.trim().is_empty() => raw.clone(),
-                _ => arithmetic.expression.trim().to_string(),
-            };
-            self.cprintf(&format!("(({expression}))"));
+            self.cprintf(&super::arithmetic_command_text(arithmetic));
         } else if let Some(conditional) = &cmd.conditional_command {
             self.print_conditional_command(conditional);
         } else if let Some(subshell) = &cmd.subshell_command {

@@ -442,12 +442,9 @@ impl ComsubPrinter {
             return;
         }
         if let Some(arithmetic) = &command.arithmetic_command {
-            // print_cmd.c:879 print_arith_command: `((expression))`.
-            let expression = arithmetic
-                .raw_expression
-                .as_deref()
-                .unwrap_or(&arithmetic.expression);
-            self.cprintf(&format!("(({expression}))"));
+            self.cprintf(&crate::parser::ast_print::arithmetic_command_text(
+                arithmetic,
+            ));
             self.print_redirects_of(command);
             return;
         }
