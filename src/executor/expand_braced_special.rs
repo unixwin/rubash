@@ -1,6 +1,56 @@
 use super::*;
 
 impl Executor {
+    /// GNU subst.c:9978-10007 (`parameter_brace_expand` ->
+    /// `all_variables_matching_prefix` -> `vapply` -> `sort_variables`):
+    /// lists every visible shell variable whose name starts with `prefix` in
+    /// byte (`strcmp`) order, including GNU's `initialize_dynamic_variables`
+    /// cells (unless unbound via `UNSET_DYNAMIC_VARS`) and `PIPESTATUS` when
+    /// its live cell is visible. Invalid-name environment entries live in
+    /// GNU's invisible `invalid_env` table and never match (niubash#102).
+    pub(in crate::executor) fn variable_names_matching_prefix(&self, prefix: &str) -> Vec<String> {
+        let mut names: Vec<&str> = self
+            .shell_state
+            .env_vars
+            .keys()
+            .map(String::as_str)
+            .filter(|name| is_shell_name(name) && name.starts_with(prefix))
+            .collect();
+        for name in [
+            "BASHPID",
+            "BASH_COMMAND",
+            "BASH_MONOSECONDS",
+            "BASH_SUBSHELL",
+            "EPOCHREALTIME",
+            "EPOCHSECONDS",
+            "GROUPS",
+            "HISTCMD",
+            "LINENO",
+            "RANDOM",
+            "SECONDS",
+            "SRANDOM",
+        ] {
+            if name.starts_with(prefix)
+                && !is_marked_var(&self.shell_state.env_vars, UNSET_DYNAMIC_VARS, name)
+            {
+                names.push(name);
+            }
+        }
+        if "PIPESTATUS".starts_with(prefix)
+            && matches!(
+                self.shell_state.pipestatus_shape,
+                crate::shell::state::PipestatusShape::LiveArray
+                    | crate::shell::state::PipestatusShape::Scalar
+            )
+            && !is_marked_var(&self.shell_state.env_vars, UNSET_DYNAMIC_VARS, "PIPESTATUS")
+        {
+            names.push("PIPESTATUS");
+        }
+        names.sort_unstable();
+        names.dedup();
+        names.into_iter().map(str::to_string).collect()
+    }
+
     pub(in crate::executor) fn expand_braced_special_or_indirect_parameter(
         &self,
         name: &str,
@@ -295,14 +345,7 @@ impl Executor {
             // uses string_list_dollar_at and `*` string_list_dollar_star;
             // unquoted both join with IFS[0] (' ' when unset/empty) and the
             // caller's field split reproduces the per-name fields.
-            let mut names: Vec<&str> = self
-                .shell_state
-                .env_vars
-                .keys()
-                .map(String::as_str)
-                .filter(|name| is_shell_name(name) && name.starts_with(prefix))
-                .collect();
-            names.sort_unstable();
+            let names = self.variable_names_matching_prefix(prefix);
             return Some(names.join(&self.ifs_first_char_separator()));
         }
 

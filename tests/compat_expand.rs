@@ -107,6 +107,9 @@ mod perf_assoc_element_miss_regressions;
 #[path = "compat_expand/posixexp2_comsub_regressions.rs"]
 mod posixexp2_comsub_regressions;
 
+#[path = "compat_expand/prefix_dynamic_names_regressions.rs"]
+mod prefix_dynamic_names_regressions;
+
 #[path = "compat_expand/fuzz_quoted_star_split_regressions.rs"]
 mod fuzz_quoted_star_split_regressions;
 
