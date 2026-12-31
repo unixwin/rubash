@@ -25,15 +25,17 @@ def version(shell):
 
 def main():
     writer = csv.writer(sys.stdout, delimiter="\t", lineterminator="\n")
-    writer.writerow(["# UNCALIBRATED", str(BASH), version(BASH)])
+    reference = f"UNCALIBRATED {BASH} {version(BASH)}"
     writer.writerow(["file", "verdict", "rubash_status", "rubash_stdout_hex",
-                     "rubash_stderr_hex", "bash_status", "bash_stdout_hex", "bash_stderr_hex"])
+                     "rubash_stderr_hex", "bash_status", "bash_stdout_hex", "bash_stderr_hex",
+                     "reference"])
     for directory in ("probes", "min"):
         for path in sorted((ROOT / directory).glob("*.sh")):
             r = capture(RUBASH, path)
             b = capture(BASH, path)
             writer.writerow([path.relative_to(ROOT), "MATCH" if r == b else "DIFFERENCE",
-                             r[0], r[1].hex(), r[2].hex(), b[0], b[1].hex(), b[2].hex()])
+                             r[0], r[1].hex(), r[2].hex(), b[0], b[1].hex(), b[2].hex(),
+                             reference])
 
 
 if __name__ == "__main__":
