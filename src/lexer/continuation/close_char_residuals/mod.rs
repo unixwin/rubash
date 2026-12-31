@@ -794,7 +794,8 @@ pub(crate) fn close_char_residuals_advance(
                         // closes (P_FIRSTCLOSE).
                         let funsub = chars
                             .get(i + 2)
-                            .is_some_and(|c| matches!(c, ' ' | '\t' | '\n' | '|'));
+                            .copied()
+                            .is_some_and(crate::lexer::is_funsub_char);
                         if !funsub && top.is_some_and(|d| d.arith) {
                             // P_ARITH body (parse.y parse_matched_pair): the
                             // brace pair is literal text here, so it neither
@@ -815,7 +816,8 @@ pub(crate) fn close_char_residuals_advance(
                         }
                         let funsub = chars
                             .get(i + 2)
-                            .is_some_and(|c| matches!(c, ' ' | '\t' | '\n' | '|'));
+                            .copied()
+                            .is_some_and(crate::lexer::is_funsub_char);
                         // parse.y:4126-4136 parse_matched_pair P_ARITH: inside
                         // `$(( ))` a non-funsub `${` is ordinary arithmetic
                         // text — no pair pushed, EOF names the arith `)'

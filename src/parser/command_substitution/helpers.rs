@@ -7,16 +7,8 @@ pub(super) fn braced_command_substitution(
     start: usize,
 ) -> Option<(CommandSubstitutionNode, usize)> {
     let body_start = start + 2;
-    let pipe_output = chars.get(body_start) == Some(&'|');
-    if !pipe_output && !chars.get(body_start).is_some_and(|ch| ch.is_whitespace()) {
-        return None;
-    }
-
-    let source_start = if pipe_output {
-        body_start + 1
-    } else {
-        body_start
-    };
+    let kind = crate::lexer::FunsubKind::from_body_start(*chars.get(body_start)?)?;
+    let source_start = start + kind.operator().len();
     let mut index = source_start;
     let mut depth = 1usize;
     let mut single = false;
@@ -59,7 +51,7 @@ pub(super) fn braced_command_substitution(
                     let text = chars[start..=index].iter().collect();
                     let source = chars[source_start..index].iter().collect();
                     return Some((
-                        command_substitution_node(text, source, false, true, pipe_output),
+                        command_substitution_node(text, source, false, Some(kind)),
                         index + 1,
                     ));
                 }
@@ -481,7 +473,7 @@ pub(super) fn backtick_command_substitution(
             let source =
                 decode_backtick_substitution_source(chars[start + 1..index].iter().copied());
             return Some((
-                command_substitution_node(text, source, true, false, false),
+                command_substitution_node(text, source, true, None),
                 index + 1,
             ));
         }
@@ -515,8 +507,7 @@ pub(super) fn command_substitution_node(
     text: String,
     source: String,
     backtick: bool,
-    current_shell: bool,
-    pipe_output: bool,
+    funsub: Option<crate::lexer::FunsubKind>,
 ) -> CommandSubstitutionNode {
     // rubash#131: a `$(` body is parsed in place by GNU's outer parse
     // (parse.y:4451 parse_comsub -> parse_string), so the parse-time extglob
@@ -554,10 +545,10 @@ pub(super) fn command_substitution_node(
     }
     let (open_delimiter, operator, close_delimiter) = if backtick {
         ("`".to_string(), "`".to_string(), "`".to_string())
-    } else if current_shell {
+    } else if let Some(kind) = funsub {
         (
             "${".to_string(),
-            if pipe_output { "${|" } else { "${" }.to_string(),
+            kind.operator().to_string(),
             "}".to_string(),
         )
     } else {
@@ -574,8 +565,8 @@ pub(super) fn command_substitution_node(
         close_delimiter,
         commands,
         backtick,
-        current_shell,
-        pipe_output,
+        current_shell: funsub.is_some(),
+        pipe_output: funsub == Some(crate::lexer::FunsubKind::Reply),
         word_index: None,
         assignment_name: None,
     }

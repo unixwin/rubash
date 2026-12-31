@@ -427,7 +427,8 @@ pub(crate) fn skip_parenthesized_unit_corrected(chars: &[char], open: usize) -> 
             '$' if chars.get(index + 1) == Some(&'{')
                 && chars
                     .get(index + 2)
-                    .is_some_and(|c| matches!(c, ' ' | '\t' | '\n' | '|')) =>
+                    .copied()
+                    .is_some_and(crate::lexer::is_funsub_char) =>
             {
                 // GNU read_token_word (parse.y:5506-5509 -> parse_comsub):
                 // consume nested `${ ... }' funsubs atomically so their

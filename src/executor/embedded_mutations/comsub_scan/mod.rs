@@ -435,9 +435,7 @@ pub(in crate::executor) fn collect_command_substitution_source_ex(
                 // of the remaining input for ordinary `${...}`.
                 let mut lookahead = chars.clone();
                 let funsub_open = lookahead.next() == Some('{')
-                    && lookahead
-                        .next()
-                        .is_some_and(|c| matches!(c, ' ' | '\t' | '\n' | '|'));
+                    && lookahead.next().is_some_and(crate::lexer::is_funsub_char);
                 if funsub_open {
                     let rest: String = chars.clone().collect();
                     if let Some(len) = crate::lexer::skip_funsub_body_byte_len(&rest) {

@@ -962,10 +962,12 @@ fn expand_comsub_alias_bodies_marked(
     posix: bool,
 ) -> (String, Vec<usize>, Vec<(String, Vec<usize>)>) {
     if !source.contains("$(")
-        && !source.contains("${ ")
-        && !source.contains("${\t")
-        && !source.contains("${\n")
-        && !source.contains("${|")
+        && !source.match_indices("${").any(|(i, _)| {
+            source
+                .as_bytes()
+                .get(i + 2)
+                .is_some_and(|b| crate::lexer::is_funsub_char(*b as char))
+        })
     {
         return (source.to_string(), Vec::new(), Vec::new());
     }
@@ -1035,9 +1037,8 @@ fn expand_comsub_alias_bodies_marked(
                 );
                 at_word_start = false;
             }
-            // Bash 5.3 funsub (parser.h:85, the live `#else' arm of
-            // FUNSUB_CHAR, parse.y:5506): `${ ' followed by blank, newline
-            // or `|' parses a command list like `$(` — its body gets the
+            // parse.y:5506: every funsub introducer, including `;`,
+            // opens a command list like `$(` — its body gets the
             // same one-pass expansion. A `(' right after `${' is NOT a
             // funsub opener (the parser.h:83 spelling listing `(' is `#if 0'
             // dead code): `${(M)x}' stays parameter text for
@@ -1045,7 +1046,8 @@ fn expand_comsub_alias_bodies_marked(
             '$' if chars.get(pos + 1) == Some(&'{')
                 && chars
                     .get(pos + 2)
-                    .is_some_and(|c| matches!(c, ' ' | '\t' | '\n' | '|')) =>
+                    .copied()
+                    .is_some_and(crate::lexer::is_funsub_char) =>
             {
                 pos = splice_substitution_body(
                     &mut chars,
@@ -1184,12 +1186,12 @@ fn splice_substitution_body(
         if !full_byte_marks.is_empty() {
             if is_funsub {
                 // function_substitute receives the body with the single
-                // leading introducer (` `, `\t`, `\n`, `|`) stripped
+                // leading introducer (` `, `\t`, `\n`, `|`, `;`) stripped
                 // (expand_word.rs / extract_funsub_body).
                 if full_body
                     .as_bytes()
                     .first()
-                    .is_some_and(|b| matches!(b, b' ' | b'\t' | b'\n' | b'|'))
+                    .is_some_and(|b| crate::lexer::is_funsub_char(*b as char))
                 {
                     let no_intro_marks: Vec<usize> = full_byte_marks
                         .iter()
@@ -1203,10 +1205,10 @@ fn splice_substitution_body(
                 }
             }
             // Execution callers (`expand_command_substitution_*`) trim
-            // leading/trailing whitespace (and strip leading `|` for
-            // valsub), so record the trimmed form too.
+            // leading/trailing whitespace after removing the `|` or `;`
+            // introducer, so record the trimmed form too.
             let stripped = if is_funsub {
-                full_body.strip_prefix('|').unwrap_or(&full_body)
+                full_body.strip_prefix(['|', ';']).unwrap_or(&full_body)
             } else {
                 &full_body
             };
@@ -1321,9 +1323,9 @@ pub(crate) fn skip_funsub_body(chars: &[char], open: usize) -> Option<usize> {
                 word.poison(term);
                 index = match chars.get(index + 1) {
                     Some('{')
-                        if chars
-                            .get(index + 2)
-                            .is_some_and(|c| *c == '|' || c.is_whitespace()) =>
+                        if chars.get(index + 2).is_some_and(|c| {
+                            crate::lexer::FunsubKind::from_body_start(*c).is_some()
+                        }) =>
                     {
                         skip_funsub_body(chars, index + 1).unwrap_or(chars.len())
                     }

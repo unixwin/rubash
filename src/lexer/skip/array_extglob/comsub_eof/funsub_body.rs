@@ -1,6 +1,6 @@
 /// Locate the innermost unclosed `${<funsub_char>...` body in `input`
-/// (GNU `parse_comsub`, `parse.y:4472-4490`: `FUNSUB_CHAR` is blank,
-/// newline, or `|`). Returns `(body_start_byte, body_start_line)`
+/// (GNU `parse_comsub`, `parse.y:4472-4490` plus the 5.4 `;` opener).
+/// Returns `(body_start_byte, body_start_line)`
 /// where `body_start_byte` is right after `${<char>` (or right at `\n`
 /// for `${\n...` so line numbers match `parse.y:4482-4483`).
 pub fn unclosed_funsub_body_start(input: &str) -> Option<(usize, usize)> {
@@ -58,7 +58,10 @@ pub fn unclosed_funsub_body_start(input: &str) -> Option<(usize, usize)> {
                 }
             } else if ch == '$'
                 && chars.get(i + 1) == Some(&'{')
-                && matches!(chars.get(i + 2), Some(' ' | '\t' | '\n' | '|'))
+                && chars
+                    .get(i + 2)
+                    .copied()
+                    .is_some_and(crate::lexer::is_funsub_char)
             {
                 if let Some(end) = crate::lexer::alias_stream::skip_funsub_body(&chars, i + 1) {
                     line += chars[i..end].iter().filter(|&&c| c == '\n').count();
@@ -121,7 +124,10 @@ pub fn unclosed_funsub_body_start(input: &str) -> Option<(usize, usize)> {
                 token_boundary = false;
             }
             '$' if chars.get(i + 1) == Some(&'{')
-                && matches!(chars.get(i + 2), Some(' ' | '\t' | '\n' | '|')) =>
+                && chars
+                    .get(i + 2)
+                    .copied()
+                    .is_some_and(crate::lexer::is_funsub_char) =>
             {
                 if let Some(end) = crate::lexer::alias_stream::skip_funsub_body(&chars, i + 1) {
                     line += chars[i..end].iter().filter(|&&c| c == '\n').count();

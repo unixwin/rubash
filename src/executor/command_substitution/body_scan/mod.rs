@@ -12,6 +12,7 @@ pub(in crate::executor) use errors_and_helpers::{
 };
 
 use crate::executor::markers::DATA_DOLLAR;
+use crate::lexer::{classification::funsub_introducer, FunsubKind};
 
 /// Quote-state scan of a raw (quote-carrying) redirection word: mirrors the
 /// lexer-level quoting that GNU expand_words_no_vars sees — an unquoted `$`
@@ -58,20 +59,9 @@ impl RedirectionWordQuotes {
     }
 }
 
-/// parser.h:85 FUNSUB_CHAR: the characters that may follow `${` to
-/// introduce a bash-5.3 nofork command substitution. `|` selects the valsub
-/// form (`${| cmd; }`), the others the funsub form (`${ cmd; }`).
-pub(in crate::executor) fn funsub_introducer(ch: char) -> Option<bool> {
-    match ch {
-        ' ' | '\t' | '\n' => Some(false),
-        '|' => Some(true),
-        _ => None,
-    }
-}
-
 /// Extract a `${ body; }` nofork-substitution body from `chars`, which is
 /// positioned right after the introducer character following `{`. Returns
-/// the body text and whether the form was valsub, with the closing `}`
+/// the body text and its result mode, with the closing `}`
 /// consumed. Scanning mirrors the walker's `$()` arm: quotes and backslash
 /// escapes are opaque, `(`/`)` nest (a `}` inside a nested substitution
 /// never closes the construct), and `{`/`}` nest so an inner `${...}` or
@@ -120,7 +110,9 @@ pub(in crate::executor) fn consume_nested_dollar_unit(
     match chars.peek().copied() {
         Some('{') => {
             chars.next();
-            let funsub = chars.peek().is_some_and(|c| *c == '|' || c.is_whitespace());
+            let funsub = chars
+                .peek()
+                .is_some_and(|c| FunsubKind::from_body_start(*c).is_some());
             if funsub {
                 // extract_funsub_body's head consumes the introducer (`{'
                 // or `|') and the body starts AT the blank — calling it
@@ -208,11 +200,10 @@ pub(in crate::executor) fn consume_nested_dollar_unit(
 
 pub(in crate::executor) fn extract_funsub_body(
     chars: &mut std::iter::Peekable<impl Iterator<Item = char>>,
-) -> Option<(String, bool)> {
-    let introducer = *chars.peek()?;
-    let valsub = funsub_introducer(introducer)?;
+) -> Option<(String, FunsubKind)> {
+    let kind = funsub_introducer(*chars.peek()?)?;
     chars.next();
-    extract_funsub_body_tail(chars).map(|body| (body, valsub))
+    extract_funsub_body_tail(chars).map(|body| (body, kind))
 }
 
 /// Consume a `<<` heredoc (header + body lines) from a funsub-body char

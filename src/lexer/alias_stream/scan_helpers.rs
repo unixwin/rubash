@@ -21,8 +21,7 @@ pub(super) fn skip_dollar_paren(buf: &[char], pos: usize) -> usize {
 
 pub(super) fn skip_dollar_brace(buf: &[char], mut pos: usize) -> usize {
     pos += 2;
-    // Bash 5.3 funsub (parser.h:85 FUNSUB_CHAR, parse.y:5506): `${ ` /
-    // `${|` opens a command list, not a parameter form — its body is
+    // A funsub introducer (parse.y:5506) opens a command list. Its body is
     // scanned by the funsub extent scanner (the same one
     // `expand_comsub_alias_bodies` uses), whose `#`-comment and heredoc
     // arms keep quotes inside them opaque. Without this branch the naive
@@ -32,7 +31,8 @@ pub(super) fn skip_dollar_brace(buf: &[char], mut pos: usize) -> usize {
     // `E` never expanded).
     if buf
         .get(pos)
-        .is_some_and(|c| matches!(c, ' ' | '\t' | '\n' | '|'))
+        .copied()
+        .is_some_and(crate::lexer::is_funsub_char)
     {
         return skip_funsub_body(buf, pos - 1).unwrap_or(buf.len());
     }

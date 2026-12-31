@@ -29,7 +29,7 @@ pub(crate) use comsub_heredoc::{scan_line_for_comsub_heredoc_headers, ComsubHere
 pub(crate) use group_feeder::GroupScanFeeder;
 
 use brace_scan::{opens_function_body_after_previous_signature, tokens_open_unclosed_brace_group};
-pub(crate) use classification::{is_assignment, is_keyword};
+pub(crate) use classification::{is_assignment, is_funsub_char, is_keyword, FunsubKind};
 use continuation::{compound_residuals_advance, ends_with_unquoted_backslash, has_unclosed_quotes};
 pub(crate) use continuation::{
     comsub_residuals_advance, quotes_residuals_advance, CompoundResidualState, ComsubResidualState,

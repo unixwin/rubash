@@ -356,21 +356,18 @@ impl Executor {
                 .strip_prefix("${")
                 .and_then(|rest| rest.strip_suffix('}'))
             {
-                // GNU parser.h:85 FUNSUB_CHAR + parse.y:4475-4516: `${` +
-                // blank/newline/`|` is a bash-5.3 nofork command substitution
-                // (`${ cmd; }` / `${| cmd; }`), executed by function_substitute
-                // (subst.c:6917) rather than the parameter machinery. The body
+                // GNU parse.y:4475-4516: all current-shell forms go
+                // through function_substitute (subst.c:6925). The body
                 // must be a terminated command list (`;`/newline before `}`).
                 if let Some(introducer) = name.chars().next() {
-                    if crate::executor::command_substitution::funsub_introducer(introducer)
-                        .is_some()
+                    if let Some(kind) =
+                        crate::executor::command_substitution::funsub_introducer(introducer)
                     {
                         let body = &name[1..];
                         if crate::executor::command_substitution::funsub_body_is_terminated(body) {
-                            let valsub = introducer == '|';
                             return protect_command_substitution_output(
                                 &substitution_result_visible_text(
-                                    &self.function_substitute(body, valsub),
+                                    &self.function_substitute(body, kind),
                                 ),
                             );
                         }

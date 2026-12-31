@@ -442,7 +442,8 @@ fn copy_comsub_body_verbatim_for_ifs_marking(
             '$' if next == Some('{')
                 && raw_chars
                     .get(*index + 1)
-                    .is_some_and(|c| matches!(c, ' ' | '\t' | '\n' | '|')) =>
+                    .copied()
+                    .is_some_and(crate::lexer::is_funsub_char) =>
             {
                 if let Some(end) = crate::lexer::skip_funsub_body(raw_chars, *index) {
                     for &c in &raw_chars[*index..end] {

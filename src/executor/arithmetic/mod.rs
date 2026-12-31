@@ -1135,8 +1135,11 @@ impl Executor {
             };
             if ch == '$' && bytes.get(index + 1) == Some(&b'{') {
                 let after = &expression[index + 2..];
-                let is_funsub =
-                    after.starts_with('|') || after.starts_with(|c: char| c.is_whitespace());
+                let is_funsub = after
+                    .chars()
+                    .next()
+                    .and_then(crate::lexer::FunsubKind::from_body_start)
+                    .is_some();
                 if is_funsub {
                     let mut inner = after.chars().peekable();
                     if let Some(value) = self.expand_current_shell_braced_substitution(&mut inner) {

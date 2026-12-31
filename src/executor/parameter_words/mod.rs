@@ -627,13 +627,14 @@ impl Executor {
         context: SubstitutionQuoteContext,
     ) -> String {
         // Fall-through shapes (a `=` assignment-operator candidate, or a
-        // funsub introducer `|`/whitespace) need the full pipeline; they
+        // funsub introducer) need the full pipeline; they
         // keep the allocating form because they are the rare arm.
         if name.contains('=')
             || name
                 .chars()
                 .next()
-                .is_some_and(|first| first == '|' || first.is_whitespace())
+                .and_then(crate::lexer::FunsubKind::from_body_start)
+                .is_some()
         {
             return self.expand_word_mut_with_context(&format!("${{{name}}}"), context);
         }

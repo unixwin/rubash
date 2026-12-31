@@ -225,7 +225,8 @@ impl<'a> ComsubAliasScanner<'a> {
                     && self
                         .chars
                         .get(pos + 2)
-                        .is_some_and(|c| matches!(c, ' ' | '\t' | '\n' | '|')) =>
+                        .copied()
+                        .is_some_and(crate::lexer::is_funsub_char) =>
                 {
                     if !final_pass && skip_funsub_body(&self.chars, pos + 1).is_none() {
                         self.parked = true;

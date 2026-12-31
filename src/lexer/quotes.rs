@@ -1079,7 +1079,7 @@ fn copy_dollar_paren_body_raw_cursor<'a>(out: &mut String, rest: &'a str) -> &'a
                 && rest
                     .as_bytes()
                     .get(idx + 1)
-                    .is_some_and(|b| matches!(b, b' ' | b'\t' | b'\n' | b'|')) =>
+                    .is_some_and(|b| crate::lexer::is_funsub_char(*b as char)) =>
             {
                 if let Some(len) = super::alias_stream::skip_funsub_body_byte_len(&rest[idx..]) {
                     out.push_str(&rest[idx..idx + len]);

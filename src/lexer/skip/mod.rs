@@ -559,11 +559,12 @@ impl<'a> Lexer<'a> {
         // a `{` opens a brace group only in command position (parse.y:3460;
         // `${ echo {; }` runs `echo {`). Same term model as
         // continuation.rs's funsub delimiter.
-        if self
-            .input
-            .get(start + 2..start + 3)
-            .is_some_and(|ch| ch == "|" || ch.chars().next().is_some_and(|c| c.is_whitespace()))
-        {
+        if self.input.get(start + 2..start + 3).is_some_and(|ch| {
+            ch.chars()
+                .next()
+                .and_then(crate::lexer::FunsubKind::from_body_start)
+                .is_some()
+        }) {
             let mut depth = 1usize;
             let mut single = false;
             let mut double = false;

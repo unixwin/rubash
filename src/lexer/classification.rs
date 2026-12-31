@@ -21,6 +21,47 @@ pub(crate) fn is_keyword(word: &str) -> bool {
     )
 }
 
+/// The character after `${` selects how the current-shell body returns
+/// its value (parser.h FUNSUB_CHAR, subst.c function_substitute).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FunsubKind {
+    Capture,
+    PreserveNewlines,
+    Reply,
+}
+
+pub(crate) fn funsub_introducer(ch: char) -> Option<FunsubKind> {
+    match ch {
+        ' ' | '\t' | '\n' => Some(FunsubKind::Capture),
+        ';' => Some(FunsubKind::PreserveNewlines),
+        '|' => Some(FunsubKind::Reply),
+        _ => None,
+    }
+}
+
+pub(crate) fn is_funsub_char(ch: char) -> bool {
+    funsub_introducer(ch).is_some()
+}
+
+impl FunsubKind {
+    /// The existing body readers also accept whitespace in cooked words.
+    pub(crate) fn from_body_start(ch: char) -> Option<Self> {
+        if ch.is_whitespace() {
+            Some(Self::Capture)
+        } else {
+            funsub_introducer(ch)
+        }
+    }
+
+    pub(crate) fn operator(self) -> &'static str {
+        match self {
+            Self::Capture => "${",
+            Self::PreserveNewlines => "${;",
+            Self::Reply => "${|",
+        }
+    }
+}
+
 /// What a completed funsub-body word means for the closing-`}` scan.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FunsubWordEnd {

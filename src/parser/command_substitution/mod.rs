@@ -310,12 +310,15 @@ fn dollar_command_substitution(
         // zeroed the case stage before `in` arrived, so the
         // pattern region never armed and the pattern's `)` was
         // misread as the end of the substitution. The funsub
-        // spellings (`${ `, `${|`) are NOT parameter expansions;
+        // spellings (`${ `, `${|`, `${;`) are NOT parameter expansions;
         // the match arm below owns them via skip_funsub_body.
         if ch == '$'
             && !single
             && chars.get(index + 1) == Some(&'{')
-            && !matches!(chars.get(index + 2), Some(' ' | '\t' | '\n' | '|'))
+            && !chars
+                .get(index + 2)
+                .copied()
+                .is_some_and(crate::lexer::is_funsub_char)
         {
             let (end, _, closed) = crate::lexer::skip_braced_unit_scan(chars, index + 1);
             if closed {
@@ -351,7 +354,7 @@ fn dollar_command_substitution(
                     text.push_str(&source);
                     text.push(')');
                     return Some((
-                        command_substitution_node(text, source, false, false, false),
+                        command_substitution_node(text, source, false, None),
                         next_index,
                     ));
                 }
@@ -501,7 +504,7 @@ fn dollar_command_substitution(
                 chars[start + 2..index].iter().collect()
             };
             return Some((
-                command_substitution_node(text, source, false, false, false),
+                command_substitution_node(text, source, false, None),
                 index + 1,
             ));
         }
@@ -521,7 +524,7 @@ fn dollar_command_substitution(
             let text = chars[start..=index].iter().collect();
             let source = chars[start + 2..index].iter().collect();
             return Some((
-                command_substitution_node(text, source, false, false, false),
+                command_substitution_node(text, source, false, None),
                 index + 1,
             ));
         }
@@ -529,7 +532,8 @@ fn dollar_command_substitution(
             '$' if chars.get(index + 1) == Some(&'{')
                 && chars
                     .get(index + 2)
-                    .is_some_and(|c| matches!(c, ' ' | '\t' | '\n' | '|')) =>
+                    .copied()
+                    .is_some_and(crate::lexer::is_funsub_char) =>
             {
                 if let Some(end) = crate::lexer::skip_funsub_body(chars, index + 1) {
                     word.push('\u{1}');
@@ -550,7 +554,7 @@ fn dollar_command_substitution(
                     let text = chars[start..=index].iter().collect();
                     let source = chars[start + 2..index].iter().collect();
                     return Some((
-                        command_substitution_node(text, source, false, false, false),
+                        command_substitution_node(text, source, false, None),
                         index + 1,
                     ));
                 }

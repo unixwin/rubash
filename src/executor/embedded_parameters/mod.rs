@@ -1088,17 +1088,15 @@ impl Executor {
                 }
                 Some('{') => {
                     chars.next();
-                    // GNU parser.h:85 FUNSUB_CHAR + parse.y:4475-4516: a
-                    // `${` followed by a blank, newline or `|` introduces a
-                    // bash-5.3 nofork command substitution (`${ cmd; }` /
-                    // valsub `${| cmd; }`), handled by function_substitute
-                    // (subst.c:6917). Extract the balanced body before the
+                    // GNU parse.y:4475-4516: all current-shell forms go
+                    // through function_substitute (subst.c:6925). Extract
+                    // the balanced command body before the
                     // parameter-name collector sees it.
                     if let Some(&introducer) = chars.peek() {
                         if crate::executor::command_substitution::funsub_introducer(introducer)
                             .is_some()
                         {
-                            if let Some((body, valsub)) =
+                            if let Some((body, kind)) =
                                 crate::executor::command_substitution::extract_funsub_body(
                                     &mut chars,
                                 )
@@ -1108,7 +1106,7 @@ impl Executor {
                                 ) {
                                     let value = protect_command_substitution_output(
                                         &substitution_result_visible_text(
-                                            &self.function_substitute(&body, valsub),
+                                            &self.function_substitute(&body, kind),
                                         ),
                                     );
                                     if preserve_quotes {
@@ -1737,9 +1735,7 @@ impl Executor {
                                 // `${...}` pay O(remaining) in this hot scan.
                                 let mut lookahead = chars.clone();
                                 let funsub_open = lookahead.next() == Some('{')
-                                    && lookahead
-                                        .next()
-                                        .is_some_and(|c| matches!(c, ' ' | '\t' | '\n' | '|'));
+                                    && lookahead.next().is_some_and(crate::lexer::is_funsub_char);
                                 if funsub_open {
                                     let rest: String = chars.clone().collect();
                                     if let Some(len) =

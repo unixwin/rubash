@@ -515,9 +515,7 @@ fn copy_dollar_paren_body_raw(
                 // of the remaining input for ordinary `${...}`.
                 let mut lookahead = chars.clone();
                 let funsub_open = lookahead.next() == Some('{')
-                    && lookahead
-                        .next()
-                        .is_some_and(|c| matches!(c, ' ' | '\t' | '\n' | '|'));
+                    && lookahead.next().is_some_and(crate::lexer::is_funsub_char);
                 if funsub_open {
                     let remaining: String = chars.clone().collect();
                     if let Some(len) =

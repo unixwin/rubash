@@ -267,14 +267,18 @@ fn db_scan_dolbrace_body(
     mut line: usize,
     root_line: usize,
 ) -> (DbScan, usize, usize) {
-    // Bash 5.3 funsub (parser.h:85 FUNSUB_CHAR, parse.y:5506): `${` +
-    // blank/newline/`|` opens a command list, not a P_FIRSTCLOSE parameter
+    // A funsub introducer after `${` (parse.y:5506) opens
+    // a command list, not a P_FIRSTCLOSE parameter
     // body — `#` comments and heredoc bodies inside are opaque and the
     // `}` closes only in command position (parse.y:3631 shell_getc,
     // make_cmd.c:512, parse.y:5400-5416). Without this arm a `'` in a
     // comment (`# don't`) or a `}` inside a heredoc body owned the EOF
     // verdict (rubash#3823 f1/h2/h3).
-    if matches!(chars.get(i), Some(' ' | '\t' | '\n' | '|')) {
+    if chars
+        .get(i)
+        .copied()
+        .is_some_and(crate::lexer::is_funsub_char)
+    {
         return db_scan_funsub_body(chars, i, line, root_line);
     }
     let mut escaped = false;

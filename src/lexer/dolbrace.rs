@@ -132,8 +132,8 @@ fn scan_braced_chars_from(
     if chars.get(start) != Some(&'$') || chars.get(start + 1) != Some(&'{') {
         return None;
     }
-    // Bash 5.3 funsub (parser.h:85 FUNSUB_CHAR, parse.y:5506): `${` +
-    // blank/newline/`|` opens a command list, not a parameter form. Its
+    // A funsub introducer after `${` (parse.y:5506) opens
+    // a command list, not a parameter form. Its
     // `}` closes only in command position and `#` comments / heredoc
     // bodies inside are opaque (parse.y:3631 shell_getc, make_cmd.c:512);
     // the parameter state machine below would instead read the body's
@@ -142,7 +142,11 @@ fn scan_braced_chars_from(
     // the logical line inside the funsub body). Delegate to the shared
     // funsub extent scanner so this scan agrees with the word lexer
     // (skip.rs skip_braced) and the alias pre-scan.
-    if matches!(chars.get(start + 2), Some(' ' | '\t' | '\n' | '|')) {
+    if chars
+        .get(start + 2)
+        .copied()
+        .is_some_and(crate::lexer::is_funsub_char)
+    {
         let end = super::alias_stream::skip_funsub_body(chars, start + 1)?;
         return Some(BracedScan {
             end,

@@ -703,9 +703,9 @@ pub(crate) fn unclosed_input_close_char_posix(input: &str, posix: bool) -> Optio
                         // function substitution parsed as commands; a
                         // parameter expansion takes parse_matched_pair
                         // (yyerror path: EOF line either way).
-                        // FUNSUB_CHAR is parser.h:85 (`#else' arm): blank,
-                        // newline or `|' only — NOT `(' (that spelling is
-                        // the `#if 0' dead arm at parser.h:83), so
+                        // Extend parser.h:85 with `;` for 5.4. The `(`
+                        // spelling remains excluded (it appears only in
+                        // the `#if 0' arm at parser.h:83), so
                         // `${(M)x}' is a parameter brace whose first
                         // unquoted `}' closes (P_FIRSTCLOSE).
                         //
@@ -722,7 +722,8 @@ pub(crate) fn unclosed_input_close_char_posix(input: &str, posix: bool) -> Optio
                         let in_arith_pair = top.is_some_and(|d| d.arith);
                         let funsub = chars
                             .get(i + 2)
-                            .is_some_and(|c| matches!(c, ' ' | '\t' | '\n' | '|'));
+                            .copied()
+                            .is_some_and(crate::lexer::is_funsub_char);
                         // Skip the push ONLY for a non-funsub `${` inside an
                         // arithmetic pair; a funsub recurses even there
                         // (parse.y:4134 FUNSUB_CHAR arm), and every `${`

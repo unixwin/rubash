@@ -9,6 +9,7 @@ use super::*;
 use crate::executor::markers::{ASSIGN_DATA_DQUOTE, CTLESC, DATA_DOLLAR, STORAGE_WORD_PREFIX};
 #[allow(unused_imports)]
 use crate::executor::parameter_core::word_contains_current_shell_command_substitution;
+use crate::lexer::FunsubKind;
 
 impl Executor {
     pub(super) fn expand_with_parameter_env<T>(
@@ -36,11 +37,9 @@ impl Executor {
         &mut self,
         chars: &mut std::iter::Peekable<std::str::Chars<'_>>,
     ) -> Option<String> {
-        let pipe_output = chars.peek().copied() == Some('|');
-        if pipe_output {
+        let kind = FunsubKind::from_body_start(*chars.peek()?)?;
+        if kind != FunsubKind::Capture {
             chars.next();
-        } else if !chars.peek().is_some_and(|ch| ch.is_whitespace()) {
-            return None;
         }
 
         // GNU parse.y:4451 parse_comsub parses the funsub body with the
@@ -324,14 +323,10 @@ impl Executor {
 
         if closed {
             Some(protect_command_substitution_output(
-                &self.expand_current_shell_command_substitution(&source, pipe_output),
+                &self.expand_current_shell_command_substitution(&source, kind),
             ))
         } else {
-            let mut literal = if pipe_output {
-                "${|".to_string()
-            } else {
-                "${".to_string()
-            };
+            let mut literal = kind.operator().to_string();
             literal.push_str(&source);
             Some(literal)
         }
@@ -340,7 +335,7 @@ impl Executor {
     fn expand_current_shell_command_substitution(
         &mut self,
         source: &str,
-        pipe_output: bool,
+        kind: FunsubKind,
     ) -> String {
         // The body text was cut out of the current word, so its tokens would
         // restart at line 1. GNU parse.y keeps the in-place line counter for
@@ -417,7 +412,7 @@ impl Executor {
         // input); executor-level expansion must not fire a second time.
         let saved_alias_streamed = self.mark_alias_streamed();
         let (captured, body_reply, result);
-        if pipe_output {
+        if kind == FunsubKind::Reply {
             self.shell_state.local_var_scopes.push(HashMap::new());
             self.shell_state.local_attr_scopes.push(HashMap::new());
             self.shell_state.local_typed_scopes.push(HashMap::new());
@@ -517,12 +512,10 @@ impl Executor {
         self.exit_code = status;
         self.last_command_substitution_status.set(Some(status));
 
-        if pipe_output {
+        if kind == FunsubKind::Reply {
             body_reply.unwrap_or_default()
         } else {
-            bytes_to_shell_text(&captured)
-                .trim_capture_terminator()
-                .to_string()
+            super::command_substitution::funsub_capture(&captured, kind)
         }
     }
 

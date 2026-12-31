@@ -1,5 +1,7 @@
 use super::command_registry::{comsub_word_slot, ComsubWordSlot};
 use super::*;
+pub(in crate::executor) use crate::lexer::classification::funsub_introducer;
+use crate::lexer::FunsubKind;
 
 mod body_normalize;
 mod body_scan;
@@ -18,9 +20,20 @@ use body_scan::{
 };
 pub(in crate::executor) use body_scan::{
     command_substitution_cd_pwd_shape, consume_nested_dollar_unit, extract_funsub_body,
-    funsub_body_is_terminated, funsub_introducer, gnu_cat_quoted_operand, push_funsub_heredoc,
+    funsub_body_is_terminated, gnu_cat_quoted_operand, push_funsub_heredoc,
 };
 pub(in crate::executor) use layout::canonical_newline_boundaries;
+
+/// Both expansion paths use the same stdout readback. Only the `${;`
+/// form bypasses the trailing-newline removal in subst.c:6775 read_comsub.
+pub(in crate::executor) fn funsub_capture(bytes: &[u8], kind: FunsubKind) -> String {
+    let text = bytes_to_shell_text(bytes);
+    if kind == FunsubKind::PreserveNewlines {
+        text
+    } else {
+        text.trim_capture_terminator().to_string()
+    }
+}
 
 /// The RUBASH_DBG_TRAP debug switch is fixed for the process lifetime, so
 /// read it once (same contract as trace_stdio_write's cached switch).
@@ -2007,7 +2020,7 @@ impl Executor {
     /// before `}`) is enforced exactly; an escaped quote inside the body
     /// when the whole word is double-quoted (`"${ echo \"}\"; }"`) still
     /// mis-scans (documented gap).
-    pub(in crate::executor) fn function_substitute(&self, body: &str, valsub: bool) -> String {
+    pub(in crate::executor) fn function_substitute(&self, body: &str, kind: FunsubKind) -> String {
         let body = body.trim();
         if body.is_empty() {
             // subst.c:6931-6935: a body of only blanks is no command to
@@ -2111,7 +2124,7 @@ impl Executor {
             crate::executor::read_helpers::TimesBaselineKind::ComsubBody,
             subshell.shell_state.subshell_depth.get(),
         );
-        let (result, captured) = if valsub {
+        let (result, captured) = if kind == FunsubKind::Reply {
             (run_body(&mut subshell), None)
         } else {
             subshell.stdout_capture = Some(Vec::new());
@@ -2145,9 +2158,7 @@ impl Executor {
         let status = command_substitution_result_status(result, subshell.exit_code);
         self.last_command_substitution_status.set(Some(status));
         match captured {
-            Some(bytes) => crate::executor::substitution_metadata::bytes_to_shell_text(&bytes)
-                .trim_capture_terminator()
-                .to_string(),
+            Some(bytes) => funsub_capture(&bytes, kind),
             // valsub: the value is the body's final $REPLY, quote-protected
             // the way comsub output is (subst.c:7113 comsub_quote_string).
             None => protect_command_substitution_output(&substitution_result_visible_text(
