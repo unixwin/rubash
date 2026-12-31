@@ -1647,8 +1647,16 @@ pub fn create_capture_pipe() -> std::io::Result<(HANDLE, HANDLE)> {
 /// also when every writer is gone.
 pub(crate) fn pipe_bytes_waiting(handle: HANDLE) -> Option<usize> {
     let mut waiting: DWORD = 0;
-    let null = std::ptr::null_mut();
-    let ok = unsafe { sys_peek_named_pipe(handle, null.cast(), 0, null, &mut waiting, null) };
+    let ok = unsafe {
+        sys_peek_named_pipe(
+            handle,
+            std::ptr::null_mut(),
+            0,
+            std::ptr::null_mut(),
+            &mut waiting,
+            std::ptr::null_mut(),
+        )
+    };
     (ok != 0).then_some(waiting as usize)
 }
 
