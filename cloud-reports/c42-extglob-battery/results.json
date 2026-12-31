@@ -1,0 +1,3752 @@
+{
+  "reference": "UNCALIBRATED GNU bash, version 5.2.37(1)-release (x86_64-pc-linux-gnu)",
+  "rubash_version": [
+    "GNU bash, version 5.3.20(1)-release (x86_64-pc-linux-gnu)",
+    "Copyright (C) 2025 Free Software Foundation, Inc.",
+    "License GPLv3+: GNU GPL version 3 or later <http://gnu.org/licenses/gpl.html>",
+    "",
+    "This is free software; you are free to change and redistribute it.",
+    "There is NO WARRANTY, to the extent permitted by law.",
+    "build: 305f14c0d (debug)"
+  ],
+  "probes": {
+    "A01-optional-infix": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "000111\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "000111\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "0bf131674708926fc9936925ce326ccf3acee973c640188521dae9360753a6ab"
+    },
+    "A02-star-two-widths": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "000011\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "000011\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "9c458a3b109f38a99c080e05c903be8bf8a20232c1f74a97c63004d795652542"
+    },
+    "A03-plus-segments": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "100011\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "100011\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "73cd156b7bbeef8d0edb7e86ecf4b51472491c26effda5be97fa0cc8dd3de9cd"
+    },
+    "A04-exactly-one": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "1010011\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "1010011\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "0bdf737448a309255708d0f87d2ce6229655ace1db45af703c28a71b3b5065cf"
+    },
+    "A05-exclude-token": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "011000\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "011000\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "c7df65d03d203b634abfe1a8dad03e483222fdfec257bef2fef54de6aedee1a2"
+    },
+    "A06-negative-vs-inequality": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "100011\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "100011\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "57a02f4e7afa244b6548ef22c20766e1b27555ae06a42e0c08bd621a769d4069"
+    },
+    "A07-two-optionals": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "000011\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "000011\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "fd0b828ac58f12d29a98edac28fe4ea146b1d6f1f979e6fe3ebb5069b377e400"
+    },
+    "A08-overlap-needs-retry": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "100001\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "100001\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "d633518082dada443a6aa4acce8e80796c2fe3ee5f7eecaa63bb90f4ec82fd01"
+    },
+    "A09-adjacent-runs": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "1001000\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "1001000\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "a0b0ffe4d5c908e97c53970b7824a81b28688f8bd288f6703be2fecdc381e6d5"
+    },
+    "A10-negation-gives-back-suffix": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "001100\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "001100\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "efa1e0b509a7ca5e83f22496251c3ddd976edbe6e9742995e554a0389003d2d3"
+    },
+    "A11-negation-between-stars": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "00000\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "00000\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "098fdc22621d77b125dd673ca034ea5bbda81ddba93cbd54628f622b97a1616e"
+    },
+    "A12-two-negations": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "000000\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "000000\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "5107b2b269abea7c88bbc847ffddf33bf97fdb7a8734f275fce48a4076c55e6d"
+    },
+    "A13-nested-literal-choice": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "000101\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "000101\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "df521127c7bb31734de3c660e270b39f5e7802a3ff899af2c5a250f7ba353f1f"
+    },
+    "A14-negated-run": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "111010\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "111010\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "962dfe7b7b4e46d2ef26bf349b5b4fdc43c324197b5f9caf06527f70408c7107"
+    },
+    "A15-double-complement": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "00111\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "00111\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "805ad92387561b772fedbf9a6a673b7ca3ae81f09397d2f0e9bb49a983488b8c"
+    },
+    "A16-positive-around-negative": {
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "1110000\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "0110000\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "8e8bbc3faadaec644c3bdb035a50e447d55ebb6beda46872d0f4387db2218a14",
+      "minimum": {
+        "script": "[[ x = +()x ]]\n",
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "",
+          "stderr": "",
+          "status": 1
+        },
+        "bash": {
+          "stdout": "",
+          "stderr": "",
+          "status": 0
+        }
+      },
+      "focused": {
+        "script": "[[ x = +(!(a))x ]]\n",
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "",
+          "stderr": "",
+          "status": 1
+        },
+        "bash": {
+          "stdout": "",
+          "stderr": "",
+          "status": 0
+        }
+      }
+    },
+    "A17-repeat-nullable": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "000011\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "000011\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "0568484133339d7355a238d3599ebc42d5e20b8d7682e9bd3de5fc183accf7ea"
+    },
+    "A18-plus-empty-alternative": {
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "11001\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "01001\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "5a1f12ec015aa3dbaeda3bd9c77fadb73e16e03e051f4a2d02de5934c07c1032",
+      "minimum": {
+        "script": "[[ '' = +() ]]\n",
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "",
+          "stderr": "",
+          "status": 1
+        },
+        "bash": {
+          "stdout": "",
+          "stderr": "",
+          "status": 0
+        }
+      },
+      "focused": {
+        "script": "[[ '' = +(|y) ]]\n",
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "",
+          "stderr": "",
+          "status": 1
+        },
+        "bash": {
+          "stdout": "",
+          "stderr": "",
+          "status": 0
+        }
+      }
+    },
+    "A19-trailing-empty-branch": {
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "1011\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "0011\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "50206d246be44fe80bc67be449a0cbc1234046028ff599514331c1326c3643f1",
+      "minimum": {
+        "script": "[[ x = @()x ]]\n",
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "",
+          "stderr": "",
+          "status": 1
+        },
+        "bash": {
+          "stdout": "",
+          "stderr": "",
+          "status": 0
+        }
+      },
+      "focused": {
+        "script": "[[ ab = a@(y|)b ]]\n",
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "",
+          "stderr": "",
+          "status": 1
+        },
+        "bash": {
+          "stdout": "",
+          "stderr": "",
+          "status": 0
+        }
+      }
+    },
+    "A20-star-empty-group": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "0111\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "0111\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "9f95946aa47ab1e9a14235e5c8d69ab218f8c1e432838a511fc2e8dc90b68fa8"
+    },
+    "A21-negate-empty-group": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "10000\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "10000\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "0021e031a5bc091399b6f2fee1d1cbdbf828b07942570b787d44066e973badea"
+    },
+    "A22-deep-stack": {
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "1110010\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "0110010\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "66509b5d973d8c979fa2d32bc49d4953131fcd75d45bc73d07f3d3a9794d14c7",
+      "minimum": {
+        "script": "[[ x = @()x ]]\n",
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "",
+          "stderr": "",
+          "status": 1
+        },
+        "bash": {
+          "stdout": "",
+          "stderr": "",
+          "status": 0
+        }
+      },
+      "focused": {
+        "script": "[[ x = @(!(+(a)))x ]]\n",
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "",
+          "stderr": "",
+          "status": 1
+        },
+        "bash": {
+          "stdout": "",
+          "stderr": "",
+          "status": 0
+        }
+      }
+    },
+    "A23-five-operators": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "0001010\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "0001010\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "bdef715593081ac7bf5dc1f9f29f1f19af95721c401267fd7fb50ff5dd5ce361"
+    },
+    "A24-dynamic-rhs": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "00011\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "00011\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "07a376d1725a127b3806f55259195a8eb48266586e9a1822ad47c263f242daa3"
+    },
+    "A25-quoted-rhs": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "1101\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "1101\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "25b82c57eaa6809e4e6780c21c68c46cc4c1b1b75c44c71c5810e0730aa9aedf"
+    },
+    "A26-partly-quoted-arm": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "10001\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "10001\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "bb077cc3b0a6014d6aa2ac39d339ac303ef32ed389a106e67ddac1e83263f2b2"
+    },
+    "A27-injected-pipe": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "00011\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "00011\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "79ab7d2639babb26ffa9754e8a97240e493213a0747b444875d4d275ef4d87f4"
+    },
+    "A28-command-in-alternative": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "00001\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "00001\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "d4319a9eb0469a7531c8009ab7c169c254ea40fef5b42a562fb70c60554e5946"
+    },
+    "A29-nocasematch-nested": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "000011\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "000011\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "34345aa2378db3e35d081d41789618ee620fce8a6d25bbc16f1c01347eab46b2"
+    },
+    "A30-off-optional": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "001\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "001\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "ff839a398c7a03ef8bce78396d3229bc187f0b1e9a162783967180d1816a1b8c"
+    },
+    "A31-off-star": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "0011\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "0011\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "962e36382b10cf0d4cf20103c9be270885e9413cc1e53e203fc6afc22e419320"
+    },
+    "A32-off-plus": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "1001\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "1001\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "f11b52de22e268411e9c85a405a3cb7f57df0a884de23ab5fea003ff3e4c33a3"
+    },
+    "A33-off-exact": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "0011\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "0011\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "eec6ec5aeba9984c5090d3764b536c11ba07cf97deec69192e8c961617ea9b4b"
+    },
+    "A34-off-negative": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "0110\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "0110\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "5a24f7757dd1db378867ecb4ba599dbeb25dbd8b3c974524c60575ff8e376a37"
+    },
+    "A35-off-nested": {
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "100001\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "000001\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "40043c4eaf39e59858dbcaf30c7b737af23bf25b01095fdc91bb092c63a22cc9",
+      "minimum": {
+        "script": "[[ '' = @() ]]\n",
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "",
+          "stderr": "",
+          "status": 1
+        },
+        "bash": {
+          "stdout": "",
+          "stderr": "",
+          "status": 0
+        }
+      },
+      "focused": {
+        "script": "[[ '' = @(*(a)|+(b))?(!) ]]\n",
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "",
+          "stderr": "",
+          "status": 1
+        },
+        "bash": {
+          "stdout": "",
+          "stderr": "",
+          "status": 0
+        }
+      }
+    },
+    "A36-compound-short-circuit": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "6cc5c3490304ae4ceb9ff435f4f236e70ac724fd40ce4ab67901c372effcad7d"
+    },
+    "A37-status-only": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "",
+        "stderr": "",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": "",
+        "status": 1
+      },
+      "sha256": "4fa5e6c5fe1a4e4b80e064917d547ddffc5322ca683975d2c80f33433e6c1367"
+    },
+    "A38-single-equals": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "d6a6ba2dc4b03579504259743f1b9d76e8bbc2790054db28907b69b5e7aca0a0"
+    },
+    "A39-empty-one": {
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "111\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "011\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "4be7fc4fd2e768f383d4e475a3584334ace5414e89ed96862b323611488c207d",
+      "minimum": {
+        "script": "[[ '' = @() ]]\n",
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "",
+          "stderr": "",
+          "status": 1
+        },
+        "bash": {
+          "stdout": "",
+          "stderr": "",
+          "status": 0
+        }
+      }
+    },
+    "A40-empty-plus": {
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "111\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "011\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "484ed7d87ad185071a0ccd9bfb542cc8e099810880e176a8c49ddfbaba865d0a",
+      "minimum": {
+        "script": "[[ '' = +() ]]\n",
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "",
+          "stderr": "",
+          "status": 1
+        },
+        "bash": {
+          "stdout": "",
+          "stderr": "",
+          "status": 0
+        }
+      }
+    },
+    "A41-nullable-last-arm": {
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "1001\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "0001\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "178d686682a76a8ed75c6cb779f4682b8dc0d9f54457fdccb91fa40ddf5a7dca",
+      "minimum": {
+        "script": "[[ '' = @() ]]\n",
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "",
+          "stderr": "",
+          "status": 1
+        },
+        "bash": {
+          "stdout": "",
+          "stderr": "",
+          "status": 0
+        }
+      },
+      "focused": {
+        "script": "[[ '' = @(s|?(t)) ]]\n",
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "",
+          "stderr": "",
+          "status": 1
+        },
+        "bash": {
+          "stdout": "",
+          "stderr": "",
+          "status": 0
+        }
+      }
+    },
+    "A42-empty-follows-literal": {
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "1011\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "0011\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "5c3b4cfc172fddb5760719497d1ef5eb8cd57d6e6cc1beb570ca57b4606cfb4a",
+      "minimum": {
+        "script": "[[ x = x@() ]]\n",
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "",
+          "stderr": "",
+          "status": 1
+        },
+        "bash": {
+          "stdout": "",
+          "stderr": "",
+          "status": 0
+        }
+      },
+      "focused": {
+        "script": "[[ q = q@(|x) ]]\n",
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "",
+          "stderr": "",
+          "status": 1
+        },
+        "bash": {
+          "stdout": "",
+          "stderr": "",
+          "status": 0
+        }
+      }
+    },
+    "A43-empty-under-star": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "0001\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "0001\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "0fa2570124cb261a5f95a76b4e7626248c689e9f2402f150319c3f2739f6a471"
+    },
+    "B01-optional-unit": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "YYnnn\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "YYnnn\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "e91f0487a116eadb43c0435b3f44a562705f8a58400e168b627d2335d15aad94"
+    },
+    "B02-repeat-with-delimiter": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "YnYnn\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "YnYnn\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "8c4ba6717574642ce6eed54584be3cd5921cb511b48a797ca96d24d598235cee"
+    },
+    "B03-plus-ambiguous": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "nYYYnn\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "nYYYnn\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "78a68090b5d492bf0ab88a32602a952401b26d7d2dc6c26626ce9ceb3659aba2"
+    },
+    "B04-exact-or-outer": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "YYYnn\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "YYYnn\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "65c4c2cb2e9b261334d1ca00ed87e7af417b758efed76c013297b48c065f210a"
+    },
+    "B05-negative-extension": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "nnYYnY\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "nnYYnY\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "dd48487270a7d79841290d63cbf41cf2857ca036d0fcbbc6e77508ede923390d"
+    },
+    "B06-empty-first": {
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "nYnn\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "YYnn\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "46610bf29171f06e6f868411a7f02dfde1b0c2b516cc4d46f40cc7d4d4f88260",
+      "minimum": {
+        "script": "shopt -s extglob\ncase '' in @())!;esac\n",
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "",
+          "stderr": "",
+          "status": 0
+        },
+        "bash": {
+          "stdout": "",
+          "stderr": "",
+          "status": 1
+        }
+      },
+      "focused": {
+        "script": "shopt -s extglob\ncase '' in @(|f))echo Y;esac\n",
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "",
+          "stderr": "",
+          "status": 0
+        },
+        "bash": {
+          "stdout": "Y\n",
+          "stderr": "",
+          "status": 0
+        }
+      }
+    },
+    "B07-three-level": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "YYYYnn\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "YYYYnn\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "360398445b30b704861a6690619ebf52150eb1ca1dcea2cd665d4db8024d558a"
+    },
+    "B08-negate-nested-union": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "nnYYYY\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "nnYYYY\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "5346901dac2517f4046992408db87792d6b77a859991151aa6bed37ddeb1af8e"
+    },
+    "B09-optional-after-negative": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "nYYYY\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "nYYYY\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "287e222c61d7d10d87295c713987f332392bae0cda1deee3e6fdae85c139babd"
+    },
+    "B10-star-around-negative": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "YYYYYn\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "YYYYYn\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "a4ccc11402c5c8ae03fd6e49fe3e11513987d7aa00fe815dd2b5782b47c96eab"
+    },
+    "B11-explicit-left-paren": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "YYnn\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "YYnn\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "b0f0f817c70ad1f71d7ed45f9555632fd0e2df962fe4030ad77e3156da943c24"
+    },
+    "B12-quoted-or": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "nnYYn\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "nnYYn\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "0615c9c32a538d466a4c06af613a2a0f6e508a1bf24b6277daf0c2e34ad49106"
+    },
+    "B13-quoted-close": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "YYnn\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "YYnn\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "cbd275755354bc9d8104279354e4b975fd51d6457e3e1d9529f3436ca8d64c46"
+    },
+    "B14-escaped-open": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "YYnn\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "YYnn\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "f2f6bd4331c1a6a8f2df30f007f67fd0853da348df02cf78a388985f1afef576"
+    },
+    "B15-quoted-group": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "nnY\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "nnY\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "373847328f3e5fbcb56e9597be19329a955fec326120f10614a3531ccc4c2b71"
+    },
+    "B16-variable-branch": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "YYYn\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "YYYn\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "e92096d00d923afbca6967db1aeeea1e1117e25126db2d506c1daae37a2ef67c"
+    },
+    "B17-pattern-from-array": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "YYYnn\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "YYYnn\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "49a43c0214f47ddfc36ab12ce09f9fa3a15882132c86d4458e3da4ddddf3100e"
+    },
+    "B18-casefold-exclusion": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "nnnYY\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "nnnYY\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "195727e95c1a6af3439d1ecaf397e847f2a888ce5527dd28d6667e6949cf732e"
+    },
+    "B19-slash-as-character": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "YYYnY\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "YYYnY\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "1a3b18fad8b880acd11157053251e145daafe37c8a0e26de4a477a13095e5734"
+    },
+    "B20-retest-next": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "ABD",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "ABD",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "8ee12ad4b2fa8dc1137d264fc8de2e14de05a39b4d968b034853bd9123fce650"
+    },
+    "B21-fallthrough": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "abc",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "abc",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "75a533ae25d977defb9352b5a6d6d2b16bcb7319a118828ab191438962ab9cfa"
+    },
+    "B22-function-toggle": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "yesno",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "yesno",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "381ccecf02b62066663fd6d0be4d540f81f3643679bdf2f1b374a6e40ca98d28"
+    },
+    "B23-inside-command-substitution": {
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "",
+        "stderr": "../p.sh: line 2: syntax error near unexpected token `newline' while looking for matching `)'\n../p.sh: line 2: `v=$(case 709 in +([0-9])) printf num ;; *) printf sym ;; esac)'\n",
+        "status": 2
+      },
+      "bash": {
+        "stdout": "<num>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "468375310e6a68fdd92cfb95601527098ae43319447ab9ac3983711a23e0ee98",
+      "minimum": {
+        "script": "shopt -s extglob\n$(case x in +())esac)\n",
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "",
+          "stderr": "../p.sh: line 2: syntax error near unexpected token `newline' while looking for matching `)'\n../p.sh: line 2: `$(case x in +())esac)'\n",
+          "status": 2
+        },
+        "bash": {
+          "stdout": "",
+          "stderr": "",
+          "status": 0
+        }
+      },
+      "focused": {
+        "script": "shopt -s extglob\nv=$(case 7 in +([0-9]))echo y;;esac)\necho \"$v\"\n",
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "",
+          "stderr": "../p.sh: line 2: syntax error near unexpected token `newline' while looking for matching `)'\n../p.sh: line 2: `v=$(case 7 in +([0-9]))echo y;;esac)'\n",
+          "status": 2
+        },
+        "bash": {
+          "stdout": "y\n",
+          "stderr": "",
+          "status": 0
+        }
+      }
+    },
+    "B24-case-in-substitution-arm": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "hit",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "hit",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "3a99d43c2b9d93df9562203608b203c5d63bde99ff9c0faf3290acc19a6a148b"
+    },
+    "B25-nullable-middle": {
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "nYYn\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "YYYn\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "36764ef8a37eabdc34aec077e228800aacfc9f45bbd7cf53d582560b367693e4",
+      "minimum": {
+        "script": "shopt -s extglob\ncase x in +()x)!;esac\n",
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "",
+          "stderr": "",
+          "status": 0
+        },
+        "bash": {
+          "stdout": "",
+          "stderr": "",
+          "status": 1
+        }
+      },
+      "focused": {
+        "script": "shopt -s extglob\ncase xs in x+(?(r))s)echo Y;esac\n",
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "",
+          "stderr": "",
+          "status": 0
+        },
+        "bash": {
+          "stdout": "Y\n",
+          "stderr": "",
+          "status": 0
+        }
+      }
+    },
+    "B26-optional-empty": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "Ynn\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "Ynn\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "8c2db1b0485072adc4c58cd908f1b61a16814ffc86f22d2680a90e5cc7f854b7"
+    },
+    "B27-nested-in-comsub-data": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "nYYn\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "nYYn\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "dcd265491ee146eb8fed57f8b94717c25b787551ad91d8277fe986472dedec7c"
+    },
+    "C01-short-optional-prefix": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "<preheat>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "<preheat>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "b255041f53d625105d706dc455fc12b7b90a047eecd39491ab79db0063e7e87c"
+    },
+    "C02-long-optional-prefix": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "<preheat>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "<preheat>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "aa8d7ae57cffc299e57b06e857de68ece1b2238e20121818210d52441bb01a38"
+    },
+    "C03-short-repeated-prefix": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "<taptaptide>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "<taptaptide>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "fd74bb5da73119b56890814a91fefe667ac470a8f7efc5cf161f5ff0179f2f8b"
+    },
+    "C04-long-repeated-prefix": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "<de>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "<de>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "7d28ea2f8730c82b5a4c50e5c0ba6be6c88b9e66559d883952db8333a7ac206c"
+    },
+    "C05-short-plus-overlap": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "<aaaab>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "<aaaab>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "bd1e392d9ef6a3722858c9264f0512a3b1be533faed8a2f2d9c57830ff277bee"
+    },
+    "C06-long-plus-digits": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "<rpm>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "<rpm>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "4fe763cba241c4653b271e33a7fbf8d094352bc5ada56bc8cb40d4f7d0ddabb5"
+    },
+    "C07-exact-short-suffix": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "<east>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "<east>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "5c00ddc10822e0e75108e91ae13cff1681be5394bd621fa5b44235d2d192f249"
+    },
+    "C08-exact-long-suffix": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "<>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "<>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "5c04d46146737b3c28acc53cbb4ad7021ead7d26fd2e64d1be5ae0e3a2859948"
+    },
+    "C09-short-plus-suffix": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "<bay-1-42>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "<bay-1-42>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "c861aa2e4ddf3aadfed08657819e184e12c302ddc3680c6b7c29467b6a1a7a5f"
+    },
+    "C10-long-plus-suffix": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "<bay>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "<bay>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "ea74ea68d5ea07aac96516108c482275ccb9043378125e98f280020ae23ef54c"
+    },
+    "C11-exclude-prefix-until-dot": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "<fi.fo>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "<fi.fo>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "e05b1aee2100790f3c56f290e6d68b42e6595b4ddc928942d6f7524bd0492d06"
+    },
+    "C12-exclude-suffix-after-dot": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "<fee.fi>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "<fee.fi>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "84910bb98a8d629773ede7aaeeb20d4d0d9a6d0311416510508aededc6408a8d"
+    },
+    "C13-nested-anchored-trim": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "<!>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "<!>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "d27d1673d7ee5a412c641e2b11146c795a809c014b9f2003a1150ad2f1e3b1ea"
+    },
+    "C14-replace-once": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "<X-batter-bat>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "<X-batter-bat>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "ea6ca8eb07cfee040cd7d50872a98e2a8bb08b624f9e8d2eaa514817cf9a8a27"
+    },
+    "C15-global-longest": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "<X-X-Xy>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "<X-X-Xy>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "7a51bf8cfa425d99410cc369a746915dc7d204cae33337d0a74dfe878a9d1cf7"
+    },
+    "C16-global-elide-runs": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "<laba>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "<laba>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "d6d23785a4f58273245c4bd5859d80799973c4d467ae809a5e770a47252b7100"
+    },
+    "C17-global-nullable": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "<_a__x_>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "<_a__x_>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "7669f4c5b9ca0bbffdb45baf33e247a0779f223998075a92fe9bb5a84ba777d5"
+    },
+    "C18-global-empty-alternative": {
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "<_e_>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "<__e_>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "2b2f3c9c8e5ee0a5ebed695a4d0971126b71deeb5d86433f2b0dd3bbd6858799",
+      "minimum": {
+        "script": "shopt -s extglob\necho ${#/@()/x}\n",
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "0\n",
+          "stderr": "",
+          "status": 0
+        },
+        "bash": {
+          "stdout": "x0\n",
+          "stderr": "",
+          "status": 0
+        }
+      },
+      "focused": {
+        "script": "shopt -s extglob\nv=pe;echo ${v//@(p|)/_}\n",
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "_e\n",
+          "stderr": "",
+          "status": 0
+        },
+        "bash": {
+          "stdout": "__e\n",
+          "stderr": "",
+          "status": 0
+        }
+      }
+    },
+    "C19-global-star": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "<::o:t:>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "<::o:t:>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "577307d3e1e73018e4b2780c6c26464bf56a3894be8bb1b1d7cd107ea57a2588"
+    },
+    "C20-global-negated": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "<_>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "<_>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "3b32d6f6a62817831aec21aa38ad1cb859f176c37b4aee262a140d206c70d62e"
+    },
+    "C21-replace-prefix": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "<H-0x3>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "<H-0x3>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "0b81e1327e0a5ceeaa966c135ee6ff8ae14053e09e4a116ecd69ec78e3d29e8e"
+    },
+    "C22-replace-suffix": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "<notes.txt!>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "<notes.txt!>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "6cca70c1c84ca38f9cf8972e941461147df2ba0cab91cb364107f1ca53929165"
+    },
+    "C23-replace-quoted-arm": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "<-ac->\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "<-ac->\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "be7529c76d1c9ce2966860eece4bdeea9e6b6faa05473af2cfe8151e47a52689"
+    },
+    "C24-patsub-ampersand": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "<it[45]is[69]>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "<it[45]is[69]>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "fa2f51463079a0b8366b4ce80b30c2ffb8f731a498eb249e13230f6ba79b4c94"
+    },
+    "C25-pattern-variable": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "<cat>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "<cat>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "f7a94101908353daa5c4a2166db5590b4f3a4e15700f2538133f1a13ab37438e"
+    },
+    "C26-quoted-pattern-variable": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "<tictaccat>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "<tictaccat>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "b48c7d0a460bdd24a152443818c46a758207c524acb739c4b8091131fb15390e"
+    },
+    "C27-escaped-path-separator": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "<P/P/main>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "<P/P/main>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "4dc9a440f5b1916cdaba6cc1e1af7fbc0a9e7556e62b33ce89defa6a43c95778"
+    },
+    "C28-command-built-pattern": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "<!19py>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "<!19py>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "25eadca1c2ef9367bd260046bb6617bb6131745f967a7416277a1ca7a5be0e9e"
+    },
+    "C29-upper-select": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "<AvOcAdO>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "<AvOcAdO>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "4cce12e6f5b95b428241d28f779f2fa0824ad3bbabffa496506d0c95f70bbf60"
+    },
+    "C30-lower-except": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "<rIvEt>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "<rIvEt>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "57a5823f3d8c54ef23e617ce6595897245ce3503095b50cc9b38ca0aa90f3093"
+    },
+    "C31-folded-replacement": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "<go+go>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "<go+go>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "cb3b6f4922d10ebab3bcf232f661a9b89d2f5272c9efc54e675ad6749b5f11b8"
+    },
+    "C32-array-trim": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "<stage>\n<dry>\n<>\n<wet >\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "<stage>\n<dry>\n<>\n<wet >\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "6844997b67ef9e1a4630a671f464e293b77281f208e2e9b7005e669a1dd5dd36"
+    },
+    "C33-positional-global": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "!l!ng\u0000a b!\u0000\u0000m!t\u0000",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "!l!ng\u0000a b!\u0000\u0000m!t\u0000",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "fff668b54db4e1947e566a50e37053e8f47dcec8b837fa3a66e41d1d81290d8b"
+    },
+    "C34-array-replace-suffix": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "one.o\ntwo.o\nthree.o\nkeep\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "one.o\ntwo.o\nthree.o\nkeep\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "8f13ed17b9180dc27484375b0e067a5e89a45a098ca05341ef5d7e24b3a0b81a"
+    },
+    "C35-nested-default": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "5\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "5\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "faa7e49b9ce35451ce001c2adea7543b13e3340bbbdb004dc07db5480a0bf0a2"
+    },
+    "C36-nullable-at-start": {
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "<mn>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "<_mn>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "508714b1c6b76b660c6e41bf5770befa5bc3496da559ff65d9b62d3852f805b7",
+      "minimum": {
+        "script": "shopt -s extglob\necho ${#/@()/x}\n",
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "0\n",
+          "stderr": "",
+          "status": 0
+        },
+        "bash": {
+          "stdout": "x0\n",
+          "stderr": "",
+          "status": 0
+        }
+      },
+      "focused": {
+        "script": "shopt -s extglob\nv=m;echo ${v/#@(n|)/_}\n",
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "m\n",
+          "stderr": "",
+          "status": 0
+        },
+        "bash": {
+          "stdout": "_m\n",
+          "stderr": "",
+          "status": 0
+        }
+      }
+    },
+    "C37-nullable-at-end": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "<nm>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "<nm>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "89a63a755f72a81a8ecd5617b3e0ac0151c12b1631d89b0f97b141a206a59da2"
+    },
+    "C38-leading-empty-global": {
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "<_o__>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "<__o__>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "7d7d98c126bc0f34f824e711386d3be8cb8ea1b59da91c65a5886cfe3d9c341c",
+      "minimum": {
+        "script": "shopt -s extglob\necho ${#/@()/x}\n",
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "0\n",
+          "stderr": "",
+          "status": 0
+        },
+        "bash": {
+          "stdout": "x0\n",
+          "stderr": "",
+          "status": 0
+        }
+      },
+      "focused": {
+        "script": "shopt -s extglob\nv=do;echo ${v//@(|d)/_}\n",
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "_o\n",
+          "stderr": "",
+          "status": 0
+        },
+        "bash": {
+          "stdout": "__o\n",
+          "stderr": "",
+          "status": 0
+        }
+      }
+    },
+    "D01-optional": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "2\n<prorate>\n<rate>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "2\n<prorate>\n<rate>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "21cfd93dc95a0307a3dc29076cf7efd3e66e44c4c31ac2f39cf9712273363238"
+    },
+    "D02-star": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "5\n<ail>\n<tail>\n<tataail>\n<tatail>\n<ttail>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "5\n<ail>\n<tail>\n<tataail>\n<tatail>\n<ttail>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "0a9c68498a4d08d4a4b07012b2beec04424e7683555f06f320adc1a806f65107"
+    },
+    "D03-plus": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "3\n<kikikit>\n<kikit>\n<kit>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "3\n<kikikit>\n<kikit>\n<kit>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "15f79063a8cfed594a7ecc1b6927f1170f364a14ea9fbb25b57bbc5c9917fd70"
+    },
+    "D04-one-of": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "2\n<my>\n<th>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "2\n<my>\n<th>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "7ef99ea7be5416b3edef53e9726e20e38c22f128db500fd85fd27649cec4ea02"
+    },
+    "D05-negative": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "3\n< yak>\n<2>\n<emu>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "3\n< yak>\n<2>\n<emu>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "087e51fda5cfd2ce8f9188260433eb83621b1506d55c277122c8e5acd28bf065"
+    },
+    "D06-compound": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "4\n<az>\n<az1>\n<az22>\n<bz1>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "4\n<az>\n<az1>\n<az22>\n<bz1>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "9af74490b9f473eeff6d13d5df6fab82791309613d4e5c37bba0775a26d98789"
+    },
+    "D07-negative-in-stem": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "2\n<tag.>\n<tag.box>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "2\n<tag.>\n<tag.box>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "26e3cbab88306f704e35df754cfc1586d8d940fd49a529c2ca3ede62c08f2f0a"
+    },
+    "D08-negated-union": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "2\n<b.rs>\n<c.tar>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "2\n<b.rs>\n<c.tar>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "58f62221fa7c4ee39760e5929bb7896b08c4f94ee4c9265d5348970ca1b4ee05"
+    },
+    "D09-hidden-implicit": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "3\n<.c>\n<c>\n<h>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "3\n<.c>\n<c>\n<h>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "e4bb4c0b41dd14a13dedf4715a634e97b9406fd77eaf46f7fb2d139e784b65ff"
+    },
+    "D10-hidden-explicit": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "2\n<.ash>\n<.pine>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "2\n<.ash>\n<.pine>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "50020489f1e760eba3fdd36247af3dd8eb8bef5a1b9de62dfe02ff97ccc44cc9"
+    },
+    "D11-hidden-dotglob": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "3\n<.ash>\n<.pine>\n<pine>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "3\n<.ash>\n<.pine>\n<pine>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "801a2c2ee9195c0257c982425bfed3ded1fcbf50874c1281fd6dacb76c96df08"
+    },
+    "D12-nullable-before-dot": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "2\n<.toml>\n<cfg.toml>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "2\n<.toml>\n<cfg.toml>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "1aaf826fb6bd80e7f71ad0749d356d5fdd852a88105d3eece0750ef0a477f9da"
+    },
+    "D13-literal-dot-branch": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "3\n<.env>\n<.env.dev>\n<config>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "3\n<.env>\n<.env.dev>\n<config>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "05a376bb02f0ce2669c0171bb22abdc7187ac7cfd95bca72c29881c5fa20a281"
+    },
+    "D14-dot-and-dotdot": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "2\n<.a>\n<a>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "2\n<.a>\n<a>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "9c1f6ffe6141adbde2f304403ea0c8ec2830f0d368eb19caa08b356933f3a756"
+    },
+    "D15-nullglob": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "0\n<>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "0\n<>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "8eee01d69807426d7aa1823b6e0d374fa1c2f7cc5e7ebecf0db67039575d84f6"
+    },
+    "D16-failglob": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "0\n<>\n",
+        "stderr": "../p.sh: line 4: no match: @(puzz|jig)\n",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "0\n<>\n",
+        "stderr": "../p.sh: line 4: no match: @(puzz|jig)\n",
+        "status": 0
+      },
+      "sha256": "080aa352f745fd253d95ccb84ece4222137614b92fb336ebee4fe052e635e79a"
+    },
+    "D17-noglob": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "1\n<m@(i|a)x>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "1\n<m@(i|a)x>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "48438b1f374b7b2d2b4935b5762fb665ce44e14670b2ff8c3aa7ad52b594b240"
+    },
+    "D18-casefold": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "4\n<ICE>\n<Ice>\n<Nice>\n<ice>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "4\n<ICE>\n<Ice>\n<Nice>\n<ice>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "bb17680b7e7ce113ffa4fc7e48eab767b4ce40f08b316325e6df456528bff5cd"
+    },
+    "D19-globignore": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "2\n<.r.a>\n<p.b>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "2\n<.r.a>\n<p.b>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "44273c75c5a2aa42ed2001e4b446b342f6d22581dfa13e7a8076e42cf7cee145"
+    },
+    "D20-two-components": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "3\n<bin/b.c>\n<lib/l.c>\n<lib/l.h>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "3\n<bin/b.c>\n<lib/l.c>\n<lib/l.h>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "5f5b27d0828e185688465739787980920b32f2017fc7c1354fc5578e88d0d5ae"
+    },
+    "D21-dir-only": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "2\n<bin/>\n<lib/>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "2\n<bin/>\n<lib/>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "b0034e8e31f73a2ebd06b1191318132470805f132760d5588015eb0d14ae3543"
+    },
+    "D22-nested-dot": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "2\n<logs/.raw>\n<misc/.raw>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "2\n<logs/.raw>\n<misc/.raw>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "632d6b1424972625bb7cd132f14342fc5710abbbe07edb8444e8bade9db79435"
+    },
+    "D23-slash-in-branch": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "1\n<@(tea/red|jam/red)>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "1\n<@(tea/red|jam/red)>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "55d46bc2bac6d9eb7879c7f2c70cc5b81c2ab3ee0bf378f2ef76ed65ec53effe"
+    },
+    "D24-globstar": {
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "1\n<**/*.@(flac|ogg)>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "3\n<a.flac>\n<x/b.ogg>\n<x/z/d.ogg>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "ce1e3fd038018d75c083e3118f66c41bbef020f012f93000e3c8026ab0c9992e",
+      "minimum": {
+        "script": "shopt -s extglob globstar\n>x;echo **/@(x)\n",
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "**/@(x)\n",
+          "stderr": "",
+          "status": 0
+        },
+        "bash": {
+          "stdout": "x\n",
+          "stderr": "",
+          "status": 0
+        }
+      },
+      "focused": {
+        "script": "shopt -s extglob globstar\nmkdir a;>a/x.f;echo **/*.@(f|g)\n",
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "**/*.@(f|g)\n",
+          "stderr": "",
+          "status": 0
+        },
+        "bash": {
+          "stdout": "a/x.f\n",
+          "stderr": "",
+          "status": 0
+        }
+      }
+    },
+    "D25-space-quoted": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "2\n<oak wood>\n<yew>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "2\n<oak wood>\n<yew>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "37b3a045277b387222a313df925302dafe4880fddfc4537b8cc707ad4e3e2e22"
+    },
+    "D26-escaped-pipe": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "2\n<a|b>\n<tail>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "2\n<a|b>\n<tail>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "ad2c44cc577833540e077fa577f223950b0b6ed084d6147ad7fb43fee5903e4c"
+    },
+    "D27-escaped-close": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "2\n<ice>\n<k)>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "2\n<ice>\n<k)>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "936a2d47cb13bb76f1c84519bfb150ae298e62e73fef34252a6098ce80c8a92a"
+    },
+    "D28-wildcard-quoted": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "2\n<q>\n<x?>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "2\n<q>\n<x?>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "13263002eb8e3726cc31aacc02910c56ec770ddd36684912119758e6aa9d8ab2"
+    },
+    "D29-range-and-minus": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "6\n<->\n<-b>\n<a>\n<a->\n<ab>\n<b-->\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "6\n<->\n<-b>\n<a>\n<a->\n<ab>\n<b-->\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "b5d549bb0446ada3d01756ca6f60f62469d5170bd7d9980c13dffd3998348d92"
+    },
+    "D30-bracket-close": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "3\n<->\n<]>\n<a>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "3\n<->\n<]>\n<a>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "72efb1c5a88be253eaf053d199c1db77ee16a6513908503d1a2a3dcdb0dcd38d"
+    },
+    "D31-via-variable": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "3\n<tea>\n<teal>\n<team>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "3\n<tea>\n<teal>\n<team>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "abdaa7c8ad03f4fcb9b17a6dfabbae2945d08f9ced7b0e3455f19c56877730fa"
+    },
+    "D32-quoted-variable": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "1\n<tea?(l|m)>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "1\n<tea?(l|m)>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "6d7a8b9a4a4caddba0ee3d4b9b27a2fa6295bb89804539c365d78dee9f29f887"
+    },
+    "D33-brace-first": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "3\n<t1.bin>\n<r1.bin>\n<r2.bin>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "3\n<t1.bin>\n<r1.bin>\n<r2.bin>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "951e78f35f86c2cf6f5dbc2fad94a527ef625bebac367df68d71b8bd3cf866a5"
+    },
+    "D34-array-assignment": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "[bar.dat]\n[foo.dat]\n3\n<bar.dat>\n<baz.txt>\n<foo.dat>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "[bar.dat]\n[foo.dat]\n3\n<bar.dat>\n<baz.txt>\n<foo.dat>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "6b27ec476a60aa413a0f6baac5b94a74c8cc6441c94b87d20018dcd9d4d81977"
+    },
+    "D35-escaped-backslash": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "2\n<a\\b>\n<cd>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "2\n<a\\b>\n<cd>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "dbb1af3d60aa3e1da8dea881927cc93b4df8acf37ec58e77f27782237b1a7160"
+    },
+    "D36-whitespace-class": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "3\n<h\tv>\n<h\nv>\n<h v>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "3\n<h\tv>\n<h\nv>\n<h v>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "95408d62f42905fef1500d147e076d9240ba17b35452d543fc5120e7462f3d5c"
+    },
+    "D37-ignored-leading-dot": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "1\n<cap>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "1\n<cap>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "1e6e143c83ad2eb3ba85b900f15cf2a3bd23391e09991ffdab24fa8f2aac7f67"
+    },
+    "D38-split-pattern": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "3\n<mu>\n<nu>\n<xi>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "3\n<mu>\n<nu>\n<xi>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "ff728a89c5af8d3fe709c979a60eee14baf711d19dd0ec999130fcf87e8fbef2"
+    },
+    "D39-redirection": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "<line>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "<line>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "07704a6c966fb012bacae4ec3331aac6e3027cb0b8972a92e539c40b419ee85e"
+    },
+    "D40-ambiguous-redirection": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "1\n",
+        "stderr": "../p.sh: line 3: out.@(a|b): ambiguous redirect\n",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "1\n",
+        "stderr": "../p.sh: line 3: out.@(a|b): ambiguous redirect\n",
+        "status": 0
+      },
+      "sha256": "cefa5d428a607426e320e7bc36b6b3db3f98d6a1b084fff4f4aec0b7885afef3"
+    },
+    "D41-globstar-after-group": {
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "1\n<@(j|k)/**/?>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "5\n<j/f>\n<j/s>\n<j/s/g>\n<k/a>\n<k/a/b>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "601a38f7aeb78019c675dfd3541d67465eee1665a5b0a07cc4a12ccdafc4f8e9",
+      "minimum": {
+        "script": "shopt -s extglob globstar\nmkdir x;echo @(x)/**\n",
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "@(x)/**\n",
+          "stderr": "",
+          "status": 0
+        },
+        "bash": {
+          "stdout": "x\n",
+          "stderr": "",
+          "status": 0
+        }
+      },
+      "focused": {
+        "script": "shopt -s extglob globstar\nmkdir j;>j/f;echo @(j|k)/**/?\n",
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "@(j|k)/**/?\n",
+          "stderr": "",
+          "status": 0
+        },
+        "bash": {
+          "stdout": "j/f\n",
+          "stderr": "",
+          "status": 0
+        }
+      }
+    },
+    "D42-globstar-no-subdir": {
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "1\n<**/@(wax|watt)>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "2\n<watt>\n<wax>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "f8a34238d6320734e35cdac8245a73b9888ca452eaae76978932cca331417034",
+      "minimum": {
+        "script": "shopt -s extglob globstar\n>x;echo **/@(x)\n",
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "**/@(x)\n",
+          "stderr": "",
+          "status": 0
+        },
+        "bash": {
+          "stdout": "x\n",
+          "stderr": "",
+          "status": 0
+        }
+      },
+      "focused": {
+        "script": "shopt -s extglob globstar\n>x;echo **/@(x|y)\n",
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "**/@(x|y)\n",
+          "stderr": "",
+          "status": 0
+        },
+        "bash": {
+          "stdout": "x\n",
+          "stderr": "",
+          "status": 0
+        }
+      }
+    },
+    "D43-globstar-except": {
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "1\n<**/!(red)>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "4\n<x>\n<x/tan>\n<x/y>\n<x/y/blue>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "05ac1bcc0eb77b6e912f1dd609d14957dc5ffcd0b408dd0c66a4d6cf626314ba",
+      "minimum": {
+        "script": "shopt -s extglob globstar\n>x;echo **/!()\n",
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "**/!()\n",
+          "stderr": "",
+          "status": 0
+        },
+        "bash": {
+          "stdout": "x\n",
+          "stderr": "",
+          "status": 0
+        }
+      },
+      "focused": {
+        "script": "shopt -s extglob globstar\n>x;echo **/!(y)\n",
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "**/!(y)\n",
+          "stderr": "",
+          "status": 0
+        },
+        "bash": {
+          "stdout": "x\n",
+          "stderr": "",
+          "status": 0
+        }
+      }
+    },
+    "D44-globstar-off": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "2\n<a/j.k>\n<b/ab.c>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "2\n<a/j.k>\n<b/ab.c>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "1b449883c237e2ce46295fc253ca5c2dce87657006636f7ebe948551b2c901f8"
+    },
+    "E01-literal-period": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "000111\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "000111\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "564b365d0d33506f843a2214f082fd3f638cc2f3c6d9ee0426426f002191fbbd"
+    },
+    "E02-slash-wildcard": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "000001\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "000001\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "fa0ae5bd0cbf7a66b5ee2f7bbf359cf9c24bb300ad328ab74cecbc48854324c7"
+    },
+    "E03-leading-period": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "000001\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "000001\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "d68f929dd89e4b1f2b3ff9fde37ad0bb1cdc56307c6bc7a6deafa148328afe6c"
+    },
+    "E04-period-after-slash": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "00001\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "00001\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "53399d7e037df97c56c0f9aec3411305b3603ee6ed3de9c7586bbefe78544cee"
+    },
+    "E05-bracket-rparen": {
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "",
+        "stderr": "../p.sh: line 4: syntax error near unexpected token `)'\n../p.sh: line 4: `    [[ $v == @([)]|[x]) ]]'\n",
+        "status": 2
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": "../p.sh: line 4: syntax error in conditional expression: unexpected token `|'\n../p.sh: line 4: syntax error near `|['\n../p.sh: line 4: `    [[ $v == @([)]|[x]) ]]'\n",
+        "status": 2
+      },
+      "sha256": "dd3e99690cb3885c34b3d57f4e6c6ea81f36472c74586001f8e0729c1fe61556",
+      "minimum": {
+        "script": "{\nshopt extglob\n[[ x = @([)]|) ]]\n}\n",
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "",
+          "stderr": "../p.sh: line 3: syntax error near unexpected token `)'\n../p.sh: line 3: `[[ x = @([)]|) ]]'\n",
+          "status": 2
+        },
+        "bash": {
+          "stdout": "",
+          "stderr": "../p.sh: line 3: syntax error in conditional expression: unexpected token `|'\n../p.sh: line 3: syntax error near `|)'\n../p.sh: line 3: `[[ x = @([)]|) ]]'\n",
+          "status": 2
+        }
+      },
+      "focused": {
+        "script": "shopt -s extglob\nfor x;do\n[[ x = @([)]|y) ]]\ndone\n",
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "",
+          "stderr": "../p.sh: line 3: syntax error near unexpected token `)'\n../p.sh: line 3: `[[ x = @([)]|y) ]]'\n",
+          "status": 2
+        },
+        "bash": {
+          "stdout": "",
+          "stderr": "../p.sh: line 3: syntax error in conditional expression: unexpected token `|'\n../p.sh: line 3: syntax error near `|y'\n../p.sh: line 3: `[[ x = @([)]|y) ]]'\n",
+          "status": 2
+        }
+      }
+    },
+    "E06-bracket-lparen": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "",
+        "stderr": "../p.sh: line 4: unexpected EOF while looking for matching `)'\n../p.sh: line 8: unexpected argument to conditional binary operator\n",
+        "status": 2
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": "../p.sh: line 4: unexpected EOF while looking for matching `)'\n../p.sh: line 8: unexpected argument to conditional binary operator\n",
+        "status": 2
+      },
+      "sha256": "2ef9fe3fcab69817114f2723a4cbbeb7ac2e2099540134785467232edb8f3bf1"
+    },
+    "E07-bracket-pipe": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "01011\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "01011\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "431bd2b6c0d08f6a04054fb180f1401dc66949d169e7461be4de82208e4afd70"
+    },
+    "E08-bracket-rbracket": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "000101\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "000101\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "56294396ccc997a0898aeee612843b78d2885fef1045a1db4cba4ff46fc6120b"
+    },
+    "E09-bracket-lbracket": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "0101\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "0101\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "33adcf3ccffbe73e0d9f64600120054fd9ad71eb3a8bfd5be19dcb2848cc33e1"
+    },
+    "E10-bracket-invert": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "1000100\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "1000100\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "31944ee0248a2fd714f566867fc225aed5c31713e84e3b3fef7e514184a2ff61"
+    },
+    "E11-bracket-caret": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "0100000\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "0100000\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "f617185874e1f963ba6de6cc5bf970d736cc02906042d4af0680c38ad0ea620e"
+    },
+    "E12-bracket-dash": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "001011\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "001011\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "e86d4b58c0c99ece2e91dfac6a038d1668e75eb1aa16726a1a6476ab08376f8c"
+    },
+    "E13-range-mixed": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "0000000001\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "0000000001\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "a2b1ed409e49d8ff49e67d49c66f88f8f4153ee54d58d5044ae0a50f64e9a18d"
+    },
+    "E14-class-blank": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "00101\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "00101\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "04c20c8eda6f64a03876ad7d9d321743da63b09b4d35504d5f76188bbb960549"
+    },
+    "E15-class-punctuation": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "000000010\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "000000010\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "62fe8182c53938d9c8aeb9b81e9b141b6b9138e13eb32588cbe980b0c3809308"
+    },
+    "E16-class-controls": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "000100\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "000100\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "c655ba74d2ece2f6cd96d90c909348b3f64b3092cb1d65e2211726d4db27a437"
+    },
+    "E17-class-hex": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "00111\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "00111\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "67c03622a349729552ef5d46420ddcfcf27a2a12219fc79cb1beb54c40ecdb54"
+    },
+    "E18-collating-symbol": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "00111\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "00111\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "70af7c8630d05182a2996e58eadb633411a211cfbf275653713950c51d63064e"
+    },
+    "E19-equivalence-class": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "01101\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "01101\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "31807a5aba3032af90956fb3b4bbcc453f483f57b593b0c8c3c90d6be1e2da39"
+    },
+    "E20-literal-star": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "00111\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "00111\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "7ba60d1e7173c5f73db22ab7c073b2c922bee073e647393b1ee728ef13286ad2"
+    },
+    "E21-literal-question": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "00111\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "00111\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "1479a81f31f44f175ea4c855526402a361edbb8190fc0f85d32cc86a1d74bb92"
+    },
+    "E22-literal-backslash": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "01101\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "01101\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "4657dc73b025b0d022f6f32e26b73446f0684fdb9c7389ea42967afbebf6acfc"
+    },
+    "E23-escaped-pipe": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "110000\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "110000\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "289f37bf5ba32624dce8aea94aa59eafeab9b42e77f8a000b89f8e731dae0ed8"
+    },
+    "E24-escaped-rparen": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "01011\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "01011\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "0a275ac4afb568f813acddc964a80dfab2ca545491252467d6e0778dd82fdd38"
+    },
+    "E25-escape-injected": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "00111\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "00111\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "89ac8183177a12d9399a977fd7091f1f03d598885c47f3a82d558a6b87d723f8"
+    },
+    "E26-trailing-escape": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "10101\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "10101\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "76109d516dca755f264858ddeaf6d1d1704fd48c1735b852e75e780f3a956fe8"
+    },
+    "E27-newline-wild": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "00101\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "00101\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "9f5caa1275206cea1b27ff3b0f324d99e007f5a2339d48b940fc038100d2bfbd"
+    },
+    "E28-ascii-byte-width": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "100111\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "100111\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "8d09b5b237601c367158a0f7c83045e752d60ba5661845150e81fc37aab52584"
+    },
+    "E29-utf8-width": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "000011\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "000011\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "d376e461cd151cbfae697e743e9df752869c5270383c6c5ec3e2b4a0893f0d6e"
+    },
+    "E30-utf8-alpha": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "000011\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "000011\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "2180bf8aaf2b2db20c3e8eb05be64f812ec4aaeb174b7ede5627334cd5b67515"
+    },
+    "E31-literal-operators": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "0000011\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "0000011\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "264600b41180f4084299904a4695081cd33f93ce9e72f2284b53b49f97a7cb77"
+    },
+    "E32-invalid-byte": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "0100\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "0100\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "7f1414834e27c39bf3c04e3cdce7da3e4b7e045bb0059730fcfabd1b7b439b46"
+    },
+    "E33-indirect-rparen": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "00111\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "00111\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "18e5118d95c4ffec197ea7ee31b12819847ca31e86608b5cf63864ac5e3045d1"
+    },
+    "E34-indirect-lparen": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "00011\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "00011\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "eb34b0f3770d75eacb1631f2ac8ba68b07b0fbdd8756042e7c030fd0cbc844ce"
+    },
+    "E35-escaped-bracket-close": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "0011\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "0011\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "91eec3068a058166a79cc56bf055f3f1f80a9abfe39009d49657c45470569d16"
+    },
+    "E36-bracket-first-dash": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "001011\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "001011\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "94a121740f84b66b0172df2ad6be4aaea51d984a42d6ab00af329f293a5803f2"
+    },
+    "F01-word-optional": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "",
+        "stderr": "../p.sh: line 2: syntax error near unexpected token `('\n../p.sh: line 2: `printf '<%s>\\n' ?(re)tag'\n",
+        "status": 2
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": "../p.sh: line 2: syntax error near unexpected token `('\n../p.sh: line 2: `printf '<%s>\\n' ?(re)tag'\n",
+        "status": 2
+      },
+      "sha256": "f6a27ad6555d650c5ae46f3237082bac9f3c2e6fa6a296784fa9c829e6592a22"
+    },
+    "F02-word-star": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "",
+        "stderr": "../p.sh: line 2: syntax error near unexpected token `('\n../p.sh: line 2: `printf '<%s>\\n' *(un|re)do'\n",
+        "status": 2
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": "../p.sh: line 2: syntax error near unexpected token `('\n../p.sh: line 2: `printf '<%s>\\n' *(un|re)do'\n",
+        "status": 2
+      },
+      "sha256": "b854abb70e46d058b650692a810c534c0e8ca16d8468587affd4a9a0eb1dbdac"
+    },
+    "F03-word-plus": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "",
+        "stderr": "../p.sh: line 2: syntax error near unexpected token `('\n../p.sh: line 2: `printf '<%s>\\n' +(pre)view'\n",
+        "status": 2
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": "../p.sh: line 2: syntax error near unexpected token `('\n../p.sh: line 2: `printf '<%s>\\n' +(pre)view'\n",
+        "status": 2
+      },
+      "sha256": "0932af87a32cc9bc28c6705253f6526ef0cb8ea71686fec52a0fa132b2c99601"
+    },
+    "F04-word-one": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "",
+        "stderr": "../p.sh: line 2: syntax error near unexpected token `('\n../p.sh: line 2: `printf '<%s>\\n' @(cold|hot)'\n",
+        "status": 2
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": "../p.sh: line 2: syntax error near unexpected token `('\n../p.sh: line 2: `printf '<%s>\\n' @(cold|hot)'\n",
+        "status": 2
+      },
+      "sha256": "d10603d8e88c2ae10e49bc85692107e63cd3152b69c6ca35a6d05ae08a1bd0d3"
+    },
+    "F05-word-negative": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "",
+        "stderr": "../p.sh: line 2: syntax error near unexpected token `('\n../p.sh: line 2: `printf '<%s>\\n' !(skip)'\n",
+        "status": 2
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": "../p.sh: line 2: syntax error near unexpected token `('\n../p.sh: line 2: `printf '<%s>\\n' !(skip)'\n",
+        "status": 2
+      },
+      "sha256": "ffa2dc84733c86c9de0b3e728edc62a3271878a7057cfcbd799ee044e2e4635c"
+    },
+    "F06-case-pattern": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "",
+        "stderr": "../p.sh: line 3: syntax error near unexpected token `('\n../p.sh: line 3: `    @(wood|metal)) printf solid ;;'\n",
+        "status": 2
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": "../p.sh: line 3: syntax error near unexpected token `('\n../p.sh: line 3: `    @(wood|metal)) printf solid ;;'\n",
+        "status": 2
+      },
+      "sha256": "87bfbb9ba9d5fb45589496c4ebacdbc661766ee05b3429a7cceb12370608cd2c"
+    },
+    "F07-case-negated": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "",
+        "stderr": "../p.sh: line 2: syntax error near unexpected token `('\n../p.sh: line 2: `case mint in !(sage)) printf leaf ;; esac'\n",
+        "status": 2
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": "../p.sh: line 2: syntax error near unexpected token `('\n../p.sh: line 2: `case mint in !(sage)) printf leaf ;; esac'\n",
+        "status": 2
+      },
+      "sha256": "9db5a63e222371417ab8e3fc0ae862a1311c70710d4380c8e92accbfcc951386"
+    },
+    "F08-case-via-variable": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "other",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "other",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "e0996a352cd0394919208d0bd391a9568e8bdd79c98ade3991b1782f18f5af7a"
+    },
+    "F09-array-literal": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "\n",
+        "stderr": "../p.sh: line 2: syntax error near unexpected token `('\n../p.sh: line 2: `a=(blue +(green) red)'\n",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "\n",
+        "stderr": "../p.sh: line 2: syntax error near unexpected token `('\n../p.sh: line 2: `a=(blue +(green) red)'\n",
+        "status": 0
+      },
+      "sha256": "1a483c8bd3509ad848ea2da44645712327f7a60febeae86f4584076876d82fd0"
+    },
+    "F10-assignment": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "",
+        "stderr": "../p.sh: line 2: syntax error near unexpected token `('\n../p.sh: line 2: `v=@(south|north)'\n",
+        "status": 2
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": "../p.sh: line 2: syntax error near unexpected token `('\n../p.sh: line 2: `v=@(south|north)'\n",
+        "status": 2
+      },
+      "sha256": "dd68ffb04c7b95eeae9107f9cc9696e12ad41382635de93e68f6971562f05a7a"
+    },
+    "F11-pathname-variable": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "[@(box|fox)]\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "[@(box|fox)]\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "50cb0bf73e2fb13602a538948c9d998a04601a7e27d881c2aa24b63c344f618d"
+    },
+    "F12-trim": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "unread\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "unread\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "044cc8ebdb4c892d060a0cd55807a3d500e07d705c33cdd8b3a65471d49234b4"
+    },
+    "F13-substitute": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "abccba\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "abccba\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "c098c7811f589b64b673569a69714f961d46c7bec44e3c2303460c6be229ec71"
+    },
+    "F14-pattern-literal-trim": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "more\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "more\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "032300490e747fb0429d18aa377774279c4b37e887571eedf00d348b88d89b56"
+    },
+    "F15-quoted-argument": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "<+(up|down)>\n<!(never)>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "<+(up|down)>\n<!(never)>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "b392d7816f9561334b0156faaa147b04b45fac2b597d1fef4463d3bd49cb1969"
+    },
+    "F16-escaped-group": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "<@(win|lose)>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "<@(win|lose)>\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "8ac963d949866e4546b2f562e38af58b451a0f0d3bf7029b238d70424275337b"
+    },
+    "F17-eval-disabled": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "eval=2\n",
+        "stderr": "../p.sh: eval: line 2: syntax error near unexpected token `('\n../p.sh: eval: line 2: `printf \"%s\" @(down|up)'\n",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "eval=2\n",
+        "stderr": "../p.sh: eval: line 2: syntax error near unexpected token `('\n../p.sh: eval: line 2: `printf \"%s\" @(down|up)'\n",
+        "status": 0
+      },
+      "sha256": "0907bc1b8270477d39e6044eb341332a422eb3bcb0f21fd7b559902c1713919b"
+    },
+    "F18-substitution": {
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "",
+        "stderr": "../p.sh: line 2: syntax error near unexpected token `(' while looking for matching `)'\n../p.sh: line 2: `v=$(printf '%s' @(x|y))'\n",
+        "status": 2
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": "../p.sh: line 2: syntax error near unexpected token `('\n../p.sh: line 2: `v=$(printf '%s' @(x|y))'\n",
+        "status": 2
+      },
+      "sha256": "91424976792893ae8d2963241ca22665708e12bde907927b3b8a26270c1dd89c",
+      "minimum": {
+        "script": "$(>@())\n",
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "",
+          "stderr": "../p.sh: line 1: syntax error near unexpected token `(' while looking for matching `)'\n../p.sh: line 1: `$(>@())'\n",
+          "status": 2
+        },
+        "bash": {
+          "stdout": "",
+          "stderr": "../p.sh: line 1: syntax error near unexpected token `('\n../p.sh: line 1: `$(>@())'\n",
+          "status": 2
+        }
+      },
+      "focused": {
+        "script": "$(: @())\n",
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "",
+          "stderr": "../p.sh: line 1: syntax error near unexpected token `(' while looking for matching `)'\n../p.sh: line 1: `$(: @())'\n",
+          "status": 2
+        },
+        "bash": {
+          "stdout": "",
+          "stderr": "../p.sh: line 1: syntax error near unexpected token `('\n../p.sh: line 1: `$(: @())'\n",
+          "status": 2
+        }
+      }
+    },
+    "F19-group-late-enable": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "",
+        "stderr": "../p.sh: line 2: syntax error near unexpected token `('\n../p.sh: line 2: `{ shopt -s extglob; printf '%s\\n' @(few|many); }'\n",
+        "status": 2
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": "../p.sh: line 2: syntax error near unexpected token `('\n../p.sh: line 2: `{ shopt -s extglob; printf '%s\\n' @(few|many); }'\n",
+        "status": 2
+      },
+      "sha256": "2124a6cfeca940fa059e1e47e5a1af926b63c613b2a827222fd155fc94535e0b"
+    },
+    "F20-function-late-enable": {
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "",
+        "stderr": "../p.sh: line 4: syntax error near unexpected token `)'\n../p.sh: line 4: `    case $1 in +(pep)) printf hit ;; esac'\n",
+        "status": 2
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": "../p.sh: line 4: syntax error near unexpected token `('\n../p.sh: line 4: `    case $1 in +(pep)) printf hit ;; esac'\n",
+        "status": 2
+      },
+      "sha256": "297dd83c7f9b168c48afefbcf138304de7cbd6357d15168ef851a33201c566bd",
+      "minimum": {
+        "script": "{\nshopt extglob\ncase x in +())esac\n}\n",
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "",
+          "stderr": "../p.sh: line 3: syntax error near unexpected token `)'\n../p.sh: line 3: `case x in +())esac'\n",
+          "status": 2
+        },
+        "bash": {
+          "stdout": "",
+          "stderr": "../p.sh: line 3: syntax error near unexpected token `('\n../p.sh: line 3: `case x in +())esac'\n",
+          "status": 2
+        }
+      },
+      "focused": {
+        "script": "f(){\nshopt -s extglob\ncase x in +(x))esac\n}\n",
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "",
+          "stderr": "../p.sh: line 3: syntax error near unexpected token `)'\n../p.sh: line 3: `case x in +(x))esac'\n",
+          "status": 2
+        },
+        "bash": {
+          "stdout": "",
+          "stderr": "../p.sh: line 3: syntax error near unexpected token `('\n../p.sh: line 3: `case x in +(x))esac'\n",
+          "status": 2
+        }
+      }
+    },
+    "F21-if-late-enable": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "",
+        "stderr": "../p.sh: line 3: syntax error near unexpected token `('\n../p.sh: line 3: `    printf '%s\\n' x?(ray)'\n",
+        "status": 2
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": "../p.sh: line 3: syntax error near unexpected token `('\n../p.sh: line 3: `    printf '%s\\n' x?(ray)'\n",
+        "status": 2
+      },
+      "sha256": "1817c63a504a9d8b649b5cda764d8e2b4a333177219bd7db48aee1bd11f1010f"
+    },
+    "F22-same-line-enable": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "",
+        "stderr": "../p.sh: line 2: syntax error near unexpected token `('\n../p.sh: line 2: `shopt -s extglob; printf '%s\\n' @(leaf|tree)'\n",
+        "status": 2
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": "../p.sh: line 2: syntax error near unexpected token `('\n../p.sh: line 2: `shopt -s extglob; printf '%s\\n' @(leaf|tree)'\n",
+        "status": 2
+      },
+      "sha256": "81117f4ac027a5ea315a3a00463f739252e3fddbe3040cca07e726f892601f45"
+    },
+    "F23-eval-after-enable": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "leaf\ntree\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "leaf\ntree\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "a458c8e59b3d70bb272bf5695fcacb243425e02e332e43521ca82a03dc042e79"
+    },
+    "F24-same-line-disable": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "@(root|stem)\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "@(root|stem)\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "a540f42bce2a3773b7e6db367a7dc2ea883011ce1f09f4fe2bc5d3a74ab9bd1e"
+    },
+    "F25-disable-before-case": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "",
+        "stderr": "../p.sh: line 3: syntax error near unexpected token `('\n../p.sh: line 3: `case leaf in @(leaf|stem)) printf yes ;; esac'\n",
+        "status": 2
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": "../p.sh: line 3: syntax error near unexpected token `('\n../p.sh: line 3: `case leaf in @(leaf|stem)) printf yes ;; esac'\n",
+        "status": 2
+      },
+      "sha256": "c1f18f631451866a39717a85cbb917a7caad0a7c50b3f57325fe44958cafbea6"
+    },
+    "F26-subshell-option-leak": {
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "",
+        "stderr": "../p.sh: line 3: syntax error near unexpected token `('\n../p.sh: line 3: `case sea in @(sea|sky)) printf yes ;; esac'\n",
+        "status": 2
+      },
+      "bash": {
+        "stdout": "yes",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "d6434581dec0514b83ca695ef533391ac5ebf3154c22d7af1905a31d887dba3e",
+      "minimum": {
+        "script": "shopt -s extglob\n(shopt -u extglob)\n>@()\n",
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "",
+          "stderr": "../p.sh: line 3: syntax error near unexpected token `('\n../p.sh: line 3: `>@()'\n",
+          "status": 2
+        },
+        "bash": {
+          "stdout": "",
+          "stderr": "",
+          "status": 0
+        }
+      },
+      "focused": {
+        "script": "shopt -s extglob\n(shopt -u extglob)\ncase x in @(x))echo y;esac\n",
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "",
+          "stderr": "../p.sh: line 3: syntax error near unexpected token `('\n../p.sh: line 3: `case x in @(x))echo y;esac'\n",
+          "status": 2
+        },
+        "bash": {
+          "stdout": "y\n",
+          "stderr": "",
+          "status": 0
+        }
+      }
+    },
+    "F27-off-after-test": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "test=0\noption=1\n",
+        "stderr": "../p.sh: line 6: syntax error near unexpected token `('\n../p.sh: line 6: `printf '%s' @(oat|rye)'\n",
+        "status": 2
+      },
+      "bash": {
+        "stdout": "test=0\noption=1\n",
+        "stderr": "../p.sh: line 6: syntax error near unexpected token `('\n../p.sh: line 6: `printf '%s' @(oat|rye)'\n",
+        "status": 2
+      },
+      "sha256": "3ac3ae0454c1e804036621fd9380f726b35abba4e48c3fcd709ffd86c2e3749e"
+    },
+    "F28-off-after-command": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "before\n",
+        "stderr": "../p.sh: line 3: syntax error near unexpected token `('\n../p.sh: line 3: `printf '%s\\n' src/!(temp)/*.o'\n",
+        "status": 2
+      },
+      "bash": {
+        "stdout": "before\n",
+        "stderr": "../p.sh: line 3: syntax error near unexpected token `('\n../p.sh: line 3: `printf '%s\\n' src/!(temp)/*.o'\n",
+        "status": 2
+      },
+      "sha256": "f49d72c575928d79ec7c0e73431bf2361fe4e15efc2068474dc8d79eb0a67718"
+    },
+    "F29-disabled-dynamic-star": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "..MM",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "..MM",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "aededf51c7928ecc3554489ddc1797436c57b9f7dd09ac26896c0f0170a2d181"
+    },
+    "F30-indirect-substitution": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "berrry\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "berrry\n",
+        "stderr": "",
+        "status": 0
+      },
+      "sha256": "2fd3e1296fcd0a37ef944dd08811f469f80690369aafc06bc0de9f6df9d1673b"
+    },
+    "F31-subshell-enable": {
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "+(t)\n",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": "../p.sh: line 3: syntax error near unexpected token `('\n../p.sh: line 3: `printf '%s\\n' +(t)'\n",
+        "status": 2
+      },
+      "sha256": "b51497c543c3bb91f55cd7bb2c72f40d57603cbbb12966f046d97a34d7fb2402",
+      "minimum": {
+        "script": "(shopt -s extglob)\n>+()\n",
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "",
+          "stderr": "",
+          "status": 0
+        },
+        "bash": {
+          "stdout": "",
+          "stderr": "../p.sh: line 2: syntax error near unexpected token `('\n../p.sh: line 2: `>+()'\n",
+          "status": 2
+        }
+      },
+      "focused": {
+        "script": "(shopt -s extglob)\necho +(x)\n",
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout": "+(x)\n",
+          "stderr": "",
+          "status": 0
+        },
+        "bash": {
+          "stdout": "",
+          "stderr": "../p.sh: line 2: syntax error near unexpected token `('\n../p.sh: line 2: `echo +(x)'\n",
+          "status": 2
+        }
+      }
+    },
+    "F32-off-inside-function": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "",
+        "stderr": "../p.sh: line 4: syntax error near unexpected token `('\n../p.sh: line 4: `printf '%s\\n' @(x|y)'\n",
+        "status": 2
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": "../p.sh: line 4: syntax error near unexpected token `('\n../p.sh: line 4: `printf '%s\\n' @(x|y)'\n",
+        "status": 2
+      },
+      "sha256": "94e8afd5503769a68c4c2179b935a7043fc380a6e6562afba797e5329f157d6a"
+    },
+    "F33-off-inside-braces": {
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "",
+        "stderr": "../p.sh: line 3: syntax error near unexpected token `('\n../p.sh: line 3: `printf '%s\\n' @(x|y)'\n",
+        "status": 2
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": "../p.sh: line 3: syntax error near unexpected token `('\n../p.sh: line 3: `printf '%s\\n' @(x|y)'\n",
+        "status": 2
+      },
+      "sha256": "e631de75e89863b1cb83bbaf49f7f3135fb7398d2a69b26417a06e41b5a97453"
+    }
+  }
+}
