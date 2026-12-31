@@ -35,6 +35,10 @@ def body(path, signature, replacement):
 def diagnostic(src):
     path = src / "executor/path"
     spawn = path / "command_spawn"
+    # On Windows the command holds the resolver's program. The Unix-only
+    # exec_name arm may instead use the word as typed, changing get_program().
+    replace_once(spawn / "mod.rs", "Some(name) if cfg!(unix) && name.contains('/')",
+                 "Some(name) if false && name.contains('/')")
     choose = spawn / "shebang_and_winuxcmd.rs"
     clean = path / "clean_windows_env.rs"
     env = src / "executor/external_inner"
