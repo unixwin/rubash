@@ -49,6 +49,7 @@ impl Executor {
         mode: TypeDescribeMode,
         force_path: bool,
         skip_functions: bool,
+        absolute_slash: bool,
         stdout: &mut W,
     ) -> Result<bool, ExecuteError>
     where
@@ -162,17 +163,27 @@ impl Executor {
         }
 
         if let Some(path) = self.command_path(name, force_path) {
-            // GNU builtins/type.def describe_command (disk-file branch):
-            // a slash-bearing name is reported verbatim, never absolutized
-            // (absolute_program => savestring(pathname); relative slash
-            // names likewise print as given). The resolved absolute path
-            // stays the execution answer; only the display spelling is the
-            // argument itself. A3-R58B.
-            let display: &str = if name.contains('/') { name } else { &path };
-            // rubash#3372 face 3: the display's byte spelling — the
-            // resolved path prints its raw bytes, not the folded
-            // string's UTF-8 re-encoding.
-            let display_bytes = describe_display_bytes(display, name, &name_bytes);
+            // B19: command -V and POSIX command -v use sh_makepath's
+            // MP_DOCWD | MP_RMDOT spelling. Preserve the operand bytes
+            // and symlinks, including /bin/sh on merged-/usr systems.
+            let display_bytes = if !name.contains('/') {
+                describe_display_bytes(&path, name, &name_bytes)
+            } else if absolute_slash
+                && !name.starts_with('/')
+                && !std::path::Path::new(name).is_absolute()
+            {
+                let cwd = self.shell_state.logical_cwd.clone().unwrap_or_else(|| {
+                    super::path::shell_pwd_display_path(&self.shell_state.cwd.to_string_lossy())
+                });
+                let mut bytes = cwd.into_bytes();
+                if !bytes.ends_with(b"/") {
+                    bytes.push(b'/');
+                }
+                bytes.extend_from_slice(name_bytes.strip_prefix(b"./").unwrap_or(&name_bytes));
+                bytes
+            } else {
+                name_bytes.clone()
+            };
             match mode {
                 TypeDescribeMode::Verbose => {
                     if crate::builtins::hash::phash_search(&self.shell_state.env_vars, name)

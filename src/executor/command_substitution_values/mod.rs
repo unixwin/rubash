@@ -125,19 +125,21 @@ impl Executor {
             self.last_command_substitution_status.set(Some(0));
             return Some(String::new());
         }
+        let absolute = mode == TypeDescribeMode::Verbose || self.posix_mode_enabled();
         for name in names {
             let name = self.expand_word(name);
-            match self.describe_name_with_io(&name, mode, use_standard_path, false, &mut stdout) {
+            match self.describe_name_with_io(
+                &name,
+                mode,
+                use_standard_path,
+                false,
+                absolute,
+                &mut stdout,
+            ) {
                 Ok(true) => any_found = true,
-                // command.def:115-117: the per-operand "not found" diagnostic
-                // belongs to -V only, and GNU routes it to the shell's stderr
-                // even from inside a substitution (oracle probe:
-                // `$(command -V echo nosuch)` captures the description while
-                // `command: nosuch: not found` reaches stderr). eprintln! is
-                // this file's established carrier for expansion-time stderr
-                // (the `cat` shortcut above the describe call).
+                // Keep misses on the shell's stderr, outside the capture.
                 Ok(false) => {
-                    if mode == TypeDescribeMode::Verbose {
+                    if absolute {
                         eprintln!("{}command: {name}: not found", self.diagnostic_prefix());
                     }
                 }

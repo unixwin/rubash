@@ -66,3 +66,28 @@ fn type_p_and_command_v_slash_names_stay_verbatim() {
     assert_eq!(stdout, "./bin/mycmd\n./bin/mycmd\nrc=0\n");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[cfg(unix)]
+#[test]
+fn command_verbose_and_posix_v_use_absolute_slash_names_and_report_misses() {
+    let dir = fixture_dir("absolute");
+    let (stdout, stderr, code) = rubash_in(
+        &dir,
+        "command -V ./bin/mycmd; command -v ./missing; set -o posix; \
+         command -v ./missing bin/mycmd 2>&1; echo rc=$?; \
+         hit=$(command -v ./bin/mycmd); echo \"$hit\"; command -v ./missing",
+    );
+    let path = dir.join("bin/mycmd");
+    let path = path.display();
+    let miss = format!(
+        "{}: line 1: command: ./missing: not found\n",
+        env!("CARGO_BIN_EXE_rubash")
+    );
+    assert_eq!(
+        stdout,
+        format!("./bin/mycmd is {path}\n{miss}{path}\nrc=0\n{path}\n")
+    );
+    assert_eq!(stderr, miss);
+    assert_eq!(code, Some(1));
+    let _ = std::fs::remove_dir_all(&dir);
+}

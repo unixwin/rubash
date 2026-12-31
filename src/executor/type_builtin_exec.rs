@@ -146,7 +146,7 @@ impl Executor {
             let found = if all {
                 self.describe_name_all_with_io(name, mode, force_path, skip_functions, stdout)?
             } else {
-                self.describe_name_with_io(name, mode, force_path, skip_functions, stdout)?
+                self.describe_name_with_io(name, mode, force_path, skip_functions, false, stdout)?
             };
             if !found {
                 status = 1;

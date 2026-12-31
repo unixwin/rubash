@@ -13,11 +13,11 @@ impl Executor {
         cmd: &CommandNode,
     ) -> Result<bool, ExecuteError> {
         let args = &cmd.words[1..];
-        // Fast path for single-flag `command -v <name...>` (never writes stderr):
-        // skips `OrderedOutputLog`, `BuiltinOpt`, and `discard` Vec allocation.
+        // Non-POSIX -v never writes stderr. POSIX misses need the
+        // ordered log below when stderr and stdout share a destination.
         if let Some((mode, use_standard_path, first_name)) = fast_parse_command_describe_args(args)
         {
-            if mode == TypeDescribeMode::Reusable {
+            if mode == TypeDescribeMode::Reusable && !self.posix_mode_enabled() {
                 let mut stdout: Vec<u8> = Vec::new();
                 let mut stderr: Vec<u8> = Vec::new();
                 self.run_command_describe_loop(
@@ -139,14 +139,15 @@ impl Executor {
         // below/elsewhere, so this loop must not double as it: the old
         // shared "any miss sets status 1" made `command -v echo nosuch`
         // return 1 while GNU returns 0.
+        let absolute = mode == TypeDescribeMode::Verbose || self.posix_mode_enabled();
         let mut any_found = false;
         for name in names {
             if !use_standard_path && !name.contains('/') && !name.contains('\\') {
                 crate::builtins::hash::bump_hashed_path_hit(&mut self.shell_state.env_vars, name);
             }
-            if self.describe_name_with_io(name, mode, false, false, stdout)? {
+            if self.describe_name_with_io(name, mode, false, false, absolute, stdout)? {
                 any_found = true;
-            } else if mode == TypeDescribeMode::Verbose {
+            } else if absolute {
                 writeln!(
                     stderr,
                     "{}command: {name}: not found",
