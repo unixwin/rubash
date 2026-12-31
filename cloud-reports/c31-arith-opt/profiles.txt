@@ -116,14 +116,14 @@ CPU           CPU
 0.008   0.23  0.172   4.98   <rubash::executor::arithmetic::parser::ConditionalArithParser>::lvalue_value
 0.      0.    0.211   6.11   rubash::executor::arrays::storage::indexed_array_entries
 
-Caller attribution for format_indexed_array_storage (percent of this function)
+Caller attribution for format_indexed_array_storage (percent of this function, * marks self)
 Attr. Total    Name
 CPU
  sec.      %
 0.085  42.08   <rubash::executor::Executor>::reconcile_pipestatus_mirror
 0.082  40.59   <rubash::executor::Executor>::set_pipestatus::<[i32; 1]>
 0.035  17.33   rubash::executor::arithmetic::sync_arith_writes_to_shell_state
-0.046  22.77
+0.046  22.77  *rubash::executor::arrays::storage::format_indexed_array_storage
 
 name-update-1200000
 *** Collector Warning: Blocking SIGPROF ignored while in use for collection
@@ -164,14 +164,14 @@ CPU            CPU
  0.008   0.07   0.284   2.61   <rubash::executor::Executor>::reconcile_pipestatus_mirror
  0.004   0.04   0.648   5.95   rubash::executor::arrays::storage::indexed_array_entries
 
-Caller attribution for format_indexed_array_storage (percent of this function)
+Caller attribution for format_indexed_array_storage (percent of this function, * marks self)
 Attr. Total     Name
 CPU
   sec.      %
  0.276  46.00   <rubash::executor::Executor>::set_pipestatus::<[i32; 1]>
  0.208  34.67   <rubash::executor::Executor>::reconcile_pipestatus_mirror
  0.116  19.33   rubash::executor::arithmetic::sync_arith_writes_to_shell_state
- 0.128  21.33
+ 0.128  21.33  *rubash::executor::arrays::storage::format_indexed_array_storage
 
 Separate runs with RUBASH_EXEC_PROFILE=1 and 40000 iterations
 
