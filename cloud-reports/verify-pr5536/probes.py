@@ -81,6 +81,10 @@ history
 history -w saved
 """, {"early": "#86400\na\n#946684800\nb\n#1000000000\nc\n#1234567890\nd\n",
        "late": "#1704067200\ne\n"}),
+    "six_digit_boundary": ("""HISTSIZE=4
+history -r wide
+history 3
+""", {"wide": "x\n" * 99998 + "under\nedge\nover\n"}),
     "fc_after_shrink": ("""history -r numbers
 HISTSIZE=3
 history -s seven
