@@ -1,0 +1,233 @@
+Rubash 305f14c0d (release) on CPU 4, GNU gprofng 2.44
+Extracts from gprofng display text -header -functions and -callers-callees.
+Function rows include the top 12 by self time and selected paths from the dossier.
+Use the percentage columns. The reported seconds use the requested timer interval.
+Times of first and last clock samples below are relative to the run event.
+Collector warnings are retained. Some stacks stop short of their callers.
+
+subscript-1000000
+*** Collector Warning: Blocking SIGPROF ignored while in use for collection
+*** Collector Warning: Collection interval timer period was changed (1000 -> 0); profile data may be unreliable
+Target command (64-bit): '/workspace/rubash/target/release/rubash /workspace/rubash/cloud-reports/c31-arith-opt/subscript.sh 1000000'
+  Clock-profiling, interval = 1000 microsecs.
+3724 samples, first 0.004271 s, last 15.080930 s, exit 15.084051 s, median spacing 4.000 ms
+
+Functions sorted by metric: Exclusive Total CPU Time
+
+Excl. Total   Incl. Total    Name
+CPU           CPU
+ sec.      %   sec.      %
+3.724 100.00  3.724 100.00   <Total>
+0.487  13.08  0.487  13.08   <static>@0x161e67 (<libc.so.6>)
+0.225   6.04  0.254   6.82   <hashbrown::map::HashMap<alloc::string::String, alloc::string::String, rustc_hash::FxBuildHasher>>::get::<str>
+0.132   3.54  0.157   4.22   rubash::executor::expand_braced_ops::split::split_once_outside_subscript_impl
+0.128   3.44  0.177   4.75   free
+0.126   3.38  0.172   4.62   malloc
+0.107   2.87  0.109   2.93   <static>@0x9fc63 (<libc.so.6>)
+0.099   2.66  0.099   2.66   rubash::executor::arrays::storage::skip_matched_pair_end
+0.093   2.50  0.196   5.26   <&str as core::str::pattern::Pattern>::is_contained_in
+0.085   2.28  0.493  13.24   rubash::executor::arithmetic::seed_arith_scratch_env
+0.077   2.07  0.077   2.07   rubash::executor::expand_word::skip_diag_dollar_brace
+0.066   1.77  0.079   2.12   <hashbrown::map::HashMap<alloc::string::String, rubash::shell::var_table::VarAttrs, rustc_hash::FxBuildHasher>>::get::<str>
+0.061   1.64  0.512  13.75   <rubash::executor::Executor>::expand_assignment_value_inner
+0.054   1.45  0.525  14.10   <rubash::executor::Executor>::parameter_expansion_error_in_word_context_with_raw_and_defer
+0.036   0.97  0.599  16.08   <rubash::executor::Executor>::parameter_expansion_error_scanned
+0.032   0.86  0.513  13.78   <rubash::executor::Executor>::array_element_parameter_value
+0.025   0.67  1.577  42.35   <rubash::executor::Executor>::execute_empty_words_command_inner
+0.018   0.48  0.070   1.88   rubash::executor::arithmetic::sync_arith_writes_to_shell_state
+0.017   0.46  0.115   3.09   <rubash::executor::Executor>::eval_arithmetic_command_value_with_flags
+0.012   0.32  0.360   9.67   <rubash::executor::Executor>::eval_indexed_subscript_deferred
+0.009   0.24  0.697  18.72   <rubash::executor::Executor>::expand_assignment_value_with_raw
+0.006   0.16  0.015   0.40   <rubash::executor::Executor>::set_pipestatus::<[i32; 1]>
+0.006   0.16  0.071   1.91   rubash::executor::arithmetic::eval_mutable_arith_result
+0.004   0.11  0.614  16.49   rubash::executor::arithmetic::eval_conditional_arith_value_categorized_with_writes_and_state
+
+subscript-800000
+*** Collector Warning: Blocking SIGPROF ignored while in use for collection
+*** Collector Warning: Collection interval timer period was changed (4000 -> 0); profile data may be unreliable
+Target command (64-bit): '/workspace/rubash/target/release/rubash /workspace/rubash/cloud-reports/c31-arith-opt/subscript.sh 800000'
+  Clock-profiling, interval = 4000 microsecs.
+2766 samples, first 0.007778 s, last 12.928357 s, exit 12.931922 s, median spacing 4.015 ms
+
+Functions sorted by metric: Exclusive Total CPU Time
+
+Excl. Total    Incl. Total     Name
+CPU            CPU
+  sec.      %    sec.      %
+11.064 100.00  11.064 100.00   <Total>
+ 1.420  12.83   1.420  12.83   <static>@0x161e67 (<libc.so.6>)
+ 0.740   6.69   0.816   7.38   <hashbrown::map::HashMap<alloc::string::String, alloc::string::String, rustc_hash::FxBuildHasher>>::get::<str>
+ 0.408   3.69   0.484   4.37   rubash::executor::expand_braced_ops::split::split_once_outside_subscript_impl
+ 0.360   3.25   0.464   4.19   free
+ 0.356   3.22   0.480   4.34   malloc
+ 0.340   3.07   1.452  13.12   rubash::executor::arithmetic::seed_arith_scratch_env
+ 0.332   3.00   0.332   3.00   rubash::executor::arrays::storage::skip_matched_pair_end
+ 0.264   2.39   0.264   2.39   <static>@0x9fc63 (<libc.so.6>)
+ 0.236   2.13   0.568   5.13   <&str as core::str::pattern::Pattern>::is_contained_in
+ 0.184   1.66   0.200   1.81   <hashbrown::map::HashMap<alloc::string::String, rubash::shell::var_table::VarAttrs, rustc_hash::FxBuildHasher>>::get::<str>
+ 0.184   1.66   0.184   1.66   rubash::executor::expand_word::skip_diag_dollar_brace
+ 0.176   1.59   1.428  12.91   <rubash::executor::Executor>::expand_assignment_value_inner
+ 0.168   1.52   1.600  14.46   <rubash::executor::Executor>::parameter_expansion_error_in_word_context_with_raw_and_defer
+ 0.112   1.01   4.556  41.18   <rubash::executor::Executor>::execute_empty_words_command_inner
+ 0.060   0.54   1.376  12.44   <rubash::executor::Executor>::array_element_parameter_value
+ 0.056   0.51   0.340   3.07   <rubash::executor::Executor>::eval_arithmetic_command_value_with_flags
+ 0.056   0.51   0.192   1.74   rubash::executor::arithmetic::sync_arith_writes_to_shell_state
+ 0.052   0.47   1.020   9.22   <rubash::executor::Executor>::eval_indexed_subscript_deferred
+ 0.052   0.47   1.772  16.02   <rubash::executor::Executor>::parameter_expansion_error_scanned
+ 0.048   0.43   0.268   2.42   rubash::executor::arithmetic::eval_mutable_arith_result
+ 0.032   0.29   1.940  17.53   <rubash::executor::Executor>::expand_assignment_value_with_raw
+ 0.024   0.22   0.068   0.61   <rubash::executor::Executor>::set_pipestatus::<[i32; 1]>
+ 0.      0.     1.868  16.88   rubash::executor::arithmetic::eval_conditional_arith_value_categorized_with_writes_and_state
+
+name-update-1500000
+*** Collector Warning: Blocking SIGPROF ignored while in use for collection
+*** Collector Warning: Collection interval timer period was changed (1000 -> 0); profile data may be unreliable
+Target command (64-bit): '/workspace/rubash/target/release/rubash /workspace/rubash/cloud-reports/c31-arith-opt/name-update.sh 1500000'
+  Clock-profiling, interval = 1000 microsecs.
+3455 samples, first 0.005137 s, last 14.184816 s, exit 14.190074 s, median spacing 4.000 ms
+
+Functions sorted by metric: Exclusive Total CPU Time
+
+Excl. Total   Incl. Total    Name
+CPU           CPU
+ sec.      %   sec.      %
+3.455 100.00  3.455 100.00   <Total>
+0.316   9.15  0.316   9.15   <static>@0x161e67 (<libc.so.6>)
+0.219   6.34  0.287   8.31   malloc
+0.204   5.90  0.256   7.41   free
+0.160   4.63  0.216   6.25   <static>@0x9fc63 (<libc.so.6>)
+0.114   3.30  0.126   3.65   <hashbrown::map::HashMap<alloc::string::String, rubash::shell::var_table::VarAttrs, rustc_hash::FxBuildHasher>>::get::<str>
+0.092   2.66  0.115   3.33   <hashbrown::map::HashMap<alloc::string::String, alloc::string::String, rustc_hash::FxBuildHasher>>::get::<str>
+0.091   2.63  1.976  57.19   <rubash::executor::Executor>::eval_arithmetic_command_value_with_flags
+0.071   2.05  0.071   2.05   getpid
+0.063   1.82  2.315  67.00   <rubash::executor::Executor>::execute_ast_inner_body
+0.056   1.62  0.559  16.18   rubash::executor::arithmetic::sync_arith_writes_to_shell_state
+0.054   1.56  0.057   1.65   <hashbrown::map::HashMap<alloc::string::String, (), rustc_hash::FxBuildHasher>>::remove_entry::<str>
+0.054   1.56  0.054   1.56   rubash::executor::arithmetic::assignment_operator_at
+0.046   1.33  0.202   5.85   rubash::executor::arrays::storage::format_indexed_array_storage
+0.032   0.93  0.162   4.69   <rubash::executor::Executor>::set_pipestatus::<[i32; 1]>
+0.026   0.75  1.150  33.29   rubash::executor::arithmetic::eval_mutable_arith_result
+0.024   0.69  1.083  31.35   rubash::executor::arithmetic::parser::expression::parse_assignment_with::<rubash::executor::arithmetic::parser::ConditionalArithParser>
+0.015   0.43  0.308   8.91   rubash::executor::arrays::arith_writes::arith_write_element
+0.013   0.38  0.395  11.43   <rubash::executor::arithmetic::parser::ConditionalArithParser>::assign_lvalue_precaptured
+0.012   0.35  0.177   5.12   <rubash::executor::arithmetic::parser::ConditionalArithParser>::eval_subscript_index
+0.009   0.26  1.552  44.92   <rubash::executor::Executor>::execute_arithmetic_command
+0.009   0.26  0.128   3.70   <rubash::executor::Executor>::reconcile_pipestatus_mirror
+0.008   0.23  0.172   4.98   <rubash::executor::arithmetic::parser::ConditionalArithParser>::lvalue_value
+0.      0.    0.211   6.11   rubash::executor::arrays::storage::indexed_array_entries
+
+Caller attribution for format_indexed_array_storage (percent of this function)
+Attr. Total    Name
+CPU
+ sec.      %
+0.085  42.08   <rubash::executor::Executor>::reconcile_pipestatus_mirror
+0.082  40.59   <rubash::executor::Executor>::set_pipestatus::<[i32; 1]>
+0.035  17.33   rubash::executor::arithmetic::sync_arith_writes_to_shell_state
+0.046  22.77
+
+name-update-1200000
+*** Collector Warning: Blocking SIGPROF ignored while in use for collection
+*** Collector Warning: Collection interval timer period was changed (4000 -> 0); profile data may be unreliable
+Target command (64-bit): '/workspace/rubash/target/release/rubash /workspace/rubash/cloud-reports/c31-arith-opt/name-update.sh 1200000'
+  Clock-profiling, interval = 4000 microsecs.
+2721 samples, first 0.007442 s, last 11.627704 s, exit 11.628425 s, median spacing 4.002 ms
+
+Functions sorted by metric: Exclusive Total CPU Time
+
+Excl. Total    Incl. Total     Name
+CPU            CPU
+  sec.      %    sec.      %
+10.884 100.00  10.884 100.00   <Total>
+ 1.228  11.28   1.228  11.28   <static>@0x161e67 (<libc.so.6>)
+ 0.680   6.25   0.780   7.17   malloc
+ 0.580   5.33   0.724   6.65   free
+ 0.420   3.86   0.556   5.11   <static>@0x9fc63 (<libc.so.6>)
+ 0.344   3.16   0.344   3.16   getpid
+ 0.312   2.87   0.452   4.15   <hashbrown::map::HashMap<alloc::string::String, alloc::string::String, rustc_hash::FxBuildHasher>>::get::<str>
+ 0.296   2.72   0.360   3.31   <hashbrown::map::HashMap<alloc::string::String, rubash::shell::var_table::VarAttrs, rustc_hash::FxBuildHasher>>::get::<str>
+ 0.284   2.61   6.308  57.96   <rubash::executor::Executor>::eval_arithmetic_command_value_with_flags
+ 0.180   1.65   0.248   2.28   <rubash::executor::Executor>::expand_arithmetic_assoc_subscripts
+ 0.176   1.62   0.188   1.73   <hashbrown::map::HashMap<alloc::string::String, (), rustc_hash::FxBuildHasher>>::remove_entry::<str>
+ 0.168   1.54   0.168   1.54   <core::iter::adapters::filter_map::FilterMap<core::str::iter::Split<rubash::executor::arrays::storage::rendered_array_items::{closure#1}>, rubash::executor::arrays::storage::rendered_array_items::{closure#2}> as core::iter::traits::iterator::Iterator>::next
+ 0.160   1.47   7.368  67.70   <rubash::executor::Executor>::execute_ast_inner_body
+ 0.144   1.32   0.144   1.32   rubash::executor::arithmetic::assignment_operator_at
+ 0.144   1.32   1.792  16.46   rubash::executor::arithmetic::sync_arith_writes_to_shell_state
+ 0.140   1.29   3.660  33.63   rubash::executor::arithmetic::eval_mutable_arith_result
+ 0.128   1.18   0.600   5.51   rubash::executor::arrays::storage::format_indexed_array_storage
+ 0.112   1.03   3.420  31.42   rubash::executor::arithmetic::parser::expression::parse_assignment_with::<rubash::executor::arithmetic::parser::ConditionalArithParser>
+ 0.108   0.99   0.476   4.37   <rubash::executor::Executor>::set_pipestatus::<[i32; 1]>
+ 0.056   0.51   0.988   9.08   rubash::executor::arrays::arith_writes::arith_write_element
+ 0.052   0.48   0.620   5.70   <rubash::executor::arithmetic::parser::ConditionalArithParser>::eval_subscript_index
+ 0.032   0.29   0.556   5.11   <rubash::executor::arithmetic::parser::ConditionalArithParser>::lvalue_value
+ 0.028   0.26   4.968  45.64   <rubash::executor::Executor>::execute_arithmetic_command
+ 0.016   0.15   1.232  11.32   <rubash::executor::arithmetic::parser::ConditionalArithParser>::assign_lvalue_precaptured
+ 0.008   0.07   0.284   2.61   <rubash::executor::Executor>::reconcile_pipestatus_mirror
+ 0.004   0.04   0.648   5.95   rubash::executor::arrays::storage::indexed_array_entries
+
+Caller attribution for format_indexed_array_storage (percent of this function)
+Attr. Total     Name
+CPU
+  sec.      %
+ 0.276  46.00   <rubash::executor::Executor>::set_pipestatus::<[i32; 1]>
+ 0.208  34.67   <rubash::executor::Executor>::reconcile_pipestatus_mirror
+ 0.116  19.33   rubash::executor::arithmetic::sync_arith_writes_to_shell_state
+ 0.128  21.33
+
+Separate runs with RUBASH_EXEC_PROFILE=1 and 40000 iterations
+
+subscript
+40000 17
+[exec-profile] commands=40004 total=1134.2ms linecmd=3.0ms heredoc=1.6ms scans=0.0ms dispatch=1118.6ms empty=469.3ms expand=0.3ms matcmd=2.0ms for_test=20.1ms for_body=550.0ms for_update=47.7ms jobs=4.7ms chain=14.0ms
+name-update
+40000 2 3 5 800020007 11 13 17 19
+[exec-profile] commands=40005 total=674.1ms linecmd=2.5ms heredoc=2.1ms scans=0.0ms dispatch=658.4ms empty=0.1ms expand=9.1ms matcmd=0.6ms for_test=19.4ms for_body=329.7ms for_update=34.1ms jobs=4.2ms chain=9.8ms
+fixed
+40000 7
+[exec-profile] commands=40004 total=223.1ms linecmd=3.4ms heredoc=1.5ms scans=0.0ms dispatch=209.0ms empty=27.8ms expand=0.0ms matcmd=0.2ms for_test=16.1ms for_body=106.0ms for_update=31.0ms jobs=5.1ms chain=11.2ms
+update
+40000 99985002 99990003 99995005 100000007 100005011 100010013 100015017 100020019
+[exec-profile] commands=40004 total=579.9ms linecmd=1.7ms heredoc=1.4ms scans=0.0ms dispatch=566.8ms empty=0.1ms expand=0.1ms matcmd=0.2ms for_test=12.2ms for_body=290.0ms for_update=34.7ms jobs=5.3ms chain=13.2ms
+literal-update
+40000 2 3 5 800020007 11 13 17 19
+[exec-profile] commands=40004 total=652.0ms linecmd=4.3ms heredoc=6.5ms scans=0.0ms dispatch=630.1ms empty=0.1ms expand=0.2ms matcmd=0.1ms for_test=13.5ms for_body=327.4ms for_update=37.1ms jobs=5.2ms chain=12.8ms
+counter-expr
+40000
+[exec-profile] commands=80005 total=295.2ms linecmd=14.7ms heredoc=4.9ms scans=0.0ms dispatch=250.9ms empty=0.2ms expand=0.0ms matcmd=0.2ms for_test=0.0ms for_body=0.0ms for_update=0.0ms jobs=9.7ms chain=32.3ms
+counter
+40000
+[exec-profile] commands=7 total=0.4ms linecmd=0.0ms heredoc=0.0ms scans=0.0ms dispatch=0.4ms empty=0.0ms expand=0.0ms matcmd=0.2ms for_test=0.0ms for_body=0.0ms for_update=0.0ms jobs=0.0ms chain=0.0ms
+wrapped
+40000 17
+[exec-profile] commands=40004 total=369.3ms linecmd=3.6ms heredoc=2.7ms scans=0.0ms dispatch=352.5ms empty=97.0ms expand=0.5ms matcmd=0.3ms for_test=16.5ms for_body=171.2ms for_update=36.0ms jobs=4.4ms chain=13.8ms
+
+Separate runs with RUBASH_DEBUG_ARITH=1 and 100 iterations (sort | uniq -c)
+
+subscript
+      1 100 5
+    100 ARITH-INPUT: "(i * 5 + 3) & 7"
+      1 ARITH-INPUT: "i=0"
+name-update
+      1 100 2 3 5 5057 11 13 17 19
+    100 ARITH-INPUT: " a[k] += i + 1 "
+      1 ARITH-INPUT: "i=0"
+    100 ARITH-INPUT: "k"
+fixed
+      1 100 7
+      1 ARITH-INPUT: "i=0"
+update
+      1 100 639 653 668 683 599 613 629 643
+    100 ARITH-INPUT: " a[i & 7] += i + 1 "
+    100 ARITH-INPUT: "i & 7"
+      1 ARITH-INPUT: "i=0"
+literal-update
+      1 100 2 3 5 5057 11 13 17 19
+    100 ARITH-INPUT: " a[3] += i + 1 "
+    100 ARITH-INPUT: "3"
+      1 ARITH-INPUT: "i=0"
+counter-expr
+      1 100
+counter
+      1 100
+wrapped
+      1 100 5
+      1 ARITH-INPUT: "i=0"

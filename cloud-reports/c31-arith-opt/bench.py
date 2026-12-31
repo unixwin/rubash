@@ -59,9 +59,11 @@ def launch(shell, name, n, check):
     return elapsed
 
 
-def measure(n, reps, cpu):
+def measure(n, reps, cpu, index_probe):
     os.sched_setaffinity(0, {cpu})
     cases = expected(n)
+    if index_probe:
+        cases = {name: cases["subscript"] for name in ("subscript", "wrapped")}
     meta = {}
     for shell, path in SHELLS.items():
         version = subprocess.check_output([path, "--version"], env=ENV, text=True)
@@ -115,6 +117,8 @@ if __name__ == "__main__":
     parser.add_argument("--iterations", type=int, default=20000)
     parser.add_argument("--reps", type=int, default=7)
     parser.add_argument("--cpu", type=int, default=max(os.sched_getaffinity(0)))
+    parser.add_argument("--index-probe", action="store_true",
+                        help="only compare bare and explicitly expanded array indices")
     files = parser.add_mutually_exclusive_group()
     files.add_argument("--save", type=Path)
     files.add_argument("--show", type=Path)
@@ -124,7 +128,7 @@ if __name__ == "__main__":
     else:
         if args.iterations <= 0 or args.reps <= 0:
             parser.error("iterations and reps must be positive")
-        data = measure(args.iterations, args.reps, args.cpu)
+        data = measure(args.iterations, args.reps, args.cpu, args.index_probe)
         if args.save:
             args.save.write_text(json.dumps(data, indent=2) + "\n")
     summarize(data)
