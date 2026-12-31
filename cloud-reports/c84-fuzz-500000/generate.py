@@ -43,7 +43,7 @@ class Grammar:
             key += self.pick("[@]", "[*]", "[0]", "[1]")
         return "${#" + key + "}"
 
-    # Numeric leaves are safe divisors only after an explicit nonzero bound.
+    # Keep recursive numeric operands separate from arbitrary shell words.
     def number(self, depth):
         kind = self.rng.randrange(11 if depth else 4)
         if kind == 0:
@@ -101,7 +101,9 @@ class Grammar:
         elif kind == 5:
             op = self.pick("#", "##", "%", "%%") + self.pattern("a*", "*a", "[aA]?")
         elif kind == 6:
-            op = ": " + (self.pick("-1", "1", "") or self.arith(1)) + ":" + (self.pick("1", "2", "") or self.arith(1))
+            offset = self.pick("-1", "1", "") or self.arith(1)
+            size = self.pick("1", "2", "") or self.arith(1)
+            op = ": " + offset + ":" + size
         else:
             op = self.pick("/", "//", "/#", "/%") + self.pattern("a", "[ab]", "?")
             op += "/" + (self.arith(1) if self.rng.randrange(5) == 0 else self.pick("X", "<&>", "", "${n:-Z}"))
@@ -121,13 +123,13 @@ class Grammar:
         if kind == 0:
             self.features.add("parameter")
             pattern = "$" + self.var("g")
-        if kind == 1:
+        elif kind == 1:
             pattern = "${u:-" + pattern + "}"
             self.features.add("parameter")
-        if kind == 2:
+        elif kind == 2:
             pattern = self.pick("?", "a*", "[ab]") + "$((" + self.number(1) + " % 2 + 1))"
             self.features.add("arithmetic")
-        if kind == 3:
+        elif kind == 3:
             self.features.add("command substitution")
             self.features.add("parameter")
             pattern = '$(printf %s "' + "$" + self.var("g") + '")'
@@ -193,17 +195,17 @@ class Grammar:
         elif kind == 6:
             body = "for i in " + self.args(depth) + r"""; do printf '<%s>\n' "$i"; done"""
         elif kind == 7:
-            body = "b=(" + self.args(depth) + ')\n' + r"""printf '%s\n' "${#b[@]}" "${b[@]}""" + '"'
+            body = "b=(" + self.args(depth) + ')\n' + r'''printf '%s\n' "${#b[@]}" "${b[@]}"'''
         elif kind == 8:
             self.features.add("command substitution")
-            body = 's=$(' + self.print_args(depth) + ')\n' + r"""printf '%s\n' "${s//a/_}""" + '"'
+            body = 's=$(' + self.print_args(depth) + ')\n' + r'''printf '%s\n' "${s//a/_}"'''
         elif kind == 9:
-            body = "set -- " + self.args(depth) + '\n' + r"""printf '%s\n' "$#" "$@""" + '"'
+            body = "set -- " + self.args(depth) + '\n' + r'''printf '%s\n' "$#" "$@"'''
         elif kind == 10:
             body = self.print_args(depth) + " >&2"
         else:
             body = "b=(" + self.args(depth) + ')\n' + '(( ${#b[@]} > ' + self.arith() + ' ))'
-        if kind in (7, 8, 9, 11):
+        if kind in (6, 7, 8, 9, 11) or "$#" in body:
             self.features.add("parameter")
         return "\n".join([*self.setup.values(), body, ""]).encode("ascii")
 
