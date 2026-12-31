@@ -240,6 +240,9 @@ fn run_main() -> i32 {
     // in-process emulation is their only sound model.
     rubash::builtins::exec::enable_real_shell_children();
 
+    // niubash#1517: compound pipeline writers run next to their reader.
+    rubash::builtins::exec::enable_pipeline_shell_writers();
+
     // rubash#4296: this process IS the shell, so the shell-exit
     // sweep may hand deferred procsub bodies to a detached re-exec
     // of this binary (the --internal-procsub-body dispatch below)

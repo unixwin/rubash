@@ -94,10 +94,12 @@ mod process_replacement;
 #[cfg(unix)]
 pub(crate) use process_replacement::replace_process_image;
 pub(crate) use process_replacement::{
-    detached_procsub_finish_enabled, process_replacement_enabled, real_shell_children_enabled,
+    detached_procsub_finish_enabled, pipeline_shell_writers_enabled, process_replacement_enabled,
+    real_shell_children_enabled,
 };
 pub use process_replacement::{
-    enable_detached_procsub_finish, enable_process_replacement, enable_real_shell_children,
+    enable_detached_procsub_finish, enable_pipeline_shell_writers, enable_process_replacement,
+    enable_real_shell_children,
 };
 
 /// rubash#3401 (face 3): the simulated exec wait runs through the

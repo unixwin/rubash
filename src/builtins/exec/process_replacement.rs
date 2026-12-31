@@ -55,6 +55,25 @@ pub(crate) fn real_shell_children_enabled() -> bool {
     REAL_SHELL_CHILDREN_ENABLED.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+/// niubash#1517 host opt-in for concurrent shell writers in a pipeline.
+/// GNU forks every pipeline element before it waits for one
+/// (execute_cmd.c:2620 execute_pipeline). A compound writer in front of a
+/// reader that runs in this shell gets the same from a respawn of this
+/// binary, so an endless writer ends with its reader. A host may opt in if
+/// its binary accepts `-c` and the internal respawn markers. This is separate
+/// from real shell children above (rubash#2345), which also decides how
+/// scripts run: a host such as niubash takes this one without that.
+static PIPELINE_SHELL_WRITERS_ENABLED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+pub fn enable_pipeline_shell_writers() {
+    PIPELINE_SHELL_WRITERS_ENABLED.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub(crate) fn pipeline_shell_writers_enabled() -> bool {
+    PIPELINE_SHELL_WRITERS_ENABLED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// rubash#4296: the shell-exit sweep runs a persistent output
 /// substitution's deferred body synchronously on the exiting thread,
 /// so a body that blocks (or never ends) freezes the exit with no

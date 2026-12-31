@@ -100,6 +100,7 @@ impl AstRunOutcome {
 /// folded into a wrapped rendering keeps the 232 in its text).
 fn is_broken_pipe(error: &crate::executor::ExecuteError) -> bool {
     match error {
+        crate::executor::ExecuteError::BrokenPipe => true,
         crate::executor::ExecuteError::IoError(error) => {
             error.kind() == std::io::ErrorKind::BrokenPipe || error.raw_os_error() == Some(232)
         }

@@ -991,6 +991,13 @@ pub fn create_capture_pipe() -> std::io::Result<(HANDLE, HANDLE)> {
     Ok((read_end, write_end))
 }
 
+/// How many bytes a reader of this pipe could take now. None if unknown.
+pub(crate) fn pipe_bytes_waiting(handle: HANDLE) -> Option<usize> {
+    let mut waiting: libc::c_int = 0;
+    let rc = unsafe { libc::ioctl(handle as libc::c_int, libc::FIONREAD as _, &mut waiting) };
+    (rc == 0).then_some(waiting as usize)
+}
+
 /// Read all bytes currently available without blocking (rubash#169
 /// background-capture drain): flip O_NONBLOCK, read until EAGAIN, restore.
 pub fn read_available(file: &std::fs::File) -> std::io::Result<Vec<u8>> {
