@@ -67,10 +67,16 @@ pub(crate) const SHOPT_OPTIONS: &[&str] = &[
     "xpg_echo",
 ];
 
+// C92: accept this 5.4 option by name and store it in the normal shopt
+// bitmap. Keep the enumerated options (including BASHOPTS) at 5.3.20.
+const KVPAIR_SPLIT: &str = "kvpair_split";
+
+pub(super) fn state_options() -> impl Iterator<Item = &'static str> {
+    SHOPT_OPTIONS.iter().copied().chain([KVPAIR_SPLIT])
+}
+
 pub(super) fn default_state() -> HashSet<String> {
-    SHOPT_OPTIONS
-        .iter()
-        .copied()
+    state_options()
         .filter(|name| default_enabled(name))
         .map(str::to_string)
         .collect()
@@ -139,12 +145,15 @@ pub(crate) fn is_supported_option(name: &str) -> bool {
     shopt_bit(name).is_some()
 }
 
-/// Position of `name` in [`SHOPT_OPTIONS`] — its bit in a shopt state
-/// bitmap. The table is byte-sorted (GNU builtins/shopt.def:178-270
+/// Position of `name` in [`state_options`] — its bit in a shopt state
+/// bitmap. The listed options are byte-sorted (GNU builtins/shopt.def:178-270
 /// shopt_vars[] is alphabetical as well), so this is a binary search
 /// (~6 compares) rather than a linear scan of 63 names; the invariant is
 /// pinned by `shopt_table_is_sorted_and_fits_a_u64`.
 pub(crate) fn shopt_bit(name: &str) -> Option<u32> {
+    if name == KVPAIR_SPLIT {
+        return Some(SHOPT_OPTIONS.len() as u32);
+    }
     SHOPT_OPTIONS
         .binary_search(&name)
         .ok()
@@ -156,8 +165,7 @@ pub(crate) fn shopt_bit(name: &str) -> Option<u32> {
 pub(super) fn default_state_bits() -> u64 {
     static BITS: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
     *BITS.get_or_init(|| {
-        SHOPT_OPTIONS
-            .iter()
+        state_options()
             .enumerate()
             .filter(|(_, name)| default_enabled(name))
             .fold(0u64, |bits, (index, _)| bits | (1u64 << index))
@@ -181,6 +189,7 @@ fn default_enabled(name: &str) -> bool {
             | "globskipdots"
             | "hostcomplete"
             | "interactive_comments"
+            | KVPAIR_SPLIT
             | "patsub_replacement"
             | "progcomp"
             | "promptvars"
@@ -194,7 +203,7 @@ mod tests {
 
     #[test]
     fn shopt_table_is_sorted_and_fits_a_u64() {
-        assert!(SHOPT_OPTIONS.len() <= 64, "shopt bitmaps are u64");
+        assert!(state_options().count() <= 64, "shopt bitmaps are u64");
         for pair in SHOPT_OPTIONS.windows(2) {
             assert!(
                 pair[0] < pair[1],

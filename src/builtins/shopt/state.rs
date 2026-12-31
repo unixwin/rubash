@@ -3,7 +3,7 @@
 use super::{
     bashopts_from_bits, bashopts_value, canonical_shopt_name, compat, compatibility_level,
     default_state, first_set_compat_level, is_compat_flag, level_for_flag, state_bits, support,
-    CHECKHASH, DEFAULT_COMPAT_LEVEL, SHOPT_OPTIONS, SHOPT_STATE, SOURCEPATH, XPG_ECHO,
+    CHECKHASH, DEFAULT_COMPAT_LEVEL, SHOPT_STATE, SOURCEPATH, XPG_ECHO,
 };
 use crate::executor::markers::{DATA_DOLLAR, DATA_DOLLAR_STR};
 use std::collections::{HashMap, HashSet};
@@ -139,7 +139,7 @@ fn set_option_inner(
 
 /// Keep each mirror write, even on a redundant operand: the VarTable write
 /// is observable and a preceding POSIX walk can leave BASHOPTS out of date.
-/// The sorted table gives the same byte order as serialize_state.
+/// The option index also covers named-only options outside BASHOPTS.
 fn store_option_bits(
     env_vars: &mut crate::shell::var_table::VarTable,
     bits: u64,
@@ -158,7 +158,11 @@ fn store_option_bits(
             if !value.is_empty() {
                 value.push(DATA_DOLLAR);
             }
-            value.push_str(SHOPT_OPTIONS[index]);
+            value.push_str(
+                support::state_options()
+                    .nth(index)
+                    .expect("registered shopt bit"),
+            );
             remaining &= remaining - 1;
         }
     }

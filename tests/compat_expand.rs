@@ -1,3 +1,6 @@
+#[path = "compat_expand/c92_expansion_core.rs"]
+mod c92_expansion_core;
+
 #[path = "compat_expand/fuzz_declare_quoted_compound_status.rs"]
 mod fuzz_declare_quoted_compound_status;
 

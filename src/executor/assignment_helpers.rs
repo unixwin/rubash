@@ -163,6 +163,16 @@ pub(in crate::executor) fn append_assoc_value(
         .unwrap_or(false);
 
     if !explicit_subscripts {
+        // GNU devel arrayfunc.c:651 assign_assoc_from_kvlist pairs the
+        // fields of a bare list expansion. Consume the boundaries already
+        // recorded by the expander, so quoted whitespace remains data.
+        // Keep 5.3 pairing for lists of separately supplied words.
+        let tokens = match tokens.as_slice() {
+            [word] if crate::builtins::shopt::option_enabled(env_vars, "kvpair_split") => {
+                split_indexed_tagged_token(word, env_vars.get("IFS").map(String::as_str))
+            }
+            _ => tokens,
+        };
         for pair in tokens.chunks(2) {
             let Some(key) = pair.first() else {
                 continue;
