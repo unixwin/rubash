@@ -298,6 +298,36 @@ fn c_command_err_trap_preserves_failed_bash_command() {
 }
 
 #[test]
+fn c_command_err_trap_runs_before_a_failed_break_leaves_the_loop() {
+    let output = rubash_command()
+        .args(["--noprofile", "--norc", "-c"])
+        .arg("trap 'echo err' ERR; for x in y; do break 0 2>/dev/null; done")
+        .arg("p")
+        .output()
+        .expect("run ERR trap with a pending break");
+
+    assert_eq!(output.stdout, b"err\n");
+    assert_eq!(output.stderr, b"");
+    assert_eq!(output.status.code(), Some(1));
+}
+
+#[test]
+fn c_command_err_trap_loop_cannot_consume_the_pending_break() {
+    let output = rubash_command()
+        .arg("-c")
+        .arg(
+            "trap 'echo $?; for j in z; do break; done; echo end' ERR; \
+             for x in a b; do break 0 2>/dev/null; echo tail; done",
+        )
+        .output()
+        .expect("run a nested loop in ERR");
+
+    assert_eq!(output.stdout, b"1\nend\n");
+    assert_eq!(output.stderr, b"");
+    assert_eq!(output.status.code(), Some(1));
+}
+
+#[test]
 fn c_command_failed_dynamic_varredir_continues_and_does_not_set_variable() {
     let output = rubash_command()
         .arg("-c")

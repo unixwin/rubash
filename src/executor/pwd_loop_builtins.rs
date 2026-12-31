@@ -228,25 +228,17 @@ impl Executor {
             LoopParse::OutOfRange => {
                 diag.flush_with(|| self.diagnostic_prolog());
                 self.write_buffered_builtin_output(cmd, &[], &stderr)?;
-                // GNU break.def:80-91 / continue.def:120-131: even when the
-                // count is out of range, `breaking`/`continuing` is set to
-                // loop_level — the loop STILL unwinds — and the builtin
-                // returns EXECUTION_FAILURE, so the loop's exit status is 1
-                // (rubash#395: the Break unwind resets exit_code at every
-                // loop boundary; the failure status rides the Cell to the
-                // innermost consumer arm). For `continue 0`,
-                // `continuing = loop_level` with a count of 0 effectively
-                // breaks the loop (the rest of the body is skipped and the
-                // loop does not advance to the next iteration), so both
-                // cases return Break.
+                // GNU builtins/break.def:81,126: both builtins set
+                // breaking = loop_level and return EXECUTION_FAILURE.
                 self.break_failure_status.set(Some(1));
                 self.exit_code = 1;
-                if self.debug_action_running && own_loop_depth > 0 {
-                    // rubash#2969: GNU break.def:88 still assigns
-                    // `breaking = loop_level` on the range failure; the
-                    // parked failure status above rides to the consuming
-                    // loop driver (consume_pending_loop_control), exactly
-                    // as it rides ExecuteError::Break today.
+                // B31: an immediate Break would bypass the command's ERR
+                // check (execute_cmd.c:993). Defer the break as for DEBUG
+                // (#2969) so the failing status reaches normal dispatch.
+                let check_err = self.err_trap_armed_sample.get() == Some(true)
+                    && !self.error_trap_running
+                    && self.suppress_errexit == 0;
+                if own_loop_depth > 0 && (self.debug_action_running || check_err) {
                     self.defer_loop_control(LoopControlKind::Break, total_loop_depth);
                     return Ok(());
                 }

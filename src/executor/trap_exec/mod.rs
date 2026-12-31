@@ -3521,6 +3521,16 @@ impl Executor {
         // rubash#3320: GNU trap.c:1324,1200 runs the ERR trap action
         // through _run_trap_internal -> parse_and_execute.
         crate::script_driver::echo_verbose_input_lines(self, &action);
+        // B31 (GNU 5e427bb1, _run_trap_internal): pending loop control
+        // would skip the action at command entry. Keep it and its status
+        // out of reach of loops in the action until dispatch completes.
+        let breaking = std::mem::take(&mut self.shell_state.loop_breaking);
+        let continuing = std::mem::take(&mut self.shell_state.loop_continuing);
+        let break_status = if breaking != 0 {
+            self.break_failure_status.take()
+        } else {
+            None
+        };
         let mut result = self.with_xtrace_indirection(|executor| executor.execute_ast(&ast));
         finish_trap_action_eof(self, trap_eof_diag, &mut result);
         self.resume_alias_streamed(saved_alias_streamed);
@@ -3564,14 +3574,27 @@ impl Executor {
         // so a stray Return here keeps the historical swallow.
         let return_unwind = matches!(result, Err(ExecuteError::Return(_)))
             && (self.shell_state.function_depth + self.source_nest_depth) > 0;
+        // An exit or return abandons the interrupted loop. Restoring its
+        // failure status then would pass it to an unrelated later break.
+        if !exit_unwind && !return_unwind {
+            if breaking != 0 {
+                self.shell_state.loop_breaking = breaking;
+                self.break_failure_status.set(break_status);
+            }
+            if continuing != 0 {
+                self.shell_state.loop_continuing = continuing;
+            }
+        }
         // rubash#1405: `break`/`continue` in the ERR trap action must
         // propagate to the enclosing loop (GNU honors it). The trap runs
         // in the loop's context, so the Break/Continue unwind must reach
         // the loop frame instead of being swallowed.
-        let loop_unwind = matches!(
-            result,
-            Err(ExecuteError::Break(_)) | Err(ExecuteError::Continue(_))
-        );
+        // A break already owed to the enclosing loop takes precedence.
+        let loop_unwind = breaking == 0
+            && matches!(
+                result,
+                Err(ExecuteError::Break(_)) | Err(ExecuteError::Continue(_))
+            );
         self.exit_code = saved_exit;
         // rubash#3327: a parse failure of the action is contained, like
         // the EXIT runner's — its diagnostics stand, the failing
