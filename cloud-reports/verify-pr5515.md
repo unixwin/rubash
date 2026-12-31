@@ -1,6 +1,8 @@
 # PR #5515 verification — trap output for arithmetic and conditional commands
 
-**FAIL** — The PR passes all four new tests and fixes all nine primary probes. It also introduces a regression that changes a script’s exit status. A DEBUG trap can no longer distinguish an arithmetic command containing two spaces from one containing no text. I would require the printer to preserve those spaces before accepting the change.
+**Verdict — FAIL**
+
+The PR passes all four new tests and fixes all nine primary probes. It also introduces a regression that changes a script’s exit status. A DEBUG trap can no longer distinguish an arithmetic command containing two spaces from one containing no text. I would require the printer to preserve those spaces before accepting the change.
 
 ```bash
 trap 'if [ "$BASH_COMMAND" = "((  ))" ]; then exit 42; fi' DEBUG
@@ -18,7 +20,7 @@ trap 'if [ "$BASH_COMMAND" = "((  ))" ]; then exit 42; fi' DEBUG
 | Exact match on main, mismatch on head | 2 | 15, 21 (one underlying regression) |
 | Mismatch on both | 3 | 18–20 |
 
-Exact matches rose from **7/21 to 16/21**. Each comparison includes stdout, stderr and exit status. Two complete runs on each build produced identical records. The PR parent matched main on every probe, isolating the observed changes to the single PR commit.
+Exact matches rose from **7/21 to 16/21**. Each comparison includes stdout, stderr and exit status. Each build reproduced its own records on a second run. Main and head also repeated their results after Cargo built the test targets. The PR parent matched main on every probe, isolating the observed changes to the single PR commit.
 
 ## What changed
 
@@ -31,7 +33,7 @@ Exact matches rose from **7/21 to 16/21**. Each comparison includes stdout, stde
 
 The only test file in the diff is new. I copied `tests/fuzzfix3_trap_bash_command_text.rs` from the fetched commit into the detached main worktree **after** running the clean main probes. Both files had Git blob `d854f905d089be64b05e67f8863f3e5241fd03f7` and matched under `cmp`. No product code changed.
 
-I compiled the test file with `rustc --test` against each exact probe binary via `CARGO_BIN_EXE_rubash`. The test harness exited 101 on main and 0 on head. The four tests assert stdout from `-c` invocations. The file probes independently check stderr and process status as well.
+I compiled the test file with `rustc --test` against each exact probe binary via `CARGO_BIN_EXE_rubash`. The direct test harness and both runs of `cargo test --test fuzzfix3_trap_bash_command_text` agreed on each result. They exited 101 on main and 0 on the head. The four tests assert stdout from `-c` invocations. The file probes independently check stderr and process status as well.
 
 | Test in `tests/fuzzfix3_trap_bash_command_text.rs` | Main | PR head |
 | --- | --- | --- |
@@ -40,6 +42,17 @@ I compiled the test file with `rustc --test` against each exact probe binary via
 | `empty_arithmetic_for_expressions_fire_as_one` | Failed | Passed |
 | `a_bare_conditional_term_prints_with_n` | Failed | Passed |
 | **Total** | **0 passed, 4 failed** | **4 passed, 0 failed** |
+
+I also ran three existing modules through the `issues_2700_2799` integration target. The same tests passed in both runs on each revision. Counts below are per run. Cargo exited 0 for each filtered invocation.
+
+| Additional module | Main passed / failed | PR head passed / failed |
+| --- | ---: | ---: |
+| `issue2546_debug_overreport` | 12 / 0 | 12 / 0 |
+| `issue2749_arith_for_attribution_regressions` | 13 / 0 | 13 / 0 |
+| `issue2969_debug_trap_break_continue_regressions` | 23 / 0 | 23 / 0 |
+| **Total** | **48 / 0** | **48 / 0** |
+
+These are focused tests. I did not run the full workspace suite or the multi-branch corpus from the PR description.
 
 ## Revisions and method
 
@@ -160,7 +173,7 @@ All five remained byte-identical. These exercise explicit unary, glob and regex 
 
 ## Reproduction
 
-Run in the reporting checkout with the pinned commits, Bash submodule and locked Cargo dependencies cached locally. The commands below use new scratch directories. The main test invocation is expected to return nonzero and runs after the clean main probes.
+Run in the reporting checkout with the pinned commits, Bash submodule and locked Cargo dependencies cached locally. The commands reproduce one pass in new scratch directories. Run without `set -e` so the expected differences and main test failures leave the remaining checks running.
 
 ```sh
 scratch=$(mktemp -d "$PWD/../verify-5515.XXXXXX")
