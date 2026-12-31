@@ -9,7 +9,60 @@ use super::{FormatSpec, ParsedNumber};
 use std::collections::HashMap;
 use std::hash::BuildHasher;
 use strftime::strftime_subset;
-use zone::TimeZoneRule;
+use zone::{LocalTimeParts, TimeZoneRule};
+
+struct CachedTimeZone {
+    tz: Option<String>,
+    tzdir: Option<String>,
+    rule: TimeZoneRule,
+    last_epoch: Option<(i64, LocalTimeParts)>,
+}
+
+thread_local! {
+    static TZ_CACHE: std::cell::RefCell<Option<CachedTimeZone>> = const { std::cell::RefCell::new(None) };
+}
+
+fn with_local_time<R>(
+    tz: Option<&str>,
+    tzdir: Option<&str>,
+    epoch: i64,
+    mut f: impl FnMut(&LocalTimeParts) -> R,
+) -> R {
+    let cached = TZ_CACHE.try_with(|cell| {
+        let mut guard = cell.try_borrow_mut().ok()?;
+        let hit = guard
+            .as_ref()
+            .is_some_and(|c| c.tz.as_deref() == tz && c.tzdir.as_deref() == tzdir);
+        if !hit {
+            let rule = TimeZoneRule::from_env(tz, tzdir);
+            let local = rule.local_time(epoch);
+            let out = f(&local);
+            *guard = Some(CachedTimeZone {
+                tz: tz.map(str::to_owned),
+                tzdir: tzdir.map(str::to_owned),
+                rule,
+                last_epoch: Some((epoch, local)),
+            });
+            return Some(out);
+        }
+        let entry = guard.as_mut().unwrap();
+        if let Some((cached_epoch, ref local)) = entry.last_epoch {
+            if cached_epoch == epoch {
+                return Some(f(local));
+            }
+        }
+        let local = entry.rule.local_time(epoch);
+        let out = f(&local);
+        entry.last_epoch = Some((epoch, local));
+        Some(out)
+    });
+    if let Ok(Some(result)) = cached {
+        return result;
+    }
+    let rule = TimeZoneRule::from_env(tz, tzdir);
+    let local = rule.local_time(epoch);
+    f(&local)
+}
 
 pub(super) fn format_time_value<S: BuildHasher>(
     value: &str,
@@ -55,14 +108,14 @@ pub(super) fn format_time_value<S: BuildHasher>(
     } else {
         seconds
     };
-    let timezone = TimeZoneRule::from_env(
-        env_vars.get("TZ").map(String::as_str),
-        env_vars.get("TZDIR").map(String::as_str),
-    );
-    let local = timezone.local_time(seconds);
     let format = spec.time_format.as_deref().unwrap_or_default();
     let format = if format.is_empty() { "%X" } else { format };
-    let rendered = strftime_subset(format, &local);
+    let rendered = with_local_time(
+        env_vars.get("TZ").map(String::as_str),
+        env_vars.get("TZDIR").map(String::as_str),
+        seconds,
+        |local| strftime_subset(format, local),
+    );
 
     let mut width_spec = spec.clone();
     width_spec.zero_pad = false;
@@ -76,12 +129,12 @@ pub(crate) fn format_current_time<S: BuildHasher>(
     format: &str,
     env_vars: &HashMap<String, String, S>,
 ) -> String {
-    let timezone = TimeZoneRule::from_env(
+    with_local_time(
         env_vars.get("TZ").map(String::as_str),
         env_vars.get("TZDIR").map(String::as_str),
-    );
-    let local = timezone.local_time(current_epoch_seconds());
-    strftime_subset(format, &local)
+        current_epoch_seconds(),
+        |local| strftime_subset(format, local),
+    )
 }
 
 /// `format_epoch_time` restricted to the epochs the civil
@@ -109,16 +162,18 @@ pub(crate) fn format_epoch_time_if_valid<S: BuildHasher>(
     if utc_year < i64::from(i32::MIN) + 2 || utc_year > i64::from(i32::MAX) - 2 {
         return None;
     }
-    let timezone = TimeZoneRule::from_env(
+    with_local_time(
         env_vars.get("TZ").map(String::as_str),
         env_vars.get("TZDIR").map(String::as_str),
-    );
-    let local = timezone.local_time(epoch);
-    let local_days = (epoch + i64::from(local.offset)).div_euclid(86_400);
-    if civil_year_from_days(local_days) != i64::from(local.year) {
-        return None;
-    }
-    Some(strftime_subset(format, &local))
+        epoch,
+        |local| {
+            let local_days = (epoch + i64::from(local.offset)).div_euclid(86_400);
+            if civil_year_from_days(local_days) != i64::from(local.year) {
+                return None;
+            }
+            Some(strftime_subset(format, local))
+        },
+    )
 }
 
 /// The proleptic Gregorian year containing a day count (days since

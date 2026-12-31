@@ -1,9 +1,7 @@
 use super::*;
 use std::hash::BuildHasher;
 
-pub(in crate::executor) fn prompt_username<S: BuildHasher>(
-    _env_vars: &HashMap<String, String, S>,
-) -> String {
+pub(in crate::executor) fn prompt_username_str() -> &'static str {
     // GNU parse.y:6542-6551 (decode_prompt_string `case 'u'`): the prompt
     // renders current_user.user_name, which get_current_user_info
     // (shell.c:1877-1915) fills ONCE per process from
@@ -14,7 +12,7 @@ pub(in crate::executor) fn prompt_username<S: BuildHasher>(
     // OS account API (GetUserNameW on Windows -- the token's account name,
     // the geteuid analog; getpwuid on Unix), cached once like current_user.
     static USER_NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    USER_NAME.get_or_init(os_account_user_name).clone()
+    USER_NAME.get_or_init(os_account_user_name).as_str()
 }
 
 fn os_account_user_name() -> String {
@@ -61,21 +59,28 @@ fn os_account_user_name() -> String {
     }
 }
 
-pub(in crate::executor) fn prompt_hostname<S: BuildHasher>(
+pub(in crate::executor) fn prompt_hostname_cow<S: BuildHasher>(
     env_vars: &HashMap<String, String, S>,
     full: bool,
-) -> String {
-    let hostname = env_vars
+) -> std::borrow::Cow<'_, str> {
+    if let Some(host) = env_vars
         .get("HOSTNAME")
         .or_else(|| env_vars.get("COMPUTERNAME"))
-        .cloned()
-        .or_else(|| crate::executor::session_env::active_session_env_var("HOSTNAME"))
+    {
+        let s = if full {
+            host.as_str()
+        } else {
+            host.split('.').next().unwrap_or(host.as_str())
+        };
+        return std::borrow::Cow::Borrowed(s);
+    }
+    let hostname = crate::executor::session_env::active_session_env_var("HOSTNAME")
         .or_else(|| crate::executor::session_env::active_session_env_var("COMPUTERNAME"))
         .unwrap_or_default();
     if full {
-        hostname
+        std::borrow::Cow::Owned(hostname)
     } else {
-        hostname.split('.').next().unwrap_or(&hostname).to_string()
+        std::borrow::Cow::Owned(hostname.split('.').next().unwrap_or(&hostname).to_string())
     }
 }
 

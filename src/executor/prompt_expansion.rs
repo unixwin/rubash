@@ -211,6 +211,28 @@ fn declaration_compound_trace_text(interior: &str) -> String {
 
 /// lib/sh/shquote.c sh_single_quote: wrap a string in single quotes,
 /// `'` → `'\''`.
+/// parse.y:6434/6452/6533/6549/6563 — append `text` to `output`, applying
+/// `sh_backslash_quote_for_double_quotes` (lib/sh/shquote.c:312) when the
+/// second expansion pass is enabled (`quote == true`).
+fn push_prompt_quoted(output: &mut String, text: &str, quote: bool) {
+    if !quote
+        || !text
+            .as_bytes()
+            .iter()
+            .any(|&b| matches!(b, b'\\' | b'`' | b'$' | b'"'))
+    {
+        output.push_str(text);
+        return;
+    }
+    output.reserve(text.len() + 4);
+    for ch in text.chars() {
+        if matches!(ch, '\\' | '`' | '$' | '"') {
+            output.push('\\');
+        }
+        output.push(ch);
+    }
+}
+
 fn xtrace_single_quote(word: &str) -> String {
     let mut ret = String::with_capacity(word.len() + 2);
     ret.push('\'');
@@ -378,13 +400,15 @@ impl Executor {
     }
 
     pub(in crate::executor) fn decode_prompt_string(&self, value: &str) -> String {
-        let mut output = String::new();
+        let posix_mode = self.posix_mode_enabled();
+        let prompt_expand = self.prompt_expansion_enabled();
+        let mut output = String::with_capacity(value.len() + 32);
         let mut chars = value.chars().peekable();
         while let Some(ch) = chars.next() {
             // GNU parse.y:6269-6288: in POSIX mode a bare `!' expands to the
             // prompt history number and `!!' is a literal `!'. This runs
             // before the backslash switch, so it covers unescaped `!' too.
-            if self.posix_mode_enabled() && ch == '!' {
+            if posix_mode && ch == '!' {
                 if chars.peek() == Some(&'!') {
                     chars.next();
                     output.push('!');
@@ -408,24 +432,26 @@ impl Executor {
                 Some('@') => output.push_str(&self.prompt_time("%I:%M %p")),
                 Some('A') => output.push_str(&self.prompt_time("%H:%M")),
                 Some('d') => output.push_str(&self.prompt_time("%a %b %d")),
-                Some('D') => output.push_str(&self.decode_prompt_date_escape(&mut chars)),
-                Some('u') => output.push_str(
-                    &self.prompt_quote_for_expansion(&prompt_username(&self.shell_state.env_vars)),
-                ),
-                Some('h') => output.push_str(&self.prompt_quote_for_expansion(&prompt_hostname(
-                    &self.shell_state.env_vars,
-                    false,
-                ))),
-                Some('H') => output.push_str(&self.prompt_quote_for_expansion(&prompt_hostname(
-                    &self.shell_state.env_vars,
-                    true,
-                ))),
-                Some('w') => output.push_str(
-                    &self.prompt_quote_for_expansion(&self.prompt_working_directory(false)),
-                ),
-                Some('W') => output.push_str(
-                    &self.prompt_quote_for_expansion(&self.prompt_working_directory(true)),
-                ),
+                Some('D') => {
+                    self.push_prompt_date_escape(&mut chars, &mut output, prompt_expand);
+                }
+                Some('u') => {
+                    push_prompt_quoted(&mut output, prompt_username_str(), prompt_expand);
+                }
+                Some('h') => {
+                    let host = prompt_hostname_cow(&self.shell_state.env_vars, false);
+                    push_prompt_quoted(&mut output, &host, prompt_expand);
+                }
+                Some('H') => {
+                    let host = prompt_hostname_cow(&self.shell_state.env_vars, true);
+                    push_prompt_quoted(&mut output, &host, prompt_expand);
+                }
+                Some('w') => {
+                    self.push_prompt_working_directory(false, &mut output, prompt_expand);
+                }
+                Some('W') => {
+                    self.push_prompt_working_directory(true, &mut output, prompt_expand);
+                }
                 Some('l') => output.push_str(&prompt_terminal_basename(&self.shell_state.env_vars)),
                 // GNU prompt.c decode_prompt_string: \s is the shell name —
                 // base_pathname(shell_name) from argv[0] (shell.c
@@ -450,7 +476,7 @@ impl Executor {
                     // root renders the hash and the promptvars-off branch
                     // renders the bare character with no pass to protect it
                     // from.
-                    if self.prompt_expansion_enabled() && !self.running_as_root() {
+                    if prompt_expand && !self.running_as_root() {
                         output.push('\\');
                     }
                     output.push(prompt_dollar(&self.shell_state.env_vars));
@@ -509,9 +535,42 @@ impl Executor {
         // Prompt expansion is the byte-oriented output boundary, so restore
         // those markers before reedline or another terminal renderer sees the
         // prompt text.
+        if output.is_ascii() {
+            return output;
+        }
         let decoded =
             crate::executor::substitution_metadata::decode_raw_byte_markers(output.as_bytes());
         String::from_utf8_lossy(&decoded).into_owned()
+    }
+
+    fn push_prompt_working_directory(&self, basename_only: bool, output: &mut String, quote: bool) {
+        if !self.shell_state.env_vars.contains_key("PROMPT_DIRTRIM") {
+            let pwd = self
+                .shell_state
+                .env_vars
+                .get("PWD")
+                .map(String::as_str)
+                .unwrap_or("");
+            let home = self.shell_state.env_vars.get("HOME").map(String::as_str);
+            if !basename_only {
+                if let Some(home) = home {
+                    if pwd == home {
+                        push_prompt_quoted(output, "~", quote);
+                        return;
+                    }
+                    if let Some(rest) = pwd.strip_prefix(home).and_then(|r| r.strip_prefix('/')) {
+                        output.push('~');
+                        output.push('/');
+                        push_prompt_quoted(output, rest, quote);
+                        return;
+                    }
+                }
+                push_prompt_quoted(output, pwd, quote);
+                return;
+            }
+        }
+        let rendered = self.prompt_working_directory(basename_only);
+        push_prompt_quoted(output, &rendered, quote);
     }
 
     pub(in crate::executor) fn prompt_working_directory(&self, basename_only: bool) -> String {
@@ -615,12 +674,17 @@ impl Executor {
         crate::builtins::printf::time::format_current_time(format, &self.shell_state.env_vars)
     }
 
-    fn decode_prompt_date_escape<I>(&self, chars: &mut std::iter::Peekable<I>) -> String
-    where
+    fn push_prompt_date_escape<I>(
+        &self,
+        chars: &mut std::iter::Peekable<I>,
+        output: &mut String,
+        quote: bool,
+    ) where
         I: Iterator<Item = char>,
     {
         if chars.peek() != Some(&'{') {
-            return "\\D".to_string();
+            output.push_str("\\D");
+            return;
         }
         chars.next();
 
@@ -644,30 +708,7 @@ impl Executor {
             format.as_str()
         };
         let rendered = self.prompt_time(effective);
-        self.prompt_quote_for_expansion(&rendered)
-    }
-
-    /// parse.y:6434/6452/6533/6549/6563 — the decode outputs that carry
-    /// filesystem/user/host text (`\w` `\u` `\h` `\D{}`) are run through
-    /// sh_backslash_quote_for_double_quotes (lib/sh/shquote.c:312) when the
-    /// second expansion pass is enabled, so their data cannot be misread as
-    /// expansion syntax by that pass; the pass's dequote removes the
-    /// backslashes again. With the pass off there is nothing to protect
-    /// (parse.y stores the plain text) and the output is unchanged. The
-    /// escaped set is slashify_in_quotes (syntax.h:26) minus newline, which
-    /// shquote.c:328 exempts.
-    fn prompt_quote_for_expansion(&self, text: &str) -> String {
-        if !self.prompt_expansion_enabled() || !text.matches(['\\', '`', '$', '"']).any(|_| true) {
-            return text.to_string();
-        }
-        let mut quoted = String::with_capacity(text.len() + 4);
-        for ch in text.chars() {
-            if matches!(ch, '\\' | '`' | '$' | '"') {
-                quoted.push('\\');
-            }
-            quoted.push(ch);
-        }
-        quoted
+        push_prompt_quoted(output, &rendered, quote);
     }
 
     pub(in crate::executor) fn expand_assignment_tilde(&self, value: &str) -> String {
