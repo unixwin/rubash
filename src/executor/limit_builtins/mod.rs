@@ -114,6 +114,11 @@ impl Executor {
                 // absorbed by SIG_IGN and the kill still reports success.
                 return Some(Ok(0));
             }
+            None if request.signal == crate::signals::SIGQUIT_NUMBER
+                && self.shell_state.env_vars.terminating_signals.quit_ignored =>
+            {
+                return Some(Ok(0));
+            }
             None => {}
         }
         self.subshell_signal_death = Some((depth, request.signal));

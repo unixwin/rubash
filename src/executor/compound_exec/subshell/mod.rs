@@ -448,10 +448,8 @@ impl Executor {
                     signal_death = executor.subshell_signal_death.take_if(|(depth, signal)| {
                         *depth == saved_depth + 1 && status == 128 + *signal
                     });
-                    if let Some((_, signal)) = signal_death {
-                        if !crate::signals::exit_reroutes(signal) {
-                            return Ok(());
-                        }
+                    if signal_death.is_some_and(|(_, sig)| !executor.exit_trap_catches(sig)) {
+                        return Ok(());
                     }
                     // rubash#2836 slice 4 (count shape rubash#2851):
                     // the stop-unwind's subshell arm. A child stopped by
@@ -477,8 +475,8 @@ impl Executor {
                     // body then T (niubash#70). reset_for_subshell cleared
                     // the inherited traps at entry, so a pending EXIT here
                     // can only have been registered by the body itself; a
-                    // trap action that calls exit N replaces the subshell
-                    // status (bash exit_shell semantics).
+                    // trap action that calls exit N replaces an ordinary
+                    // exit status (bash exit_shell semantics).
                     // rubash#2246: the stdio node is consumed only when an
                     // EXIT trap action actually runs —
                     // run_exit_trap_for_status_with_output_redirects
@@ -500,7 +498,7 @@ impl Executor {
                     } else {
                         None
                     };
-                    let trap_status = if signal_death.is_some() {
+                    let trap_status = if signal_death.is_some() && trap_redirect_arg.is_some() {
                         // GNU sig.c:590 termsig_handler resets the return
                         // context before run_exit_trap. The last completed
                         // command is the successful kill (kill.def:85).
@@ -540,15 +538,32 @@ impl Executor {
             .subshell_signal_death
             .take_if(|(depth, _)| *depth == saved_depth + 1)
             .or(signal_death);
-        let status = match trap_result {
-            Some(Err(ExecuteError::ExitCode(_) | ExecuteError::Return(_)))
-                if signal_death.is_some() =>
-            {
-                status
+        let status = match (signal_death, trap_result) {
+            (
+                Some((_, signal)),
+                None
+                | Some(Ok(_))
+                | Some(Err(
+                    ExecuteError::ExitCode(_)
+                    | ExecuteError::Return(_)
+                    | ExecuteError::ExpansionFailure(_)
+                    | ExecuteError::FatalFunctionError(_),
+                )),
+            ) => {
+                // trap.c:1059 run_exit_trap contains DISCARD too. An
+                // expansion failure in the action cannot abort the parent.
+                self.evalerror_pending.set(false);
+                self.nounset_force_eof.set(false);
+                self.evalerror_subscript_pending.set(false);
+                self.evalerror_failglob_pending.set(false);
+                self.evalerror_arith_pending.set(false);
+                self.evalerror_exit_toomany_pending.set(false);
+                self.evalerror_line.set(None);
+                128 + signal
             }
-            Some(Ok(trap_status)) => trap_status,
-            Some(Err(ExecuteError::BrokenPipe)) => 141,
-            Some(Err(error)) => {
+            (_, Some(Ok(trap_status))) => trap_status,
+            (_, Some(Err(ExecuteError::BrokenPipe))) => 141,
+            (_, Some(Err(error))) => {
                 if let Some(saved) = saved_fork_collapse {
                     self.subshell_fork_collapse.set(saved);
                 }
@@ -559,7 +574,7 @@ impl Executor {
                 self.exit_trap_ran.set(saved_exit_trap_ran);
                 return Err(error);
             }
-            None => status,
+            (_, None) => status,
         };
 
         if let Some(saved) = saved_fork_collapse {
@@ -580,16 +595,13 @@ impl Executor {
         // emulations (see note_emulated_foreground_wait).
         self.note_emulated_foreground_wait();
         // rubash#1461: report the death from the restored parent.
-        let status = if let Some((depth, signal)) = signal_death {
+        if let Some((depth, signal)) = signal_death {
             let layer_pid = std::process::id().saturating_add(
                 u32::try_from(depth.saturating_sub(self.bashpid_origin_depth)).unwrap_or(u32::MAX),
             );
             let text = self.signal_notice_command_text(cmd);
             self.note_child_signal_death(layer_pid, signal, text, true);
-            128 + signal
-        } else {
-            status
-        };
+        }
         let finish_result = self.finish_compound_output_process_substitutions(group_outputs);
         // rubash#846 (GNU execute_cmd.c:1808-1833 execute_in_subshell): the
         // forked child lifts CMD_INVERT_RETURN off the direct body and flips

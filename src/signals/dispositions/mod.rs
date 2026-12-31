@@ -430,7 +430,9 @@ pub fn reconcile_kernel_trap_dispositions(env_vars: &crate::shell::var_table::Va
             // No trap of its own: an armed EXIT trap still routes the
             // signal through the handler (sig.c:226-229 above) — but
             // only for GNU's terminating set (see exit_reroutes).
-            None if exit_armed && exit_reroutes(*sig) => Disposition::Handler,
+            None if exit_armed && env_vars.terminating_signals.catches(*sig) => {
+                Disposition::Handler
+            }
             // rubash#1662: GNU sig.c:315-316 -- initialize_terminating_
             // signals is interactive-only: an interactive shell catches
             // SIGINT itself from startup, independent of the trap table.
@@ -540,6 +542,58 @@ pub fn reconcile_kernel_trap_dispositions(env_vars: &crate::shell::var_table::Va
     // instead of skipping forever until the next trap-table write.
     if applied {
         record_reconciled(env_vars);
+    }
+}
+
+/// The original handler saved by trap.c:926 set_original_signal
+/// survives a fork. The live installations are local to each shell.
+/// Bits use the platform table's one-based signal numbers.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct TerminatingSignals {
+    original_defaults: u64,
+    originals_saved: bool,
+    restored_defaults: Option<u64>,
+    pub(crate) quit_ignored: bool,
+}
+
+impl TerminatingSignals {
+    /// sig.c:231 initializes once, on the first nonempty EXIT action
+    /// or trap display. Signals already trapped keep their original
+    /// dispositions. The others save termsig_sighandler as their original.
+    pub(crate) fn initialize(&mut self) {
+        self.originals_saved = true;
+        self.restored_defaults.get_or_insert(0);
+    }
+
+    pub(crate) fn reset_for_subshell(&mut self) {
+        // execute_cmd.c:1664 reset_terminating_signals.
+        self.restored_defaults = None;
+        self.quit_ignored = false;
+    }
+
+    /// trap.c:838 set_signal, :992 ignore_signal and :938
+    /// restore_default_signal all save a still-unknown original.
+    pub(crate) fn note_trap(&mut self, name: &str, reverting_trap: bool) {
+        let Some(sig) = crate::platform::Platform::host().signal_number_for_name(name) else {
+            return;
+        };
+        // trap.def:235-251 reinstalls the INT handler explicitly.
+        if sig == super::SIGINT_NUMBER || !exit_reroutes(sig) {
+            return;
+        }
+        let bit = 1u64 << (sig - 1);
+        if !self.originals_saved {
+            self.original_defaults |= bit;
+        }
+        if reverting_trap {
+            if let Some(restored) = &mut self.restored_defaults {
+                *restored |= self.original_defaults & bit;
+            }
+        }
+    }
+
+    pub(crate) fn catches(&self, sig: i32) -> bool {
+        exit_reroutes(sig) && self.restored_defaults.unwrap_or(0) & (1u64 << (sig - 1)) == 0
     }
 }
 

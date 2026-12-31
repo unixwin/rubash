@@ -1926,11 +1926,20 @@ impl Executor {
         }
     }
 
+    /// Whether an EXIT action would run on untrapped death by this
+    /// signal, given the dispositions saved by this shell's trap table.
+    pub(crate) fn exit_trap_catches(&self, signal: i32) -> bool {
+        self.shell_state
+            .env_vars
+            .terminating_signals
+            .catches(signal)
+    }
+
     /// rubash#2233, generalized by rubash#2346: whether GNU settles an
     /// untrapped delivery of `signal` through termsig_handler
     /// (sig.c:590) in this shell — the terminating set is caught when
-    /// an EXIT trap is armed (sig.c:226-229, the kill.rs exit_reroutes
-    /// set is exactly that catch set), and SIGHUP is additionally
+    /// an EXIT trap is armed (sig.c:226-229) and the handler has
+    /// not been reset. SIGHUP is additionally
     /// caught in interactive shells (sig.c:315-316). Without a catch,
     /// the signal stays at SIG_DFL and the kernel kills the shell in
     /// place; no drain ever sees the delivery. The one exception is
@@ -1947,7 +1956,7 @@ impl Executor {
             return false;
         }
         if crate::builtins::trap::get_trap_action(&self.shell_state.env_vars, "EXIT").is_some()
-            && crate::signals::exit_reroutes(signal)
+            && self.exit_trap_catches(signal)
         {
             return true;
         }
@@ -2014,6 +2023,7 @@ impl Executor {
     ///     the DISCARD classification the dispatch already records
     ///     (rubash#1662); an interactive shell also ignores SIGTERM
     ///     outright (sig.c:337-341).
+    ///
     /// A routed SIG_DFL death includes signals that never invoke
     /// termsig_handler, such as PROF. The dispatch already dropped
     /// the parent shell's ignored SIGQUIT (sig.c:333).

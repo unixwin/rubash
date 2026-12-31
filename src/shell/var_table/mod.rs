@@ -163,6 +163,7 @@ static NEXT_TABLE_INSTANCE: std::sync::atomic::AtomicU64 = std::sync::atomic::At
 struct Layer {
     values: FxHashMap<String, Option<String>>,
     attrs: FxHashMap<String, Option<VarAttrs>>,
+    terminating_signals: crate::signals::TerminatingSignals,
     trap_generation: u64,
     setopt_generation: u64,
     setopt_cache: Option<(u64, u64)>,
@@ -321,6 +322,9 @@ pub struct VarTable {
     // platform-independent.
     #[allow(dead_code)]
     instance_id: u64,
+    /// Saved signal dispositions belong to the trap table and follow
+    /// its fork/restore boundary without becoming shell variables.
+    pub(crate) terminating_signals: crate::signals::TerminatingSignals,
     /// Bump-on-write generation for the `__RUBASH_TRAP_*` key family
     /// (plus `__RUBASH_INTERACTIVE`, which the reconcile verdict also
     /// reads). Bumped in `note_mirror_write`, the single funnel every
@@ -484,6 +488,7 @@ impl Default for VarTable {
             values: FxHashMap::default(),
             attrs: FxHashMap::default(),
             instance_id: NEXT_TABLE_INSTANCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            terminating_signals: Default::default(),
             trap_generation: 0,
             setopt_generation: 0,
             canonical_stdin: false,
@@ -530,6 +535,7 @@ impl Clone for VarTable {
             values: self.values.clone(),
             attrs: self.attrs.clone(),
             instance_id: NEXT_TABLE_INSTANCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            terminating_signals: self.terminating_signals,
             trap_generation: self.trap_generation,
             setopt_generation: self.setopt_generation,
             canonical_stdin: self.canonical_stdin,
@@ -588,6 +594,7 @@ impl VarTable {
         self.journal.push(Layer {
             values: FxHashMap::default(),
             attrs: FxHashMap::default(),
+            terminating_signals: self.terminating_signals,
             trap_generation: self.trap_generation,
             setopt_generation: self.setopt_generation,
             setopt_cache: self.setopt_cache.get(),
@@ -691,6 +698,7 @@ impl VarTable {
             // Generations only move forward. What a cache held at the
             // boundary describes the restored content again, so it is carried
             // over to the new generation instead of being recomputed.
+            self.terminating_signals = layer.terminating_signals;
             if self.trap_generation != layer.trap_generation {
                 let generation = self.trap_generation.wrapping_add(1);
                 self.trap_generation = generation;

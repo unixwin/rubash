@@ -7376,7 +7376,7 @@ impl<'e> FinishPass<'e> {
         // A simulated SIG_DFL death (e.g. a subshell sending PROF
         // to $$) must still be re-raised below, but GNU never reaches
         // sig.c:590 termsig_handler for it.
-        if termsig_death.is_some_and(|sig| !crate::signals::exit_reroutes(sig)) {
+        if termsig_death.is_some_and(|sig| !self.executor.exit_trap_catches(sig)) {
             return self.pending_status;
         }
         // rubash#2352: under a termsig death the trap runs with

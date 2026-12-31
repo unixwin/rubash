@@ -155,6 +155,7 @@ pub(crate) fn mark_inherited_signal_traps_reset(env_vars: &mut VarTable) {
 }
 
 fn reset_for_subshell_inner(env_vars: &mut VarTable, inherit_errtrace: bool) {
+    env_vars.terminating_signals.reset_for_subshell();
     let mut reset = reset_trap_signals(env_vars);
     for signal in trap_list(env_vars) {
         // DEBUG and RETURN are tracing hooks, not OS signal dispositions;

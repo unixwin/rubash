@@ -131,6 +131,8 @@ where
     }
 
     if index >= args.len() || print_trap_commands || print_actions {
+        // GNU builtins/trap.def:159 also initializes on display.
+        env_vars.terminating_signals.initialize();
         if args[index..].is_empty() {
             print_traps(
                 env_vars,

@@ -250,3 +250,45 @@ fn uncaught_signals_skip_cleanup_for_direct_and_routed_delivery() {
         }
     }
 }
+
+// sig.c:231 initialize_terminating_signals runs once. A later trap -
+// restores the saved disposition (trap.c:938 restore_default_signal).
+#[cfg(unix)]
+#[test]
+fn subshell_signal_exit_tracks_the_handler_saved_before_revert() {
+    for (setup, expected) in [
+        ("trap 'echo X' TERM EXIT; trap - TERM", "143\n"),
+        ("trap 'echo X' EXIT TERM; trap - TERM", "X\n143\n"),
+        ("trap '' TERM; trap 'echo X' EXIT; trap - TERM", "143\n"),
+        ("trap -p; trap 'echo X' TERM EXIT; trap - TERM", "X\n143\n"),
+    ] {
+        let script = format!("({setup}; kill -TERM $BASHPID); echo $?");
+        let (out, err, code, _) = rubash(&script);
+        assert_eq!(code, Some(0), "{script}: {err}");
+        assert_eq!(out, expected, "{script}: {err}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn subshell_signal_exit_retains_the_outer_death_across_nested_cleanup() {
+    let (out, err, code, _) = rubash(
+        "(trap 'echo X; (kill -PROF $BASHPID); echo inner=$?' EXIT; kill -TERM $BASHPID); echo outer=$?",
+    );
+    assert_eq!(code, Some(0));
+    assert_eq!(
+        out,
+        format!("X\ninner={}\nouter=143\n", 128 + libc::SIGPROF)
+    );
+    assert!(err.contains("Terminated"), "{err}");
+}
+
+#[cfg(unix)]
+#[test]
+fn subshell_signal_exit_contains_a_failing_action() {
+    let (out, err, code, _) =
+        rubash("(trap 'echo $((1/0)); echo no' EXIT; kill -TERM $BASHPID); echo outer=$?");
+    assert_eq!(code, Some(0), "{err}");
+    assert_eq!(out, "outer=143\n");
+    assert!(err.contains("division by 0"), "{err}");
+}

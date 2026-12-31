@@ -168,6 +168,11 @@ pub(crate) fn set_trap(env_vars: &mut VarTable, signal: &str, action: &str) {
     if is_hard_ignored(env_vars, signal) {
         return;
     }
+    if signal == "EXIT" && !action.is_empty() {
+        env_vars.terminating_signals.initialize();
+    } else if signal.starts_with("SIG") {
+        env_vars.terminating_signals.note_trap(signal, false);
+    }
     env_vars.insert(trap_key(signal), action.to_string());
     let mut signals = trap_list(env_vars);
     signals.insert(signal.to_string());
@@ -185,6 +190,13 @@ pub(crate) fn set_trap(env_vars: &mut VarTable, signal: &str, action: &str) {
 pub(crate) fn remove_trap(env_vars: &mut VarTable, signal: &str) {
     if is_hard_ignored(env_vars, signal) {
         return;
+    }
+    if signal == "SIGQUIT" {
+        // GNU builtins/trap.def:253-260 explicitly ignores a reverted QUIT.
+        env_vars.terminating_signals.quit_ignored = true;
+    } else if signal.starts_with("SIG") {
+        let trapped = get_trap_action_fast_ref(env_vars, signal).is_some();
+        env_vars.terminating_signals.note_trap(signal, trapped);
     }
     env_vars.remove(&trap_key(signal));
     let mut signals = trap_list(env_vars);
