@@ -1,0 +1,2552 @@
+{
+  "rubash": {
+    "path": "/workspace/rubash/target/debug/rubash",
+    "sha256": "41aa6cede8e5f1223aa1a0d9d9c79a5080039105efb7c1921d3c9622ea2a2cfe",
+    "version": [
+      "GNU bash, version 5.3.20(1)-release (x86_64-pc-linux-gnu)",
+      "Copyright (C) 2025 Free Software Foundation, Inc.",
+      "License GPLv3+: GNU GPL version 3 or later <http://gnu.org/licenses/gpl.html>",
+      "",
+      "This is free software; you are free to change and redistribute it.",
+      "There is NO WARRANTY, to the extent permitted by law.",
+      "build: 305f14c0d (debug)"
+    ]
+  },
+  "system": {
+    "path": "/usr/bin/bash",
+    "sha256": "223fe8564b60636bc738b6178d3ba9a50ef7d791266b0efae6363bb716e4c47f",
+    "version": [
+      "GNU bash, version 5.2.37(1)-release (x86_64-pc-linux-gnu)",
+      "Copyright (C) 2022 Free Software Foundation, Inc.",
+      "License GPLv3+: GNU GPL version 3 or later <http://gnu.org/licenses/gpl.html>",
+      "",
+      "This is free software; you are free to change and redistribute it.",
+      "There is NO WARRANTY, to the extent permitted by law."
+    ]
+  },
+  "comparison": "UNCALIBRATED \u2014 GNU bash, version 5.2.37(1)-release (x86_64-pc-linux-gnu)",
+  "nofile": 16384,
+  "rounds": 4,
+  "records": [
+    {
+      "script": "minimized/012-double-brackets.sh",
+      "sha256": "6df2ea247d8ac78235a3a1e2842c9a058f5d5b6ae11600e8826da95fad96c2cf",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "",
+        "stderr_hex": "636173652e73683a202d633a206c696e6520313a2073796e746178206572726f7220696e20636f6e646974696f6e616c2065787072657373696f6e3a20756e657870656374656420746f6b656e206028270a636173652e73683a202d633a206c696e6520313a2073796e746178206572726f72206e656172206028270a636173652e73683a202d633a206c696e6520313a20606966205b5b2078203d7e207820282029205d5d203b207468656e206563686f203b206669270a"
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "0a",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "minimized/038-fd-stat.sh",
+      "sha256": "f71382c2c8339f58305782347127d9828f810f4175f9f9204d960988dbc6f21b",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "726567756c617220656d7074792066696c650a",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "6669666f0a",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "minimized/045-fd-alias.sh",
+      "sha256": "67f0553460a415ee44955988b685311de15685abc48292d994d0e7ab2ff98779",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "status": 1,
+        "stdout_hex": "",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "minimized/051-redirect-definition.sh",
+      "sha256": "e8b86adc4788ac89a911b93f660cb86c68c30f86b9493d35aa20796343c2eaaa",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "status": 1,
+        "stdout_hex": "",
+        "stderr_hex": "636173652e73683a206c696e6520313a203c283a293a204e6f20737563682066696c65206f72206469726563746f72790a"
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "minimized/057-input-dup-order.sh",
+      "sha256": "d33bf68f2af1ab339247c29fcf4d1550cec3a2aa5bfd02ba97b09c74f60dfb2f",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "0a",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "minimized/071-output-function.sh",
+      "sha256": "035ce7fef87c0d2a657cbd21f14702c1c9c0a4f0a102fe4079043dc2aa96e5cf",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "0a",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "minimized/080-local-sink.sh",
+      "sha256": "43e98f319e90068528365e9346c23350c32febf131a6d081768b7af0e1814b80",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 1,
+        "stdout_hex": "",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "minimized/082-array-index.sh",
+      "sha256": "7e6eae2f0422ef2beb0381898a007d9268bc1f2f5b7b0bc778f5f6f2091c5496",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "3c283a290a",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "2f6465762f66642f36330a",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "minimized/083-associative.sh",
+      "sha256": "979a31d47c366db16d73ceb0964beffa2bbeeb7f056a84f3fa54230b6facf0e8",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "3e283a290a",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "2f6465762f66642f36330a",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "minimized/086-env-output.sh",
+      "sha256": "92786bd81c6b858218bd78a33ddde5415d217c994eb1b167a47cf0751c1345ab",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "status": 2,
+        "stdout_hex": "",
+        "stderr_hex": "73683a20313a2063616e6e6f7420637265617465202f6465762f66642f36333a204469726563746f7279206e6f6e6578697374656e740a"
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "0a",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "minimized/098-nested-subcommand.sh",
+      "sha256": "b53a19e3c3566a06df1e080bb68f18e7dd138746179887d31ce35b485a9fbe45",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "status": 1,
+        "stdout_hex": "",
+        "stderr_hex": "6361743a20273c286563686f203c2029273a204e6f20737563682066696c65206f72206469726563746f72790a636173652e73683a202d633a206c696e6520313a2073796e746178206572726f72206e65617220756e657870656374656420746f6b656e20606e65776c696e65270a636173652e73683a202d633a206c696e6520313a20606563686f203c270a"
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "3c0a",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "minimized/144-early-sink-head.sh",
+      "sha256": "42c9684d4f4c59ba849a53e9cb4f8846005a905a966097384ba583031ff0e883",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "31",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 141,
+        "stdout_hex": "31",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "minimized/145-early-sink-read.sh",
+      "sha256": "43e67c6d8fc123bcb060e77eca76d0e2590adebd80da77c4e51fffb22ff64b67",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "",
+        "stderr_hex": "300a"
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "",
+        "stderr_hex": "3134310a"
+      }
+    },
+    {
+      "script": "minimized/146-early-sink-exit.sh",
+      "sha256": "26fdb3415af1816e56e63a4a9be60a58c47e813860719ec250209d2e3de11716",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "status": 32,
+        "stdout_hex": "300a",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 1,
+        "stdout_hex": "3134310a",
+        "stderr_hex": "636173652e73683a206c696e6520313a20776169743a2060273a206e6f74206120706964206f722076616c6964206a6f6220737065630a"
+      }
+    },
+    {
+      "script": "minimized/147-early-sink-prefix.sh",
+      "sha256": "c6ead60fefdbf3e263b1cab43bf3f0b02cb28454852990b762ca81b4b417281b",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "330a",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 141,
+        "stdout_hex": "330a",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "minimized/148-early-tee.sh",
+      "sha256": "4c645b50655466dd9aefa202edb25bbe7e153019c38483977fbfde7429f2381b",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "",
+        "stderr_hex": "300a"
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "",
+        "stderr_hex": "3134310a"
+      }
+    },
+    {
+      "script": "minimized/149-early-ignored-pipe.sh",
+      "sha256": "6eeca7961f1d13a99d6cbf468c316fd598d2203d721b10bf621ce7e768acf79e",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 1,
+        "stdout_hex": "",
+        "stderr_hex": "7365713a207772697465206572726f723a2042726f6b656e20706970650a"
+      }
+    },
+    {
+      "script": "minimized/150-early-sink-loop.sh",
+      "sha256": "9e4650a698897ccd242e646deaf20dce3215444d0f5984b0839c8f89e5b0211b",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 141,
+        "stdout_hex": "",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/001-brace-rebind.sh",
+      "sha256": "e140373d47d2ee2f5bef2c1d6710ce1f68d6e84f324eac5993bb2e3d2eaddd88",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "756d6265722f756d6265720a6c696d650a",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "756d6265722f756d6265720a6c696d650a",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/002-subshell-isolation.sh",
+      "sha256": "f81ae5036f38f2cefebd869e8837b09d8dc5969fa620a8007760f82c466884cd",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "380a360a",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "380a360a",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/003-if-pipeline.sh",
+      "sha256": "c2fdb752d368c6b93808de62aad20c2ab5ade92eefe119ff85c3c14e8f83704a",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "41434f524e0a",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "41434f524e0a",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/004-case-fallthrough.sh",
+      "sha256": "fd687cceccf23e0ee41457c29139bedf7438fffd261d92dfc41c730bd7459fef",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "7374656d6c656166",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "7374656d6c656166",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/005-arithmetic-loop.sh",
+      "sha256": "7cb0a432a37c6432e0a78d1127d4623c3fc34337c5acd70e743d84b1d7c0e645",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "393a343a310a",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "393a343a310a",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/006-for-quoted.sh",
+      "sha256": "c51164be820eecc6fbe5ec98d96ff71db425e30173f76f825da94a6919a4155f",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "3c656c6b2063616c663e3c3e3c6c796e783e",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "3c656c6b2063616c663e3c3e3c6c796e783e",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/007-while-heredoc.sh",
+      "sha256": "b6ceb8c1df3e9aa70b23c157fbd666261d19b226cb3c412af75883d92ccc3f2e",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "353d6e6f7274680a333d656173740a",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "353d6e6f7274680a333d656173740a",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/008-until-break.sh",
+      "sha256": "c608c602907d2d7dc09d72384aaf3f827a25e073d53a7528c9263791f83a88ca",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "310a320a330a",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "310a320a330a",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/009-conditional-chain.sh",
+      "sha256": "b6141d7423f57a9d8ae30d049015bf3b4d6324bc5fc92a61a4c0d2456ad46ae4",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "666972636f6e65",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "666972636f6e65",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/010-local-function.sh",
+      "sha256": "a681eedaa954d1f4c56c0c67c1226bc61f305db781a997c7c3ee9a87783a8595",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "3c636c61793e3c736c6174653e",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "3c636c61793e3c736c6174653e",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/011-function-return.sh",
+      "sha256": "ab735236d81ad978d3301162abb1dc9f0e8eb16712f9c861edc7ed65ff84276f",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "617263683d39",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "617263683d39",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/012-double-brackets.sh",
+      "sha256": "ccd979def3ff957bfc967e638833f5213a799ba3fda21ddd0f24a55603f21d0a",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "",
+        "stderr_hex": "636173652e73683a202d633a206c696e6520323a2073796e746178206572726f7220696e20636f6e646974696f6e616c2065787072657373696f6e3a20756e657870656374656420746f6b656e206028270a636173652e73683a202d633a206c696e6520323a2073796e746178206572726f72206e656172206028270a636173652e73683a202d633a206c696e6520323a20606966205b5b20246d6f746966203d7e2028205b612d7a5d2b20292028205b302d395d2b2029205d5d203b207468656e206563686f2022247b424153485f52454d415443485b325d7d22203b206669270a"
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "37370a",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/013-group-stderr.sh",
+      "sha256": "7a0c85e940f28a4729969e2cea6959ed642672d804f5ff6c0e4a5c0bace5be2a",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "6c4f676e4f7465",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "6c4f676e4f7465",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/014-two-compounds.sh",
+      "sha256": "eac4532f62813f6d48b8200bc737b7d4e991f5aa38557174faf76d6a4fa3fbde",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "4c2f320a4d2f310a",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "4c2f320a4d2f310a",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/015-pipeline-subshell.sh",
+      "sha256": "d33e528f34bb2caffbb9128de81af4332872bb7dc51fccc84cf7a4cd80661cac",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "626f61742d6b65656c0a",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "626f61742d6b65656c0a",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/016-sink-brace.sh",
+      "sha256": "ca15cdffa9669ae5de51a6d5eab6ca87105637e4ad7a06e7d519aa00c04a87b7",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "6265642f69726973",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "6265642f69726973",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/017-sink-subshell.sh",
+      "sha256": "7f9c09f4c11d7c85a1d56a1e592fb6539de8d5ecf0549e1ee19b3ccdb7a44a05",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "3234320a",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "3234320a",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/018-sink-if.sh",
+      "sha256": "5fd1c0a166d288474c700fa2d1b6c67d976bc7405de496c020e5c3fdcf9b7049",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "7465616c21",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "7465616c21",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/019-sink-case.sh",
+      "sha256": "d74cf307e83026574a584977e99e254a0b91892e586892f48665d8f0d53604a6",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "71756575650a",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "71756575650a",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/020-sink-while.sh",
+      "sha256": "b06f8f6e5e344e33f1b24fa03117224534219d0ce5ee87ca82bdc929139ad04c",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "6f616b3d310a656c6d3d320a",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "6f616b3d310a656c6d3d320a",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/021-sink-for.sh",
+      "sha256": "1a5b615b7d28fc538054656d7623e66a55fcb50ab2a3fc2a1e9d20e73ee13e90",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "35680a36690a",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "35680a36690a",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/022-sink-until.sh",
+      "sha256": "7c7a97fb0999d11ca240c0930e76ab5fee911c6fbbbf9eba1ba5ee90dfeaa2a9",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "726f77733d320a",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "726f77733d320a",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/023-sink-short-circuit.sh",
+      "sha256": "ac3258d9815de6203e664da5e99df98425a5fda763a3777578df5f0b8b8758cf",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "7461696c3d3c6c6173743e",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "7461696c3d3c6c6173743e",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/024-sink-function.sh",
+      "sha256": "a71f12a4a86fbd6d48d3b6f47be31db6e7fe75b9c48e137f1d8ca5668787be5b",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "626f782f6e7574",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "626f782f6e7574",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/025-sink-array.sh",
+      "sha256": "12182df1bd85e6c19ad02c475a3c64c61438341025e54d49282e355b6b3c63f2",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "7772656e0a726f62696e0a",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "7772656e0a726f62696e0a",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/026-sink-pipeline.sh",
+      "sha256": "f8cf9b29fb2074c1eea6133c2f422b00ea47612be3e0b0d7ed67c47a9375aad8",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "4f582b424f41520a",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "4f582b424f41520a",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/027-sink-arithmetic.sh",
+      "sha256": "5b5f55798035a61b3bceffd435276f057514e3fe37298703321e1e93851b13c9",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "33320a",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "33320a",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/028-sink-tee.sh",
+      "sha256": "3a839a1488428c46597d92ef97149f5048b817c3a191ac2d9b356e120b4c3489",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "636f70793d6c6561660a",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "636f70793d6c6561660a",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/029-sink-state.sh",
+      "sha256": "094b99c3e88ee7d7ae777536f9ed65633b19800c13dfa46780909ae1ccf56ee4",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "6368696c642f66697265",
+        "stderr_hex": "706172656e742f73746f6e65"
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "6368696c642f66697265",
+        "stderr_hex": "706172656e742f73746f6e65"
+      }
+    },
+    {
+      "script": "probes/030-sink-split-streams.sh",
+      "sha256": "dd2b20dcc06a9005bdaabfe450bbefe19de37235b3c59ba85b8b3bad7e7c798d",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "6f75742f706561720a",
+        "stderr_hex": "6572722f70696e650a"
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "6f75742f706561720a",
+        "stderr_hex": "6572722f70696e650a"
+      }
+    },
+    {
+      "script": "probes/031-fd-mixed-order.sh",
+      "sha256": "92bbf103af4fb5c81257f22f6064230d6a71eba2f7967e6cf7a20883764e28c2",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "696e3d2f6465762f66642f3633206f75743d2f6465762f66642f363220696e3d2f6465762f66642f36310a",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "696e3d2f6465762f66642f3633206f75743d2f6465762f66642f363220696e3d2f6465762f66642f36310a",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/032-fd-occupied.sh",
+      "sha256": "769cb301b2b5df7f334575a0c755692138286194f12f4ae8fe727e083673e1ee",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "2f6465762f66642f36322c2f6465762f66642f36310a",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "2f6465762f66642f36322c2f6465762f66642f36310a",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/033-fd-reuse.sh",
+      "sha256": "591e06144c04decb9f35cfd6d6b8925fab16ffcb46bd16149c5bb320ea8acff3",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "6669727374202f6465762f66642f36330a7365636f6e64202f6465762f66642f36330a",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "6669727374202f6465762f66642f36330a7365636f6e64202f6465762f66642f36330a",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/034-fd-prefix-suffix.sh",
+      "sha256": "d27ea36b1e4186ba7d9e78b2b986cd3a28e9ca72ec577e77c7c01511094c9144",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "656e7472793d2f6465762f66642f36333a7461696c0a6265666f72652f6465762f66642f363261667465720a",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "656e7472793d2f6465762f66642f36333a7461696c0a6265666f72652f6465762f66642f363261667465720a",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/035-fd-type.sh",
+      "sha256": "fde4a09b636b5d744924f7806b9a4b514e1c62c2bfb6f2e4614bfe7fbdbc0c77",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 1,
+        "stdout_hex": "706970656c696e6b",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 1,
+        "stdout_hex": "706970656c696e6b",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/036-fd-writable.sh",
+      "sha256": "f75411360d8c1965a17543a6d2d749a7e96163cc6111b46b3d331068e611949f",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "7772697461626c650a",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "7772697461626c650a",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/037-fd-symlink.sh",
+      "sha256": "9300809605d6c13166f17b99b50795582460f9364a19b1304c5f2309e4627837",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "706970650a",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "706970650a",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/038-fd-stat.sh",
+      "sha256": "dcd991cb44ffc44f7a46683044635178e26131c4d320a2b7439dd884b31850af",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "6669666f2f3630300a726567756c617220656d7074792066696c652f3630300a",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "6669666f2f3630300a6669666f2f3630300a",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/039-fd-inherit.sh",
+      "sha256": "cb2a452e83ec70573b53baf883107e550d086e5b500f57e7c7cd03ec3e1f72e9",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "62276d696c6f270a",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "62276d696c6f270a",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/040-fd-second-open.sh",
+      "sha256": "eb86284615240c0087a267f7749320f7f367bcf8244d4bc7e478bc90f507afb5",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "61622f636465",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "61622f636465",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/041-fd-after-function.sh",
+      "sha256": "e8fb1e39565bc3fb05d081dccab583e5350e2ad1d0123412f35bb88ea3726381",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "6c6976650a676f6e650a",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "6c6976650a676f6e650a",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/042-fd-compare.sh",
+      "sha256": "209ea48410b4d748fd7f4a079c5b7e1dd963961aae9d083be48eb299886ebe0c",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "64697374696e6374",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "64697374696e6374",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/043-fd-numeric-read.sh",
+      "sha256": "bb1d937a0a41c7d3c9f3ca7f62c333c7e5c29410a5b69769c9e20bd30bd43049",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "7369703d6d696e740a",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "7369703d6d696e740a",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/044-fd-numeric-write.sh",
+      "sha256": "e64cd585917a1ffceb67df256629b5f99019ee89b9eefcee50ae4a9393daa731",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "4241524c4559",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "4241524c4559",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/045-fd-alias.sh",
+      "sha256": "6864c848778b1d9cbaef53fb539ecc5345ef834ca1e9eca1efee8fed6c044be4",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "status": 1,
+        "stdout_hex": "",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "73616d650a",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/046-read-delimiter.sh",
+      "sha256": "825378ebb967d42efac8a12dd50bd34432e716634bf5082433152bff3d89096a",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "5b62726173735d0a",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "5b62726173735d0a",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/047-mapfile-offset.sh",
+      "sha256": "3bd8c33e48672e0e3046d78c8a9f2fe8322ef75636f3a882a362d903f6957728",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "626173652b616c7068612b626574612b",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "626173652b616c7068612b626574612b",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/048-redirect-group.sh",
+      "sha256": "aa4225bc94ed86e4dfcb1ed1a2810a98d1b3a4e980d73bffd214253cfc665637",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "7769636b2d776178",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "7769636b2d776178",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/049-redirect-loop.sh",
+      "sha256": "990f851ea386670dd2374dfb11502c8ac1310b2e603ef87f5d521f04969410ae",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "31330a",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "31330a",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/050-redirect-function.sh",
+      "sha256": "12be4b3a8ddba1bab0dc26e26aa2d75e220254c0bf8f66f73daef67b9e88b6fb",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "626c75653d726564",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "626c75653d726564",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/051-redirect-definition.sh",
+      "sha256": "138ddf5b9378c0905b4b3b0cf53228e8862fbf848d5d33344baa7a76d5078ecd",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "status": 1,
+        "stdout_hex": "",
+        "stderr_hex": "636173652e73683a206c696e6520323a203c286563686f202224736861646522293a204e6f20737563682066696c65206f72206469726563746f72790a636173652e73683a206c696e6520333a203c286563686f202224736861646522293a204e6f20737563682066696c65206f72206469726563746f72790a"
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "74616e0a727573740a",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/052-read-two-fds.sh",
+      "sha256": "b60ffab302a2e480af962999fb5a8105618b82364713b6289d1b32ed897de569",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "6567673a6e657374",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "6567673a6e657374",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/053-exec-read.sh",
+      "sha256": "b32fb79c5cad03557d6b7d6e829eca2caa33bb7cb9b8f01788249d40e44e4f6e",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "6c69640a6c69700a",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "6c69640a6c69700a",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/054-dynamic-input.sh",
+      "sha256": "cb4afc39a2d322611b32d7f53ba1a773d9f2c7a235e09faae72ccf32089d9224",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "636f696e0a",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "636f696e0a",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/055-input-shadow.sh",
+      "sha256": "5aa3c16477738ee78ac213d7d6b410ad8c2a31e9ac74f5e3067d6b798faf1ef3",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "76697369626c65",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "76697369626c65",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/056-input-before.sh",
+      "sha256": "0a4727a2b33671c28b1686b72158a3a76516a5dd87420e0efb73cb3757260df7",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "6173682f656c6d0a",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "6173682f656c6d0a",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/057-input-dup-order.sh",
+      "sha256": "78ab93b3224b72a8bd3823166a595f2522ad9e5ef5de1ae3c9830de00b888e09",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "2f6c6561640a",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "676f6c642f6c6561640a",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/058-input-heremix.sh",
+      "sha256": "397808b510c4fcb5830eec9499a4d80c3469ab5d68fc27ccf9fd54af4c4446e6",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "706f6e642c66726f670a",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "706f6e642c66726f670a",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/059-input-nul.sh",
+      "sha256": "2764c235aac99ae378931e906fc0297f8d1bbc55b6a46a29e914dc102a038bc9",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "7765740a",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "7765740a",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/060-input-conditional.sh",
+      "sha256": "5a34a64ea4f3de153677abd3c5fc8177575ef86bbf8ecab2cf7a4ff1857ac561",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "7061727469616c2f6d697373696e672d6c660a",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "7061727469616c2f6d697373696e672d6c660a",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/061-output-append.sh",
+      "sha256": "3769a177587e860712a72f1ff3a8e2747e3bd3965c6009ca1668b4609378ab2c",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "66456174684572",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "66456174684572",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/062-output-clobber.sh",
+      "sha256": "264985b0d365c4dbf6d59779e55a06362e4b6ad0a3241f113930e298c576dc37",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "68617a656c",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "68617a656c",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/063-output-both.sh",
+      "sha256": "88a1edac78c73cf6af1b38d519679b5a08bcb235a95c212aa73a0f852ca124c5",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "534f4f54415348",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "534f4f54415348",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/064-output-merge.sh",
+      "sha256": "453c4186e03460aefcf9f9af278c15914f18b1101abd0293df9efd5539eea80f",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "6e6f727468736f757468",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "6e6f727468736f757468",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/065-output-invert.sh",
+      "sha256": "74135c6b7cab42ce6e480c1853ad9dbc771fe7452ba7df790511571df42e681b",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "420a5a0a",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "420a5a0a",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/066-output-fd.sh",
+      "sha256": "afc5da39b9a11de9555e93fbcfd722af97b6752f343a55b74af2b7bee3a3474f",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "7269676874",
+        "stderr_hex": "4c454654"
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "7269676874",
+        "stderr_hex": "4c454654"
+      }
+    },
+    {
+      "script": "probes/067-exec-write.sh",
+      "sha256": "079ad771b7fce4bba0a69a689bcbdde1ef8311bc2aec1f071615c6e559036921",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "4d41545445",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "4d41545445",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/068-dynamic-output.sh",
+      "sha256": "a3c046c1909793b6ddf03c3338ae6d7e902d3178b41ab5f8bb24858894c1dd67",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "6f616b21",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "6f616b21",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/069-output-before.sh",
+      "sha256": "0768281388470c5b9017c4845c6bc39ff3f0beafcb8b3a63db4ce5331ae9e49b",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "61746c65640a",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "61746c65640a",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/070-output-loop.sh",
+      "sha256": "49780515357458e87291daa5498fb7f1a89595a50f545ec2f866cf01f252cae3",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "622c642c660a",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "622c642c660a",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/071-output-function.sh",
+      "sha256": "eb234113a2390a3aede22a00645b5c61964656467947d1ff9eff57d53a7a22f0",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "7349656e6e610a",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/072-output-pipeline.sh",
+      "sha256": "48137ef5843e1831e4485cd351b7a491e7ccf4a85ff23be989329b98d8c777fb",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "52320a",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "52320a",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/073-output-tee-two.sh",
+      "sha256": "35bfdba01265836cd2b3cf4d2a1801228e9a48a35f29eccfb9f09b1c9a197ea0",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "4158450a",
+        "stderr_hex": "6578610a"
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "4158450a",
+        "stderr_hex": "6578610a"
+      }
+    },
+    {
+      "script": "probes/074-output-combined.sh",
+      "sha256": "62e75064dadab97eec85a47829fb92202cd9563a0f426e8d0d00a99226142c2c",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "54417254",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "54417254",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/075-output-binary.sh",
+      "sha256": "878345ab9c9010c9754edb9062022663b67adbc7f4aa6f57b81792bdda064633",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "0041ff",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "0041ff",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/076-scalar-input.sh",
+      "sha256": "ec9af1ed7f92bedcaf1a676964a2396d2e21083748e9347ac5a869e808fa9266",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 1,
+        "stdout_hex": "73617665643d2f6465762f66642f36330a",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 1,
+        "stdout_hex": "73617665643d2f6465762f66642f36330a",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/077-scalar-output.sh",
+      "sha256": "2c79eec09936aceaff06328f27ad1bb98520f6d91f9fc14f4ec33a72d1ad490e",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 1,
+        "stdout_hex": "",
+        "stderr_hex": "636173652e73683a206c696e6520323a202f6465762f66642f36333a204e6f20737563682066696c65206f72206469726563746f72790a"
+      },
+      "system": {
+        "status": 1,
+        "stdout_hex": "",
+        "stderr_hex": "636173652e73683a206c696e6520323a202f6465762f66642f36333a204e6f20737563682066696c65206f72206469726563746f72790a"
+      }
+    },
+    {
+      "script": "probes/078-declare-subst.sh",
+      "sha256": "5b3004a18a3fe14a2532c92971da53321a71bfeff16bdf698a32ec3c140b2b01",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 1,
+        "stdout_hex": "703d2f6465762f66642f36330a",
+        "stderr_hex": "6361743a202f6465762f66642f36333a204e6f20737563682066696c65206f72206469726563746f72790a"
+      },
+      "system": {
+        "status": 1,
+        "stdout_hex": "703d2f6465762f66642f36330a",
+        "stderr_hex": "6361743a202f6465762f66642f36333a204e6f20737563682066696c65206f72206469726563746f72790a"
+      }
+    },
+    {
+      "script": "probes/079-export-source.sh",
+      "sha256": "d0280236b2f480ddad3fa3e5d63d04496b87623d6355a4fddadb774e3771319f",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 1,
+        "stdout_hex": "2f6465762f66642f36330a",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 1,
+        "stdout_hex": "2f6465762f66642f36330a",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/080-local-sink.sh",
+      "sha256": "2e43ca8afc67c017d053902395a5bf5f69bd50121a5d24940e7eb7c380804ded",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "6c6f63616c3d2f6465762f66642f36330a",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 1,
+        "stdout_hex": "6c6f63616c3d2f6465762f66642f36330a",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/081-array-literal.sh",
+      "sha256": "c28b33745af3114169f466dbe4289d464cfeb32a269f60198cc065145f015e82",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "5b2f6465762f66642f36335d5b2f6465762f66642f36325d5b2f6465762f66642f36315d",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "5b2f6465762f66642f36335d5b2f6465762f66642f36325d5b2f6465762f66642f36315d",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/082-array-index.sh",
+      "sha256": "9ccf41aa84cea5ce42250a857fc1992e2693067bc79e10c46068766e08cdc6b8",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "736c6f743d3c287072696e74662070696e290a",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "736c6f743d2f6465762f66642f36330a",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/083-associative.sh",
+      "sha256": "bdd857d18cf8554c8ee9537a99e538b8b038902ab65a64e31c04e255f3fc9477",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "3c287072696e746620686f7029203e28636174290a",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "2f6465762f66642f3633202f6465762f66642f36320a",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/084-assignment-pair.sh",
+      "sha256": "8e13dbe1d22d9cd918c053062d1082c86fc1ce70c784acb8378102d182684dad",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "2f6465762f66642f36337c2f6465762f66642f36320a",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "2f6465762f66642f36337c2f6465762f66642f36320a",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/085-env-input.sh",
+      "sha256": "9f35ce3aca331efe896770789194ce4c45a501dd704758c1ef0cb18d42c53691",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "6a616d0a",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "6a616d0a",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/086-env-output.sh",
+      "sha256": "a5278f299617e71b6f6aa7f70f1457193836fc7e4adfd9db4bc9587afd829e0a",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "status": 1,
+        "stdout_hex": "",
+        "stderr_hex": "54726163656261636b20286d6f737420726563656e742063616c6c206c617374293a0a202046696c6520223c737472696e673e222c206c696e6520312c20696e203c6d6f64756c653e0a20202020696d706f7274206f733b206f70656e286f732e656e7669726f6e5b224f55544c4554225d2c227722292e7772697465282272796522290a2020202020202020202020202020207e7e7e7e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e0a46696c654e6f74466f756e644572726f723a205b4572726e6f20325d204e6f20737563682066696c65206f72206469726563746f72793a20272f6465762f66642f3633270a"
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "725965",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/087-function-prefix.sh",
+      "sha256": "bc4ea4feaa80f552fd74716182049f88a73dae8bfdbce75c63d99c9fd412298b",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "62726f6f6b",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "62726f6f6b",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/088-assignment-concat.sh",
+      "sha256": "cd76a330cfc968df899aa4e0d9710b552369126295ad47d51ee7da809ad1aeb4",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "706970652d2f6465762f66642f36332d656e640a",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "706970652d2f6465762f66642f36332d656e640a",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/089-append-sink.sh",
+      "sha256": "93d37653c1bd8dc6cb9a543371774a38ee6404cbe3553d67d0f9cd78ba488ff5",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "706f73742f6465762f66642f36330a",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "706f73742f6465762f66642f36330a",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/090-readonly-source.sh",
+      "sha256": "0fd4698b8232ebab836b96c62121f04e4f0a9ceb4f7b1b3d48b170ef35cddf8c",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 1,
+        "stdout_hex": "2f6465762f66642f36330a",
+        "stderr_hex": "636173652e73683a206c696e6520333a202f6465762f66642f36333a204e6f20737563682066696c65206f72206469726563746f72790a"
+      },
+      "system": {
+        "status": 1,
+        "stdout_hex": "2f6465762f66642f36330a",
+        "stderr_hex": "636173652e73683a206c696e6520333a202f6465762f66642f36333a204e6f20737563682066696c65206f72206469726563746f72790a"
+      }
+    },
+    {
+      "script": "probes/091-nested-source.sh",
+      "sha256": "97dbae9d0310266875ad79798d83aad3af360848b9ed09e9489a0c20d3517702",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "436f436f61",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "436f436f61",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/092-nested-sink.sh",
+      "sha256": "dd2962a9d725ac0d49598ba869a8b98355465287d10099996ef7be8169a698f2",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "4d6f53530a",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "4d6f53530a",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/093-nested-source-sink.sh",
+      "sha256": "2262dfa4e89e259e56258625f511a0276eed8c639dbdead6768c14ad1bd760ed",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "727570730a",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "727570730a",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/094-nested-sink-source.sh",
+      "sha256": "9a5d20bf07f48737bbb38269d079980eefacba7aad12e400a54dc643d7759beb",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "6772697473616e64",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "6772697473616e64",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/095-nested-siblings.sh",
+      "sha256": "3d0b55d61c572d43bd60d789285a48c7a948eb32c0f9a23fa9e6aadbc77ccb92",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "612e620a",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "612e620a",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/096-nested-tee.sh",
+      "sha256": "b4331c67eb0b2172279ef184343dc1c92e647f3404f3db8eede13288650c5926",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "46524f5354",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "46524f5354",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/097-nested-capture.sh",
+      "sha256": "80784d740d6f1583a3a65a7a1c6b2bcf05ad09c14754bde28049e800bfe365af",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "3c496e3e",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "3c496e3e",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/098-nested-subcommand.sh",
+      "sha256": "8d3c7e14b2b265558967ead35f2d18ca11e14e4e4dc1ac6e69a0ab42257f2ed7",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "status": 1,
+        "stdout_hex": "",
+        "stderr_hex": "6361743a20273c287072696e746620283c25733e29207265656429273a204e6f20737563682066696c65206f72206469726563746f72790a636173652e73683a202d633a206c696e6520313a2073796e746178206572726f72206e65617220756e657870656374656420746f6b656e20603c270a636173652e73683a202d633a206c696e6520313a20607072696e74662028203c202573203e20292072656564270a"
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "283c726565643e29",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/099-nested-loop.sh",
+      "sha256": "5f6f03ca9aa5a64468dcc68ff9cbf3b7d843b3abe1bbf8c7045970e8d19274c5",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "390a370a",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "390a370a",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/100-nested-function.sh",
+      "sha256": "99366510fbca626e6d8c7b72c5dcbbea3cfdf010e4f57fba0d463f0cd32f7092",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "7365613d736b790a",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "7365613d736b790a",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/101-nested-triple.sh",
+      "sha256": "ae58c3ad3ed12b6f423de59b3cfc732f53ef6ee757faf6e317a5eeaea715d4b9",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "64756e65",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "64756e65",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/102-nested-path.sh",
+      "sha256": "b881a5b28997fac365ea41f86032194a0b29c3d622934d8bdb0c80b568b3507f",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "2f6465762f66642f36332f6465762f66642f36320a2f6465762f66642f36330a",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "2f6465762f66642f36332f6465762f66642f36320a2f6465762f66642f36330a",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/103-nested-exec.sh",
+      "sha256": "d3b9daee6a27b299ac3a2486997cc92f9176165a9562e9dfa119edc3c00e4766",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "6c6561662f627564",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "6c6561662f627564",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/104-nested-fd-chain.sh",
+      "sha256": "7e449f63699ed3d94595a9ca19715b190a94fa1c0c58d5522ce96146ff8be62e",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "496249733f",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "496249733f",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/105-nested-here.sh",
+      "sha256": "79db910845a8f36bfc2dc0e25a9b22e307bab5612a517c53c52fd91c2a5f1dcc",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "4d6f6f6e0a",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "4d6f6f6e0a",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/106-partial-exit.sh",
+      "sha256": "fb91ce1d3e6a84d0b33b3dfb78630674c711ad4685910d159092e0e918f33b5c",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "7061727469616c7265616465723d300a",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "7061727469616c7265616465723d300a",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/107-empty-failure.sh",
+      "sha256": "2b2250f3781f8d422313ba432af24c1cac4c2f1b45afa2879341f3ec37be16bd",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "656f660a",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "656f660a",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/108-producer-stderr.sh",
+      "sha256": "0adf2650adfd3374a78c99e02e50d7af9a4a103630ab06f88628529a35062460",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "6c696d65",
+        "stderr_hex": "7761726e696e670a"
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "6c696d65",
+        "stderr_hex": "7761726e696e670a"
+      }
+    },
+    {
+      "script": "probes/109-wait-producer.sh",
+      "sha256": "bfe42022b167e69030e7cd57783665c4627781897afee74940174ab5113dc211",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 19,
+        "stdout_hex": "746f726e",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 19,
+        "stdout_hex": "746f726e",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/110-wait-assignment.sh",
+      "sha256": "6df69fc1ed9b2a514b46ed1a324e13dcc7db199d7fc70f452a18bd8cb7324fe4",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 17,
+        "stdout_hex": "61737369676e6d656e743d300a",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 17,
+        "stdout_hex": "61737369676e6d656e743d300a",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/111-wait-last.sh",
+      "sha256": "2c23bc7c0d191915f1dedb5fe7dc6a19a5778c4cb834d85d83204215035876ce",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 22,
+        "stdout_hex": "",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 22,
+        "stdout_hex": "",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/112-wait-input.sh",
+      "sha256": "20ca953fc11697bd368631177cbc41de56528df7cd943f599d134d43529fd316",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 14,
+        "stdout_hex": "6173682f",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 14,
+        "stdout_hex": "6173682f",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/113-pipefail-child.sh",
+      "sha256": "4c79d63ec56889f1eab114558002b5b0afcabb0413b9bb0a0fbc5547dc5e1b28",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 1,
+        "stdout_hex": "",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 1,
+        "stdout_hex": "",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/114-pipefail-parent.sh",
+      "sha256": "9b12eca8e1018c45b07c39dcb9e5f284eb4792856993228158f4befa8f8eb48c",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "706970653d30206c6973743d3020300a",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "706970653d30206c6973743d3020300a",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/115-errexit-parent.sh",
+      "sha256": "6f5ce6565df44d873cefd19a659c2a9c279a485b2acb5dc55729c43a5a1bb3b8",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "66697273746b6570740a",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "66697273746b6570740a",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/116-negated-producer.sh",
+      "sha256": "c4fee1e35d1ef2f610a3ae68d14e822d251b89163b2aedbf4ee6e5e7d02b184c",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 1,
+        "stdout_hex": "64726966740a",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 1,
+        "stdout_hex": "64726966740a",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/117-producer-exit-trap.sh",
+      "sha256": "5c7cd40dfd2550462f6d6b74f70c58060e7334cedd8c3c2b597f2fbcf11136e8",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "6f70656e646f6e65",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "6f70656e646f6e65",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/118-function-failure.sh",
+      "sha256": "d734b1009cd0c0644ae170d1989f823be9f0d9b1c981b1cf814a81a1c274a7ca",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 39,
+        "stdout_hex": "6c69640a",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 39,
+        "stdout_hex": "6c69640a",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/119-wait-after-eof.sh",
+      "sha256": "c68e860df88cbd11a2ba38e63a800753377f19572e7111c7c5984f5a34d2b874",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 8,
+        "stdout_hex": "320a",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 8,
+        "stdout_hex": "320a",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/120-failure-no-wait.sh",
+      "sha256": "1ce838558260d7cac046e4251e111ef59e22bcb12c775bdeb7688b652b327e87",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "706174683d2f6465762f66642f36330a7374617475733d300a",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "706174683d2f6465762f66642f36330a7374617475733d300a",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/121-slow-gap.sh",
+      "sha256": "af8db6e55da15e434d8b72ecc7a68437c1f1ff29eacb0ed21ae7da2688ac643c",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "737461727466696e697368",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "737461727466696e697368",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/122-slow-before-read.sh",
+      "sha256": "07be2f482c942b717e41113d47d8eadfc93183ad4c57410642e5c9f35aa6a798",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "676f743d6c61746520627573",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "676f743d6c61746520627573",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/123-slow-pair.sh",
+      "sha256": "47c4f39b2432cb3a08064d3a830155f9387b0f1fb1551c7c5ca02338119ca904",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "6f776c2c6c61726b0a",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "6f776c2c6c61726b0a",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/124-slow-eof.sh",
+      "sha256": "99e3c93d3fb6acd820a49a702f83f3a8b395f004e76520388e85398021b29ed9",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "287729287829",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "287729287829",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/125-slow-exit.sh",
+      "sha256": "c5d477e726c1dd7b19e57cc1c9374dd630ad56154fed28bff3dc2dc61df6ba36",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 42,
+        "stdout_hex": "646577",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 42,
+        "stdout_hex": "646577",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/126-slow-close.sh",
+      "sha256": "850fb86d1486d00872bf82c3c448ff41cc66f344f729e69fd2b9afc191331787",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 13,
+        "stdout_hex": "6261726b0a",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 13,
+        "stdout_hex": "6261726b0a",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/127-slow-exec.sh",
+      "sha256": "fd1d4d42c3ff7ff890930ed0e86db50d12c5e572650b4271c5e0b4e0dbdb24c9",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "637562650a",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "637562650a",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/128-slow-guard.sh",
+      "sha256": "3cef09cc3988ad8b2cdcaf2de3140a870ce2958f6aced7671ac26d033fb28ef7",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "6c696d69743d3134320a",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "6c696d69743d3134320a",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/129-slow-retry.sh",
+      "sha256": "9b7fc590228c1e0b04078e64910a163109453a1ffffac53109cb365619376d3b",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "706f6c6c3d3134320a3c736e61696c3e",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "706f6c6c3d3134320a3c736e61696c3e",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/130-slow-binary.sh",
+      "sha256": "50cbc150245cc8448c756940fab83351e9413d81b8133053d99db346263556cf",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "2037382030302066660a",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "2037382030302066660a",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/131-slow-while.sh",
+      "sha256": "43990b372ea00044ebbe881ff82e26e96c7c200f91825e3aaeadbf71973ce05a",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "5b345d0a5b365d0a",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "5b345d0a5b365d0a",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/132-slow-nested.sh",
+      "sha256": "c6fe2b4431ef8ab38867266bc3a0b4acfc48e9454f5173e3e00c37dfa285fe3e",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "6976790a76696e65",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "6976790a76696e65",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/133-slow-sink.sh",
+      "sha256": "bf012bf9e3796442fbc22b2319c675c8a50dcc29d782e3f6ab9f1ad6e5cd7e47",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "73756e2f6d6f726e696e670a",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "73756e2f6d6f726e696e670a",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/134-slow-command.sh",
+      "sha256": "c289f2847d97ffc423479c14fe0033d9fee2897f4352b3b5f1c6de24226c6681",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "6479653d7465616c0a",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "6479653d7465616c0a",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/135-slow-consumer.sh",
+      "sha256": "07fdd004262a816aa47634251b1b51f74e89983e2b52ba04c33b82f10da08adf",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "61610a62620a",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "61610a62620a",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/136-writer-one-line.sh",
+      "sha256": "888ea5978e3b9cd297e9ffeb2c0fef013e56b24f40120ba5719823cb1b2b6fe7",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "6669670a",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "6669670a",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/137-writer-small-exit.sh",
+      "sha256": "980cbcb4696e1c564f13b8ef2aad79c0dc7b9ca45289d9d536acaa63f1dc129c",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 11,
+        "stdout_hex": "496e6b",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 11,
+        "stdout_hex": "496e6b",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/138-writer-fails.sh",
+      "sha256": "afcf82b993a3bcb717598041cfccef1bcac4ea8cf5105885fa0c9839e7729bed",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "6d696e653d6f7265",
+        "stderr_hex": "7772697465723d32340a"
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "6d696e653d6f7265",
+        "stderr_hex": "7772697465723d32340a"
+      }
+    },
+    {
+      "script": "probes/139-writer-no-data.sh",
+      "sha256": "af7ecae12ef7dc96478b9cbd661cc9a254b074187985d84e2fdb41eb3dea40cc",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 1,
+        "stdout_hex": "300a",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 1,
+        "stdout_hex": "300a",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/140-writer-closes-fd.sh",
+      "sha256": "bd4118f94ca67385fd6e9fde14bc4fbe92a560ad8f0ab6c075527b34a1a1fdb0",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "616d626572",
+        "stderr_hex": "636c6f736564"
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "616d626572",
+        "stderr_hex": "636c6f736564"
+      }
+    },
+    {
+      "script": "probes/141-writer-pipeline.sh",
+      "sha256": "5320b08b228986f6c1d2cc0eef359ec33df643eefbc51f6ce0fc70d17018bd0f",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "312d320a",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "312d320a",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/142-early-sink-wait.sh",
+      "sha256": "71fa53c68fd6786798ae60cfbb0e84284387bcc82664fe379661550388d1c65b",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 26,
+        "stdout_hex": "",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 26,
+        "stdout_hex": "",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/143-early-sink-no-read.sh",
+      "sha256": "f7ec8fd4b27e500346bb43fb2422b55aa7947328dd1d5a066bd85fff1c8e5686",
+      "verdict": "MATCH",
+      "rubash": {
+        "status": 18,
+        "stdout_hex": "",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 18,
+        "stdout_hex": "",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/144-early-sink-head.sh",
+      "sha256": "6019233604dd0452817b174b2f032b7fb3304da47c73352f24a1c25c43fe438e",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "31",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 141,
+        "stdout_hex": "31",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/145-early-sink-read.sh",
+      "sha256": "5e9ac9caf7b95e248e0849487125b49d5d4f6dcd7a03a01b993604a8aecc505b",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "66697273743d310a",
+        "stderr_hex": "7772697465723d300a"
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "66697273743d310a",
+        "stderr_hex": "7772697465723d3134310a"
+      }
+    },
+    {
+      "script": "probes/146-early-sink-exit.sh",
+      "sha256": "547fc680a5198ce03e744749c8862f565a532236720a59b5fb81c98563477714",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "status": 32,
+        "stdout_hex": "73656e643d300a",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 1,
+        "stdout_hex": "73656e643d3134310a",
+        "stderr_hex": "636173652e73683a206c696e6520333a20776169743a2060273a206e6f74206120706964206f722076616c6964206a6f6220737065630a"
+      }
+    },
+    {
+      "script": "probes/147-early-sink-prefix.sh",
+      "sha256": "56f4301a4ab523416e8e1f2b051012a5314a82538fc77b6a42b29e5ffd2ec540",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "330a",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 141,
+        "stdout_hex": "330a",
+        "stderr_hex": ""
+      }
+    },
+    {
+      "script": "probes/148-early-tee.sh",
+      "sha256": "ea4e4812c2b56c7dca67b78f8f8feb3082232d5b9c29482f1c97e95c059399a8",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "310a",
+        "stderr_hex": "7465653d300a"
+      },
+      "system": {
+        "status": 0,
+        "stdout_hex": "310a",
+        "stderr_hex": "7465653d3134310a"
+      }
+    },
+    {
+      "script": "probes/149-early-ignored-pipe.sh",
+      "sha256": "8b2117e8cf8c7b5d55701baf43bf9edfeb1ddf2d1bf283d541a78f45484aa921",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "310a",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 1,
+        "stdout_hex": "310a",
+        "stderr_hex": "7365713a207772697465206572726f723a2042726f6b656e20706970650a"
+      }
+    },
+    {
+      "script": "probes/150-early-sink-loop.sh",
+      "sha256": "73f94a15f1593b4a7d9c394b3044c410fed0fb7705d3f667f4102bba93a81ece",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "status": 0,
+        "stdout_hex": "3121",
+        "stderr_hex": ""
+      },
+      "system": {
+        "status": 141,
+        "stdout_hex": "3121",
+        "stderr_hex": ""
+      }
+    }
+  ]
+}
