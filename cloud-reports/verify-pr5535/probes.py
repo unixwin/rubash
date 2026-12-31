@@ -36,6 +36,13 @@ shopt -p""",
     "bad_name": "shopt -p cmdhist no_such_option dotglob",
     "conflict": "shopt -su",
     "full": "shopt >/dev/full",
+    "full_portable": "shopt -p >/dev/full",
+    "full_set": "shopt -s >/dev/full",
+    "full_unset": "shopt -u >/dev/full",
+    "full_named": "shopt cmdhist >/dev/full",
+    "full_split": "shopt -s -p -- >/dev/full",
+    "full_quiet": "shopt -q >/dev/full",
+    "full_control": "shopt -o >/dev/full",
     # Exercise command-line callers of the shared renderer and other routes.
     "startup_minus": None,
     "startup_plus": None,
@@ -69,7 +76,8 @@ f inner""",
 FLAGS = {"startup_minus": ["-O"], "startup_plus": ["+O"], "restricted": ["-r"]}
 IMPORT = {"import": "assoc_expand_once:dotglob:checkhash:extglob:xpg_echo"}
 for key, command in [("list", "shopt -p >/dev/null"), ("quiet", "shopt -q"),
-                     ("named", "shopt -q cmdhist"), ("control", ":")]:
+                     ("named", "shopt -q cmdhist"), ("off", "shopt -q dotglob"),
+                     ("slow", "shopt -q -- cmdhist"), ("control", ":")]:
     name = "debug_" + key
     IMPORT[name] = "extdebug"
     CASES[name] = f"""set -- left right
@@ -139,7 +147,7 @@ def main():
                 changed.append(name)
                 print("DIFF", name)
                 for label, (status, out, err, sink) in results.items():
-                    print(label, status, repr(out[:240]), repr(err[:240]), digest(sink))
+                    print(label, status, repr(out[:160]), len(err), repr(err[:80]), digest(sink))
             else:
                 print(name, status, len(out), len(err), digest(sink)[0])
     print(len(CASES), "cases,", len(changed), "differences", changed)

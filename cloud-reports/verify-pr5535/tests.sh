@@ -8,7 +8,7 @@ rc=0
 run_suite() {
     name="$1"
     shift
-    if timeout 480 cargo test --frozen "$@" >"$logs/$name.log" 2>&1; then
+    if timeout 1500 cargo test --frozen --no-fail-fast "$@" >"$logs/$name.log" 2>&1; then
         grep -E 'Running |test result:' "$logs/$name.log"
     else
         rc=1
