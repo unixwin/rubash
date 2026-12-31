@@ -328,6 +328,36 @@ fn c_command_err_trap_loop_cannot_consume_the_pending_break() {
 }
 
 #[test]
+fn c_command_err_trap_sees_the_failed_function_call() {
+    let output = rubash_command()
+        .args(["--noprofile", "--norc", "-c"])
+        .arg(r#"trap 'echo "$BASH_COMMAND"' ERR; f(){ false; }; f"#)
+        .arg("p")
+        .output()
+        .expect("run ERR trap after a failed function");
+
+    assert_eq!(output.stdout, b"f\n");
+    assert_eq!(output.stderr, b"");
+    assert_eq!(output.status.code(), Some(1));
+}
+
+#[test]
+fn c_command_err_trap_preserves_call_quoting_only_for_the_caller() {
+    let output = rubash_command()
+        .arg("-c")
+        .arg(
+            r#"trap 'echo "err:$BASH_COMMAND"' ERR; trap 'echo "exit:$BASH_COMMAND"' EXIT;
+               f(){ false; }; f "two words" "$x""#,
+        )
+        .output()
+        .expect("run ERR and EXIT traps after a failed function");
+
+    assert_eq!(output.stdout, b"err:f \"two words\" \"$x\"\nexit:false\n");
+    assert_eq!(output.stderr, b"");
+    assert_eq!(output.status.code(), Some(1));
+}
+
+#[test]
 fn c_command_failed_dynamic_varredir_continues_and_does_not_set_variable() {
     let output = rubash_command()
         .arg("-c")

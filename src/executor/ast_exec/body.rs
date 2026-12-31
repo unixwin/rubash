@@ -314,6 +314,7 @@ impl Executor {
             // rubash#2117: same one-command lifetime — a dispatch-level
             // ERR-trap fire (and POSIX rescue) belongs to one command.
             self.err_trap_fired_at_dispatch.set(false);
+            self.err_trap_function_call = None;
             // rubash#1164: sample was_error_trap for THIS command before it
             // executes (execute_cmd.c:914) — adjudication below and inside
             // dispatch consults the sample, so a trap this command installs

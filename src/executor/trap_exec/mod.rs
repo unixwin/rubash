@@ -3289,7 +3289,8 @@ impl Executor {
         &mut self,
         command: &CommandNode,
     ) -> Result<(), ExecuteError> {
-        self.maybe_run_error_trap_inner(command, None, None, false)
+        let call = self.err_trap_function_call.take();
+        self.maybe_run_error_trap_inner(command, call, None, false)
     }
 
     /// Run the ERR adjudication for a flat `f() ( list )` region boundary —
@@ -3404,10 +3405,9 @@ impl Executor {
         // GNU get_bash_command (variables.c:1558) reads
         // the_printed_command_except_trap — the last command printed
         // while no trap was in progress — not necessarily the node that
-        // failed: a failing function call reports the function body's
-        // last inner command (cond-error1.sub: `func` at line 28 reports
-        // `[[ -z nonempty ]]`), and a failing pipeline reports its last
-        // stage (`true | false` reports `false`). The flat-region caller
+        // failed. B32 supplies the saved call for a caller-side ERR
+        // trap. A failing pipeline still reports its last stage
+        // (`true | false` reports `false`). The flat-region caller
         // overrides with the region's own `( list )` text: GNU's
         // except_trap at the :769 wait still holds make_command_string of
         // the subshell from the fork preamble, not the body's last command.

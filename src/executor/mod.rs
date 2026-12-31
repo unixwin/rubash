@@ -1849,6 +1849,9 @@ pub struct Executor {
     /// None means no enclosing command is being adjudicated (direct
     /// dispatch paths) — the runner then falls back to live presence.
     pub(crate) err_trap_armed_sample: Cell<Option<bool>>,
+    /// The caller's printed command for the ERR check after a failed
+    /// function call. Other traps still see the last executed command.
+    err_trap_function_call: Option<String>,
     /// Nesting depth of `execute_ast_inner`: a nested list (function body,
     /// loop body, sourced text, ...) unwinds silently while an evalerror
     /// abort is pending; only the reader-level loop skips to the next

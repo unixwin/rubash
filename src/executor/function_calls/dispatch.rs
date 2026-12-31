@@ -427,9 +427,18 @@ impl Executor {
             crate::builtins::trap::get_trap_action_fast_ref(&self.shell_state.env_vars, "ERR")
                 .filter(|action| !action.is_empty())
                 .map(str::to_string);
-        if saved_err_action.is_some() && !errtrace {
+        let caller_err_command = if saved_err_action.is_some() && !errtrace {
             crate::builtins::trap::clear_error_trap(&mut self.shell_state.env_vars);
-        }
+            // B32 (GNU cf8a2518, execute_function): save the caller's
+            // printed command before the body overwrites it. call_cmd
+            // already contains expanded words and has lost its quoting.
+            self.shell_state
+                .env_vars
+                .get("__RUBASH_LAST_COMMAND")
+                .cloned()
+        } else {
+            None
+        };
         // GNU execute_cmd.c:5291-5303: functions inherit the RETURN trap
         // only when tracing is on globally (functrace) or for the function
         // itself (`declare -ft`, trace_p) — and never while the DEBUG trap
@@ -993,7 +1002,7 @@ impl Executor {
                 }
             }
         }
-        match result {
+        let result = match result {
             // A fatal word-expansion failure inside the body is NOT
             // absorbed here: GNU's evalerror / bad-substitution path
             // (expr.c evalerror, subst.c) raises jump_to_top_level
@@ -1025,7 +1034,21 @@ impl Executor {
                 Ok(())
             }
             other => other,
+        };
+        // Only the caller's ERR check for a failed simple-command tail
+        // uses the saved text. Keep 5.3 attribution for compound commands
+        // (cond-error1.sub), subshell regions and inherited ERR actions.
+        if result.is_ok()
+            && self.exit_code != 0
+            && caller_err_command.is_some()
+            && body
+                .commands
+                .last()
+                .is_some_and(|tail| tail.is_simple_command_kind() && !tail.subshell_end)
+        {
+            self.err_trap_function_call = caller_err_command;
         }
+        result
     }
 }
 

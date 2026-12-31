@@ -209,6 +209,7 @@ impl Executor {
         // sample must be intact when its adjudication runs after the
         // nested list returns.
         let saved_err_trap_sample = self.err_trap_armed_sample.get();
+        let saved_err_trap_call = self.err_trap_function_call.take();
         // rubash#2062: the alias-select scan memo describes only the
         // list being walked; a nested walk starts empty and the
         // enclosing walk's memo is restored on return.
@@ -257,6 +258,7 @@ impl Executor {
             .set(saved_nofork_spawn_candidate);
         self.nofork_spawn_body_walk.set(saved_nofork_spawn_walk);
         self.err_trap_armed_sample.set(saved_err_trap_sample);
+        self.err_trap_function_call = saved_err_trap_call;
         self.evalerror_exec_depth
             .set(self.evalerror_exec_depth.get().saturating_sub(1));
         // A trapped list tail with no following commands never reaches the
