@@ -508,14 +508,16 @@ pub(in crate::executor) fn mark_quoted_ifs_from_raw_checked(
                     pending_name = false;
                     simulated.push(DATA_SQUOTE);
                 }
-                '*' | '?' | '[' | '@' | '+' | '!' => {
+                // Keep aligned with lexer/quotes.rs remove_double_quoted_into_cursor
+                // (rubash#4126 added `]` and `-`; rubash#5590).
+                '*' | '?' | '[' | ']' | '-' | '@' | '+' | '!' => {
                     pending_name = false;
                     simulated.push(CTLESC);
                     push_quoted_char(&mut simulated, &mut quoted_ifs_positions, ch, ifs, true);
                 }
                 _ => push_quoted_char(&mut simulated, &mut quoted_ifs_positions, ch, ifs, true),
             }
-            if !matches!(ch, '*' | '?' | '[' | '@' | '+' | '!' | '\'') {
+            if !matches!(ch, '*' | '?' | '[' | ']' | '-' | '@' | '+' | '!' | '\'') {
                 pending_name = pending_name && is_name_byte(ch);
             }
             index += 1;

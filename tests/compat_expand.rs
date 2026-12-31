@@ -232,3 +232,6 @@ mod fuzz_glob_array_transport_regressions;
 
 #[path = "compat_expand/split_quoted_element_assignment_regressions.rs"]
 mod split_quoted_element_assignment_regressions;
+
+#[path = "compat_expand/quoted_dash_bracket_ifs_split_regressions.rs"]
+mod quoted_dash_bracket_ifs_split_regressions;
