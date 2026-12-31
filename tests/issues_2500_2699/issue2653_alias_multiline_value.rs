@@ -271,8 +271,7 @@ fn control_same_line_definition_not_visible() {
     assert_eq!(code, Some(0), "ctl-sameline: exit code");
 }
 
-/// Registration and the query form were never broken: the stored
-/// value keeps its embedded newline byte-for-byte.
+/// Registration keeps the newline. The 5.4-devel query form escapes it.
 #[test]
 fn control_alias_query_prints_multiline_value() {
     assert_clean(
@@ -282,6 +281,6 @@ fn control_alias_query_prints_multiline_value() {
          alias foo2='echo three\n\
          echo four'\n\
          alias foo2\n",
-        "alias foo2='echo three\necho four'\n",
+        "alias foo2=$'echo three\\necho four'\n",
     );
 }

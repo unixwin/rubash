@@ -68,3 +68,28 @@ fn hash_quotes_only_nonprinting_targets() {
         0,
     );
 }
+
+#[test]
+fn reusable_alias_and_trap_listings_escape_newlines() {
+    check(
+        r"shopt -s expand_aliases; alias a=$'x\ny'; alias a; command -v a
+trap $'x\ny' USR1; trap -p USR1",
+        "alias a=$'x\\ny'\nalias a=$'x\\ny'\ntrap -- $'x\\ny' SIGUSR1\n",
+        "",
+        0,
+    );
+    check(r"trap $'x\ny' USR1; trap -P USR1", "x\ny\n", "", 0);
+}
+
+#[test]
+fn complete_replays_a_multiline_word_list_for_an_option_like_name() {
+    let spec = "complete -W $'a\\nb' -- -x\n";
+    check(r"complete -W $'a\nb' -- -x; complete -p -- -x", spec, "", 0);
+    check(&format!("{spec}complete -p -- -x"), spec, "", 0);
+    check(
+        "complete -W 'a b' -D; complete -p -D",
+        "complete -W 'a b' -D\n",
+        "",
+        0,
+    );
+}

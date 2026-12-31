@@ -346,6 +346,9 @@ where
     };
     stdout.write_all(prefix.as_bytes())?;
     stdout.write_all(name.as_bytes())?;
+    if let Some(quoted) = super::quoting::quote_multiline(&alias.value) {
+        return writeln!(stdout, "={quoted}");
+    }
     stdout.write_all(b"='")?;
     write_quote_single(stdout, &alias.value)?;
     stdout.write_all(b"'\n")

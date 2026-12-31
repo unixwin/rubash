@@ -1,6 +1,7 @@
 use std::io::{self, Write};
 
 use super::super::{CompletionBuiltin, Compspec, COMPACTS, COMPOPTS};
+use crate::builtins::quoting::quote_multiline;
 
 // ---------------------------------------------------------------------------
 // Canonical spec printing (complete.def print_one_completion:537-599).
@@ -41,8 +42,12 @@ where
     if let Some(funcname) = cs.funcname.as_deref() {
         print_arg(Some(funcname), "-F", sh_contains_shell_metas(funcname), out)?;
     }
-    write!(out, "{}", print_cmd_name(name))?;
-    writeln!(out)
+    // -D/-E/-I denote the special specs in the registry, not operands.
+    if name.starts_with('-') && !matches!(name, "-D" | "-E" | "-I") {
+        write!(out, "-- ")?;
+    }
+    let name = quote_multiline(name).unwrap_or_else(|| print_cmd_name(name));
+    writeln!(out, "{name}")
 }
 
 /// print_compopts (complete.def:602-610) with print_compoptions full=1
@@ -64,14 +69,14 @@ where
     writeln!(out)
 }
 
-/// complete.def print_arg: print "FLAG ARG " with sh_single_quote when quote.
+/// complete.def print_arg: quoted arguments must survive re-reading the spec.
 fn print_arg<E>(arg: Option<&str>, flag: &str, quote: bool, out: &mut E) -> io::Result<()>
 where
     E: Write,
 {
     if let Some(arg) = arg {
         let rendered = if quote {
-            sh_single_quote(arg)
+            quote_multiline(arg).unwrap_or_else(|| sh_single_quote(arg))
         } else {
             arg.to_string()
         };

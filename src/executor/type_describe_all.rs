@@ -1,4 +1,4 @@
-use super::{describe_display_bytes, write_describe_line};
+use super::{describe_display_bytes, write_describe_line, write_reusable_alias};
 use crate::executor::*;
 
 impl Executor {
@@ -41,10 +41,9 @@ impl Executor {
                                 ],
                             )?;
                         }
-                        TypeDescribeMode::Reusable => write_describe_line(
-                            stdout,
-                            &[b"alias ", &name_bytes, b"='", alias.value.as_bytes(), b"'"],
-                        )?,
+                        TypeDescribeMode::Reusable => {
+                            write_reusable_alias(stdout, &name_bytes, &alias.value)?
+                        }
                         TypeDescribeMode::TypeOnly => writeln!(stdout, "alias")?,
                         TypeDescribeMode::PathOnly => {}
                     }

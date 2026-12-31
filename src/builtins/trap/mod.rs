@@ -417,7 +417,7 @@ where
                 writeln!(
                     stdout,
                     "trap -- {} {}",
-                    shell_quote(action),
+                    shell_quote(action, print_commands),
                     display_signal_name(signal, posix)
                 )?;
             }
@@ -479,7 +479,12 @@ fn canonical_trap_order(platform: Platform) -> impl Iterator<Item = &'static str
         .chain(["DEBUG", "ERR", "RETURN"])
 }
 
-fn shell_quote(value: &str) -> String {
+fn shell_quote(value: &str, print_commands: bool) -> String {
+    if print_commands {
+        if let Some(quoted) = super::quoting::quote_multiline(value) {
+            return quoted;
+        }
+    }
     format!("'{}'", value.replace('\'', "'\\''"))
 }
 

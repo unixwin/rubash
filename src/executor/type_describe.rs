@@ -16,6 +16,13 @@ fn write_describe_line<W: std::io::Write>(stdout: &mut W, parts: &[&[u8]]) -> st
     stdout.write_all(b"\n")
 }
 
+fn write_reusable_alias<W: Write>(stdout: &mut W, name: &[u8], value: &str) -> io::Result<()> {
+    match crate::builtins::quoting::quote_multiline(value) {
+        Some(quoted) => write_describe_line(stdout, &[b"alias ", name, b"=", quoted.as_bytes()]),
+        None => write_describe_line(stdout, &[b"alias ", name, b"='", value.as_bytes(), b"'"]),
+    }
+}
+
 /// rubash#3372 face 3: the byte spelling of a describe display string
 /// (the resolved path, or the name itself for slash-bearing names).
 /// The display is built from folded strings, so its trailing component
@@ -81,10 +88,9 @@ impl Executor {
                                 ],
                             )?;
                         }
-                        TypeDescribeMode::Reusable => write_describe_line(
-                            stdout,
-                            &[b"alias ", &name_bytes, b"='", alias.value.as_bytes(), b"'"],
-                        )?,
+                        TypeDescribeMode::Reusable => {
+                            write_reusable_alias(stdout, &name_bytes, &alias.value)?
+                        }
                         TypeDescribeMode::TypeOnly => writeln!(stdout, "alias")?,
                         TypeDescribeMode::PathOnly => {}
                     }
