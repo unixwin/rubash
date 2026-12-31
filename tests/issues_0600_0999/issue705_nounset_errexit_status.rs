@@ -1,6 +1,6 @@
 //! unixwin/rubash#705 R7.1: the nounset fatal exit status under `-e`.
 //!
-//! GNU's fatal word-expansion error (`${var?}` / `set -u` / nounset
+//! In GNU Bash 5.3, a fatal word-expansion error (`${var?}` / `set -u` / nounset
 //! arithmetic) is reported through error.c:169 `report_error`, which, when
 //! `exit_immediately_on_error` is set (flags.c:263, the `-e` / `set -e`
 //! option), calls `exit_shell(last_command_exit_value)` — an EXITPROG jump
@@ -10,8 +10,8 @@
 //! exits 127. The predicate is the option VALUE at the error site: an
 //! `if`/`||` context does not clear it (GNU 5.3.0 oracle, 2026-10-17).
 //!
-//! Oracle: WSL GNU bash 5.3.0(1)-release, file-based comparisons; every
-//! expected status below was read from that shell. The CWD is a private
+//! B25 advances plain $name to status 1 with or without errexit. Other
+//! cases keep the 5.3 expectations. The CWD is a private
 //! sandbox so no ambient `./nounset.sh` can be picked up.
 
 use std::fs;
@@ -41,23 +41,22 @@ fn run(dir: &Path, args: &[&str]) -> (i32, String, String) {
     )
 }
 
-/// `-eu` and `-u` must fork exactly as GNU bash does: errexit turns the
-/// fatal nounset exit from 127 into 1, and only errexit does.
+/// Toggling errexit matters for the 5.3 controls, not a direct $name.
 #[test]
 fn nounset_fatal_status_accounts_for_errexit() {
     let dir = sandbox("nounset-errexit");
     let cases: &[(&[&str], i32)] = &[
-        // Adding -e flips 127 -> 1 (the reported divergence).
         (&["-eu", "-c", "echo $UNDEF"], 1),
-        (&["-u", "-c", "echo $UNDEF"], 127),
+        (&["-u", "-c", "echo $UNDEF"], 1),
         // The option can be toggled at runtime; the value at the error site wins.
         (&["-u", "-c", "set -e; echo $UNDEF"], 1),
-        (&["-eu", "-c", "set +e; echo $UNDEF"], 127),
+        (&["-eu", "-c", "set +e; echo $UNDEF"], 1),
         // `||` does not clear exit_immediately_on_error, so the fatal still
         // exits 1 (GNU 5.3.0 oracle; the FORCE_EOF/DISCARD split does not
         // apply to the report_error branch).
         (&["-eu", "-c", "false || echo $UNDEF"], 1),
-        // `${var?}` and nounset arithmetic share the fatal status owner.
+        // Braced and arithmetic errors retain their 5.3 status mapping.
+        (&["-u", "-c", "echo ${UNDEF}"], 127),
         (&["-eu", "-c", "echo ${X?}"], 1),
         (&["-u", "-c", "echo ${X?}"], 127),
         (&["-eu", "-c", "echo $((NOPE))"], 1),

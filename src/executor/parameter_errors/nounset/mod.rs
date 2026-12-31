@@ -124,6 +124,15 @@ impl Executor {
         &self,
         word: &str,
     ) -> (Option<String>, Vec<String>) {
+        let (hit, bodies) = self.scan_command_nounset(word);
+        (hit.map(|(name, _)| name), bodies)
+    }
+
+    /// Distinguish the direct $name read in param_expand (B25) from
+    /// parameter_brace_expand, positional and arithmetic errors. The
+    /// diagnostic alone cannot identify which expansion failed.
+    pub(super) fn scan_command_nounset(&self, word: &str) -> (Option<(String, i32)>, Vec<String>) {
+        let fatal = |name| Some((name, Self::FATAL_PARAMETER_EXPANSION_STATUS));
         let chars: Vec<char> = word.chars().collect();
         let mut comsubs = Vec::new();
         let mut index = 0usize;
@@ -231,7 +240,7 @@ impl Executor {
                         name.push(name_ch);
                     }
                     if let Some(reported) = self.nounset_braced_parameter_is_unbound(&name) {
-                        return (Some(reported), comsubs);
+                        return (fatal(reported), comsubs);
                     }
                     // niubash#993 §1: a `:=`/`=` fragment the walk just
                     // passed binds before the walk reaches the next
@@ -251,7 +260,7 @@ impl Executor {
                             .get(digit - 1)
                             .is_none()
                     {
-                        return (Some(format!("${first}")), comsubs);
+                        return (fatal(format!("${first}")), comsubs);
                     }
                 }
                 Some(first) if is_shell_name_start(first) => {
@@ -261,7 +270,7 @@ impl Executor {
                         index += 1;
                     }
                     if let Some(reported) = self.nounset_braced_parameter_is_unbound(&name) {
-                        return (Some(reported), comsubs);
+                        return (Some((reported, Self::FATAL_NOUNSET_STATUS)), comsubs);
                     }
                 }
                 Some('?') | Some('$') | Some('@') | Some('*') | Some('#') | Some('-') => {
@@ -270,7 +279,7 @@ impl Executor {
                 Some('!') => {
                     index += 1;
                     if self.shell_state.last_background_pid.is_none() {
-                        return (Some(String::from("$!")), comsubs);
+                        return (fatal(String::from("$!")), comsubs);
                     }
                 }
                 Some('(') => {
@@ -283,8 +292,8 @@ impl Executor {
                         if let Some((body, end)) = arith_expansion_body_at(&chars, index - 1) {
                             let (unbound, bodies) = self.nounset_arith_expansion_verdict(&body);
                             comsubs.extend(bodies);
-                            if unbound.is_some() {
-                                return (unbound, comsubs);
+                            if let Some(name) = unbound {
+                                return (fatal(name), comsubs);
                             }
                             index = end;
                         }

@@ -1,5 +1,5 @@
 == plain word
-rc=127
+rc=1
 == arith as argument
 rc=127
 == arith as assignment

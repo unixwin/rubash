@@ -1112,7 +1112,7 @@ impl Executor {
         if let Some((name, message, status)) = self.parameter_expansion_error(cmd) {
             let line = format!("{}{}: {}\n", self.error_prefix(), name, message);
             self.write_redirected_command_stderr(cmd, line.as_bytes())?;
-            if status == Self::FATAL_PARAMETER_EXPANSION_STATUS {
+            if let Some(code) = self.command_expansion_fatal_status(status) {
                 // Interactive shells take the error branch, not the fatal:
                 // subst.c:10416-10418 (`interactive_shell ?
                 // &expand_wdesc_error : &expand_wdesc_fatal`) -> DISCARD
@@ -1130,9 +1130,7 @@ impl Executor {
                 // subst.c expand_wdesc_fatal → exp_jump_to_top_level
                 // (FORCE_EOF): fatal expansion errors end the whole
                 // noninteractive script (subshell/pipeline boundaries
-                // contain it). shell.c:1471 run_one_command maps FORCE_EOF
-                // to 127 under `-c`; script mode exits EXECUTION_FAILURE=1.
-                let code = self.expansion_fatal_status();
+                // contain it).
                 self.exit_code = code;
                 return Err(ExecuteError::ExitCode(code));
             }
@@ -1738,7 +1736,7 @@ impl Executor {
         if let Some((name, message, status)) = self.parameter_expansion_error(cmd) {
             let line = format!("{}{}: {}\n", self.error_prefix(), name, message);
             self.write_redirected_command_stderr(cmd, line.as_bytes())?;
-            if status == Self::FATAL_PARAMETER_EXPANSION_STATUS {
+            if let Some(code) = self.command_expansion_fatal_status(status) {
                 // Same subst.c:10416-10418 interactivity branch as
                 // execute_empty_words_command above: interactive_shell
                 // selects the DISCARD-class error so the session survives.
@@ -1749,11 +1747,6 @@ impl Executor {
                     self.command_expansion_failed.set(true);
                     return Err(ExecuteError::ExpansionFailure(1));
                 }
-                // Same FORCE_EOF mapping as execute_empty_words_command
-                // above: shell.c:1471 maps it to 127 under `-c`, 1 in
-                // script mode. This site hardcoded 1, so `set -u` unbound
-                // exits under `bash -uc` lost the 127 (probe 2026-09-27).
-                let code = self.expansion_fatal_status();
                 self.exit_code = code;
                 return Err(ExecuteError::ExitCode(code));
             }

@@ -4,7 +4,8 @@
 # position; shell.c:1471 run_one_command maps it to 127 under -c and 1 in
 # script mode. Verified byte-identical against WSL GNU Bash 5.3.0 on
 # 2026-09-27. Runs in a scratch directory: it writes sub-u.sh.
-# Capture (run from an EMPTY scratch copy of this directory):
+# B25 advances only the plain-word row to 1 (T73, 19133527).
+# Capture the 5.3 baseline (run from an EMPTY scratch copy of this directory):
 #   MSYS_NO_PATHCONV=1 wsl bash -c \
 #     'cd <scratch> && export THIS_SH=bash && /usr/local/bin/bash nounset-exit-matrix.sh' \
 #     > nounset-exit-matrix.gnu.out 2> nounset-exit-matrix.gnu.err

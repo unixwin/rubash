@@ -809,6 +809,19 @@ impl Executor {
     /// sentinel status that command_prepare translates to ExitCode(1).
     pub(in crate::executor) const FATAL_PARAMETER_EXPANSION_STATUS: i32 = i32::MIN;
 
+    // B25: param_expand sets EXECUTION_FAILURE before signalling an
+    // unbound parameter. Keep its cause through the simple-command scan
+    // so -c preserves that status without changing other FORCE_EOF cases.
+    const FATAL_NOUNSET_STATUS: i32 = i32::MIN + 1;
+
+    pub(in crate::executor) fn command_expansion_fatal_status(&self, status: i32) -> Option<i32> {
+        match status {
+            Self::FATAL_NOUNSET_STATUS => Some(1),
+            Self::FATAL_PARAMETER_EXPANSION_STATUS => Some(self.expansion_fatal_status()),
+            _ => None,
+        }
+    }
+
     /// rubash#1915: mask a command's recorded process-substitution
     /// spans out of a text the parent-side expansion-error scans are
     /// about to judge. GNU never expands a procsub body in the parent:
@@ -948,25 +961,37 @@ impl Executor {
         if nounset {
             let mut prefix_comsubs: Vec<String> = Vec::new();
             let scan = |text: &str, prefix: &mut Vec<String>| {
-                let (unbound, bodies) = self.nounset_unbound_parameter_with_comsubs(text);
+                let (unbound, bodies) = self.scan_command_nounset(text);
                 prefix.extend(bodies);
                 unbound
             };
-            for word in &cmd.words {
+            for (index, word) in cmd.words.iter().enumerate() {
                 let masked =
                     Self::mask_recorded_process_substitutions(word, &cmd.process_substitutions);
-                if let Some(name) = scan(&masked, &mut prefix_comsubs) {
+                if let Some((name, status)) = scan(&masked, &mut prefix_comsubs) {
                     for body in &prefix_comsubs {
                         self.expand_command_substitution(body);
                     }
                     let (name, message) = self.nounset_unbound_diagnostic(name);
-                    return Some((name, message, Self::FATAL_PARAMETER_EXPANSION_STATUS));
+                    // An array assignment occupies a word slot, but its
+                    // subscript is expanded as part of the assignment
+                    // (arrayfunc.c:382), not as a command argument.
+                    let status = if cmd
+                        .array_element_assignments
+                        .iter()
+                        .any(|a| a.word_index == Some(index))
+                    {
+                        Self::FATAL_PARAMETER_EXPANSION_STATUS
+                    } else {
+                        status
+                    };
+                    return Some((name, message, status));
                 }
             }
             for value in cmd.assignment_values() {
                 let masked =
                     Self::mask_recorded_process_substitutions(value, &cmd.process_substitutions);
-                if let Some(name) = scan(&masked, &mut prefix_comsubs) {
+                if let Some((name, _)) = scan(&masked, &mut prefix_comsubs) {
                     for body in &prefix_comsubs {
                         self.expand_command_substitution(body);
                     }
@@ -1461,7 +1486,7 @@ impl Executor {
         Err(ExecuteError::ExpansionFailure(status))
     }
 
-    /// The single owner of the fatal-expansion exit status (FORCE_EOF
+    /// The 5.3 default for fatal expansion errors (FORCE_EOF
     /// class: `${var?msg}` / nounset word errors, nounset and posix-fatal
     /// arithmetic). GNU chain: subst.c:10168/11027 (nounset),
     /// subst.c:8158 (`:?`), expr.c:1190 (`(( ))` nounset), subst.c:4295-4296
@@ -1500,8 +1525,8 @@ impl Executor {
             // itself calls exit_shell(last_command_exit_value), which
             // EXITPROG-jumps out with EXECUTION_FAILURE (1) and never
             // reaches shell.c:1471 run_one_command's FORCE_EOF remap to 127.
-            // So `bash -eu -c 'echo $UNDEF'` exits 1 while `bash -u -c` (no
-            // -e) still exits 127; the `-c` 127 mapping holds only with
+            // For example, `echo ${x?}` exits 1 with -e and 127 without
+            // it under -c. The 5.3 mapping holds only with
             // errexit off. The option value at the error site is what GNU
             // reads — an `if`/`||` context does not clear it (empirical GNU
             // 5.3.0: `bash -eu -c 'false || echo $UNDEF'` exits 1).

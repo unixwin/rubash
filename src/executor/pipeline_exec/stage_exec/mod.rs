@@ -127,7 +127,7 @@ impl Executor {
         if let Some((name, message, status)) = self.parameter_expansion_error(command) {
             let line = format!("{}{}: {}\n", self.diagnostic_prefix(), name, message);
             self.write_default_stderr(line.as_bytes())?;
-            let code = if status == Self::FATAL_PARAMETER_EXPANSION_STATUS {
+            let code = if let Some(fatal) = self.command_expansion_fatal_status(status) {
                 // subst.c:10416-10418/11032-11034: interactive_shell takes
                 // the error branch (DISCARD) — the pipeline is abandoned
                 // with status 1 and the session keeps reading.
@@ -135,7 +135,7 @@ impl Executor {
                     self.note_unit_expansion_error_discard();
                     1
                 } else {
-                    self.expansion_fatal_status()
+                    fatal
                 }
             } else if status == 2 {
                 // rubash#2556: status 2 here is the EX_BADUSAGE DISCARD
