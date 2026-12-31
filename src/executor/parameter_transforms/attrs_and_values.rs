@@ -1,6 +1,28 @@
 use super::super::*;
 
 impl Executor {
+    // GNU devel subst.c:3231 string_list_pos_params checks PF_ASSIGNRHS
+    // before quoting. Only the scalar assignment expander sets both flags:
+    // element assignments also set inside_assignment_rhs to inhibit splitting.
+    pub(in crate::executor) fn scalar_positional_at_rhs(&self, name: &str) -> bool {
+        name == "@"
+            && self.inside_assignment_rhs.get()
+            && super::super::expand_braced_replacement::ASSIGNMENT_RHS.with(|flag| flag.get())
+            && self
+                .shell_state
+                .env_vars
+                .get("IFS")
+                .is_some_and(|ifs| !ifs.is_empty())
+    }
+
+    pub(in crate::executor) fn positional_value_separator(&self, name: &str) -> String {
+        if self.scalar_positional_at_rhs(name) {
+            " ".to_string()
+        } else {
+            self.positional_transform_separator(name)
+        }
+    }
+
     /// Join rule for the string form of a positional-parameter list
     /// transform (GNU subst.c string_list_pos_params, subst.c:3030, as
     /// consumed by parameter_brace_transform's VT_POSPARAMS case): `$*`

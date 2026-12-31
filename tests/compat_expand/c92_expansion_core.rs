@@ -33,3 +33,28 @@ a=("$v" literal); echo "${a[$v]}""#,
         "shopt -u kvpair_split\none|two|\na:one:b:two:last\nliteral\n",
     );
 }
+
+#[test]
+fn derived_at_values_join_with_spaces_in_scalar_assignments() {
+    check(
+        r#"set -- aa bb; IFS=:; x=${@#?}; y="${@:1}"; z=${@@U}; echo "$x|$y|$z""#,
+        "a b|aa bb|AA BB\n",
+    );
+    check(
+        r#"set -- aa bb; IFS=:; x=${*#?}; y="${*:1}"; z=${*@U}; echo "$x|$y|$z""#,
+        "a:b|aa:bb|AA:BB\n",
+    );
+}
+
+#[test]
+fn unquoted_lists_split_at_a_trailing_nonblank_separator() {
+    check(r#"set -- b+ c; IFS=+; printf "<%s>" $* $@"#, "<b><c><b><c>");
+    check(
+        r#"v=(a+ b); IFS=+; printf '<%s>' ${v[@]} ${v[*]}"#,
+        "<a><b><a><b>",
+    );
+    check(
+        r#"set -- a:: b: c; IFS=:; printf '<%s>' $@ "$@" "$*""#,
+        "<a><><b><c><a::><b:><c><a:::b::c>",
+    );
+}

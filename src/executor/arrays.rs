@@ -757,45 +757,13 @@ pub(super) fn field_split_array_values_with_ifs(
     values: Vec<String>,
     ifs: Option<&str>,
 ) -> Vec<String> {
-    // GNU hands the element list to the standard field splitter as ONE
-    // string joined with the first IFS character (the model
-    // string_list_dollar_at documents at subst.c:2957 and that
-    // field_split_positional_values_with_ifs already implements for
-    // $@): junction empties then fall out of the single-string rules.
-    // Splitting each element independently and concatenating miscounts
-    // exactly at the junctions (rubash#1714): a delimiter-only element
-    // `:` under IFS=: must contribute TWO empty fields (it is two
-    // adjacent separators in the joined string), an empty element
-    // between neighbors contributes one, and a leading empty element
-    // survives while a trailing one drops.
-    if ifs.is_some_and(|ifs| ifs.is_empty()) {
-        // Null IFS: no field splitting — one word per element, but an
-        // entirely empty element contributes no field at all (measured
-        // GNU 5.3.20: `IFS=''; arr=('' x); set -- ${arr[@]}` -> 1 word).
-        return values
-            .into_iter()
-            .filter(|value| !value.is_empty())
-            .collect();
-    }
-    let separator = first_ifs_separator(ifs);
-    let joined = values.join(&separator);
-    split_expansion(&joined, ifs, true)
+    field_split_positional_values_with_ifs(values, ifs)
 }
 
 pub(super) fn field_split_positional_values_with_ifs(
     values: Vec<String>,
     ifs: Option<&str>,
 ) -> Vec<String> {
-    // GNU subst.c:2957 string_list_dollar_at: an UNQUOTED `$@`/`$*` joins
-    // the parameters into ONE string using the first IFS character (a space
-    // when IFS is unset) and hands that string to the standard field
-    // splitter. The joined-string model is what makes the empty-field rules
-    // fall out: an empty parameter between neighbors is just two adjacent
-    // separators, yielding exactly one empty field; trailing empty fields
-    // drop like any IFS split; a lone empty parameter joins to "" and
-    // expands to zero fields. Probes 2026-09-27 (GNU 5.3.0): `set -- a ""
-    // b; set -- $@` -> 3 fields [a][][b]; `set -- a ""` -> 1; `set -- ""
-    // ""` -> 0; IFS=,: `set -- "a:" "" ":b"` -> 5 [a][][][][b].
     if ifs.is_some_and(|ifs| ifs.is_empty()) {
         // Posix interp 888 (IFS null): no field splitting — one word per
         // parameter (callers already special-case the plain `$*`/`${*}`
@@ -808,8 +776,38 @@ pub(super) fn field_split_positional_values_with_ifs(
             .collect();
     }
     let separator = first_ifs_separator(ifs);
-    let joined = values.join(&separator);
-    split_expansion(&joined, ifs, true)
+    // Devel subst.c:3131 string_list_dollar_atstar splits before
+    // joining. A trailing nonblank separator already ends the field, so
+    // split there instead of adding a second separator between values.
+    // Preserve 5.3 junctions involving empty or delimiter-only elements
+    // and leading delimiters (#1714).
+    if let Some(ifs) = ifs.filter(|s| s.starts_with(|ch| !is_ifs_whitespace(ch))) {
+        let mut fields = Vec::new();
+        let mut start = 0;
+        for (index, pair) in values.windows(2).enumerate() {
+            let (left, right) = (&pair[0], &pair[1]);
+            if left.ends_with(&separator)
+                && left.chars().any(|ch| !ifs.contains(ch))
+                && right.starts_with(|ch| !ifs.contains(ch))
+            {
+                fields.extend(split_expansion(
+                    &values[start..=index].join(&separator),
+                    Some(ifs),
+                    true,
+                ));
+                start = index + 1;
+            }
+        }
+        if start != 0 {
+            fields.extend(split_expansion(
+                &values[start..].join(&separator),
+                Some(ifs),
+                true,
+            ));
+            return fields;
+        }
+    }
+    split_expansion(&values.join(&separator), ifs, true)
 }
 
 pub(super) fn word_is_unquoted_array_list_expansion(word: &str) -> bool {

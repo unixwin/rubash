@@ -170,11 +170,9 @@ impl Executor {
             return Some(self.parameter_attribute_transform(var_name));
         }
         if matches!(var_name, "@" | "*") {
-            // GNU string_list_pos_params (subst.c:3030): `*` joins with
-            // dollar_star (IFS[0], empty when IFS is set empty); `@` joins
-            // with a space (dollar_at) — or IFS[0] under PF_ASSIGNRHS
-            // (subst.c:2951-3000, positional_transform_separator).
-            let separator = self.positional_transform_separator(var_name);
+            // Value transforms inherit the scalar assignment context.
+            // The attribute and key/value renderers above retain 5.3 joins.
+            let separator = self.positional_value_separator(var_name);
             return Some(
                 self.shell_state
                     .positional_window()

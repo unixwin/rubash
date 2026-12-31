@@ -231,16 +231,14 @@ impl Executor {
         out
     }
 
-    // subst.c:3030 string_list_pos_params passes zero flags to
-    // string_list_dollar_at for quoted slices, even on an assignment RHS.
-    // A nonempty IFS therefore supplies the join character. Unsliced @
-    // keeps PF_ASSIGNRHS and unquoted @ slices still join with spaces.
+    // Preserve the 5.3 quoted slice separator for array operands and
+    // element assignments. A scalar positional @ slice uses the space
+    // default even when quoted (devel subst.c:3231 string_list_pos_params).
     fn quoted_parameter_slice(&self, name: &str, offset: isize, length: Option<isize>) -> String {
-        let at_separator = self
-            .inside_assignment_rhs
-            .get()
-            .then(|| self.ifs_first_char_separator())
-            .filter(|sep| !sep.is_empty());
+        let at_separator = (self.inside_assignment_rhs.get()
+            && !self.scalar_positional_at_rhs(name))
+        .then(|| self.ifs_first_char_separator())
+        .filter(|sep| !sep.is_empty());
         self.expand_parameter_slice(name, offset, length, at_separator.as_deref())
     }
 

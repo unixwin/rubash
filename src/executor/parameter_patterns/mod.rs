@@ -714,18 +714,15 @@ impl Executor {
         let pattern = self.expand_parameter_pattern_word(pattern);
         let extglob = pattern.as_bytes().contains(&b'(') && self.extglob_enabled();
         if matches!(var_name, "@" | "*") {
-            // GNU string_list_dollar_star / string_list_dollar_at
-            // (subst.c:2902-3000): `*` joins on IFS[0] — a set-empty IFS
-            // concatenates (`d=${*#}` under IFS= stores `12`, star9),
-            // while `@` space-joins except under PF_ASSIGNRHS, where it
-            // joins on IFS[0] too (subst.c:2975-3000).
+            // Devel subst.c:6100 parameter_brace_remove_pattern passes
+            // the assignment context through to the positional list join.
             let result = self
                 .shell_state
                 .positional_window()
                 .iter()
                 .map(|value| remove_parameter_pattern(value, &pattern, operation, extglob))
                 .collect::<Vec<_>>()
-                .join(&self.positional_transform_separator(var_name));
+                .join(&self.positional_value_separator(var_name));
             return Some(result);
         }
 
