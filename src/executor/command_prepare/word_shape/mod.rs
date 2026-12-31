@@ -140,13 +140,28 @@ pub(super) fn assignment_builtin_receives_assignment_word(
 ) -> bool {
     // execute_cmd.c:4284 fix_assignment_words sets W_NOSPLIT and
     // W_NOGLOB on assignment operands, including subscripted names.
+    // The words of an assignment statement (`a[0]=x b=$y`) carry the same
+    // flags from the parser (parse.y:5786).
     index != 0
-        && is_unquoted_declaration_builtin(cmd)
+        && (is_unquoted_declaration_builtin(cmd) || in_leading_assignment_run(cmd, index))
         && (split_assignment_word(word).is_some()
             || cmd
                 .word_metadata
                 .get(index)
                 .is_some_and(|metadata| Executor::raw_word_is_assignment(&metadata.raw)))
+}
+
+/// True when the word at `index` belongs to a run of assignment words that
+/// starts with an element assignment. The parser moves a leading run of plain
+/// assignments out of the words, so only such a run is left in them.
+pub(super) fn in_leading_assignment_run(cmd: &CommandNode, index: usize) -> bool {
+    command_word_is_array_element_assignment(cmd, 0)
+        && (1..=index).all(|position| {
+            cmd.word_metadata
+                .iter()
+                .find(|metadata| metadata.word_index == position)
+                .is_some_and(|metadata| Executor::raw_word_is_assignment(&metadata.raw))
+        })
 }
 
 /// Operand names this command is about to declare as associative arrays

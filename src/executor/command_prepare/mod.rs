@@ -4274,8 +4274,10 @@ impl Executor {
                 .word_metadata
                 .get(index)
                 .is_some_and(|metadata| Self::raw_word_is_assignment(&metadata.raw));
-        // An element assignment's value is an assignment RHS as well.
-        let assignment_rhs_word = decl_assignment_operand || element_assignment_word;
+        // So is the value of every word of an assignment statement.
+        let assignment_rhs_word = decl_assignment_operand
+            || element_assignment_word
+            || (index != 0 && in_leading_assignment_run(cmd, index));
         let saved_assignment_rhs = self.inside_assignment_rhs.get();
         if assignment_rhs_word {
             self.inside_assignment_rhs.set(true);

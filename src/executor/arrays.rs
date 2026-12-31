@@ -61,7 +61,7 @@ use crate::CommandNode;
 /// subscript text. Every reader of an element assignment word splits here,
 /// never at the first `=`. None when the word is not of that shape, including
 /// a `]` followed by anything else (`a[foo]bar]=v`: command not found).
-pub(super) fn split_element_assignment(word: &str) -> Option<(&str, bool, &str)> {
+pub(crate) fn split_element_assignment(word: &str) -> Option<(&str, bool, &str)> {
     let open = word.find('[')?;
     if !is_shell_name(&word[..open]) {
         return None;
@@ -72,6 +72,16 @@ pub(super) fn split_element_assignment(word: &str) -> Option<(&str, bool, &str)>
         Some(value) => Some((lhs, true, value)),
         None => rest.strip_prefix('=').map(|value| (lhs, false, value)),
     }
+}
+
+/// The `name[subscript]` of an element-assignment word as the script spells
+/// it, for diagnostics GNU prints before expanding the word. The word text
+/// itself may already be expanded or carry an encoded associative key.
+pub(super) fn written_element_target(cmd: &CommandNode, index: usize) -> Option<String> {
+    cmd.array_element_assignments
+        .iter()
+        .find(|element| element.word_index == Some(index))
+        .map(|element| format!("{}[{}]", element.name, element.subscript_metadata.raw))
 }
 
 pub(super) fn is_array_element_assignment_word(word: &str) -> bool {

@@ -1131,23 +1131,15 @@ impl Executor {
     /// detects leading array-style assignment words, reports the diagnostic
     /// for each, strips them, and returns the modified command so the
     /// remaining command word(s) reach function/builtin/external dispatch.
-    fn strip_invalid_env_assignment_prefixes<'a>(
-        &mut self,
-        cmd: &'a CommandNode,
-    ) -> std::borrow::Cow<'a, CommandNode> {
-        let (stripped, diagnostics) = self.strip_invalid_env_assignment_prefixes_collecting(cmd);
-        for line in &diagnostics {
-            let _ = std::io::stderr().write_all(line.as_bytes());
-        }
-        stripped
-    }
-
-    /// The strip core, with the diagnostics returned instead of
-    /// written: pipeline stages route them through the ambient fd 2
-    /// (write_default_stderr) because GNU reports them during the
-    /// element's word expansion, before the element's own
-    /// redirections apply (execute_cmd.c:4617) — the same routing as
-    /// the stage expansion-error checks (rubash#1568).
+    ///
+    /// Runs on the unexpanded words, because assign_in_env rejects the word
+    /// before expanding its subscript or value. The diagnostics are returned,
+    /// not written: GNU reports them after the command's own words are
+    /// expanded (subst.c:13219 expand_word_list_internal ends with
+    /// do_assignment_statements). Pipeline stages route them through the
+    /// ambient fd 2 (write_default_stderr) because that is still before the
+    /// element's own redirections apply (execute_cmd.c:4617) — the same
+    /// routing as the stage expansion-error checks (rubash#1568).
     pub(in crate::executor) fn strip_invalid_env_assignment_prefixes_collecting<'a>(
         &mut self,
         cmd: &'a CommandNode,
@@ -1206,10 +1198,12 @@ impl Executor {
         // array-style words like `var[0]=X` is `var[0]` -- not a valid
         // identifier because `[` and `]` are not legal variable characters.
         let mut diagnostics = Vec::new();
-        for word in &cmd.words[..prefix_end] {
-            let name = match super::arrays::split_element_assignment(word) {
-                Some((name, ..)) => name,
-                None => match word.split_once('=') {
+        for (index, word) in cmd.words[..prefix_end].iter().enumerate() {
+            let written = super::arrays::written_element_target(cmd, index);
+            let name = match (&written, super::arrays::split_element_assignment(word)) {
+                (Some(name), _) => name.as_str(),
+                (None, Some((name, ..))) => name,
+                (None, None) => match word.split_once('=') {
                     Some((left, _)) => left.strip_suffix('+').unwrap_or(left),
                     None => continue,
                 },

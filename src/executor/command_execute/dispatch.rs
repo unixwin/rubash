@@ -420,11 +420,28 @@ impl Executor {
             return Ok(());
         }
 
-        self.validate_command_parameter_expansions(cmd)?;
+        // GNU separates `name[sub]=value` prefixes from the command words
+        // before expanding anything (subst.c:13219 separate_out_assignments)
+        // and assign_in_env (variables.c:3536) then rejects them unexpanded.
+        let mut rejected_prefix = Vec::new();
+        let prefix_stripped;
+        let command_only = if cmd.arithmetic_command.is_none()
+            && command_word_is_array_element_assignment(cmd, 0)
+        {
+            (prefix_stripped, rejected_prefix) =
+                self.strip_invalid_env_assignment_prefixes_collecting(cmd);
+            &*prefix_stripped
+        } else {
+            cmd
+        };
+
+        self.validate_command_parameter_expansions(command_only)?;
 
         if self.execute_parser_level_alias(cmd)? {
             return Ok(());
         }
+        let with_prefix = cmd;
+        let cmd = command_only;
 
         // GNU subst.c:12494-12535 (expand_word_list) with `set -k`
         // (flags.c `place_keywords_in_env`): once the leading assignment run
@@ -499,10 +516,12 @@ impl Executor {
                 Err(error) => return Err(error),
             }
         };
-        Self::note_simple_command_plan(cmd, &expanded);
-        if let Cow::Owned(ref mut node) = expanded {
-            if let Some(result) = self.execute_expanded_short(cmd, node) {
-                return result;
+        if rejected_prefix.is_empty() {
+            Self::note_simple_command_plan(cmd, &expanded);
+            if let Cow::Owned(ref mut node) = expanded {
+                if let Some(result) = self.execute_expanded_short(cmd, node) {
+                    return result;
+                }
             }
         }
         // Same FORCE_EOF mapping when word expansion completed without an
@@ -632,6 +651,21 @@ impl Executor {
             && !self.shell_state.parameter_bad_substitution.get()
             && !self.no_closing_brace_failure.get()
         {
+            // No command word is left, so the prefix is not a temporary
+            // environment: GNU binds it in the shell (subst.c:13219, the
+            // `new_list == 0` argument of do_assignment_statements).
+            if !rejected_prefix.is_empty() {
+                let prefix_len = with_prefix.words.len() - cmd.words.len();
+                let mut statement = with_prefix.clone();
+                statement.words.truncate(prefix_len);
+                statement
+                    .word_metadata
+                    .retain(|metadata| metadata.word_index < prefix_len);
+                statement
+                    .array_element_assignments
+                    .retain(|element| element.word_index.is_none_or(|index| index < prefix_len));
+                return self.execute_command_with_procsub_scope(&statement, procsub_fd_base);
+            }
             // GNU execute_simple_command (execute_cmd.c): a simple command
             // whose words all expand to nothing is still executed as a null
             // command - its redirections run and create/truncate their
@@ -897,19 +931,13 @@ impl Executor {
             return Ok(());
         }
 
-        // GNU execute_cmd.c execute_simple_command: array-style assignment
-        // prefixes like `var[0]=X` are recognized as assignment words by
-        // assignment() (general.c:480) and separated from command words at
-        // parse time. assign_in_env (variables.c:3536) then calls
-        // valid_identifier() on the extracted name (e.g. `var[0]`), which
-        // fails because `[` and `]` are not legal variable characters.
-        // sh_invalidid (builtins/common.c:208) reports
-        // `` `var[0]': not a valid identifier `` but execution continues
-        // with the remaining command word(s). Rubash's parser does not
-        // separate array-style assignment words from command words, so they
-        // remain in cmd.words; strip them here, report the diagnostic, and
-        // continue with the remaining command.
-        let mut cmd = self.strip_invalid_env_assignment_prefixes(&cmd);
+        // The rejected `var[0]=X` prefixes were taken off before expansion;
+        // sh_invalidid (builtins/common.c:208) reports them here and the
+        // remaining command still runs.
+        for line in &rejected_prefix {
+            let _ = std::io::stderr().write_all(line.as_bytes());
+        }
+        let mut cmd = Cow::Borrowed(&*cmd);
 
         // rubash#4755 rule (b): a command word carrying an unquoted
         // DATA_BACKSLASH carrier (`b\uiltin`, `ec\ho`, `l\s`) whose
