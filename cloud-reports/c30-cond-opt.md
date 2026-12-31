@@ -53,11 +53,25 @@ On this Linux build, `test_path` maps a relative operand and then maps `PWD` to 
 
 **UNCALIBRATED GNU bash, version 5.2.37(1)-release (x86_64-pc-linux-gnu)** made 1,600 `newfstatat` calls per 800 predicates on each of the same four fixtures, two calls per predicate.
 
+## What gets allocated before a branch stops
+
+A separate release build with the repository's [allocation counter](../src/alloc_counter.rs#L1) produced identical totals on two runs. The [saved counters](c30-cond-opt/profiles/allocations.json) contain one copy. For each script, subtract the process-wide `alloc_count` at 1,000 loops from the count at 2,000 and divide by 8,000 additional evaluations. This removes fixed startup costs but retains loop and dispatch work. Reallocations have a separate counter and are excluded here.
+
+| rubash cases | Allocations per evaluation | Difference |
+|---|---:|---|
+| `empty` and `nonempty` | 5.625 | Standalone unary controls |
+| `negated` | 25.625 | +20 over `nonempty` for the same truth value |
+| `and-first` and `or-first` | 39.625 | +34 over the unary controls, even with only one term reached |
+| `and-third` and `or-third` | 59.625 | +20 over the corresponding first-term stop |
+| `equal` and `quoted` | 6.625 and 49.625 | +43 with the right operand quoted |
+
+These differences measure the entire change in execution path. The extra 34 allocations, for instance, include losing the standalone fast path as well as preparing the longer expression.
+
 ## Ranked optimization targets
 
 These are hypotheses for follow-up patches. The sample shares overlap, and no speedup has been measured.
 
-1. **Skip executable probing in Unix file-test path resolution.** The traces and lookup stacks above make this the first experiment. Keep the path mapping and logical working directory, but omit the Unix `is_file` check that cannot change the mapped name. Preserve Windows extension selection, descriptor aliases, empty paths, symlinks and fresh metadata reads. Recheck `statx` counts on relative and absolute operands and test mutations between calls. Caching file metadata across evaluations could return stale answers.
+1. **Skip executable probing in Unix file-test path resolution.** Target the four lookup probes per relative comparison identified above. Keep the path mapping and logical working directory, but omit the Unix `is_file` check that cannot change the mapped name. Preserve Windows extension selection, descriptor aliases, empty paths, symlinks and fresh metadata reads. Recheck `statx` counts on relative and absolute operands and test mutations between calls. Caching file metadata across evaluations could return stale answers.
 2. **Borrow the conditional's raw arguments.** [`execute_conditional_command`](../src/executor/conditional.rs#L144) clones the argument and raw spelling for every nonempty metadata entry before testing a logical branch. [`conditional_arg_raw`](../src/executor/conditional.rs#L63) then searches that list and clones a matching spelling. Even [`or-first`](c30-cond-opt/profiles/or-first.txt), which stops on its first term, spent 11.7% of samples in [`ConditionalArgRawsGuard::drop`](../src/executor/conditional.rs#L54). Pass a borrowed view of the immutable metadata through recursive calls. Keep nested evaluations scoped and preserve quote provenance when the same cooked value occurs twice. Check allocation counts and guard teardown together.
 3. **Reuse the plain-scalar resolver for reached leaves.** The [top-level fast path](../src/executor/conditional.rs#L249) recognizes standalone `-z` and `-n`. The [metadata recursion](../src/executor/conditional.rs#L937) instead falls through to [`execute_conditional`](../src/executor/conditional.rs#L353) and [`conditional_string_unary`](../src/executor/conditional.rs#L1390). Expansion occupied 11.5% of `or-first` stacks and 25.2% of [`or-third`](c30-cond-opt/profiles/or-third.txt) stacks. [`conditional_logical_index`](../src/executor/conditional/args.rs#L69) took 2.3% and 2.1%. Try [`cond_fast_plain_word`](../src/executor/conditional.rs#L172) after selecting each leaf, retaining the existing trace, error and process-substitution gates. Let special, unset and complex operands use the full evaluator. Never resolve skipped words. Recheck the marker, negation and error status.
 4. **Specialize fully quoted scalar equality.** Quoting just the right side moved the rubash median from 214.57 to 459.99 ms. In [`quoted`](c30-cond-opt/profiles/quoted.txt), [`conditional_rhs_word_is_quoted`](../src/executor/conditional.rs#L1038) occupied 10.1%, [`quote_aware_glob_rhs`](../src/executor/conditional.rs#L1218) 18.8% and [`case_pattern_matches`](../src/executor/conditional/pattern.rs#L1) 11.8%. Retain the result of [`word_quotes_in_raw`](../src/parser/word_quote.rs#L3) on first use to recognize a single fully quoted scalar. For proven plain ASCII with case folding off, compare the expanded literal directly. Fall back for mixed quotes, escape carriers, locale-sensitive matching and trace output. Check literal `*` and `?` in the value.
@@ -77,9 +91,9 @@ Each case gets a short preflight with a failure guard on every predicate. The gu
 
 ## Reproduction
 
-Measured on Linux 6.18.64 x86-64, Intel Xeon Platinum 8573C, with CPU affinity set to logical CPU 3 on a shared VM. The rubash build used commit `305f14c0d43e6380fdd6825da6b3515f0367f0a2`, rustc 1.101.0 (4fe83d837), locked dependencies and Cargo's repository release settings (optimization level 3, LTO, one codegen unit). The executable's SHA-256 was `704c7bb05e00ef447075c8f8b524cdda85f6eecd037aa58a910e1b741a6c367c`. The reference was `/usr/bin/bash` (**UNCALIBRATED GNU bash, version 5.2.37(1)-release (x86_64-pc-linux-gnu)**). These timings apply only to this environment.
+Measured on Linux 6.18.64 x86-64, Intel Xeon Platinum 8573C, with CPU affinity set to logical CPU 3 on a shared VM. The rubash build used commit `305f14c0d43e6380fdd6825da6b3515f0367f0a2`, rustc 1.101.0 (4fe83d837), locked dependencies and Cargo's repository release settings (optimization level 3, LTO, one codegen unit). The measured `target/release/rubash` identifies itself as GNU bash 5.3.20(1)-release and prints `build: 305f14c0d (release)`. Its SHA-256 was `704c7bb05e00ef447075c8f8b524cdda85f6eecd037aa58a910e1b741a6c367c`. The reference was `/usr/bin/bash` (**UNCALIBRATED GNU bash, version 5.2.37(1)-release (x86_64-pc-linux-gnu)**). These timings apply only to this environment.
 
-The runner invokes each shell with `--noprofile --norc`, null stdin, captured output and an environment containing only `LC_ALL=C`, `PATH=/usr/bin:/bin` and a fixture-directory `HOME`. It warms each case once per shell, shuffles case order each round with seed 30, runs each pair sequentially and alternates which shell goes first. Python 3.12.14 measures elapsed time with `perf_counter_ns`. All repetitions are retained. Compilation was paused during timing. The timing build used neither profiling nor allocation counters.
+For timing, the runner invokes each shell with `--noprofile --norc`, null stdin, captured output and an environment containing only `LC_ALL=C`, `PATH=/usr/bin:/bin` and a fixture-directory `HOME`. It warms each case once per shell, shuffles case order each round with seed 30, runs each pair sequentially and alternates which shell goes first. Python 3.12.14 measures elapsed time with `perf_counter_ns`. All repetitions are retained. Compilation was paused during timing. The timing build used neither profiling nor allocation counters.
 
 From the checkout root, run the following commands. The first summary reads the recorded results. The second summarizes a fresh run.
 
@@ -95,6 +109,9 @@ taskset -c 3 python3 -B "$b/file_calls.py"
 for c in same older newer absolute or-first or-third quoted rematch; do
     timeout 140 taskset -c 3 python3 -B "$b/sample.py" "$c" --loops 40000
 done
+
+cargo build --release --locked --bin rubash --features alloc-counter --target-dir target/c30-alloc
+taskset -c 3 python3 -B "$b/run.py" --alloc >target/c30-allocations.json
 ```
 
 [`sample.py`](c30-cond-opt/sample.py) attaches only to its own child's [`rubash-main` worker](../src/main.rs#L141) using Linux x86-64 `ptrace` and libunwind 1.8.1. It requests stops after randomized 0.5–1.5 ms sleeps and unwinds up to 128 frames. GNU binutils 2.44 resolves the executable and selected libc symbols. Inclusive counts deduplicate recursion per stack. Leaf counts use the interrupted instruction. Nearest counts attribute library work to the innermost recognized rubash function. The text files retain functions at or above 2% inclusive or 0.5% leaf/nearest. Inlining, scheduling and sampling overhead limit attribution. Interpret the percentages as stack frequencies. [`file_calls.py`](c30-cond-opt/file_calls.py) independently uses strace 6.13 with `-f -e trace=%%stat` and counts only fixture and directory paths.

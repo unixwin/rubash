@@ -1,0 +1,329 @@
+{
+  "unroll": 8,
+  "stats": {
+    "absolute": {
+      "1000": {
+        "alloc_count": 384600,
+        "dealloc_count": 384165,
+        "realloc_count": 16448,
+        "alloc_bytes": 12518586,
+        "live_bytes": 36394,
+        "peak_bytes": 114663
+      },
+      "2000": {
+        "alloc_count": 765600,
+        "dealloc_count": 765165,
+        "realloc_count": 32448,
+        "alloc_bytes": 24755586,
+        "live_bytes": 36394,
+        "peak_bytes": 114663
+      }
+    },
+    "and-first": {
+      "1000": {
+        "alloc_count": 322400,
+        "dealloc_count": 321965,
+        "realloc_count": 24490,
+        "alloc_bytes": 16306599,
+        "live_bytes": 36830,
+        "peak_bytes": 156540
+      },
+      "2000": {
+        "alloc_count": 639400,
+        "dealloc_count": 638965,
+        "realloc_count": 48490,
+        "alloc_bytes": 32215599,
+        "live_bytes": 36830,
+        "peak_bytes": 156540
+      }
+    },
+    "and-third": {
+      "1000": {
+        "alloc_count": 482400,
+        "dealloc_count": 481965,
+        "realloc_count": 24490,
+        "alloc_bytes": 18130599,
+        "live_bytes": 36830,
+        "peak_bytes": 156529
+      },
+      "2000": {
+        "alloc_count": 959400,
+        "dealloc_count": 958965,
+        "realloc_count": 48490,
+        "alloc_bytes": 35863599,
+        "live_bytes": 36830,
+        "peak_bytes": 156529
+      }
+    },
+    "bracket": {
+      "1000": {
+        "alloc_count": 289698,
+        "dealloc_count": 289263,
+        "realloc_count": 32549,
+        "alloc_bytes": 24065713,
+        "live_bytes": 36550,
+        "peak_bytes": 125042
+      },
+      "2000": {
+        "alloc_count": 575698,
+        "dealloc_count": 575263,
+        "realloc_count": 64549,
+        "alloc_bytes": 47808713,
+        "live_bytes": 36550,
+        "peak_bytes": 125042
+      }
+    },
+    "empty": {
+      "1000": {
+        "alloc_count": 48255,
+        "dealloc_count": 47820,
+        "realloc_count": 403,
+        "alloc_bytes": 597918,
+        "live_bytes": 36190,
+        "peak_bytes": 109976
+      },
+      "2000": {
+        "alloc_count": 93255,
+        "dealloc_count": 92820,
+        "realloc_count": 403,
+        "alloc_bytes": 938918,
+        "live_bytes": 36190,
+        "peak_bytes": 109976
+      }
+    },
+    "equal": {
+      "1000": {
+        "alloc_count": 56503,
+        "dealloc_count": 56068,
+        "realloc_count": 16419,
+        "alloc_bytes": 1508869,
+        "live_bytes": 36206,
+        "peak_bytes": 112296
+      },
+      "2000": {
+        "alloc_count": 109503,
+        "dealloc_count": 109068,
+        "realloc_count": 32419,
+        "alloc_bytes": 2745869,
+        "live_bytes": 36206,
+        "peak_bytes": 112296
+      }
+    },
+    "glob": {
+      "1000": {
+        "alloc_count": 64703,
+        "dealloc_count": 64268,
+        "realloc_count": 32464,
+        "alloc_bytes": 2418047,
+        "live_bytes": 36314,
+        "peak_bytes": 120663
+      },
+      "2000": {
+        "alloc_count": 125703,
+        "dealloc_count": 125268,
+        "realloc_count": 64464,
+        "alloc_bytes": 4551047,
+        "live_bytes": 36314,
+        "peak_bytes": 120663
+      }
+    },
+    "mixed": {
+      "1000": {
+        "alloc_count": 345688,
+        "dealloc_count": 345253,
+        "realloc_count": 24456,
+        "alloc_bytes": 15464150,
+        "live_bytes": 36478,
+        "peak_bytes": 129644
+      },
+      "2000": {
+        "alloc_count": 686688,
+        "dealloc_count": 686253,
+        "realloc_count": 48456,
+        "alloc_bytes": 30589150,
+        "live_bytes": 36478,
+        "peak_bytes": 129644
+      }
+    },
+    "negated": {
+      "1000": {
+        "alloc_count": 208440,
+        "dealloc_count": 208005,
+        "realloc_count": 411,
+        "alloc_bytes": 3812716,
+        "live_bytes": 36166,
+        "peak_bytes": 113514
+      },
+      "2000": {
+        "alloc_count": 413440,
+        "dealloc_count": 413005,
+        "realloc_count": 411,
+        "alloc_bytes": 7353716,
+        "live_bytes": 36166,
+        "peak_bytes": 113514
+      }
+    },
+    "newer": {
+      "1000": {
+        "alloc_count": 448536,
+        "dealloc_count": 448101,
+        "realloc_count": 16429,
+        "alloc_bytes": 9759242,
+        "live_bytes": 36254,
+        "peak_bytes": 113182
+      },
+      "2000": {
+        "alloc_count": 893536,
+        "dealloc_count": 893101,
+        "realloc_count": 32429,
+        "alloc_bytes": 19244242,
+        "live_bytes": 36254,
+        "peak_bytes": 113182
+      }
+    },
+    "nonempty": {
+      "1000": {
+        "alloc_count": 48223,
+        "dealloc_count": 47788,
+        "realloc_count": 387,
+        "alloc_bytes": 595732,
+        "live_bytes": 36138,
+        "peak_bytes": 109395
+      },
+      "2000": {
+        "alloc_count": 93223,
+        "dealloc_count": 92788,
+        "realloc_count": 387,
+        "alloc_bytes": 936732,
+        "live_bytes": 36138,
+        "peak_bytes": 109395
+      }
+    },
+    "older": {
+      "1000": {
+        "alloc_count": 448536,
+        "dealloc_count": 448101,
+        "realloc_count": 16429,
+        "alloc_bytes": 9759242,
+        "live_bytes": 36254,
+        "peak_bytes": 113182
+      },
+      "2000": {
+        "alloc_count": 893536,
+        "dealloc_count": 893101,
+        "realloc_count": 32429,
+        "alloc_bytes": 19244242,
+        "live_bytes": 36254,
+        "peak_bytes": 113182
+      }
+    },
+    "or-first": {
+      "1000": {
+        "alloc_count": 322400,
+        "dealloc_count": 321965,
+        "realloc_count": 24490,
+        "alloc_bytes": 16306561,
+        "live_bytes": 36826,
+        "peak_bytes": 156523
+      },
+      "2000": {
+        "alloc_count": 639400,
+        "dealloc_count": 638965,
+        "realloc_count": 48490,
+        "alloc_bytes": 32215561,
+        "live_bytes": 36826,
+        "peak_bytes": 156523
+      }
+    },
+    "or-third": {
+      "1000": {
+        "alloc_count": 482400,
+        "dealloc_count": 481965,
+        "realloc_count": 24490,
+        "alloc_bytes": 18130561,
+        "live_bytes": 36826,
+        "peak_bytes": 156512
+      },
+      "2000": {
+        "alloc_count": 959400,
+        "dealloc_count": 958965,
+        "realloc_count": 48490,
+        "alloc_bytes": 35863561,
+        "live_bytes": 36826,
+        "peak_bytes": 156512
+      }
+    },
+    "quoted": {
+      "1000": {
+        "alloc_count": 400504,
+        "dealloc_count": 400069,
+        "realloc_count": 64429,
+        "alloc_bytes": 14391241,
+        "live_bytes": 36242,
+        "peak_bytes": 113739
+      },
+      "2000": {
+        "alloc_count": 797504,
+        "dealloc_count": 797069,
+        "realloc_count": 128429,
+        "alloc_bytes": 28508241,
+        "live_bytes": 36242,
+        "peak_bytes": 113739
+      }
+    },
+    "regex": {
+      "1000": {
+        "alloc_count": 480678,
+        "dealloc_count": 480233,
+        "realloc_count": 8475,
+        "alloc_bytes": 15544185,
+        "live_bytes": 37161,
+        "peak_bytes": 122078
+      },
+      "2000": {
+        "alloc_count": 957678,
+        "dealloc_count": 957233,
+        "realloc_count": 16475,
+        "alloc_bytes": 30789185,
+        "live_bytes": 37161,
+        "peak_bytes": 122078
+      }
+    },
+    "rematch": {
+      "1000": {
+        "alloc_count": 555078,
+        "dealloc_count": 554633,
+        "realloc_count": 8663,
+        "alloc_bytes": 16608649,
+        "live_bytes": 37615,
+        "peak_bytes": 138960
+      },
+      "2000": {
+        "alloc_count": 1106078,
+        "dealloc_count": 1105633,
+        "realloc_count": 16663,
+        "alloc_bytes": 32858649,
+        "live_bytes": 37615,
+        "peak_bytes": 138960
+      }
+    },
+    "same": {
+      "1000": {
+        "alloc_count": 448544,
+        "dealloc_count": 448109,
+        "realloc_count": 24437,
+        "alloc_bytes": 10127924,
+        "live_bytes": 36266,
+        "peak_bytes": 113330
+      },
+      "2000": {
+        "alloc_count": 893544,
+        "dealloc_count": 893109,
+        "realloc_count": 48437,
+        "alloc_bytes": 19980924,
+        "live_bytes": 36266,
+        "peak_bytes": 113330
+      }
+    }
+  }
+}
