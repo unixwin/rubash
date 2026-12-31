@@ -1,0 +1,1 @@
+shopt -p compat44

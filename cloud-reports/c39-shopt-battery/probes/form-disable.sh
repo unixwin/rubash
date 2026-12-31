@@ -1,0 +1,1 @@
+shopt -u extquote cmdhist

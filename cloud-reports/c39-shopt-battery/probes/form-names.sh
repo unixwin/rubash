@@ -1,0 +1,1 @@
+shopt dotglob cmdhist dotglob

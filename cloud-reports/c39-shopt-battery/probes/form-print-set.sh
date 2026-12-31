@@ -1,0 +1,1 @@
+shopt -p -s nullglob

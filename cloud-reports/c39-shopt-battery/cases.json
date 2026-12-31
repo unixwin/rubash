@@ -1,0 +1,864 @@
+{
+  "default-array_expand_once": {
+    "goal": "Startup state of array_expand_once"
+  },
+  "set-array_expand_once": {
+    "goal": "Resolve a deferred key while unsetting an array element"
+  },
+  "unset-array_expand_once": {
+    "goal": "Resolve a deferred key while unsetting an array element"
+  },
+  "default-assoc_expand_once": {
+    "goal": "Startup state of assoc_expand_once"
+  },
+  "set-assoc_expand_once": {
+    "goal": "Resolve a deferred key during a let update"
+  },
+  "unset-assoc_expand_once": {
+    "goal": "Resolve a deferred key during a let update"
+  },
+  "default-autocd": {
+    "goal": "Startup state of autocd"
+  },
+  "set-autocd": {
+    "goal": "Use a directory name as a command",
+    "mode": "interactive",
+    "keys": "sky\n[[ $PWD == */sky ]]\n"
+  },
+  "unset-autocd": {
+    "goal": "Use a directory name as a command",
+    "mode": "interactive",
+    "keys": "sky\n[[ $PWD == */sky ]]\n"
+  },
+  "default-bash_source_fullpath": {
+    "goal": "Startup state of bash_source_fullpath"
+  },
+  "set-bash_source_fullpath": {
+    "goal": "Inspect a sourced file’s BASH_SOURCE for a leading slash"
+  },
+  "unset-bash_source_fullpath": {
+    "goal": "Inspect a sourced file’s BASH_SOURCE for a leading slash"
+  },
+  "default-cdable_vars": {
+    "goal": "Startup state of cdable_vars"
+  },
+  "set-cdable_vars": {
+    "goal": "Resolve an absent directory via a variable"
+  },
+  "unset-cdable_vars": {
+    "goal": "Resolve an absent directory via a variable"
+  },
+  "default-cdspell": {
+    "goal": "Startup state of cdspell"
+  },
+  "set-cdspell": {
+    "goal": "Transpose letters in a cd operand",
+    "mode": "interactive",
+    "keys": "cd syk\n"
+  },
+  "unset-cdspell": {
+    "goal": "Transpose letters in a cd operand",
+    "mode": "interactive",
+    "keys": "cd syk\n"
+  },
+  "default-checkhash": {
+    "goal": "Startup state of checkhash"
+  },
+  "set-checkhash": {
+    "goal": "Look up a command after caching a missing path"
+  },
+  "unset-checkhash": {
+    "goal": "Look up a command after caching a missing path"
+  },
+  "default-checkjobs": {
+    "goal": "Startup state of checkjobs"
+  },
+  "set-checkjobs": {
+    "goal": "Try to exit twice with a running job",
+    "mode": "interactive",
+    "keys": "exit\n"
+  },
+  "unset-checkjobs": {
+    "goal": "Try to exit twice with a running job",
+    "mode": "interactive",
+    "keys": "exit\n"
+  },
+  "default-checkwinsize": {
+    "goal": "Startup state of checkwinsize"
+  },
+  "set-checkwinsize": {
+    "goal": "Refresh stale dimensions after an external command",
+    "mode": "window"
+  },
+  "unset-checkwinsize": {
+    "goal": "Refresh stale dimensions after an external command",
+    "mode": "window"
+  },
+  "default-cmdhist": {
+    "goal": "Startup state of cmdhist"
+  },
+  "set-cmdhist": {
+    "goal": "Check the entry count for a multi-line if"
+  },
+  "unset-cmdhist": {
+    "goal": "Check the entry count for a multi-line if"
+  },
+  "default-compat31": {
+    "goal": "Startup state of compat31"
+  },
+  "set-compat31": {
+    "goal": "Quote a regular expression anchor"
+  },
+  "unset-compat31": {
+    "goal": "Quote a regular expression anchor"
+  },
+  "default-compat32": {
+    "goal": "Startup state of compat32"
+  },
+  "set-compat32": {
+    "goal": "Compare case variants under US collation"
+  },
+  "unset-compat32": {
+    "goal": "Compare case variants under US collation"
+  },
+  "default-compat40": {
+    "goal": "Startup state of compat40"
+  },
+  "set-compat40": {
+    "goal": "Compare letters across case under US collation"
+  },
+  "unset-compat40": {
+    "goal": "Compare letters across case under US collation"
+  },
+  "default-compat41": {
+    "goal": "Startup state of compat41"
+  },
+  "set-compat41": {
+    "goal": "Quote a closing brace inside a POSIX parameter expansion"
+  },
+  "unset-compat41": {
+    "goal": "Quote a closing brace inside a POSIX parameter expansion"
+  },
+  "default-compat42": {
+    "goal": "Startup state of compat42"
+  },
+  "set-compat42": {
+    "goal": "Quote the replacement inside a double-quoted substitution"
+  },
+  "unset-compat42": {
+    "goal": "Quote the replacement inside a double-quoted substitution"
+  },
+  "default-compat43": {
+    "goal": "Startup state of compat43"
+  },
+  "set-compat43": {
+    "goal": "Break a caller’s loop from a function"
+  },
+  "unset-compat43": {
+    "goal": "Break a caller’s loop from a function"
+  },
+  "default-compat44": {
+    "goal": "Startup state of compat44"
+  },
+  "set-compat44": {
+    "goal": "Break from a subshell nested in a loop"
+  },
+  "unset-compat44": {
+    "goal": "Break from a subshell nested in a loop"
+  },
+  "default-complete_fullquote": {
+    "goal": "Startup state of complete_fullquote"
+  },
+  "set-complete_fullquote": {
+    "goal": "Complete a dollar-bearing filename through a directory variable and recheck the flag",
+    "mode": "interactive",
+    "keys": "echo $D/te\t\nshopt -p complete_fullquote\n"
+  },
+  "unset-complete_fullquote": {
+    "goal": "Complete a dollar-bearing filename through a directory variable and recheck the flag",
+    "mode": "interactive",
+    "keys": "echo $D/te\t\nshopt -p complete_fullquote\n"
+  },
+  "default-direxpand": {
+    "goal": "Startup state of direxpand"
+  },
+  "set-direxpand": {
+    "goal": "Complete a filename below a directory variable",
+    "mode": "interactive",
+    "keys": "echo $D/do\t\n"
+  },
+  "unset-direxpand": {
+    "goal": "Complete a filename below a directory variable",
+    "mode": "interactive",
+    "keys": "echo $D/do\t\n"
+  },
+  "default-dirspell": {
+    "goal": "Startup state of dirspell"
+  },
+  "set-dirspell": {
+    "goal": "Complete under a misspelled directory with direxpand",
+    "mode": "interactive",
+    "keys": "echo /proc/self/cwd/syk/do\t\n"
+  },
+  "unset-dirspell": {
+    "goal": "Complete under a misspelled directory with direxpand",
+    "mode": "interactive",
+    "keys": "echo /proc/self/cwd/syk/do\t\n"
+  },
+  "default-dotglob": {
+    "goal": "Startup state of dotglob"
+  },
+  "set-dotglob": {
+    "goal": "Expand a wildcard alongside a hidden file"
+  },
+  "unset-dotglob": {
+    "goal": "Expand a wildcard alongside a hidden file"
+  },
+  "default-execfail": {
+    "goal": "Startup state of execfail"
+  },
+  "set-execfail": {
+    "goal": "Continue past a failed exec"
+  },
+  "unset-execfail": {
+    "goal": "Continue past a failed exec"
+  },
+  "default-expand_aliases": {
+    "goal": "Startup state of expand_aliases"
+  },
+  "set-expand_aliases": {
+    "goal": "Expand an alias defined on the preceding line"
+  },
+  "unset-expand_aliases": {
+    "goal": "Expand an alias defined on the preceding line"
+  },
+  "default-extdebug": {
+    "goal": "Startup state of extdebug"
+  },
+  "set-extdebug": {
+    "goal": "Print the source location of a function"
+  },
+  "unset-extdebug": {
+    "goal": "Print the source location of a function"
+  },
+  "default-extglob": {
+    "goal": "Startup state of extglob"
+  },
+  "set-extglob": {
+    "goal": "Expand alternatives supplied by a variable"
+  },
+  "unset-extglob": {
+    "goal": "Expand alternatives supplied by a variable"
+  },
+  "default-extquote": {
+    "goal": "Startup state of extquote"
+  },
+  "set-extquote": {
+    "goal": "Interpret an ANSI-C quote inside a default value"
+  },
+  "unset-extquote": {
+    "goal": "Interpret an ANSI-C quote inside a default value"
+  },
+  "default-failglob": {
+    "goal": "Startup state of failglob"
+  },
+  "set-failglob": {
+    "goal": "Expand a missing pathname between literals"
+  },
+  "unset-failglob": {
+    "goal": "Expand a missing pathname between literals"
+  },
+  "default-force_fignore": {
+    "goal": "Startup state of force_fignore"
+  },
+  "set-force_fignore": {
+    "goal": "Complete a name with only an ignored suffix available",
+    "mode": "interactive",
+    "keys": "echo sky/do\t\n"
+  },
+  "unset-force_fignore": {
+    "goal": "Complete a name with only an ignored suffix available",
+    "mode": "interactive",
+    "keys": "echo sky/do\t\n"
+  },
+  "default-globasciiranges": {
+    "goal": "Startup state of globasciiranges"
+  },
+  "set-globasciiranges": {
+    "goal": "Test a lowercase letter against an uppercase range"
+  },
+  "unset-globasciiranges": {
+    "goal": "Test a lowercase letter against an uppercase range"
+  },
+  "default-globskipdots": {
+    "goal": "Startup state of globskipdots"
+  },
+  "set-globskipdots": {
+    "goal": "Match leading dots explicitly, including directory entries"
+  },
+  "unset-globskipdots": {
+    "goal": "Match leading dots explicitly, including directory entries"
+  },
+  "default-globstar": {
+    "goal": "Startup state of globstar"
+  },
+  "set-globstar": {
+    "goal": "Match a suffix across directory levels"
+  },
+  "unset-globstar": {
+    "goal": "Match a suffix across directory levels"
+  },
+  "default-gnu_errfmt": {
+    "goal": "Startup state of gnu_errfmt"
+  },
+  "set-gnu_errfmt": {
+    "goal": "Format a command lookup error"
+  },
+  "unset-gnu_errfmt": {
+    "goal": "Format a command lookup error"
+  },
+  "default-histappend": {
+    "goal": "Startup state of histappend"
+  },
+  "set-histappend": {
+    "goal": "Read back a pre-seeded history file after an interactive exit",
+    "mode": "history"
+  },
+  "unset-histappend": {
+    "goal": "Read back a pre-seeded history file after an interactive exit",
+    "mode": "history"
+  },
+  "default-histreedit": {
+    "goal": "Startup state of histreedit"
+  },
+  "set-histreedit": {
+    "goal": "Clear the edit buffer after a failed history search",
+    "mode": "interactive",
+    "keys": "!missing\n\u0015:\n"
+  },
+  "unset-histreedit": {
+    "goal": "Clear the edit buffer after a failed history search",
+    "mode": "interactive",
+    "keys": "!missing\n\u0015:\n"
+  },
+  "default-histverify": {
+    "goal": "Startup state of histverify"
+  },
+  "set-histverify": {
+    "goal": "Append text after recalling the preceding command",
+    "mode": "interactive",
+    "keys": "echo elm\n!!\ns\n"
+  },
+  "unset-histverify": {
+    "goal": "Append text after recalling the preceding command",
+    "mode": "interactive",
+    "keys": "echo elm\n!!\ns\n"
+  },
+  "default-hostcomplete": {
+    "goal": "Startup state of hostcomplete"
+  },
+  "set-hostcomplete": {
+    "goal": "Tab-complete an @ hostname from a private list",
+    "mode": "interactive",
+    "keys": "echo @birch\t\n"
+  },
+  "unset-hostcomplete": {
+    "goal": "Tab-complete an @ hostname from a private list",
+    "mode": "interactive",
+    "keys": "echo @birch\t\n"
+  },
+  "default-huponexit": {
+    "goal": "Startup state of huponexit"
+  },
+  "set-huponexit": {
+    "goal": "Observe HUP in a waiting job on login-shell exit",
+    "mode": "login"
+  },
+  "unset-huponexit": {
+    "goal": "Observe HUP in a waiting job on login-shell exit",
+    "mode": "login"
+  },
+  "default-inherit_errexit": {
+    "goal": "Startup state of inherit_errexit"
+  },
+  "set-inherit_errexit": {
+    "goal": "Inherit errexit through a failing command substitution"
+  },
+  "unset-inherit_errexit": {
+    "goal": "Inherit errexit through a failing command substitution"
+  },
+  "default-interactive_comments": {
+    "goal": "Startup state of interactive_comments"
+  },
+  "set-interactive_comments": {
+    "goal": "Parse an inline comment at the prompt",
+    "mode": "interactive",
+    "keys": "echo red # blue\n"
+  },
+  "unset-interactive_comments": {
+    "goal": "Parse an inline comment at the prompt",
+    "mode": "interactive",
+    "keys": "echo red # blue\n"
+  },
+  "default-lastpipe": {
+    "goal": "Startup state of lastpipe"
+  },
+  "set-lastpipe": {
+    "goal": "Retain a variable assigned by the last pipeline stage"
+  },
+  "unset-lastpipe": {
+    "goal": "Retain a variable assigned by the last pipeline stage"
+  },
+  "default-lithist": {
+    "goal": "Startup state of lithist"
+  },
+  "set-lithist": {
+    "goal": "Inspect separators in a saved multi-line loop"
+  },
+  "unset-lithist": {
+    "goal": "Inspect separators in a saved multi-line loop"
+  },
+  "default-localvar_inherit": {
+    "goal": "Startup state of localvar_inherit"
+  },
+  "set-localvar_inherit": {
+    "goal": "Read a newly declared local shadowing a global"
+  },
+  "unset-localvar_inherit": {
+    "goal": "Read a newly declared local shadowing a global"
+  },
+  "default-localvar_unset": {
+    "goal": "Startup state of localvar_unset"
+  },
+  "set-localvar_unset": {
+    "goal": "Unset an enclosing local and check global visibility"
+  },
+  "unset-localvar_unset": {
+    "goal": "Unset an enclosing local and check global visibility"
+  },
+  "default-login_shell": {
+    "goal": "Startup state of login_shell"
+  },
+  "set-login_shell": {
+    "goal": "Attempt to change login mode and query the startup flag"
+  },
+  "unset-login_shell": {
+    "goal": "Attempt to change login mode and query the startup flag"
+  },
+  "default-mailwarn": {
+    "goal": "Startup state of mailwarn"
+  },
+  "set-mailwarn": {
+    "goal": "Advance mailbox access time between prompt checks",
+    "mode": "interactive",
+    "keys": "touch -a -d 2040-01-01 box\n"
+  },
+  "unset-mailwarn": {
+    "goal": "Advance mailbox access time between prompt checks",
+    "mode": "interactive",
+    "keys": "touch -a -d 2040-01-01 box\n"
+  },
+  "default-no_empty_cmd_completion": {
+    "goal": "Startup state of no_empty_cmd_completion"
+  },
+  "set-no_empty_cmd_completion": {
+    "goal": "Double Tab at an empty prompt with a bounded PATH",
+    "mode": "interactive",
+    "keys": "\t\t:\n"
+  },
+  "unset-no_empty_cmd_completion": {
+    "goal": "Double Tab at an empty prompt with a bounded PATH",
+    "mode": "interactive",
+    "keys": "\t\t:\n"
+  },
+  "default-nocaseglob": {
+    "goal": "Startup state of nocaseglob"
+  },
+  "set-nocaseglob": {
+    "goal": "Match filenames with an uppercase prefix"
+  },
+  "unset-nocaseglob": {
+    "goal": "Match filenames with an uppercase prefix"
+  },
+  "default-nocasematch": {
+    "goal": "Startup state of nocasematch"
+  },
+  "set-nocasematch": {
+    "goal": "Match a mixed-case subject with a lowercase pattern"
+  },
+  "unset-nocasematch": {
+    "goal": "Match a mixed-case subject with a lowercase pattern"
+  },
+  "default-noexpand_translation": {
+    "goal": "Startup state of noexpand_translation"
+  },
+  "set-noexpand_translation": {
+    "goal": "Expand a parameter in a translated string"
+  },
+  "unset-noexpand_translation": {
+    "goal": "Expand a parameter in a translated string"
+  },
+  "default-nullglob": {
+    "goal": "Startup state of nullglob"
+  },
+  "set-nullglob": {
+    "goal": "Count positional arguments after an unmatched wildcard"
+  },
+  "unset-nullglob": {
+    "goal": "Count positional arguments after an unmatched wildcard"
+  },
+  "default-patsub_replacement": {
+    "goal": "Startup state of patsub_replacement"
+  },
+  "set-patsub_replacement": {
+    "goal": "Substitute an ampersand in the replacement"
+  },
+  "unset-patsub_replacement": {
+    "goal": "Substitute an ampersand in the replacement"
+  },
+  "default-progcomp": {
+    "goal": "Startup state of progcomp"
+  },
+  "set-progcomp": {
+    "goal": "Complete from a single registered word",
+    "mode": "interactive",
+    "keys": "echo gl\t\n"
+  },
+  "unset-progcomp": {
+    "goal": "Complete from a single registered word",
+    "mode": "interactive",
+    "keys": "echo gl\t\n"
+  },
+  "default-progcomp_alias": {
+    "goal": "Startup state of progcomp_alias"
+  },
+  "set-progcomp_alias": {
+    "goal": "Follow an alias to a registered completion",
+    "mode": "interactive",
+    "keys": "e gl\t\n"
+  },
+  "unset-progcomp_alias": {
+    "goal": "Follow an alias to a registered completion",
+    "mode": "interactive",
+    "keys": "e gl\t\n"
+  },
+  "default-promptvars": {
+    "goal": "Startup state of promptvars"
+  },
+  "set-promptvars": {
+    "goal": "Render a variable using prompt expansion"
+  },
+  "unset-promptvars": {
+    "goal": "Render a variable using prompt expansion"
+  },
+  "default-restricted_shell": {
+    "goal": "Startup state of restricted_shell"
+  },
+  "set-restricted_shell": {
+    "goal": "Attempt to change restriction mode and then change directory"
+  },
+  "unset-restricted_shell": {
+    "goal": "Attempt to change restriction mode and then change directory"
+  },
+  "default-shift_verbose": {
+    "goal": "Startup state of shift_verbose"
+  },
+  "set-shift_verbose": {
+    "goal": "Shift beyond the end of an empty argument list"
+  },
+  "unset-shift_verbose": {
+    "goal": "Shift beyond the end of an empty argument list"
+  },
+  "default-sourcepath": {
+    "goal": "Startup state of sourcepath"
+  },
+  "set-sourcepath": {
+    "goal": "Locate a source file available only through PATH"
+  },
+  "unset-sourcepath": {
+    "goal": "Locate a source file available only through PATH"
+  },
+  "default-varredir_close": {
+    "goal": "Startup state of varredir_close"
+  },
+  "set-varredir_close": {
+    "goal": "Reuse a descriptor assigned to a finished command"
+  },
+  "unset-varredir_close": {
+    "goal": "Reuse a descriptor assigned to a finished command"
+  },
+  "default-xpg_echo": {
+    "goal": "Startup state of xpg_echo"
+  },
+  "set-xpg_echo": {
+    "goal": "Interpret a tab escape in echo without flags"
+  },
+  "unset-xpg_echo": {
+    "goal": "Interpret a tab escape in echo without flags"
+  },
+  "edge-escaped-s": {
+    "goal": "Inspect an escaped dollar in an associative arithmetic subscript"
+  },
+  "edge-history-s": {
+    "goal": "Inspect history after clearing and then injecting an entry",
+    "mode": "history"
+  },
+  "edge-escaped-u": {
+    "goal": "Inspect an escaped dollar in an associative arithmetic subscript"
+  },
+  "edge-history-u": {
+    "goal": "Inspect history after clearing and then injecting an entry",
+    "mode": "history"
+  },
+  "edge-login": {
+    "goal": "Try to clear the login flag in a login shell",
+    "mode": "login-file"
+  },
+  "edge-restricted": {
+    "goal": "Try to clear restricted mode before cd",
+    "mode": "restricted"
+  },
+  "form-all": {
+    "goal": "Display every option with aligned state columns"
+  },
+  "form-reusable": {
+    "goal": "List every option as replayable shell input"
+  },
+  "form-enabled": {
+    "goal": "Filter to enabled names"
+  },
+  "form-disabled": {
+    "goal": "Filter to disabled names"
+  },
+  "form-enabled-reusable": {
+    "goal": "Write only set commands"
+  },
+  "form-disabled-reusable": {
+    "goal": "Write only unset commands"
+  },
+  "form-quiet": {
+    "goal": "Query with no operands"
+  },
+  "form-quiet-on": {
+    "goal": "Query two enabled options"
+  },
+  "form-quiet-off": {
+    "goal": "Query a disabled option"
+  },
+  "form-quiet-mixed": {
+    "goal": "Aggregate a disabled middle operand"
+  },
+  "form-quiet-print": {
+    "goal": "Combine quiet and print modes"
+  },
+  "form-names": {
+    "goal": "Display named states with a repeat"
+  },
+  "form-reordered": {
+    "goal": "Print mixed states in operand order"
+  },
+  "form-enable": {
+    "goal": "Enable two names without a query"
+  },
+  "form-disable": {
+    "goal": "Disable two names without a query"
+  },
+  "form-print-set": {
+    "goal": "Request print while enabling an option"
+  },
+  "form-print-unset": {
+    "goal": "Request print while disabling an option"
+  },
+  "form-delimiter": {
+    "goal": "Stop flag parsing explicitly"
+  },
+  "form-shell": {
+    "goal": "List two set -o options"
+  },
+  "form-shell-print": {
+    "goal": "Print reusable set commands"
+  },
+  "form-shell-quiet": {
+    "goal": "Query a set -o option"
+  },
+  "form-dash": {
+    "goal": "Pass a lone dash"
+  },
+  "form-restore": {
+    "goal": "Replay a captured unset state"
+  },
+  "form-shell-toggle": {
+    "goal": "Change pipeline status via the -o namespace"
+  },
+  "form-scope": {
+    "goal": "Observe option state across a subshell boundary"
+  },
+  "form-compat-switch": {
+    "goal": "Set two compatibility levels in sequence"
+  },
+  "form-alias": {
+    "goal": "Check if the two expansion names share a switch"
+  },
+  "form-mirror": {
+    "goal": "Inspect the options mirror before and after an unset"
+  },
+  "form-quiet-set": {
+    "goal": "Examine mutation with quiet mode"
+  },
+  "form-quiet-unset": {
+    "goal": "Examine clearing with quiet mode"
+  },
+  "invalid-unknown": {
+    "goal": "Check diagnostics and status for 'drizzle'"
+  },
+  "invalid-query": {
+    "goal": "Check diagnostics and status for '-q drizzle'"
+  },
+  "invalid-print": {
+    "goal": "Check diagnostics and status for '-p drizzle'"
+  },
+  "invalid-set": {
+    "goal": "Check diagnostics and status for '-s drizzle'"
+  },
+  "invalid-unset": {
+    "goal": "Check diagnostics and status for '-u drizzle'"
+  },
+  "invalid-case": {
+    "goal": "Check diagnostics and status for '-s DotGlob'"
+  },
+  "invalid-empty": {
+    "goal": "Check diagnostics and status for \"-p ''\""
+  },
+  "invalid-end": {
+    "goal": "Check diagnostics and status for '-- -x'"
+  },
+  "invalid-dash": {
+    "goal": "Check diagnostics and status for '-z'"
+  },
+  "invalid-cluster": {
+    "goal": "Check diagnostics and status for '-sqz'"
+  },
+  "invalid-conflict": {
+    "goal": "Check diagnostics and status for '-su dotglob'"
+  },
+  "invalid-both": {
+    "goal": "Check diagnostics and status for '-s -u'"
+  },
+  "invalid-shell-name": {
+    "goal": "Check diagnostics and status for '-o dotglob'"
+  },
+  "invalid-wrong-namespace": {
+    "goal": "Check diagnostics and status for 'pipefail'"
+  },
+  "invalid-multi": {
+    "goal": "Check diagnostics and status for '-p drizzle cmdhist bogus'"
+  },
+  "invalid-leading-valid": {
+    "goal": "Check diagnostics and status for '-q dotglob drizzle'"
+  },
+  "invalid-mixed": {
+    "goal": "Check diagnostics and status for '-s dotglob drizzle extglob'"
+  },
+  "invalid-long": {
+    "goal": "Check diagnostics and status for '--bogus'"
+  },
+  "invalid-plus": {
+    "goal": "Check diagnostics and status for '+s dotglob'"
+  },
+  "cube-000-hit": {
+    "goal": "Expand @(tin|tan) with extglob/failglob/nullglob = 000"
+  },
+  "cube-000-miss": {
+    "goal": "Expand @(oak|fir) with extglob/failglob/nullglob = 000"
+  },
+  "cube-001-hit": {
+    "goal": "Expand @(tin|tan) with extglob/failglob/nullglob = 001"
+  },
+  "cube-001-miss": {
+    "goal": "Expand @(oak|fir) with extglob/failglob/nullglob = 001"
+  },
+  "cube-010-hit": {
+    "goal": "Expand @(tin|tan) with extglob/failglob/nullglob = 010"
+  },
+  "cube-010-miss": {
+    "goal": "Expand @(oak|fir) with extglob/failglob/nullglob = 010"
+  },
+  "cube-011-hit": {
+    "goal": "Expand @(tin|tan) with extglob/failglob/nullglob = 011"
+  },
+  "cube-011-miss": {
+    "goal": "Expand @(oak|fir) with extglob/failglob/nullglob = 011"
+  },
+  "cube-100-hit": {
+    "goal": "Expand @(tin|tan) with extglob/failglob/nullglob = 100"
+  },
+  "cube-100-miss": {
+    "goal": "Expand @(oak|fir) with extglob/failglob/nullglob = 100"
+  },
+  "cube-101-hit": {
+    "goal": "Expand @(tin|tan) with extglob/failglob/nullglob = 101"
+  },
+  "cube-101-miss": {
+    "goal": "Expand @(oak|fir) with extglob/failglob/nullglob = 101"
+  },
+  "cube-110-hit": {
+    "goal": "Expand @(tin|tan) with extglob/failglob/nullglob = 110"
+  },
+  "cube-110-miss": {
+    "goal": "Expand @(oak|fir) with extglob/failglob/nullglob = 110"
+  },
+  "cube-111-hit": {
+    "goal": "Expand @(tin|tan) with extglob/failglob/nullglob = 111"
+  },
+  "cube-111-miss": {
+    "goal": "Expand @(oak|fir) with extglob/failglob/nullglob = 111"
+  },
+  "depth-all": {
+    "goal": "Observe tree/**"
+  },
+  "depth-dirs": {
+    "goal": "Observe tree/**/"
+  },
+  "depth-zero": {
+    "goal": "Observe tree/**/root.k"
+  },
+  "depth-one": {
+    "goal": "Observe tree/**/one.k"
+  },
+  "depth-two": {
+    "goal": "Observe tree/**/two.k"
+  },
+  "depth-three": {
+    "goal": "Observe tree/**/three.k"
+  },
+  "depth-repeated": {
+    "goal": "Observe tree/**/**/*.k"
+  },
+  "depth-bounded": {
+    "goal": "Observe tree/*/**/*.k"
+  },
+  "depth-mid": {
+    "goal": "Observe tree/**/b/*.k"
+  },
+  "depth-hidden": {
+    "goal": "Observe tree/**/*.k with dotglob"
+  },
+  "depth-leaf": {
+    "goal": "Observe tree/**/c/**"
+  },
+  "depth-link": {
+    "goal": "Observe tree/jump/**/*.k"
+  },
+  "depth-absent": {
+    "goal": "Observe tree/**/none with nullglob"
+  },
+  "depth-dotdirs": {
+    "goal": "Observe tree/**/ with dotglob"
+  },
+  "depth-ends": {
+    "goal": "Observe tree/**/b/**/"
+  },
+  "depth-suffix": {
+    "goal": "Observe tree/**.k"
+  }
+}

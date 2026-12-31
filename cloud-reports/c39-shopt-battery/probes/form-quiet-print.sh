@@ -1,0 +1,1 @@
+shopt -qp extquote dotglob

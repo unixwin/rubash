@@ -1,0 +1,1 @@
+shopt -op errexit braceexpand
