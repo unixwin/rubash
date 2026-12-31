@@ -1,3 +1,6 @@
+#[path = "compat_expand/b54_nameref_subscript.rs"]
+mod b54_nameref_subscript;
+
 #[path = "compat_expand/fuzz_declare_quoted_compound_status.rs"]
 mod fuzz_declare_quoted_compound_status;
 

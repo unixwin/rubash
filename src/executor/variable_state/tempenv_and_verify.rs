@@ -363,6 +363,13 @@ impl Executor {
                 continue;
             }
             if promoted.iter().any(|promoted_name| promoted_name == &name) {
+                // B14: the promoted local owns its new nameref attribute.
+                // Replay it after the temporary environment's whole-list
+                // snapshot, which predates the local declaration.
+                let attrs = capture_var_attrs(&self.shell_state.env_vars, &name);
+                if attrs.nameref {
+                    deferred_attrs.push((name, attrs));
+                }
                 continue;
             }
             if crate::shell::var_table::VarAttrs::default()

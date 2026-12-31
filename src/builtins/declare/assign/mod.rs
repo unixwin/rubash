@@ -695,7 +695,11 @@ pub(super) fn assign_declare_names(
         if variables.is_marked(NAMEREF_VARS, var_name) {
             let current = variables.get(var_name).cloned().unwrap_or_default();
             if !append && !valid_nameref_value(&current) {
-                if !valid_nameref_value(value) {
+                // B12: bind_variable_value validates the *converted* value.
+                // Integer conversion always produces a decimal, which cannot
+                // name a variable. Keep the original spelling for the error.
+                let valid_target = valid_nameref_value(value);
+                if !valid_target || integer {
                     // GNU declare.def:849-854: inside a function,
                     // declare_transform_name keeps the same-context local
                     // nameref as VAR (an empty cell fails
@@ -704,15 +708,22 @@ pub(super) fn assign_declare_names(
                     // nameref check -- `invalid variable name for name
                     // reference` -- and the variable survives (nameref13.sub:
                     // `typeset -n foo; typeset foo=12345` keeps foo).
-                    if frame_locals.iter().any(|local| local == var_name) {
+                    let local = frame_locals.iter().any(|name| name == var_name);
+                    if valid_target {
+                        diag.free(format_args!(
+                            "{value}: expands to invalid variable name for name reference"
+                        ));
+                    } else if local {
                         diag.free(format_args!(
                             "`{value}': invalid variable name for name reference"
                         ));
-                        status = EXECUTION_FAILURE;
+                    } else {
+                        diag.error(DiagKind::InvalidId(value.to_string()));
+                    }
+                    status = EXECUTION_FAILURE;
+                    if local {
                         continue;
                     }
-                    diag.error(DiagKind::InvalidId(value.to_string()));
-                    status = EXECUTION_FAILURE;
                     // GNU declare.def:1031-1034: when the variable was
                     // created by THIS declare invocation — an unusable-cell
                     // nameref reads as not-found to find_variable, so the

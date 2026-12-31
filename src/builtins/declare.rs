@@ -471,6 +471,18 @@ where
                 return Ok(EXECUTION_FAILURE);
             }
         }
+        // B11: reject simultaneous -n and -i on a new, bare declaration.
+        // Keep 5.3's separate assignment and existing-reference paths
+        // (nameref23.sub). Like declare_invalid_opts, reject before binding.
+        if nameref
+            && integer
+            && names
+                .iter()
+                .any(|name| valid_identifier(name) && !variables.is_marked(NAMEREF_VARS, name))
+        {
+            diag.free(format_args!("cannot use -n with -i"));
+            return Ok(EX_USAGE);
+        }
     }
     // GNU declare.def: an operand name[subscript] without = declares or
     // re-declares the array; the subscript is only a size hint and is
@@ -837,7 +849,13 @@ where
             let operand_has_subscript = name.starts_with(var_name)
                 && name.len() > var_name.len()
                 && name[var_name.len()..].starts_with('[');
-            if operand_has_subscript {
+            // B13: make_local_assoc_variable also drops an unset reference
+            // when the same function frame changes its type to associative.
+            let unset_local_to_assoc = assoc
+                && !nameref
+                && variables.is_marked(DECLARED_UNSET_VARS, var_name)
+                && frame_locals.iter().any(|local| local == var_name);
+            if operand_has_subscript || unset_local_to_assoc {
                 // GNU declare.def:737-752: an array assignment to a nameref
                 // WITH a subscript removes the nameref attribute (with an
                 // internal warning) and applies the array declaration to the
