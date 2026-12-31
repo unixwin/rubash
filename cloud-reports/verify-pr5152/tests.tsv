@@ -1,0 +1,31 @@
+test_source	binary	module	passed	failed	ignored	exit	failures
+main	main	redir_fast_lanes	40	0	0	0	-
+main	head	redir_fast_lanes	40	0	0	0	-
+head	main	redir_fast_lanes	41	0	0	0	-
+head	head	redir_fast_lanes	41	0	0	0	-
+head	base	redir_fast_lanes	41	0	0	0	-
+head	control	redir_fast_lanes	41	0	0	0	-
+main	main	issue4620_inline_external_sigpipe_write_error	4	0	0	0	-
+main	head	issue4620_inline_external_sigpipe_write_error	4	0	0	0	-
+head	main	issue4620_inline_external_sigpipe_write_error	4	0	0	0	-
+head	head	issue4620_inline_external_sigpipe_write_error	4	0	0	0	-
+head	base	issue4620_inline_external_sigpipe_write_error	4	0	0	0	-
+head	control	issue4620_inline_external_sigpipe_write_error	4	0	0	0	-
+main	main	issue5189_clean_native_env	4	0	0	0	-
+main	head	issue5189_clean_native_env	4	0	0	0	-
+head	main	issue5189_clean_native_env	3	1	0	101	clean_unix_children_receive_no_exports
+head	head	issue5189_clean_native_env	4	0	0	0	-
+head	base	issue5189_clean_native_env	3	1	0	101	clean_unix_children_receive_no_exports
+head	control	issue5189_clean_native_env	4	0	0	0	-
+main	main	redir_exec_parked_fd	3	0	0	0	-
+main	head	redir_exec_parked_fd	1	2	0	101	input_before_read_write_stays_open output_before_read_write_stays_open
+main	base	redir_exec_parked_fd	1	2	0	101	input_before_read_write_stays_open output_before_read_write_stays_open
+main	control	redir_exec_parked_fd	1	2	0	101	input_before_read_write_stays_open output_before_read_write_stays_open
+main	main	fuzz_declare_quoted_compound_status	5	0	0	0	-
+main	head	fuzz_declare_quoted_compound_status	0	5	0	101	quoted_compound_error_discards_the_list_with_status_1 quoted_compound_error_under_c_exits_1 quoted_compound_nounset_error_exits_noninteractive_shell quoted_compound_nounset_preserves_completed_prefix_operands quoted_compound_nounset_syncs_posix_and_wins_over_oob_prefix
+main	base	fuzz_declare_quoted_compound_status	0	5	0	101	quoted_compound_error_discards_the_list_with_status_1 quoted_compound_error_under_c_exits_1 quoted_compound_nounset_error_exits_noninteractive_shell quoted_compound_nounset_preserves_completed_prefix_operands quoted_compound_nounset_syncs_posix_and_wins_over_oob_prefix
+main	control	fuzz_declare_quoted_compound_status	0	5	0	101	quoted_compound_error_discards_the_list_with_status_1 quoted_compound_error_under_c_exits_1 quoted_compound_nounset_error_exits_noninteractive_shell quoted_compound_nounset_preserves_completed_prefix_operands quoted_compound_nounset_syncs_posix_and_wins_over_oob_prefix
+main	main	issue4682_compound_indexed_subscript_ctlesc	3	0	0	0	-
+main	head	issue4682_compound_indexed_subscript_ctlesc	3	0	0	0	-
+main	base	issue4682_compound_indexed_subscript_ctlesc	2	1	0	101	issue4682_exp8_compound_indexed_subscript_strips_gnu_ctlesc
+main	control	issue4682_compound_indexed_subscript_ctlesc	3	0	0	0	-
