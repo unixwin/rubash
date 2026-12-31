@@ -22,7 +22,7 @@ I repeated this script in 10 additional rounds, running main, head, parent and G
 
 At [`execute_trap_action` lines 1087–1106](https://github.com/unixwin/rubash/blob/4ad1542255db03524512dee1cd9739d91569829e/src/executor/trap_exec/mod.rs#L1087-L1106), the patch saves the entire typed variable, removes it, installs the signal number as a string, then removes the handler's variable and restores the old copy. That explains both the missing element and the lost write.
 
-In the pinned GNU source, `trap.c:297–321` saves a string, calls `bind_var_to_int` and restores the old value. `variables.c:3386–3448` routes an existing indexed array through `bind_array_variable(lhs, 0, rhs, 0)`. Restoration through `bind_variable_internal` also updates element zero for an indexed array (`variables.c:3188–3204`). The other elements survive. A regression test should check both the read and the write to index 1.
+In the pinned GNU source, `trap.c:297–321` saves a string, calls `bind_var_to_int` and restores the old value. The relevant callers are `run_pending_traps` (line 328), `run_exit_trap` (1027) and `_run_trap_internal` (1109). `variables.c:3386–3448` routes an existing indexed array through `bind_array_variable(lhs, 0, rhs, 0)`. Restoration through `bind_variable_internal` also updates element zero for an indexed array (`variables.c:3188–3204`). The other elements survive. A regression test should check both the read and the write to index 1.
 
 ## What worked and what still differs
 
@@ -43,7 +43,11 @@ The only touched test file was [`tests/fuzzfix3_trap_bash_trapsig.rs`](https://g
 | `the_previous_value_is_restored_after_the_action` | Fail | Fail | Pass |
 | **Passed / failed / ignored** | **0 / 3 / 0** | **0 / 3 / 0** | **3 / 0 / 0** |
 
-I ran the unmodified test file using `rustc --test --edition=2021` with `CARGO_BIN_EXE_rubash` set to each exact probe binary and `--test-threads=1` on the test executable. The test process returned 101 on main and the parent, and 0 on head.
+I ran `cargo test --locked --test fuzzfix3_trap_bash_trapsig` on all three revisions, copying only the new test file into the two worktrees where it was missing. Cargo returned 101 on main and the parent, and 0 on head. The first failed stdout assertions on both baselines were `"E=\n"`, `"U=10\nR=10\nU2=10\n"` and `"declare -x BASH_TRAPSIG=\"10\"\n10\n"`, in table order.
+
+As a cross-check I compiled the same file with `rustc --test --edition=2021`, setting `CARGO_BIN_EXE_rubash` to each original probe binary and running the test executable with `--test-threads=1`. The results agreed test for test. The counts above are per run.
+
+Cargo's test profile rebuilt each shell. I checked each revision stamp and reran all 25 scripts on those binaries. The only differences from the original captures were the thread IDs in probe 19 on main (`17241`) and the parent (`17942`).
 
 ## Byte-exact probe results
 
@@ -110,7 +114,7 @@ For the other rows marked **Neither**, GNU returned the following triples.
 23 ["inside=66 target=66\nafter=before target=before\n", "", 0]
 ```
 
-I ran the complete set three times on each build. I used round one for the table and checked the other two against it. All triples were identical across rounds except the thread ID in the debug panic in probe 19. The IDs in order were `13513`, `13572`, `13644` on main and `14848`, `14943`, `15016` on the PR parent. The parent produced exactly the same results as main except for those IDs. The panic is a debug-build observation.
+I ran the complete set three times on each original build. I used round one for the table and checked the other two against it. All triples were identical across rounds except the thread ID in the debug panic in probe 19. The IDs in order were `13513`, `13572`, `13644` on main and `14848`, `14943`, `15016` on the PR parent. The parent produced exactly the same results as main except for those IDs. The panic is a debug-build observation.
 
 In probe 01 the displayed `status=0` follows the successful command substitution. The script itself exits with 23. In probe 11 the producer writes into a pipeline whose consumer reads nothing. The script reports the producer's status separately from its own.
 
