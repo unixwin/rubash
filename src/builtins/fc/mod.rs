@@ -28,6 +28,8 @@ pub enum FcResult {
         end: usize,
         rev: bool,
         drop_last_entry: bool,
+        /// -D removes the edited selection only after the editor succeeds.
+        delete_selection: bool,
     },
 }
 
@@ -197,6 +199,7 @@ where
     let mut numbering = true;
     let mut reverse = false;
     let mut listing = false;
+    let mut delete_selection = false;
     let mut editor: Option<String> = None;
     let mut execute = false;
 
@@ -225,6 +228,7 @@ where
 
         for (offset, option) in arg[1..].char_indices() {
             match option {
+                'D' => delete_selection = true,
                 'l' => {
                     listing = true;
                 }
@@ -534,6 +538,7 @@ where
             end: histend,
             rev,
             drop_last_entry,
+            delete_selection,
         });
     }
 

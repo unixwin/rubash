@@ -77,6 +77,7 @@ impl Executor {
                 end,
                 rev,
                 drop_last_entry,
+                delete_selection,
             } => {
                 // fc.def edit_and_execute_command: write the selected
                 // entries to a temp file, run the editor with inherited
@@ -91,6 +92,10 @@ impl Executor {
                         if !shell.entries.is_empty() {
                             shell.entries.pop();
                             shell.timestamps.pop();
+                            if delete_selection {
+                                shell.lines_this_session =
+                                    shell.lines_this_session.saturating_sub(1);
+                            }
                         }
                     } else {
                         // fc.def:403-405 bash_delete_last_history
@@ -214,6 +219,19 @@ impl Executor {
                 }
                 let edited = std::fs::read_to_string(&path).unwrap_or_default();
                 let _ = std::fs::remove_file(&path);
+                // fc.def fc_builtin: -D acts on the post-pop offsets after a
+                // successful edit, even if the editor emptied the file.
+                if delete_selection {
+                    if let Some(session) = session.as_ref() {
+                        let mut shell = session.borrow_mut();
+                        if end < shell.entries.len() {
+                            shell.entries.drain(start..=end);
+                            shell.timestamps.drain(start..=end);
+                            shell.lines_this_session =
+                                shell.lines_this_session.saturating_sub(end - start + 1);
+                        }
+                    }
+                }
                 let edited = edited.trim_end().to_string();
                 if edited.is_empty() {
                     return Ok(0);

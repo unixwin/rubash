@@ -29,6 +29,31 @@ fn check(tag: &str, script: &str, stdout: &str, stderr: &str, status: i32) {
 }
 
 #[test]
+fn fc_deletes_only_the_successfully_edited_selection() {
+    check(
+        "F07",
+        "history -s 'echo x'; history -s :; fc -D -e : 1; history",
+        "x\n    1  echo x\n",
+        "echo x\n",
+        0,
+    );
+    check(
+        "edit-failure",
+        "history -s 'echo a'; history -s :; fc -D -e false 1; echo rc=$?; history",
+        "rc=1\n    1  echo a\n",
+        "",
+        0,
+    );
+    check(
+        "edit-first",
+        "history -s 'echo a'; history -s 'echo b'; history -s :; fc -D -e : 1; history",
+        "a\n    1  echo b\n    2  echo a\n",
+        "echo a\n",
+        0,
+    );
+}
+
+#[test]
 fn help_single_column() {
     check(
         "F08",
