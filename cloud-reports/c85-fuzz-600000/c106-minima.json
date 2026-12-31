@@ -1,0 +1,3507 @@
+{
+  "source": "results.json",
+  "replay": "c106-replay.json",
+  "stream_encoding": "latin-1",
+  "filename": "case.sh",
+  "cases": {
+    "C1": {
+      "seeds": [
+        600010,
+        600067,
+        600072,
+        600148,
+        600151,
+        600160,
+        600161,
+        600203,
+        600224,
+        600233,
+        600235,
+        600240,
+        600268,
+        600279,
+        600323,
+        600361,
+        600377,
+        600379,
+        600421,
+        600434,
+        600497,
+        600512,
+        600536,
+        600557,
+        600564,
+        600565,
+        600577,
+        600628,
+        600631,
+        600645,
+        600653,
+        600692,
+        600696,
+        600709,
+        600712,
+        600750,
+        600764,
+        600805,
+        600824,
+        600842,
+        600852,
+        600906,
+        600937,
+        600940,
+        600956,
+        601078,
+        601086,
+        601142,
+        601163,
+        601181,
+        601196,
+        601285,
+        601290,
+        601346,
+        601374,
+        601398,
+        601406,
+        601410,
+        601422,
+        601442,
+        601472,
+        601479,
+        601484,
+        601488,
+        601491,
+        601524,
+        601531,
+        601539,
+        601545,
+        601587,
+        601593,
+        601601,
+        601615,
+        601628,
+        601632,
+        601641,
+        601671,
+        601760,
+        601831,
+        601871,
+        601881,
+        601892,
+        601894,
+        601931
+      ],
+      "script": "echo $(case x in *);;& *) esac)\n",
+      "observations": [
+        {
+          "trials_by_seed": {
+            "600010": 1,
+            "600067": 1,
+            "600072": 1,
+            "600148": 1,
+            "600151": 1,
+            "600160": 1,
+            "600161": 1,
+            "600203": 1,
+            "600224": 1,
+            "600233": 1,
+            "600235": 1,
+            "600240": 1,
+            "600268": 1,
+            "600279": 1,
+            "600323": 1,
+            "600361": 1,
+            "600377": 1,
+            "600379": 1,
+            "600421": 1,
+            "600434": 1,
+            "600497": 1,
+            "600512": 1,
+            "600536": 1,
+            "600557": 1,
+            "600564": 1,
+            "600565": 1,
+            "600577": 1,
+            "600628": 1,
+            "600631": 1,
+            "600645": 1,
+            "600653": 1,
+            "600692": 1,
+            "600696": 1,
+            "600709": 1,
+            "600712": 1,
+            "600750": 1,
+            "600764": 1,
+            "600805": 1,
+            "600824": 1,
+            "600842": 1,
+            "600852": 1,
+            "600906": 1,
+            "600937": 1,
+            "600940": 1,
+            "600956": 1,
+            "601078": 1,
+            "601086": 1,
+            "601142": 1,
+            "601163": 1,
+            "601181": 1,
+            "601196": 1,
+            "601285": 1,
+            "601290": 1,
+            "601346": 1,
+            "601374": 1,
+            "601398": 1,
+            "601406": 1,
+            "601410": 1,
+            "601422": 1,
+            "601442": 1,
+            "601472": 1,
+            "601479": 1,
+            "601484": 1,
+            "601488": 1,
+            "601491": 1,
+            "601524": 1,
+            "601531": 1,
+            "601539": 1,
+            "601545": 1,
+            "601587": 1,
+            "601593": 1,
+            "601601": 1,
+            "601615": 1,
+            "601628": 1,
+            "601632": 1,
+            "601641": 1,
+            "601671": 1,
+            "601760": 1,
+            "601831": 1,
+            "601871": 1,
+            "601881": 1,
+            "601892": 1,
+            "601894": 1,
+            "601931": 1
+          },
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stdout",
+            "stderr",
+            "status"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "case.sh: line 1: syntax error near unexpected token `newline' while looking for matching `)'\ncase.sh: line 1: `echo $(case x in *);;& *) esac)'\n",
+            "status": 2
+          },
+          "bash": {
+            "stdout": "\n",
+            "stderr": "",
+            "status": 0
+          }
+        }
+      ],
+      "intermediates": [
+        {
+          "seeds": [
+            600010,
+            600067,
+            600160,
+            600161,
+            600203,
+            600224,
+            600233,
+            600536,
+            600577,
+            600692,
+            600709,
+            600764,
+            600906,
+            600940,
+            601163,
+            601181,
+            601398,
+            601539,
+            601593
+          ],
+          "script": "v=$(case \"$x\" in b*|*a) ;;& *) esac)\necho \"sub:$?:$v\"\n",
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stdout",
+            "stderr",
+            "status"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "case.sh: line 1: syntax error near unexpected token `newline' while looking for matching `)'\ncase.sh: line 1: `v=$(case \"$x\" in b*|*a) ;;& *) esac)'\n",
+            "status": 2
+          },
+          "bash": {
+            "stdout": "sub:0:\n",
+            "stderr": "",
+            "status": 0
+          }
+        },
+        {
+          "seeds": [
+            600072,
+            600148,
+            601422,
+            601491,
+            601545,
+            601892,
+            601931
+          ],
+          "script": "v=$(case \"$x$1\" in b*|*a) ;;& *) esac)\necho \"sub:$?:$v\"\n",
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stdout",
+            "stderr",
+            "status"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "case.sh: line 1: syntax error near unexpected token `newline' while looking for matching `)'\ncase.sh: line 1: `v=$(case \"$x$1\" in b*|*a) ;;& *) esac)'\n",
+            "status": 2
+          },
+          "bash": {
+            "stdout": "sub:0:\n",
+            "stderr": "",
+            "status": 0
+          }
+        },
+        {
+          "seeds": [
+            600151,
+            600628,
+            600824,
+            601078,
+            601442,
+            601601
+          ],
+          "script": "v=$(case \"$x$1\" in a*|b*) ;;& b*|*a) esac)\necho \"sub:$?:$v\"\n",
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stdout",
+            "stderr",
+            "status"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "case.sh: line 1: syntax error near unexpected token `newline' while looking for matching `)'\ncase.sh: line 1: `v=$(case \"$x$1\" in a*|b*) ;;& b*|*a) esac)'\n",
+            "status": 2
+          },
+          "bash": {
+            "stdout": "sub:0:\n",
+            "stderr": "",
+            "status": 0
+          }
+        },
+        {
+          "seeds": [
+            600235,
+            600377,
+            601086,
+            601587,
+            601831
+          ],
+          "script": "v=$(case \"$x$i\" in a*|b*) ;;& b*|*a) esac)\necho \"sub:$?:$v\"\n",
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stdout",
+            "stderr",
+            "status"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "case.sh: line 1: syntax error near unexpected token `newline' while looking for matching `)'\ncase.sh: line 1: `v=$(case \"$x$i\" in a*|b*) ;;& b*|*a) esac)'\n",
+            "status": 2
+          },
+          "bash": {
+            "stdout": "sub:0:\n",
+            "stderr": "",
+            "status": 0
+          }
+        },
+        {
+          "seeds": [
+            600240,
+            600323,
+            600512,
+            600696,
+            601142,
+            601488,
+            601641
+          ],
+          "script": "v=$(case \"$x\" in a*|b*) ;;& b*|*a) esac)\necho \"sub:$?:$v\"\n",
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stdout",
+            "stderr",
+            "status"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "case.sh: line 1: syntax error near unexpected token `newline' while looking for matching `)'\ncase.sh: line 1: `v=$(case \"$x\" in a*|b*) ;;& b*|*a) esac)'\n",
+            "status": 2
+          },
+          "bash": {
+            "stdout": "sub:0:\n",
+            "stderr": "",
+            "status": 0
+          }
+        },
+        {
+          "seeds": [
+            600268,
+            600421,
+            600564,
+            601671
+          ],
+          "script": "v=$(case \"$x$i\" in a|b?) ;;& b*|*a) esac)\necho \"sub:$?:$v\"\n",
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stdout",
+            "stderr",
+            "status"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "case.sh: line 1: syntax error near unexpected token `newline' while looking for matching `)'\ncase.sh: line 1: `v=$(case \"$x$i\" in a|b?) ;;& b*|*a) esac)'\n",
+            "status": 2
+          },
+          "bash": {
+            "stdout": "sub:0:\n",
+            "stderr": "",
+            "status": 0
+          }
+        },
+        {
+          "seeds": [
+            600279,
+            600361,
+            600434,
+            600645,
+            600712,
+            601196
+          ],
+          "script": "v=$(case \"$x\" in a|b?) ;;& b*|*a) esac)\necho \"sub:$?:$v\"\n",
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stdout",
+            "stderr",
+            "status"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "case.sh: line 1: syntax error near unexpected token `newline' while looking for matching `)'\ncase.sh: line 1: `v=$(case \"$x\" in a|b?) ;;& b*|*a) esac)'\n",
+            "status": 2
+          },
+          "bash": {
+            "stdout": "sub:0:\n",
+            "stderr": "",
+            "status": 0
+          }
+        },
+        {
+          "seeds": [
+            600379,
+            600852,
+            601760,
+            601894
+          ],
+          "script": "v=$(case \"$x$i\" in a*) ;;& b*|*a) esac)\necho \"sub:$?:$v\"\n",
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stdout",
+            "stderr",
+            "status"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "case.sh: line 1: syntax error near unexpected token `newline' while looking for matching `)'\ncase.sh: line 1: `v=$(case \"$x$i\" in a*) ;;& b*|*a) esac)'\n",
+            "status": 2
+          },
+          "bash": {
+            "stdout": "sub:0:\n",
+            "stderr": "",
+            "status": 0
+          }
+        },
+        {
+          "seeds": [
+            600497,
+            600805,
+            601346,
+            601410,
+            601479,
+            601632
+          ],
+          "script": "v=$(case \"$x\" in a*) ;;& b*|*a) esac)\necho \"sub:$?:$v\"\n",
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stdout",
+            "stderr",
+            "status"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "case.sh: line 1: syntax error near unexpected token `newline' while looking for matching `)'\ncase.sh: line 1: `v=$(case \"$x\" in a*) ;;& b*|*a) esac)'\n",
+            "status": 2
+          },
+          "bash": {
+            "stdout": "sub:0:\n",
+            "stderr": "",
+            "status": 0
+          }
+        },
+        {
+          "seeds": [
+            600557,
+            601615,
+            601628
+          ],
+          "script": "v=$(case \"$x$1\" in [ab]*) ;;& b*|*a) esac)\necho \"sub:$?:$v\"\n",
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stdout",
+            "stderr",
+            "status"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "case.sh: line 1: syntax error near unexpected token `newline' while looking for matching `)'\ncase.sh: line 1: `v=$(case \"$x$1\" in [ab]*) ;;& b*|*a) esac)'\n",
+            "status": 2
+          },
+          "bash": {
+            "stdout": "sub:0:\n",
+            "stderr": "",
+            "status": 0
+          }
+        },
+        {
+          "seeds": [
+            600565,
+            600653,
+            600750,
+            601285,
+            601531
+          ],
+          "script": "v=$(case \"$x$1\" in a*) ;;& b*|*a) esac)\necho \"sub:$?:$v\"\n",
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stdout",
+            "stderr",
+            "status"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "case.sh: line 1: syntax error near unexpected token `newline' while looking for matching `)'\ncase.sh: line 1: `v=$(case \"$x$1\" in a*) ;;& b*|*a) esac)'\n",
+            "status": 2
+          },
+          "bash": {
+            "stdout": "sub:0:\n",
+            "stderr": "",
+            "status": 0
+          }
+        },
+        {
+          "seeds": [
+            600631,
+            600937,
+            600956,
+            601290,
+            601374,
+            601871
+          ],
+          "script": "v=$(case \"$x$i\" in b*|*a) ;;& *) esac)\necho \"sub:$?:$v\"\n",
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stdout",
+            "stderr",
+            "status"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "case.sh: line 1: syntax error near unexpected token `newline' while looking for matching `)'\ncase.sh: line 1: `v=$(case \"$x$i\" in b*|*a) ;;& *) esac)'\n",
+            "status": 2
+          },
+          "bash": {
+            "stdout": "sub:0:\n",
+            "stderr": "",
+            "status": 0
+          }
+        },
+        {
+          "seeds": [
+            600842,
+            601472,
+            601881
+          ],
+          "script": "v=$(case \"$x\" in [ab]*) ;;& b*|*a) esac)\necho \"sub:$?:$v\"\n",
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stdout",
+            "stderr",
+            "status"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "case.sh: line 1: syntax error near unexpected token `newline' while looking for matching `)'\ncase.sh: line 1: `v=$(case \"$x\" in [ab]*) ;;& b*|*a) esac)'\n",
+            "status": 2
+          },
+          "bash": {
+            "stdout": "sub:0:\n",
+            "stderr": "",
+            "status": 0
+          }
+        },
+        {
+          "seeds": [
+            601406,
+            601484,
+            601524
+          ],
+          "script": "v=$(case \"$x$1\" in a|b?) ;;& b*|*a) esac)\necho \"sub:$?:$v\"\n",
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stdout",
+            "stderr",
+            "status"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "case.sh: line 1: syntax error near unexpected token `newline' while looking for matching `)'\ncase.sh: line 1: `v=$(case \"$x$1\" in a|b?) ;;& b*|*a) esac)'\n",
+            "status": 2
+          },
+          "bash": {
+            "stdout": "sub:0:\n",
+            "stderr": "",
+            "status": 0
+          }
+        }
+      ]
+    },
+    "C2": {
+      "seeds": [
+        601520
+      ],
+      "script": "{ echo $( (set -m; (case x in *);;& *) esac) & wait) ); }\n:\n",
+      "observations": [
+        {
+          "trials_by_seed": {
+            "601520": 1
+          },
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stdout",
+            "stderr"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "case.sh: command substitution: line 3: unexpected EOF while looking for matching `)'\n",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "\n",
+            "stderr": "[1]+  Done                    ( case x in \n    *)\n\n    ;;&\n    *)\n\n    ;;\nesac )\n",
+            "status": 0
+          }
+        }
+      ],
+      "intermediates": [
+        {
+          "seeds": [
+            601520
+          ],
+          "script": "{ echo $( (set -m; (case \"$x$1\" in a*|b*) ;;& b*|*a) esac) & wait -f %+) ); }\n:\n",
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stdout",
+            "stderr"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "case.sh: command substitution: line 3: unexpected EOF while looking for matching `)'\n",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "\n",
+            "stderr": "[1]+  Done                    ( case \"$x$1\" in \n    a* | b*)\n\n    ;;&\n    b* | *a)\n\n    ;;\nesac )\n",
+            "status": 0
+          }
+        }
+      ]
+    },
+    "N1": {
+      "seeds": [
+        600002,
+        600003,
+        600042,
+        600062,
+        600181,
+        600231,
+        600269,
+        600531,
+        600785,
+        600859,
+        601119,
+        601135,
+        601146,
+        601372,
+        601385,
+        601401,
+        601431,
+        601465,
+        601687,
+        601751,
+        601808,
+        601906
+      ],
+      "script": "$(printf '\\0'; :)\n",
+      "observations": [
+        {
+          "trials_by_seed": {
+            "600002": 1,
+            "600003": 1,
+            "600042": 1,
+            "600062": 1,
+            "600181": 1,
+            "600231": 1,
+            "600269": 1,
+            "600531": 1,
+            "600785": 1,
+            "600859": 1,
+            "601119": 1,
+            "601135": 1,
+            "601146": 1,
+            "601372": 1,
+            "601385": 1,
+            "601401": 1,
+            "601431": 1,
+            "601465": 1,
+            "601687": 1,
+            "601751": 1,
+            "601808": 1,
+            "601906": 1
+          },
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stderr"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "",
+            "stderr": "case.sh: line 1: warning: command substitution: ignored null byte in input\n",
+            "status": 0
+          }
+        }
+      ],
+      "intermediates": [
+        {
+          "seeds": [
+            600002
+          ],
+          "script": "v=$(printf '%s\\0' \"17:$x:$1:$#\"; :)\n",
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stderr"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "",
+            "stderr": "case.sh: line 1: warning: command substitution: ignored null byte in input\n",
+            "status": 0
+          }
+        },
+        {
+          "seeds": [
+            600003
+          ],
+          "script": "v=$(printf '%s\\0' \"17:$x\"; :)\n",
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stderr"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "",
+            "stderr": "case.sh: line 1: warning: command substitution: ignored null byte in input\n",
+            "status": 0
+          }
+        },
+        {
+          "seeds": [
+            600042
+          ],
+          "script": "v=$(printf '%s\\0' \"19:$x:$i:$j\"; :)\n",
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stderr"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "",
+            "stderr": "case.sh: line 1: warning: command substitution: ignored null byte in input\n",
+            "status": 0
+          }
+        },
+        {
+          "seeds": [
+            600062
+          ],
+          "script": "v=$(printf '%s\\0' \"45:$x:$1:$#\"; :)\n",
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stderr"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "",
+            "stderr": "case.sh: line 1: warning: command substitution: ignored null byte in input\n",
+            "status": 0
+          }
+        },
+        {
+          "seeds": [
+            600181
+          ],
+          "script": "v=$(printf '%s\\0' \"97:$x:$i:$j\"; :)\n",
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stderr"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "",
+            "stderr": "case.sh: line 1: warning: command substitution: ignored null byte in input\n",
+            "status": 0
+          }
+        },
+        {
+          "seeds": [
+            600231
+          ],
+          "script": "v=$(printf '%s\\0' \"29:$x:$v\"; :)\n",
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stderr"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "",
+            "stderr": "case.sh: line 1: warning: command substitution: ignored null byte in input\n",
+            "status": 0
+          }
+        },
+        {
+          "seeds": [
+            600269
+          ],
+          "script": "v=$(printf '%s\\0' \"85:$x\"; :)\n",
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stderr"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "",
+            "stderr": "case.sh: line 1: warning: command substitution: ignored null byte in input\n",
+            "status": 0
+          }
+        },
+        {
+          "seeds": [
+            600531
+          ],
+          "script": "v=$(printf '%s\\0' \"27:$x:$1:$#\"; :)\n",
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stderr"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "",
+            "stderr": "case.sh: line 1: warning: command substitution: ignored null byte in input\n",
+            "status": 0
+          }
+        },
+        {
+          "seeds": [
+            600785
+          ],
+          "script": "v=$(printf '%s\\0' \"81:$x:$v\"; :)\n",
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stderr"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "",
+            "stderr": "case.sh: line 1: warning: command substitution: ignored null byte in input\n",
+            "status": 0
+          }
+        },
+        {
+          "seeds": [
+            600859
+          ],
+          "script": "v=$(printf '%s\\0' \"65:$x:$1:$#\"; :)\n",
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stderr"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "",
+            "stderr": "case.sh: line 1: warning: command substitution: ignored null byte in input\n",
+            "status": 0
+          }
+        },
+        {
+          "seeds": [
+            601119
+          ],
+          "script": "v=$(printf '%s\\0' \"37:$x\"; :)\n",
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stderr"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "",
+            "stderr": "case.sh: line 1: warning: command substitution: ignored null byte in input\n",
+            "status": 0
+          }
+        },
+        {
+          "seeds": [
+            601135
+          ],
+          "script": "v=$(printf '%s\\0' \"81:$?:$x\"; :)\n",
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stderr"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "",
+            "stderr": "case.sh: line 1: warning: command substitution: ignored null byte in input\n",
+            "status": 0
+          }
+        },
+        {
+          "seeds": [
+            601146
+          ],
+          "script": "v=$(printf '%s\\0' \"56:$x:$v\"; :)\n",
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stderr"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "",
+            "stderr": "case.sh: line 1: warning: command substitution: ignored null byte in input\n",
+            "status": 0
+          }
+        },
+        {
+          "seeds": [
+            601372
+          ],
+          "script": "v=$(printf '%s\\0' \"56:$x\"; :)\n",
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stderr"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "",
+            "stderr": "case.sh: line 1: warning: command substitution: ignored null byte in input\n",
+            "status": 0
+          }
+        },
+        {
+          "seeds": [
+            601385
+          ],
+          "script": "v=$(printf '%s\\0' \"2:$x:$i:$j\"; :)\n",
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stderr"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "",
+            "stderr": "case.sh: line 1: warning: command substitution: ignored null byte in input\n",
+            "status": 0
+          }
+        },
+        {
+          "seeds": [
+            601401
+          ],
+          "script": "v=$(printf '%s\\0' \"99:$x:$v\"; :)\n",
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stderr"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "",
+            "stderr": "case.sh: line 1: warning: command substitution: ignored null byte in input\n",
+            "status": 0
+          }
+        },
+        {
+          "seeds": [
+            601431
+          ],
+          "script": "v=$(printf '%s\\0' \"52:$?:$x\"; :)\n",
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stderr"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "",
+            "stderr": "case.sh: line 1: warning: command substitution: ignored null byte in input\n",
+            "status": 0
+          }
+        },
+        {
+          "seeds": [
+            601465
+          ],
+          "script": "v=$(printf '%s\\0' \"77:$x:$1:$#\"; :)\n",
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stderr"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "",
+            "stderr": "case.sh: line 1: warning: command substitution: ignored null byte in input\n",
+            "status": 0
+          }
+        },
+        {
+          "seeds": [
+            601687
+          ],
+          "script": "v=$(printf '%s\\0' \"15:$x\"; :)\n",
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stderr"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "",
+            "stderr": "case.sh: line 1: warning: command substitution: ignored null byte in input\n",
+            "status": 0
+          }
+        },
+        {
+          "seeds": [
+            601751
+          ],
+          "script": "v=$(printf '%s\\0' \"16:$x:$i:$j\"; :)\n",
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stderr"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "",
+            "stderr": "case.sh: line 1: warning: command substitution: ignored null byte in input\n",
+            "status": 0
+          }
+        },
+        {
+          "seeds": [
+            601808
+          ],
+          "script": "v=$(printf '%s\\0' \"60:$x\"; :)\n",
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stderr"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "",
+            "stderr": "case.sh: line 1: warning: command substitution: ignored null byte in input\n",
+            "status": 0
+          }
+        },
+        {
+          "seeds": [
+            601906
+          ],
+          "script": "v=$(printf '%s\\0' \"72:$x\"; :)\n",
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stderr"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "",
+            "stderr": "case.sh: line 1: warning: command substitution: ignored null byte in input\n",
+            "status": 0
+          }
+        }
+      ]
+    },
+    "N2": {
+      "seeds": [
+        600023,
+        600024,
+        600047,
+        600175,
+        600423,
+        600440,
+        600688,
+        600849,
+        601002,
+        601217,
+        601307,
+        601335,
+        601438,
+        601512,
+        601578,
+        601745
+      ],
+      "script": "{ $(printf '\\0'; :); } 2>&1\n",
+      "observations": [
+        {
+          "trials_by_seed": {
+            "600023": 1,
+            "600024": 1,
+            "600047": 1,
+            "600175": 1,
+            "600423": 1,
+            "600440": 1,
+            "600688": 1,
+            "600849": 1,
+            "601002": 1,
+            "601217": 1,
+            "601307": 1,
+            "601335": 1,
+            "601438": 1,
+            "601512": 1,
+            "601578": 1,
+            "601745": 1
+          },
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stdout"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "case.sh: line 1: warning: command substitution: ignored null byte in input\n",
+            "stderr": "",
+            "status": 0
+          }
+        }
+      ],
+      "intermediates": [
+        {
+          "seeds": [
+            600023
+          ],
+          "script": "{ v=$(printf '%s\\0' \"20:$x:$1:$#\"; :); } 2>&1\n",
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stdout"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "case.sh: line 1: warning: command substitution: ignored null byte in input\n",
+            "stderr": "",
+            "status": 0
+          }
+        },
+        {
+          "seeds": [
+            600024
+          ],
+          "script": "{ v=$(printf '%s\\0' \"5:$x:$1:$#\"; :); } 2>&1\n",
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stdout"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "case.sh: line 1: warning: command substitution: ignored null byte in input\n",
+            "stderr": "",
+            "status": 0
+          }
+        },
+        {
+          "seeds": [
+            600047
+          ],
+          "script": "{ v=$(printf '%s\\0' \"62:$x:$v\"; :); } 2>&1\n",
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stdout"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "case.sh: line 1: warning: command substitution: ignored null byte in input\n",
+            "stderr": "",
+            "status": 0
+          }
+        },
+        {
+          "seeds": [
+            600175
+          ],
+          "script": "{ v=$(printf '%s\\0' \"89:$x:$v\"; :); } 2>&1\n",
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stdout"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "case.sh: line 1: warning: command substitution: ignored null byte in input\n",
+            "stderr": "",
+            "status": 0
+          }
+        },
+        {
+          "seeds": [
+            600423
+          ],
+          "script": "{ v=$(printf '%s\\0' \"81:$?:$x\"; :); } 2>&1\n",
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stdout"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "case.sh: line 1: warning: command substitution: ignored null byte in input\n",
+            "stderr": "",
+            "status": 0
+          }
+        },
+        {
+          "seeds": [
+            600440
+          ],
+          "script": "{ v=$(printf '%s\\0' \"75:$x:$v\"; :); } 2>&1\n",
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stdout"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "case.sh: line 1: warning: command substitution: ignored null byte in input\n",
+            "stderr": "",
+            "status": 0
+          }
+        },
+        {
+          "seeds": [
+            600688
+          ],
+          "script": "{ v=$(printf '%s\\0' \"21:$x:$1:$#\"; :); } 2>&1\n",
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stdout"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "case.sh: line 1: warning: command substitution: ignored null byte in input\n",
+            "stderr": "",
+            "status": 0
+          }
+        },
+        {
+          "seeds": [
+            600849
+          ],
+          "script": "{ v=$(printf '%s\\0' \"4:$x:$i:$j\"; :); } 2>&1\n",
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stdout"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "case.sh: line 1: warning: command substitution: ignored null byte in input\n",
+            "stderr": "",
+            "status": 0
+          }
+        },
+        {
+          "seeds": [
+            601002
+          ],
+          "script": "{ v=$(printf '%s\\0' \"34:$x:$1:$#\"; :); } 2>&1\n",
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stdout"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "case.sh: line 1: warning: command substitution: ignored null byte in input\n",
+            "stderr": "",
+            "status": 0
+          }
+        },
+        {
+          "seeds": [
+            601217
+          ],
+          "script": "{ v=$(printf '%s\\0' \"52:$x\"; :); } 2>&1\n",
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stdout"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "case.sh: line 1: warning: command substitution: ignored null byte in input\n",
+            "stderr": "",
+            "status": 0
+          }
+        },
+        {
+          "seeds": [
+            601307
+          ],
+          "script": "{ v=$(printf '%s\\0' \"41:$x:$v\"; :); } 2>&1\n",
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stdout"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "case.sh: line 1: warning: command substitution: ignored null byte in input\n",
+            "stderr": "",
+            "status": 0
+          }
+        },
+        {
+          "seeds": [
+            601335
+          ],
+          "script": "{ v=$(printf '%s\\0' \"89:$x:$i:$j\"; :); } 2>&1\n",
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stdout"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "case.sh: line 1: warning: command substitution: ignored null byte in input\n",
+            "stderr": "",
+            "status": 0
+          }
+        },
+        {
+          "seeds": [
+            601438
+          ],
+          "script": "{ v=$(printf '%s\\0' \"34:$x\"; :); } 2>&1\n",
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stdout"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "case.sh: line 1: warning: command substitution: ignored null byte in input\n",
+            "stderr": "",
+            "status": 0
+          }
+        },
+        {
+          "seeds": [
+            601512
+          ],
+          "script": "{ v=$(printf '%s\\0' \"49:$?:$x\"; :); } 2>&1\n",
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stdout"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "case.sh: line 1: warning: command substitution: ignored null byte in input\n",
+            "stderr": "",
+            "status": 0
+          }
+        },
+        {
+          "seeds": [
+            601578
+          ],
+          "script": "{ v=$(printf '%s\\0' \"92:$x:$i:$j\"; :); } 2>&1\n",
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stdout"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "case.sh: line 1: warning: command substitution: ignored null byte in input\n",
+            "stderr": "",
+            "status": 0
+          }
+        },
+        {
+          "seeds": [
+            601745
+          ],
+          "script": "{ v=$(printf '%s\\0' \"8:$x\"; :); } 2>&1\n",
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stdout"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "case.sh: line 1: warning: command substitution: ignored null byte in input\n",
+            "stderr": "",
+            "status": 0
+          }
+        }
+      ]
+    },
+    "J1": {
+      "seeds": [
+        600052,
+        600199,
+        600252,
+        600430,
+        600458,
+        600643,
+        600678,
+        600723,
+        600777,
+        600786,
+        600795,
+        600908,
+        600959,
+        600961,
+        601042,
+        601060,
+        601113,
+        601269,
+        601403,
+        601428,
+        601467,
+        601489,
+        601514,
+        601547,
+        601589,
+        601612,
+        601662,
+        601675,
+        601686,
+        601864,
+        601974
+      ],
+      "script": "$( (set -m; : & wait) )\n",
+      "observations": [
+        {
+          "trials_by_seed": {
+            "600052": 1,
+            "600199": 1,
+            "600252": 1,
+            "600430": 1,
+            "600458": 1,
+            "600643": 1,
+            "600678": 1,
+            "600723": 1,
+            "600777": 1,
+            "600786": 1,
+            "600795": 1,
+            "600908": 1,
+            "600959": 1,
+            "600961": 1,
+            "601042": 1,
+            "601060": 1,
+            "601113": 1,
+            "601269": 1,
+            "601403": 1,
+            "601428": 1,
+            "601467": 1,
+            "601489": 1,
+            "601514": 1,
+            "601547": 1,
+            "601589": 1,
+            "601612": 1,
+            "601662": 1,
+            "601675": 1,
+            "601686": 1,
+            "601864": 1,
+            "601974": 1
+          },
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stderr"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "",
+            "stderr": "[1]+  Done                    :\n",
+            "status": 0
+          }
+        }
+      ],
+      "intermediates": [
+        {
+          "seeds": [
+            600052,
+            600458,
+            600777,
+            600786,
+            600795,
+            600908,
+            601269,
+            601612,
+            601662,
+            601686
+          ],
+          "script": "v=$( (set -m; (exit 0) & wait -f %+; :) )\n",
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stderr"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "",
+            "stderr": "[1]+  Done                    ( exit 0 )\n",
+            "status": 0
+          }
+        },
+        {
+          "seeds": [
+            600199,
+            600961,
+            601042
+          ],
+          "script": "v=$( (set -m; (exit 0) & wait \"$!\"; :) )\n",
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stderr"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "",
+            "stderr": "[1]+  Done                    ( exit 0 )\n",
+            "status": 0
+          }
+        },
+        {
+          "seeds": [
+            600252,
+            600430,
+            600723,
+            601403,
+            601467,
+            601675
+          ],
+          "script": "v=$( (set -m; (exit 0) & wait %1; :) )\n",
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stderr"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "",
+            "stderr": "[1]+  Done                    ( exit 0 )\n",
+            "status": 0
+          }
+        },
+        {
+          "seeds": [
+            600643,
+            601060,
+            601547,
+            601974
+          ],
+          "script": "v=$( (set -m; (exit 0) & wait -f \"$!\"; :) )\n",
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stderr"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "",
+            "stderr": "[1]+  Done                    ( exit 0 )\n",
+            "status": 0
+          }
+        },
+        {
+          "seeds": [
+            600678,
+            601489,
+            601514,
+            601589
+          ],
+          "script": "v=$( (set -m; (exit 0) & wait; :) )\n",
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stderr"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "",
+            "stderr": "[1]+  Done                    ( exit 0 )\n",
+            "status": 0
+          }
+        },
+        {
+          "seeds": [
+            600959,
+            601113,
+            601428,
+            601864
+          ],
+          "script": "v=$( (set -m; (exit 0) & wait -n -p who; :) )\n",
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stderr"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "",
+            "stderr": "[1]+  Done                    ( exit 0 )\n",
+            "status": 0
+          }
+        }
+      ]
+    },
+    "J2": {
+      "seeds": [
+        600111,
+        600232,
+        600264,
+        600661,
+        600902,
+        601312,
+        601336,
+        601594,
+        601613,
+        601838
+      ],
+      "script": "{ $( (set -m; : & wait) ); } 2>&1\n",
+      "observations": [
+        {
+          "trials_by_seed": {
+            "600111": 1,
+            "600232": 1,
+            "600264": 1,
+            "600661": 1,
+            "600902": 1,
+            "601312": 1,
+            "601336": 1,
+            "601594": 1,
+            "601613": 1,
+            "601838": 1
+          },
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stdout"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "[1]+  Done                    :\n",
+            "stderr": "",
+            "status": 0
+          }
+        }
+      ],
+      "intermediates": [
+        {
+          "seeds": [
+            600111,
+            600232,
+            600902,
+            601594,
+            601838
+          ],
+          "script": "{ v=$( (set -m; (exit 0) & wait -f %+; :) ); } 2>&1\n",
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stdout"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "[1]+  Done                    ( exit 0 )\n",
+            "stderr": "",
+            "status": 0
+          }
+        },
+        {
+          "seeds": [
+            600264,
+            601312,
+            601336
+          ],
+          "script": "{ v=$( (set -m; (exit 0) & wait \"$!\"; :) ); } 2>&1\n",
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stdout"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "[1]+  Done                    ( exit 0 )\n",
+            "stderr": "",
+            "status": 0
+          }
+        },
+        {
+          "seeds": [
+            600661
+          ],
+          "script": "{ v=$( (set -m; (exit 0) & wait; :) ); } 2>&1\n",
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stdout"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "[1]+  Done                    ( exit 0 )\n",
+            "stderr": "",
+            "status": 0
+          }
+        },
+        {
+          "seeds": [
+            601613
+          ],
+          "script": "{ v=$( (set -m; (exit 0) & wait -n -p who; :) ); } 2>&1\n",
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stdout"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "[1]+  Done                    ( exit 0 )\n",
+            "stderr": "",
+            "status": 0
+          }
+        }
+      ]
+    },
+    "J3": {
+      "seeds": [
+        600112,
+        600288,
+        600924,
+        600936,
+        600942,
+        601172
+      ],
+      "script": "$( (set -m; (exit 3) & wait) )\n",
+      "observations": [
+        {
+          "trials_by_seed": {
+            "600112": 1,
+            "600288": 1,
+            "600924": 1,
+            "600936": 1,
+            "600942": 1,
+            "601172": 1
+          },
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stderr"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "",
+            "stderr": "[1]+  Exit 3                  ( exit 3 )\n",
+            "status": 0
+          }
+        }
+      ],
+      "intermediates": [
+        {
+          "seeds": [
+            600112,
+            600924,
+            601172
+          ],
+          "script": "v=$( (set -m; (exit 3) & wait %1; :) )\n",
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stderr"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "",
+            "stderr": "[1]+  Exit 3                  ( exit 3 )\n",
+            "status": 0
+          }
+        },
+        {
+          "seeds": [
+            600288,
+            600936
+          ],
+          "script": "v=$( (set -m; (exit 3) & wait \"$!\"; :) )\n",
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stderr"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "",
+            "stderr": "[1]+  Exit 3                  ( exit 3 )\n",
+            "status": 0
+          }
+        },
+        {
+          "seeds": [
+            600942
+          ],
+          "script": "v=$( (set -m; (exit 3) & wait -f \"$!\"; :) )\n",
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stderr"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "",
+            "stderr": "[1]+  Exit 3                  ( exit 3 )\n",
+            "status": 0
+          }
+        }
+      ]
+    },
+    "J4": {
+      "seeds": [
+        600510,
+        601333,
+        601476
+      ],
+      "script": "{ $( (set -m; (exit 3) & wait) ); } 2>&1\n",
+      "observations": [
+        {
+          "trials_by_seed": {
+            "600510": 1,
+            "601333": 1,
+            "601476": 1
+          },
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stdout"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "[1]+  Exit 3                  ( exit 3 )\n",
+            "stderr": "",
+            "status": 0
+          }
+        }
+      ],
+      "intermediates": [
+        {
+          "seeds": [
+            600510
+          ],
+          "script": "{ v=$( (set -m; (exit 3) & wait -f %+; :) ); } 2>&1\n",
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stdout"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "[1]+  Exit 3                  ( exit 3 )\n",
+            "stderr": "",
+            "status": 0
+          }
+        },
+        {
+          "seeds": [
+            601333
+          ],
+          "script": "{ v=$( (set -m; (exit 3) & wait; :) ); } 2>&1\n",
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stdout"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "[1]+  Exit 3                  ( exit 3 )\n",
+            "stderr": "",
+            "status": 0
+          }
+        },
+        {
+          "seeds": [
+            601476
+          ],
+          "script": "{ v=$( (set -m; (exit 3) & wait -n -p who; :) ); } 2>&1\n",
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stdout"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "[1]+  Exit 3                  ( exit 3 )\n",
+            "stderr": "",
+            "status": 0
+          }
+        }
+      ]
+    },
+    "J5": {
+      "seeds": [
+        600342,
+        601417,
+        601938
+      ],
+      "script": "{ $( (set -m; false & wait) ); } 2>&1\n",
+      "observations": [
+        {
+          "trials_by_seed": {
+            "600342": 1,
+            "601417": 1,
+            "601938": 1
+          },
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stdout"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "[1]+  Exit 1                  false\n",
+            "stderr": "",
+            "status": 0
+          }
+        }
+      ],
+      "intermediates": [
+        {
+          "seeds": [
+            600342,
+            601938
+          ],
+          "script": "{ v=$( (set -m; (exit 1) & wait %1; :) ); } 2>&1\n",
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stdout"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "[1]+  Exit 1                  ( exit 1 )\n",
+            "stderr": "",
+            "status": 0
+          }
+        },
+        {
+          "seeds": [
+            601417
+          ],
+          "script": "{ v=$( (set -m; (exit 1) & wait -f %+; :) ); } 2>&1\n",
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stdout"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "[1]+  Exit 1                  ( exit 1 )\n",
+            "stderr": "",
+            "status": 0
+          }
+        }
+      ]
+    },
+    "B1": {
+      "seeds": [
+        600575,
+        600868,
+        600932,
+        601091
+      ],
+      "script": "$( (set -m; printf '\\0' & wait) )\n",
+      "observations": [
+        {
+          "trials_by_seed": {
+            "600575": 1,
+            "600868": 1,
+            "600932": 1,
+            "601091": 1
+          },
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stderr"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "",
+            "stderr": "case.sh: line 1: warning: command substitution: ignored null byte in input\n[1]+  Done                    printf '\\0'\n",
+            "status": 0
+          }
+        }
+      ],
+      "intermediates": [
+        {
+          "seeds": [
+            600575
+          ],
+          "script": "v=$( (set -m; (printf '%s\\0' \"37:$x:$1:$#\") & wait \"$!\"; :) )\n",
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stderr"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "",
+            "stderr": "case.sh: line 1: warning: command substitution: ignored null byte in input\n[1]+  Done                    ( printf '%s\\0' \"37:$x:$1:$#\" )\n",
+            "status": 0
+          }
+        },
+        {
+          "seeds": [
+            600868
+          ],
+          "script": "v=$( (set -m; (printf '%s\\0' \"45:$x\") & wait -f %+; :) )\n",
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stderr"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "",
+            "stderr": "case.sh: line 1: warning: command substitution: ignored null byte in input\n[1]+  Done                    ( printf '%s\\0' \"45:$x\" )\n",
+            "status": 0
+          }
+        },
+        {
+          "seeds": [
+            600932
+          ],
+          "script": "v=$( (set -m; (printf '%s\\0' \"82:$x:$i:$j\") & wait -n -p who; :) )\n",
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stderr"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "",
+            "stderr": "case.sh: line 1: warning: command substitution: ignored null byte in input\n[1]+  Done                    ( printf '%s\\0' \"82:$x:$i:$j\" )\n",
+            "status": 0
+          }
+        },
+        {
+          "seeds": [
+            601091
+          ],
+          "script": "v=$( (set -m; (printf '%s\\0' \"34:$x\") & wait -f %+; :) )\n",
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stderr"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "",
+            "stderr": "case.sh: line 1: warning: command substitution: ignored null byte in input\n[1]+  Done                    ( printf '%s\\0' \"34:$x\" )\n",
+            "status": 0
+          }
+        }
+      ]
+    },
+    "B2": {
+      "seeds": [
+        600030,
+        601498
+      ],
+      "script": "{ $( (set -m; printf '\\0' & wait) ); } 2>&1\n",
+      "observations": [
+        {
+          "trials_by_seed": {
+            "600030": 1
+          },
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stdout"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "[1]+  Done                    printf '\\0'\ncase.sh: line 1: warning: command substitution: ignored null byte in input\n",
+            "stderr": "",
+            "status": 0
+          }
+        },
+        {
+          "trials_by_seed": {
+            "601498": 1
+          },
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stdout"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "case.sh: line 1: warning: command substitution: ignored null byte in input\n[1]+  Done                    printf '\\0'\n",
+            "stderr": "",
+            "status": 0
+          }
+        }
+      ],
+      "intermediates": [
+        {
+          "seeds": [
+            600030
+          ],
+          "script": "{ v=$( (set -m; (printf '%s\\0' \"4:$x:$1:$#\") & wait -f %+; :) ); } 2>&1\n",
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stdout"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "case.sh: line 1: warning: command substitution: ignored null byte in input\n[1]+  Done                    ( printf '%s\\0' \"4:$x:$1:$#\" )\n",
+            "stderr": "",
+            "status": 0
+          }
+        },
+        {
+          "seeds": [
+            601498
+          ],
+          "script": "{ v=$( (set -m; (printf '%s\\0' \"92:$?:$x\") & wait %1; :) ); } 2>&1\n",
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stdout"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "case.sh: line 1: warning: command substitution: ignored null byte in input\n[1]+  Done                    ( printf '%s\\0' \"92:$?:$x\" )\n",
+            "stderr": "",
+            "status": 0
+          }
+        }
+      ]
+    },
+    "B3": {
+      "seeds": [
+        601419
+      ],
+      "script": "v=$( (set -m; printf '\\0' & wait) 2>&1 )\necho \"$v\"\n",
+      "observations": [
+        {
+          "trials_by_seed": {
+            "601419": 1
+          },
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stdout",
+            "stderr"
+          ],
+          "rubash": {
+            "stdout": "\n",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "[1]+  Done                    printf '\\0'\n",
+            "stderr": "case.sh: line 1: warning: command substitution: ignored null byte in input\n",
+            "status": 0
+          }
+        }
+      ],
+      "intermediates": [
+        {
+          "seeds": [
+            601419
+          ],
+          "script": "v=$( (set -m; (printf '%s\\0' \"67:$x:$1:$#\") & wait -f %+; :) 2>&1 )\necho \"$v\"\n",
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stdout",
+            "stderr"
+          ],
+          "rubash": {
+            "stdout": "67:::0\n",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "67:::0[1]+  Done                    ( printf '%s\\0' \"67:$x:$1:$#\" )\n",
+            "stderr": "case.sh: line 1: warning: command substitution: ignored null byte in input\n",
+            "status": 0
+          }
+        }
+      ]
+    },
+    "R1": {
+      "seeds": [
+        600376,
+        600693,
+        601388,
+        601710
+      ],
+      "script": "set -T\ntrap 'echo R' RETURN\nf(){ :; }\n{ f; } | while read; do echo \"$REPLY\"; done\n",
+      "observations": [
+        {
+          "trials_by_seed": {
+            "600376": 1,
+            "600693": 1,
+            "601388": 1,
+            "601710": 1
+          },
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stdout"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "R\n",
+            "stderr": "",
+            "status": 0
+          }
+        }
+      ],
+      "intermediates": [
+        {
+          "seeds": [
+            600376,
+            600693,
+            601388
+          ],
+          "script": "set -T\ntrap 'echo \"RETURN:$?:$x\"' RETURN\n{ inner(){ :; }; inner; } | while read -r v; do echo \"$v\"; done\n",
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stdout"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "RETURN:0:\n",
+            "stderr": "",
+            "status": 0
+          }
+        },
+        {
+          "seeds": [
+            601710
+          ],
+          "script": "{ set -T\ntrap 'echo \"RETURN:$?:$x\" >&2' RETURN\n{ inner(){ :; }; inner; } | while read -r v; do echo \"$v\"; done; } 2>&1\n",
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stdout"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "RETURN:0:\n",
+            "stderr": "",
+            "status": 0
+          }
+        }
+      ]
+    },
+    "R2": {
+      "seeds": [
+        600632,
+        601148
+      ],
+      "script": "set -T\ntrap 'echo R >&2' RETURN\nf(){ :; }\n{ f; } | read\n:\n",
+      "observations": [
+        {
+          "trials_by_seed": {
+            "600632": 1,
+            "601148": 1
+          },
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stderr"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "",
+            "stderr": "R\n",
+            "status": 0
+          }
+        }
+      ],
+      "intermediates": [
+        {
+          "seeds": [
+            600632,
+            601148
+          ],
+          "script": "set -T\ntrap 'echo \"RETURN:$?:$x\" >&2' RETURN\n{ inner(){ :; }; inner; } | while read -r v; do echo \"$v\"; done\n",
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stderr"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "",
+            "stderr": "RETURN:0:\n",
+            "status": 0
+          }
+        }
+      ]
+    },
+    "E1": {
+      "seeds": [
+        600074,
+        600772,
+        601550
+      ],
+      "script": "! { trap 'echo E' ERR; false; }\n",
+      "observations": [
+        {
+          "trials_by_seed": {
+            "600074": 1,
+            "600772": 1,
+            "601550": 1
+          },
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stdout"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "E\n",
+            "stderr": "",
+            "status": 0
+          }
+        }
+      ],
+      "intermediates": [
+        {
+          "seeds": [
+            600074
+          ],
+          "script": "inner(){ trap 'echo \"ERR:$?:$x\"' ERR; (( n % 2 )); }\n! inner \"$@\"\n",
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stdout"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "ERR:1:\n",
+            "stderr": "",
+            "status": 0
+          }
+        },
+        {
+          "seeds": [
+            600772
+          ],
+          "script": "{ inner(){ trap 'echo \"ERR:$?:$x\" >&2' ERR; (exit 5); }\n! inner \"$@\"; } 2>&1\n",
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stdout"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "ERR:5:\n",
+            "stderr": "",
+            "status": 0
+          }
+        },
+        {
+          "seeds": [
+            601550
+          ],
+          "script": "inner(){ trap 'echo \"ERR:$?:$x\"' ERR; (( n % 2 )); }\n! inner \"$x\" next\n",
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stdout"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "ERR:1:\n",
+            "stderr": "",
+            "status": 0
+          }
+        }
+      ]
+    },
+    "E2": {
+      "seeds": [
+        600927,
+        601386
+      ],
+      "script": "! { trap 'echo E >&2' ERR; false; }\n",
+      "observations": [
+        {
+          "trials_by_seed": {
+            "600927": 1,
+            "601386": 1
+          },
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stderr"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "",
+            "stderr": "E\n",
+            "status": 0
+          }
+        }
+      ],
+      "intermediates": [
+        {
+          "seeds": [
+            600927
+          ],
+          "script": "inner(){ trap 'echo \"ERR:$?:$x\" >&2' ERR; false; }\n! inner a \"$x\"\n",
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stderr"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "",
+            "stderr": "ERR:1:\n",
+            "status": 0
+          }
+        },
+        {
+          "seeds": [
+            601386
+          ],
+          "script": "inner(){ trap 'echo \"ERR:$?:$x\" >&2' ERR; false; }\n! inner \"$@\"\n",
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stderr"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "",
+            "stderr": "ERR:1:\n",
+            "status": 0
+          }
+        }
+      ]
+    },
+    "E3": {
+      "seeds": [
+        600644
+      ],
+      "script": "set -E\ntrap 'echo E >&2' ERR\n! { $( (exit 3) ); }\n",
+      "observations": [
+        {
+          "trials_by_seed": {
+            "600644": 1
+          },
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stderr"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "E\n",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "",
+            "stderr": "E\nE\n",
+            "status": 0
+          }
+        }
+      ],
+      "intermediates": [
+        {
+          "seeds": [
+            600644
+          ],
+          "script": "inner(){ set -E; trap 'echo \"ERR:$?:$x\" >&2' ERR; v=$( (exit 3) ); }\n! inner \"$x\" next\n",
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stderr"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "ERR:3:\n",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "",
+            "stderr": "ERR:3:\nERR:3:\n",
+            "status": 0
+          }
+        }
+      ]
+    },
+    "E4": {
+      "seeds": [
+        601177,
+        601482,
+        601731
+      ],
+      "script": "set -E\ntrap 'echo E' ERR\n{ false; } | while read; do echo \"$REPLY\"; done\n",
+      "observations": [
+        {
+          "trials_by_seed": {
+            "601177": 1,
+            "601482": 1,
+            "601731": 1
+          },
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stdout"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "E\n",
+            "stderr": "",
+            "status": 0
+          }
+        }
+      ],
+      "intermediates": [
+        {
+          "seeds": [
+            601177
+          ],
+          "script": "{ set -E\ntrap 'echo \"ERR:$?:$x\" >&2' ERR\n{ false; } | while read -r v; do echo \"$v\"; done; } 2>&1\n",
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stdout"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "ERR:1:\n",
+            "stderr": "",
+            "status": 0
+          }
+        },
+        {
+          "seeds": [
+            601482
+          ],
+          "script": "set -E\ntrap 'echo \"ERR:$?:$x\"' ERR\n{ false; } | while read -r v; do echo \"$v\"; done\n",
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stdout"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "ERR:1:\n",
+            "stderr": "",
+            "status": 0
+          }
+        },
+        {
+          "seeds": [
+            601731
+          ],
+          "script": "{ set -E\ntrap 'echo \"ERR:$?:$x\" >&2' ERR\n{ (( n % 2 )); } | while read -r v; do echo \"$v\"; done; } 2>&1\n",
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stdout"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "ERR:1:\n",
+            "stderr": "",
+            "status": 0
+          }
+        }
+      ]
+    },
+    "E5": {
+      "seeds": [
+        600133
+      ],
+      "script": "set -E\ntrap 'echo E >&2' ERR\n{ false; } | while read; do :; done\n",
+      "observations": [
+        {
+          "trials_by_seed": {
+            "600133": 1
+          },
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stderr"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "",
+            "stderr": "E\n",
+            "status": 0
+          }
+        }
+      ],
+      "intermediates": [
+        {
+          "seeds": [
+            600133
+          ],
+          "script": "set -E\ntrap 'echo \"ERR:$?:$x\" >&2' ERR\n{ (( n % 2 )); } | while read -r v; do echo \"$v\"; done\n",
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stderr"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "",
+            "stderr": "ERR:1:\n",
+            "status": 0
+          }
+        }
+      ]
+    },
+    "E6": {
+      "seeds": [
+        601895
+      ],
+      "script": "{ trap 'echo E' ERR; false; } | while read; do echo \"$REPLY\"; done || :\n",
+      "observations": [
+        {
+          "trials_by_seed": {
+            "601895": 1
+          },
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stdout"
+          ],
+          "rubash": {
+            "stdout": "E\n",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "",
+            "stderr": "",
+            "status": 0
+          }
+        }
+      ],
+      "intermediates": [
+        {
+          "seeds": [
+            601895
+          ],
+          "script": "inner(){ { trap 'echo \"ERR:$?:$x\"' ERR; false; } | while read -r v; do echo \"$v\"; done; }\ninner b || echo \"caught:$?\"\n",
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stdout"
+          ],
+          "rubash": {
+            "stdout": "ERR:1:\n",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "",
+            "stderr": "",
+            "status": 0
+          }
+        }
+      ]
+    },
+    "E7": {
+      "seeds": [
+        601451
+      ],
+      "script": "{ trap 'echo E >&2' ERR; false; } | read || :\n",
+      "observations": [
+        {
+          "trials_by_seed": {
+            "601451": 1
+          },
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stderr"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "E\n",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "",
+            "stderr": "",
+            "status": 0
+          }
+        }
+      ],
+      "intermediates": [
+        {
+          "seeds": [
+            601451
+          ],
+          "script": "inner(){ { trap 'echo \"ERR:$?:$x\" >&2' ERR; false; } | while read -r v; do echo \"$v\"; done; }\ninner \"$@\" || echo \"caught:$?\"\n",
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stderr"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "ERR:1:\n",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "",
+            "stderr": "",
+            "status": 0
+          }
+        }
+      ]
+    },
+    "E8": {
+      "seeds": [
+        601750
+      ],
+      "script": "$(trap 'echo E >&2' ERR; (exit 1); :) && :\n",
+      "observations": [
+        {
+          "trials_by_seed": {
+            "601750": 1
+          },
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stderr"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "E\n",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "",
+            "stderr": "",
+            "status": 0
+          }
+        }
+      ],
+      "intermediates": [
+        {
+          "seeds": [
+            601750
+          ],
+          "script": "inner(){ v=$(trap 'echo \"ERR:$?:$x\" >&2' ERR; (exit 1); trap - ERR); }\ninner b && echo \"yes:$x\"\n",
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stderr"
+          ],
+          "rubash": {
+            "stdout": "yes:\n",
+            "stderr": "ERR:1:\n",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "yes:\n",
+            "stderr": "",
+            "status": 0
+          }
+        }
+      ]
+    },
+    "O1": {
+      "seeds": [
+        600028
+      ],
+      "script": "trap 'echo D >&2' DEBUG\n{ echo X >&2; } | :\n",
+      "observations": [
+        {
+          "trials_by_seed": {
+            "600028": 91
+          },
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stderr"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "X\nD\n",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "",
+            "stderr": "D\nX\n",
+            "status": 0
+          }
+        },
+        {
+          "trials_by_seed": {
+            "600028": 5
+          },
+          "verdict": "MATCH",
+          "diff": [],
+          "rubash": {
+            "stdout": "",
+            "stderr": "X\nD\n",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "",
+            "stderr": "X\nD\n",
+            "status": 0
+          }
+        }
+      ]
+    },
+    "O2": {
+      "seeds": [
+        600244,
+        600634,
+        601424,
+        601964
+      ],
+      "script": "set -T\ntrap 'echo $x >&2' DEBUG\n{ x=X; :; } | :\n",
+      "observations": [
+        {
+          "trials_by_seed": {
+            "600244": 91,
+            "600634": 94,
+            "601424": 94,
+            "601964": 95
+          },
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stderr"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "\nX\n\n",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "",
+            "stderr": "\n\nX\n",
+            "status": 0
+          }
+        },
+        {
+          "trials_by_seed": {
+            "600244": 5,
+            "600634": 2,
+            "601424": 2,
+            "601964": 1
+          },
+          "verdict": "MATCH",
+          "diff": [],
+          "rubash": {
+            "stdout": "",
+            "stderr": "\nX\n\n",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "",
+            "stderr": "\nX\n\n",
+            "status": 0
+          }
+        }
+      ]
+    },
+    "O3": {
+      "seeds": [
+        601575,
+        601577,
+        601709
+      ],
+      "script": "set -T\ntrap 'echo $? >&2' DEBUG\n{ false; :; } | :\n",
+      "observations": [
+        {
+          "trials_by_seed": {
+            "601575": 95,
+            "601577": 92,
+            "601709": 93
+          },
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stderr"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "0\n1\n0\n",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "",
+            "stderr": "0\n0\n1\n",
+            "status": 0
+          }
+        },
+        {
+          "trials_by_seed": {
+            "601575": 1,
+            "601577": 4,
+            "601709": 3
+          },
+          "verdict": "MATCH",
+          "diff": [],
+          "rubash": {
+            "stdout": "",
+            "stderr": "0\n1\n0\n",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "",
+            "stderr": "0\n1\n0\n",
+            "status": 0
+          }
+        }
+      ]
+    },
+    "O4": {
+      "seeds": [
+        601664
+      ],
+      "script": "trap 'echo D' DEBUG\n{ { echo X >&2; } | :; } 2>&1\n",
+      "observations": [
+        {
+          "trials_by_seed": {
+            "601664": 92
+          },
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stdout"
+          ],
+          "rubash": {
+            "stdout": "X\nD\n",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "D\nX\n",
+            "stderr": "",
+            "status": 0
+          }
+        },
+        {
+          "trials_by_seed": {
+            "601664": 4
+          },
+          "verdict": "MATCH",
+          "diff": [],
+          "rubash": {
+            "stdout": "X\nD\n",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "X\nD\n",
+            "stderr": "",
+            "status": 0
+          }
+        }
+      ]
+    },
+    "O5": {
+      "seeds": [
+        600945
+      ],
+      "script": "set -T\ntrap 'echo $x >&2' DEBUG\n(x=X; :) & wait\n",
+      "observations": [
+        {
+          "trials_by_seed": {
+            "600945": 1
+          },
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stderr"
+          ],
+          "rubash": {
+            "stdout": "",
+            "stderr": "\n\nX\n",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "",
+            "stderr": "\nX\n\n",
+            "status": 0
+          }
+        },
+        {
+          "trials_by_seed": {
+            "600945": 95
+          },
+          "verdict": "MATCH",
+          "diff": [],
+          "rubash": {
+            "stdout": "",
+            "stderr": "\n\nX\n",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "",
+            "stderr": "\n\nX\n",
+            "status": 0
+          }
+        }
+      ]
+    },
+    "O6": {
+      "seeds": [
+        600947,
+        601625
+      ],
+      "script": "trap 'echo D' DEBUG\n(echo X) & wait\n",
+      "observations": [
+        {
+          "trials_by_seed": {
+            "600947": 4,
+            "601625": 1
+          },
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stdout"
+          ],
+          "rubash": {
+            "stdout": "D\nX\n",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "X\nD\n",
+            "stderr": "",
+            "status": 0
+          }
+        },
+        {
+          "trials_by_seed": {
+            "600947": 92,
+            "601625": 95
+          },
+          "verdict": "MATCH",
+          "diff": [],
+          "rubash": {
+            "stdout": "D\nX\n",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "D\nX\n",
+            "stderr": "",
+            "status": 0
+          }
+        }
+      ]
+    },
+    "O7": {
+      "seeds": [
+        601846
+      ],
+      "script": "set -T\ntrap 'echo $x' DEBUG\n(x=X; :) & wait\n",
+      "observations": [
+        {
+          "trials_by_seed": {
+            "601846": 1
+          },
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stdout"
+          ],
+          "rubash": {
+            "stdout": "\n\nX\n",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "\nX\n\n",
+            "stderr": "",
+            "status": 0
+          }
+        },
+        {
+          "trials_by_seed": {
+            "601846": 95
+          },
+          "verdict": "MATCH",
+          "diff": [],
+          "rubash": {
+            "stdout": "\n\nX\n",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "\n\nX\n",
+            "stderr": "",
+            "status": 0
+          }
+        }
+      ]
+    },
+    "O8": {
+      "seeds": [
+        600247,
+        601819
+      ],
+      "script": "{ { echo X; echo E >&2; } | cat; } 2>&1\n",
+      "observations": [
+        {
+          "trials_by_seed": {
+            "600247": 54,
+            "601819": 64
+          },
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stdout"
+          ],
+          "rubash": {
+            "stdout": "X\nE\n",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "E\nX\n",
+            "stderr": "",
+            "status": 0
+          }
+        },
+        {
+          "trials_by_seed": {
+            "600247": 42,
+            "601819": 32
+          },
+          "verdict": "MATCH",
+          "diff": [],
+          "rubash": {
+            "stdout": "E\nX\n",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "E\nX\n",
+            "stderr": "",
+            "status": 0
+          }
+        }
+      ]
+    },
+    "O9": {
+      "seeds": [
+        600649
+      ],
+      "script": "{ $(trap 'echo E >&2' ERR; printf '\\0'; false; :); } 2>&1\n",
+      "observations": [
+        {
+          "trials_by_seed": {
+            "600649": 21
+          },
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stdout"
+          ],
+          "rubash": {
+            "stdout": "E\ncase.sh: line 1: warning: command substitution: ignored null byte in input\n",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "case.sh: line 1: warning: command substitution: ignored null byte in input\nE\n",
+            "stderr": "",
+            "status": 0
+          }
+        },
+        {
+          "trials_by_seed": {
+            "600649": 75
+          },
+          "verdict": "MATCH",
+          "diff": [],
+          "rubash": {
+            "stdout": "E\ncase.sh: line 1: warning: command substitution: ignored null byte in input\n",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "E\ncase.sh: line 1: warning: command substitution: ignored null byte in input\n",
+            "stderr": "",
+            "status": 0
+          }
+        }
+      ]
+    },
+    "O10": {
+      "seeds": [
+        600759
+      ],
+      "script": "set -T\ntrap 'echo $x >&2' DEBUG\n{ { x=X; :; } | :; } 2>&1\n",
+      "observations": [
+        {
+          "trials_by_seed": {
+            "600759": 95
+          },
+          "verdict": "DIVERGENCE",
+          "diff": [
+            "stdout"
+          ],
+          "rubash": {
+            "stdout": "\nX\n\n",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "\n\nX\n",
+            "stderr": "",
+            "status": 0
+          }
+        },
+        {
+          "trials_by_seed": {
+            "600759": 1
+          },
+          "verdict": "MATCH",
+          "diff": [],
+          "rubash": {
+            "stdout": "\nX\n\n",
+            "stderr": "",
+            "status": 0
+          },
+          "bash": {
+            "stdout": "\nX\n\n",
+            "stderr": "",
+            "status": 0
+          }
+        }
+      ]
+    }
+  }
+}
