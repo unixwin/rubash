@@ -3070,7 +3070,15 @@ pub(in crate::executor) fn trailing_input_token(
             // invalid-arithmetic-operator branch (expr.c:1507-1509, curtok
             // is an operand), valid token starts are plain trailing input
             // (expr.c:485).
-            let kind = if !parsed_ok {
+            // The junk branch now stops the parse itself when it follows an
+            // operand, so a failed parse can also be an invalid operator.
+            let junk_operator = parser
+                .error
+                .as_ref()
+                .is_some_and(|error| error.msg.ends_with("invalid arithmetic operator"));
+            let kind = if junk_operator {
+                TrailingInputKind::InvalidOperator
+            } else if !parsed_ok {
                 TrailingInputKind::OperandExpected
             } else if token_starts_with_non_arith_char(token) {
                 TrailingInputKind::InvalidOperator

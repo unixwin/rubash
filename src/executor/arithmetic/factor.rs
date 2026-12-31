@@ -43,6 +43,20 @@ fn fail_operand_position_with<B: ArithBackend + ?Sized>(b: &mut B) -> Option<B::
     }
 }
 
+/// GNU exp0 calls readtok right after consuming an operand (expr.c:1109,
+/// 1125), so a character no token can start with fails there, before any
+/// enclosing assignment binds (`e=1.5` leaves `e` unset).
+fn check_token_after_operand_with<B: ArithBackend + ?Sized>(b: &mut B) -> Option<()> {
+    b.skip_ws();
+    let junk = b
+        .peek()
+        .is_some_and(|ch| !is_arithop_char(ch) && !ch.is_ascii_alphanumeric() && ch != b'_');
+    if junk {
+        b.fail_invalid_operator()?;
+    }
+    Some(())
+}
+
 pub(super) fn parse_factor_with<B: ArithBackend + ?Sized>(b: &mut B) -> Option<B::Val> {
     if !b.enter_depth() {
         return None;
@@ -125,7 +139,11 @@ fn parse_factor_inner<B: ArithBackend + ?Sized>(b: &mut B) -> Option<B::Val> {
         }
         Some(b'$') => fail_operand_position_with(b),
         Some(ch) if ch.is_ascii_digit() => parse_number_with(b),
-        Some(ch) if ch == b'_' || ch.is_ascii_alphabetic() => b.parse_variable_factor(),
+        Some(ch) if ch == b'_' || ch.is_ascii_alphabetic() => {
+            let value = b.parse_variable_factor()?;
+            check_token_after_operand_with(b)?;
+            Some(value)
+        }
         _ => fail_operand_position_with(b),
     }
 }
@@ -162,7 +180,10 @@ fn parse_number_with<B: ArithBackend + ?Sized>(b: &mut B) -> Option<B::Val> {
     b.note_operand(start);
     let token = &b.input()[start..end];
     match strlong_value(token) {
-        Ok(value) => b.lit(value),
+        Ok(value) => {
+            check_token_after_operand_with(b)?;
+            b.lit(value)
+        }
         Err(msg) => b.fail_display(msg, start, end),
     }
 }
