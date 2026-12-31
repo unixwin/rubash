@@ -1,20 +1,21 @@
 # Verification of [rubash PR #5588](https://github.com/unixwin/rubash/pull/5588)
 
-**PARTIAL.** The head fixes the name omissions reported in [#5584](https://github.com/unixwin/rubash/issues/5584). One of its four new tests still fails. That test requires `PIPESTATUS` before any command has completed, while both the head and the pinned GNU build leave that field empty. A separate argument-splitting problem remains when quoted `@` is embedded in a command word.
+**PARTIAL.** The PR fixes the name omissions reported in [#5584](https://github.com/unixwin/rubash/issues/5584). One of its four new tests still fails. That test requires `PIPESTATUS` before any command has completed, while both the head and the pinned GNU build leave that field empty. A separate argument-splitting problem remains when quoted `@` is embedded in a command word.
 
 | Check | Main | PR head |
 | --- | ---: | ---: |
 | Names from `echo ${!BASH*}` | 12 | 16 |
 | Exact matches against the pinned GNU build, including stderr and exit | 9/33 | 31/33 |
+| Full target with the PR tests, passed / failed | 629 / 34 | 631 / 32 |
 | New regression module, passed / failed | 1 / 3 | 3 / 1 |
 
-The added names were `BASHPID`, `BASH_COMMAND`, `BASH_MONOSECONDS` and `BASH_SUBSHELL`. No names disappeared. On the head, the list was sorted and duplicate-free. Quoted `*` yielded one argument and quoted `@` yielded the same names as separate arguments. All seven neighboring controls had byte-identical results on both revisions. Of 24 discrepancies on main, 22 matched GNU on the head. No matching probe became a mismatch.
+The added names were `BASHPID`, `BASH_COMMAND`, `BASH_MONOSECONDS` and `BASH_SUBSHELL`. No names disappeared. On the head, the `BASH` list was sorted and duplicate-free. Standalone quoted `*` yielded one argument and quoted `@` yielded the same names as separate arguments. All seven neighboring controls had byte-identical results on both revisions. The head resolved 22 of the 24 discrepancies on main. No matching probe became a mismatch.
 
 ## Why the new test fails
 
 The assertion at `tests/compat_expand/prefix_dynamic_names_regressions.rs:92` checks the first `printf` in a fresh `-c` process. In [24](verify-pr5588/24-first-command.sh) the PR and GNU both end the line with `GROUPS|\n`. The test expects `GROUPS|PIPESTATUS\n`. In [25](verify-pr5588/25-after-noop.sh) a preceding `:` makes exactly that expected line appear on both. Each pair gave the same bytes and status from a script file and via `-c`. A real pipeline in [10](verify-pr5588/10-pipeline.sh) also exposes the name and preserves the statuses `1 0`.
 
-GNU `execute_cmd.c:4468 execute_simple_command` expands words at line 4617 and calls `set_pipestatus_from_exit` after the builtin at line 4904. In `variables.c:6413` that function calls `set_pipestatus_array`, which creates a missing array at lines 6299–6301. Rubash initializes the unimported shape to `Absent` in `src/executor/init/mod.rs:1298–1310`. The head's helper accepts `LiveArray` and `Scalar` at `src/executor/expand_braced_special.rs:39–47`.
+GNU `execute_cmd.c:4468 execute_simple_command` expands words at line 4617 and calls `set_pipestatus_from_exit` after the builtin at line 4904. In `variables.c:6413` that function calls `set_pipestatus_array`, which creates a missing array at lines 6299–6301. Rubash initializes the unimported shape to `Absent` in `src/executor/init/mod.rs:1298–1310`. The PR's helper accepts `LiveArray` and `Scalar` at `src/executor/expand_braced_special.rs:39–47`.
 
 **Suggested test correction.** Start the positive test with `:` or a pipeline and add a separate assertion for the empty first-command field. Control the inherited environment so an imported scalar cannot satisfy the test accidentally. The PR's subsequent `HIST@` assertion is unreachable when line 92 fails. Running that command separately in [26](verify-pr5588/26-hist-at.sh) produced `HISTCMD` on the head and only an LF on main.
 
@@ -24,17 +25,23 @@ With `IFS=:`, [22](verify-pr5588/22-glued-argv.sh) passes `pre"${!EPOCH@}"post` 
 
 ## Touched tests
 
-`tests/compat_expand.rs` is the integration target. The new `tests/compat_expand/prefix_dynamic_names_regressions.rs` is a module inside it. Main does not have that file. For the matched comparison I restored just those two test paths from the PR in the detached main worktree, checked that `git diff <PR> -- tests` was empty and that no product files changed, then restored the original files. The focused rows are already included in the matched runs.
+`tests/compat_expand.rs` is the integration target. The new `tests/compat_expand/prefix_dynamic_names_regressions.rs` is a module inside it. Main does not have that file. For the matched comparison I restored just those two test paths from the PR in the detached main worktree, checked that `git diff <PR> -- tests` was empty and that no product files changed, then restored the original files. The test-only overlay did not change the results of any of the 658 original cases outside the timing-sensitive test.
 
-### Results excluding the separately run multi-session test
+### Pass and fail counts
 
-| Tests | Main passed | Main failed | Head passed | Head failed |
-| --- | ---: | ---: | ---: | ---: |
-| Original cases from main | 627 | 31 | 627 | 31 |
-| Same PR test files on both revisions | 628 | 34 | 630 | 32 |
-| New module alone | 1 | 3 | 3 | 1 |
+Each pair is **passed / failed**. The matched totals use the multi-session reruns performed one at a time. The unmodified main row uses its completed multi-session run under load. A dash means that combination was not repeated.
 
-These runs used one test thread. No cases were ignored. Cargo returned 101 for each of the failing runs. The full-target counts in this table omit only `multi_session_isolation::multi_session_isolation_matrix`, which has its own run below. I used the outer libtest result and compared unique test names because one test invokes a nested test runner.
+| Run | Other tests | Multi-session under load | Multi-session rerun | Total counted | Cases |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Main, original tests | 627 / 31 | 0 / 1 | — | 627 / 32 | 659 |
+| Main, PR tests | 628 / 34 | 0 / 1 | 1 / 0 | **629 / 34** | 663 |
+| PR head, same tests | 630 / 32 | 1 / 0 | 1 / 0 | **631 / 32** | 663 |
+
+The matched runs cover the same 663 unique tests. Across the 659 existing names, 628 passed and 31 failed on **both** builds. There were no new failures among existing tests. No cases were ignored. I compared names and used the outer libtest summary because one test invokes a nested runner.
+
+### New module
+
+The dedicated filter returned 1 / 3 on main with the PR tests and 3 / 1 on the head. Both commands exited 101. These cases are already in the matched totals.
 
 | New test | Main with PR tests | PR head |
 | --- | --- | --- |
@@ -43,7 +50,7 @@ These runs used one test thread. No cases were ignored. Cargo returned 101 for e
 | `other_dynamic_variable_prefixes_are_listed` | Failed | Failed |
 | `unset_removes_dynamic_names_and_reassign_restores_without_dups` | Passed | Passed |
 
-The standalone filter and the broader run agreed on every new test. The only changes in this comparison were the two failures that became passes. The 31 shared failures below were also present in the unmodified main tests. Their modules cover arithmetic (11), arrays (8) and bracket/shift behavior (12).
+The standalone filter and the broader run agreed on every new test. Only the first two outcomes changed between the matched runs. The 31 shared failures below were also present in the unmodified main tests. Their modules cover arithmetic (11), arrays (8) and bracket/shift behavior (12).
 
 <details>
 <summary>Shared failure names</summary>
@@ -86,13 +93,15 @@ oils_spec_bracket_shift_regressions::test_unquoted_empty_var
 
 On the PR head, `cargo fmt --check` and `RUSTFLAGS="-D warnings" cargo check --locked --offline --lib --bins` both exited 0. Cargo still issued manifest warnings about redundant `homepage` and `repository` values.
 
-### Multi-session test
+### Timing-sensitive test
 
-The initial 480-second limit included compilation. I isolated the long-running test with `--exact` and a 2700-second limit in each configuration. The separate test runs are still in progress.
+The initial unpartitioned `cargo test` runs on main and the head hit a 480-second limit during `multi_session_isolation::multi_session_isolation_matrix`. That bound included compilation. The completed runs used `--skip` for this one test and `--exact` to run it on its own with a 2700-second bound. Each invocation used one libtest thread. The test itself runs concurrent shell sessions and checks a speed threshold.
+
+The first separate runs overlapped on this host. Both main runs failed only the throughput threshold in that test, while the PR passed. All three compared 540 file instances with zero mismatches. I repeated the test on main with the PR tests and then on the head, one invocation at a time, to remove competing test jobs. Both reruns passed with zero mismatches and zero deviations. I draw no performance conclusion from them.
 
 ## Revisions and method
 
-I fetched `git fetch origin pull/5588/head`, checked the GitHub description and full diff, and verified the fetched commit against the PR metadata. The current `origin/main` tip was also the PR's parent and merge base.
+I ran `git fetch origin pull/5588/head`, checked the GitHub description and full diff, and verified the fetched commit against the PR metadata. The current `origin/main` tip was also the PR's parent and merge base.
 
 | Build | Commit |
 | --- | --- |
@@ -108,13 +117,13 @@ The change affects observable name expansion. I tested behavior and regressions.
 
 ### What changed
 
-On main, the prefix lists come from `env_vars` keys. Several built-ins have values supplied at read time and no ordinary key. The PR introduces `src/executor/expand_braced_special.rs:11 variable_names_matching_prefix`, which adds unmarked dynamic names and a visible scalar or live-array `PIPESTATUS` to matching shell identifiers, sorts and deduplicates. The seven callers are in `arrays/executor.rs` (two), `assignment_expansion/compound/{mod,element_fields}.rs`, `command_prepare/mod.rs`, `expand_braced_special.rs` and `expand_word/mod.rs` under `src/executor/`.
+On main, the prefix lists come from `env_vars` keys. Several special variables have values supplied at read time and no ordinary key. The PR introduces `src/executor/expand_braced_special.rs:11 variable_names_matching_prefix`, which adds unmarked dynamic names and a visible scalar or live-array `PIPESTATUS` to matching shell identifiers, sorts and deduplicates. The seven callers are in `arrays/executor.rs` (two), `assignment_expansion/compound/{mod,element_fields}.rs`, `command_prepare/mod.rs`, `expand_braced_special.rs` and `expand_word/mod.rs` under `src/executor/`.
 
 In the pinned GNU source, `subst.c:9777 parameter_brace_expand` obtains the list at line 9988 and uses separate `*` and `@` handling. `variables.c:4423 all_variables_matching_prefix` filters `all_visible_variables` by prefix. `vlist_add` at 4157 drops duplicates and `vapply` at 4269 calls `sort_variables` at 4250, whose comparator uses `strcmp`. See also `variables.c:1844 initialize_dynamic_variables` and `variables.c:6291 set_pipestatus_array`. This is a source review of the callers, without per-line runtime coverage instrumentation.
 
 ## Per-probe evidence
 
-[run.py](verify-pr5588/run.py) passes each linked LF script to a fresh executable with an empty working directory, closed input from `/dev/null`, a 10-second timeout and only `PATH=/usr/bin:/bin`, `LC_ALL=C.UTF-8` and `HOME=/`. Probe n5 also inherits `ZENV-bad=x`, `ZENV.good=y` and `ZENV_ok=z`. Probe n6 adds `SECONDS=17`, `GROUPS=23` and `PIPESTATUS=41`. Probes 24 and 25 also run with `-c` and require equal output streams and exit status between invocation modes.
+[run.py](verify-pr5588/run.py) passes each linked LF script to a fresh executable with an empty working directory, stdin from `/dev/null`, a 10-second timeout and only `PATH=/usr/bin:/bin`, `LC_ALL=C.UTF-8` and `HOME=/`. Probe n5 also inherits `ZENV-bad=x`, `ZENV.good=y` and `ZENV_ok=z`. Probe n6 adds `SECONDS=17`, `GROUPS=23` and `PIPESTATUS=41`. Probes 24 and 25 also run with `-c` and require equal output streams and exit status between invocation modes.
 
 The records use Python bytes literals. `b''` is zero bytes and `\n` is one LF. Status 1 and the diagnostic in 17 come from the probe's explicit assertion. Each GNU result equals the head record unless a separate GNU line shows otherwise. The reference is the locally compiled `5.3.20(1)-release (x86_64-pc-linux-gnu)`, **UNCALIBRATED**.
 
