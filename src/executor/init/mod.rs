@@ -1365,6 +1365,7 @@ impl Executor {
                 read_generation_ceiling: 0,
                 command_number: 1,
                 function_depth: 0,
+                source_body_function_depth: None,
                 dollar_vars_changed_by_set: false,
                 last_dispatch_was_eval_or_source: false,
                 this_builtin_class: crate::shell::BuiltinDispatchClass::None,

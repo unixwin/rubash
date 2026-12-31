@@ -454,6 +454,7 @@ impl Clone for ShellState {
             read_generation_ceiling: self.read_generation_ceiling,
             command_number: self.command_number,
             function_depth: self.function_depth,
+            source_body_function_depth: self.source_body_function_depth,
             dollar_vars_changed_by_set: self.dollar_vars_changed_by_set,
             last_dispatch_was_eval_or_source: self.last_dispatch_was_eval_or_source,
             this_builtin_class: self.this_builtin_class,

@@ -697,6 +697,10 @@ pub struct ShellState {
     pub(crate) command_number: usize,
     /// variables.c funcnest / function call depth.
     pub(crate) function_depth: usize,
+    /// Function depth at entry to the innermost sourced body, while it
+    /// can catch a return. A deeper function owns the nearer return target.
+    /// Unlike sourcenest, this is restored before the file's RETURN trap.
+    pub(crate) source_body_function_depth: Option<usize>,
     /// variables.c dollar_vars_changed bookkeeping for `set` scope.
     pub(crate) dollar_vars_changed_by_set: bool,
     /// builtins/common.c:70 `this_shell_builtin` reduced to the one bit

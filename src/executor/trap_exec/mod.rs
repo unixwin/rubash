@@ -1340,8 +1340,8 @@ impl Executor {
     /// a status-1 trap under extdebug never skipped, and a status-2 trap
     /// skipped without extdebug (issue #521). `$?` is preserved across the
     /// firing (probe 2026-10-12: `trap 'false' DEBUG; true; echo $?` prints
-    /// 0); the action's status reaches the fire site through this return
-    /// value only.
+    /// 0). With a live return target, status 2 under extdebug instead
+    /// unwinds through the same path as an explicit `return 2`.
     pub(crate) fn run_debug_trap(
         &mut self,
         seam: crate::debugger::SeamKind,
@@ -1599,8 +1599,16 @@ impl Executor {
         self.exit_code = saved_exit_code;
         let extdebug =
             crate::builtins::shopt::option_enabled(&self.shell_state.env_vars, "extdebug");
-        let skip_command = extdebug && trap_status != 0;
-        if skip_command {
+        if extdebug && trap_status != 0 {
+            // trap.c:1310 run_debug_trap tests return_catch_flag. The
+            // source builtin remains active during its RETURN trap, but
+            // the completed file can no longer catch a return.
+            if trap_status == 2
+                && (self.shell_state.function_depth > 0
+                    || self.shell_state.source_body_function_depth.is_some())
+            {
+                return Err(ExecuteError::Return(trap_status));
+            }
             // Design 4.2's order: the extdebug veto (step 4) is
             // decided before the consult (step 5) — a vetoed unit
             // neither executes nor parks at a stop.

@@ -91,7 +91,15 @@ pub(super) fn execute_source_with_args(
     // position) for the groups' duration, restored before the unwind
     // tail below.
     let saved_frame = executor.enter_parse_and_execute_frame();
+    // evalfile.c:237,292-305,393-395: the file catches returns only
+    // during evaluation. Its RETURN trap runs in the caller's context.
+    let function_depth = executor.shell_state.function_depth;
+    let outer_source = executor
+        .shell_state
+        .source_body_function_depth
+        .replace(function_depth);
     let result = run_source_groups(executor, source, redirect_cmd);
+    executor.shell_state.source_body_function_depth = outer_source;
     executor.exit_parse_and_execute_frame(saved_frame);
 
     // evalfile.c:395: run_unwind_frame pops the pushed stream (restoring
@@ -146,8 +154,7 @@ pub(super) fn execute_source_with_args(
     // still reports `return lineno: 98 main`). The DEBUG suppression above
     // stays active through the trap action itself, matching GNU's
     // unwind-protect ordering. The source nesting level is still held
-    // while the trap action runs; it drops right after (the early-return
-    // shape keeps the decrement on every path).
+    // while the trap action runs and drops immediately afterwards.
     //
     // Audit B3-F01: the fire belongs to source_file's RETURN, so it is
     // gated on the completion class — an `exit` inside the file unwinds
@@ -163,33 +170,30 @@ pub(super) fn execute_source_with_args(
         _ => false,
     };
     let return_trap_result = if completes_as_return && executor.return_trap_in_scope() {
-        Some(executor.run_return_trap())
+        executor.run_return_trap()
     } else {
-        None
+        Ok(())
     };
     executor.pop_source_nest();
     // source.def:216's unwind-protect pops with run_unwind_frame("source"),
     // after run_return_trap: the file's own install (or the RETURN action's)
     // keeps SIG_TRAPPED and survives; otherwise the entry trap comes back.
     executor.source_exit_debug_trap_restore(saved_entry_debug_trap);
-    if let Some(return_trap_result) = return_trap_result {
-        return_trap_result?;
-    }
-
-    if had_source_args {
-        // GNU source.def uw_maybe_pop_dollar_vars: when the sourced script
-        // reassigned the dollar vars through the set builtin and we are not
-        // inside a shell function, the new values stay and the saved copy is
-        // discarded; otherwise the saved positionals are restored.
-        if executor.shell_state.dollar_vars_changed_by_set
-            && executor.shell_state.function_depth == 0
-        {
-            // keep the sourced script's new positionals
-        } else if let Some(saved) = old_positional_params {
-            executor.set_positional_params(saved);
+    // An enclosing file cleans up the inner source before firing its own
+    // RETURN trap (evalfile.c:298, evalstring.c:212). A function fires
+    // its trap first (execute_cmd.c:5374-5379), with the inner args live.
+    let returning_to_source = matches!(return_trap_result, Err(ExecuteError::Return(_)))
+        && outer_source == Some(function_depth);
+    if return_trap_result.is_ok() || returning_to_source {
+        // source.def:102 uw_maybe_pop_dollar_vars keeps a top-level `set --`.
+        if let Some(saved) = old_positional_params {
+            if function_depth > 0 || !executor.shell_state.dollar_vars_changed_by_set {
+                executor.set_positional_params(saved);
+            }
         }
+        executor.shell_state.dollar_vars_changed_by_set = old_dollar_vars_changed;
     }
-    executor.shell_state.dollar_vars_changed_by_set = old_dollar_vars_changed;
+    return_trap_result?;
 
     match result {
         Err(ExecuteError::Return(status)) => {
