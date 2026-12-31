@@ -1,0 +1,286 @@
+plain1 for ((i=0; i<2000; i++)); do
+*** Collector Warning: Blocking SIGPROF ignored while in use for collection
+*** Collector Warning: Collection interval timer period was changed (997 -> 0); profile data may be unreliable
+  Clock-profiling, interval = 997 microsecs.
+Data Collection Duration: 11.393102674
+Objects sorted by metric: Exclusive Total CPU Time
+
+Excl. Total    Name
+CPU
+ sec.      %
+2.198 100.00   <Total>
+0.238  10.84   Second of execution 0
+0.227  10.34   Second of execution 8
+0.213   9.71   Second of execution 1
+0.211   9.61   Second of execution 5
+0.202   9.21   Second of execution 2
+0.195   8.89   Second of execution 10
+0.189   8.62   Second of execution 4
+0.182   8.30   Second of execution 7
+0.174   7.94   Second of execution 3
+0.168   7.66   Second of execution 9
+0.127   5.76   Second of execution 6
+0.069   3.13   Second of execution 11
+Selected functions (exclusive seconds, %, inclusive seconds, %, symbol)
+2.198 100.00  2.198 100.00   <Total>
+0.226  10.29  0.424  19.27   std::sys::env::unix::getenv::{closure#0}
+0.185   8.44  0.185   8.44   <static>@0x161e67 (<libc.so.6>)
+0.178   8.12  0.227  10.34   malloc
+0.110   4.99  0.155   7.03   <static>@0x9fc63 (<libc.so.6>)
+0.107   4.85  0.176   8.03   <std::hash::random::RandomState as core::hash::BuildHasher>::hash_one::<&str>
+0.105   4.76  0.181   8.25   free
+0.082   3.72  0.103   4.67   <alloc::collections::btree::map::BTreeMap<i64, alloc::string::String>>::insert
+0.082   3.72  0.178   8.12   getenv
+0.071   3.22  0.510  23.22   std::sys::env::unix::getenv
+0.070   3.17  0.070   3.17   <core::hash::sip::Hasher<core::hash::sip::Sip13Rounds> as core::hash::Hasher>::write
+0.070   3.17  0.765  34.78   <rubash::executor::session_env::SessionEnvOverlay>::var
+0.068   3.08  0.897  40.82   rubash::locale::read_effective_locale_var
+0.067   3.04  0.563  25.62   rubash::executor::arrays::storage::ansic_quote_impl
+0.056   2.54  1.729  78.64   <rubash::executor::Executor>::execute_mapfile
+0.048   2.18  0.813  36.96   rubash::executor::session_env::active_session_env_var
+0.044   2.00  0.044   2.00   <static>@0x9de00 (<libc.so.6>)
+0.040   1.81  1.269  57.73   rubash::executor::arrays::storage::push_indexed_segment
+0.028   1.27  1.201  54.65   rubash::executor::arrays::storage::quote_array_value
+0.026   1.18  0.028   1.27   rubash::executor::substitution_metadata::push_escaped_text_with_carriers
+0.020   0.91  0.562  25.58   rubash::executor::arrays::storage::ansic_shouldquote
+0.010   0.45  1.324  60.23   rubash::executor::arrays::storage::format_indexed_array_storage
+0.008   0.36  0.889  40.45   rubash::locale::locale_name
+0.007   0.32  0.072   3.27   <rubash::executor::Executor>::execute_unset
+0.      0.    1.353  61.54   rubash::executor::arrays::storage::store_indexed_array
+
+n1 for ((i=0; i<2000; i++)); do
+*** Collector Warning: Blocking SIGPROF ignored while in use for collection
+*** Collector Warning: Collection interval timer period was changed (997 -> 0); profile data may be unreliable
+  Clock-profiling, interval = 997 microsecs.
+Data Collection Duration: 14.980821624
+Objects sorted by metric: Exclusive Total CPU Time
+
+Excl. Total    Name
+CPU
+ sec.      %
+2.711 100.00   <Total>
+0.216   7.98   Second of execution 6
+0.209   7.72   Second of execution 12
+0.208   7.69   Second of execution 0
+0.207   7.65   Second of execution 1
+0.206   7.61   Second of execution 14
+0.199   7.36   Second of execution 3
+0.196   7.25   Second of execution 11
+0.175   6.47   Second of execution 13
+0.174   6.44   Second of execution 7
+0.172   6.36   Second of execution 8
+0.166   6.14   Second of execution 5
+0.165   6.07   Second of execution 9
+0.157   5.77   Second of execution 2
+0.130   4.78   Second of execution 4
+0.128   4.71   Second of execution 10
+Selected functions (exclusive seconds, %, inclusive seconds, %, symbol)
+2.711 100.00  2.711 100.00   <Total>
+0.275  10.15  0.275  10.15   <static>@0x161e67 (<libc.so.6>)
+0.260   9.60  0.501  18.50   std::sys::env::unix::getenv::{closure#0}
+0.215   7.94  0.292  10.78   malloc
+0.128   4.71  0.192   7.10   <static>@0x9fc63 (<libc.so.6>)
+0.127   4.67  0.213   7.87   free
+0.120   4.41  0.902  33.28   <rubash::executor::session_env::SessionEnvOverlay>::var
+0.111   4.08  0.197   7.28   <std::hash::random::RandomState as core::hash::BuildHasher>::hash_one::<&str>
+0.109   4.01  0.210   7.76   getenv
+0.091   3.35  0.091   3.35   <core::hash::sip::Hasher<core::hash::sip::Sip13Rounds> as core::hash::Hasher>::write
+0.084   3.09  0.114   4.19   <alloc::collections::btree::map::BTreeMap<i64, alloc::string::String>>::insert
+0.080   2.94  1.050  38.73   rubash::locale::read_effective_locale_var
+0.077   2.83  0.682  25.16   rubash::executor::arrays::storage::ansic_quote_impl
+0.066   2.43  0.066   2.43   <static>@0x9de00 (<libc.so.6>)
+0.060   2.21  1.469  54.17   rubash::executor::arrays::storage::push_indexed_segment
+0.055   2.02  0.574  21.18   std::sys::env::unix::getenv
+0.054   1.99  0.956  35.27   rubash::executor::session_env::active_session_env_var
+0.046   1.69  0.264   9.75   <rubash::executor::mapfile_helpers::record_source::MapfileRecordSource>::next_record
+0.028   1.03  1.392  51.34   rubash::executor::arrays::storage::quote_array_value
+0.020   0.74  0.108   3.97   rubash::executor::substitution_metadata::push_escaped_text_with_carriers
+0.018   0.66  0.627  23.13   rubash::executor::arrays::storage::ansic_shouldquote
+0.014   0.51  1.049  38.69   rubash::locale::locale_name
+0.012   0.44  2.104  77.60   <rubash::executor::Executor>::execute_mapfile
+0.009   0.33  0.085   3.13   <rubash::executor::Executor>::execute_unset
+0.007   0.26  1.543  56.93   rubash::executor::arrays::storage::format_indexed_array_storage
+0.      0.    1.580  58.29   rubash::executor::arrays::storage::store_indexed_array
+
+plain40 for ((i=0; i<60; i++)); do
+*** Collector Warning: Blocking SIGPROF ignored while in use for collection
+*** Collector Warning: Collection interval timer period was changed (997 -> 0); profile data may be unreliable
+  Clock-profiling, interval = 997 microsecs.
+Data Collection Duration: 12.041069310
+Objects sorted by metric: Exclusive Total CPU Time
+
+Excl. Total    Name
+CPU
+ sec.      %
+2.387 100.00   <Total>
+0.225   9.44   Second of execution 11
+0.219   9.19   Second of execution 6
+0.217   9.11   Second of execution 3
+0.209   8.77   Second of execution 9
+0.202   8.48   Second of execution 0
+0.201   8.44   Second of execution 4
+0.201   8.44   Second of execution 10
+0.199   8.35   Second of execution 8
+0.192   8.06   Second of execution 1
+0.185   7.77   Second of execution 5
+0.166   6.93   Second of execution 7
+0.160   6.68   Second of execution 2
+0.008   0.33   Second of execution 12
+Selected functions (exclusive seconds, %, inclusive seconds, %, symbol)
+2.387 100.00  2.387 100.00   <Total>
+0.282  11.82  0.520  21.80   std::sys::env::unix::getenv::{closure#0}
+0.240  10.07  0.240  10.07   <static>@0x161e67 (<libc.so.6>)
+0.194   8.15  0.261  10.94   malloc
+0.137   5.72  0.904  37.89   <rubash::executor::session_env::SessionEnvOverlay>::var
+0.127   5.30  0.206   8.65   free
+0.122   5.10  0.223   9.36   getenv
+0.113   4.72  0.139   5.81   <alloc::collections::btree::map::BTreeMap<i64, alloc::string::String>>::insert
+0.110   4.59  0.110   4.59   <static>@0x9de00 (<libc.so.6>)
+0.105   4.39  0.214   8.98   <static>@0x9fc63 (<libc.so.6>)
+0.097   4.05  0.166   6.93   <std::hash::random::RandomState as core::hash::BuildHasher>::hash_one::<&str>
+0.073   3.05  0.674  28.24   rubash::executor::arrays::storage::ansic_quote_impl
+0.073   3.05  1.057  44.28   rubash::locale::read_effective_locale_var
+0.069   2.88  0.069   2.88   <core::hash::sip::Hasher<core::hash::sip::Sip13Rounds> as core::hash::Hasher>::write
+0.063   2.63  0.106   4.43   <rubash::executor::Executor>::execute_unset
+0.063   2.63  1.539  64.49   rubash::executor::arrays::storage::push_indexed_segment
+0.062   2.59  0.590  24.73   std::sys::env::unix::getenv
+0.060   2.51  0.964  40.39   rubash::executor::session_env::active_session_env_var
+0.058   2.42  2.135  89.43   <rubash::executor::Executor>::execute_mapfile
+0.028   1.17  1.400  58.65   rubash::executor::arrays::storage::quote_array_value
+0.022   0.92  0.634  26.57   rubash::executor::arrays::storage::ansic_shouldquote
+0.021   0.88  1.685  70.59   rubash::executor::arrays::storage::format_indexed_array_storage
+0.014   0.58  0.019   0.79   rubash::executor::substitution_metadata::push_escaped_text_with_carriers
+0.009   0.38  1.054  44.15   rubash::locale::locale_name
+0.      0.    1.751  73.35   rubash::executor::arrays::storage::store_indexed_array
+
+n40 for ((i=0; i<60; i++)); do
+*** Collector Warning: Blocking SIGPROF ignored while in use for collection
+*** Collector Warning: Collection interval timer period was changed (997 -> 0); profile data may be unreliable
+  Clock-profiling, interval = 997 microsecs.
+Data Collection Duration: 10.430505417
+Objects sorted by metric: Exclusive Total CPU Time
+
+Excl. Total    Name
+CPU
+ sec.      %
+2.030 100.00   <Total>
+0.237  11.69   Second of execution 3
+0.228  11.25   Second of execution 8
+0.226  11.15   Second of execution 0
+0.220  10.85   Second of execution 1
+0.199   9.82   Second of execution 2
+0.184   9.09   Second of execution 4
+0.180   8.89   Second of execution 6
+0.173   8.55   Second of execution 7
+0.171   8.45   Second of execution 5
+0.165   8.10   Second of execution 9
+0.044   2.16   Second of execution 10
+Selected functions (exclusive seconds, %, inclusive seconds, %, symbol)
+2.030 100.00  2.030 100.00   <Total>
+0.276  13.61  0.276  13.61   <static>@0x161e67 (<libc.so.6>)
+0.223  11.00  0.422  20.78   std::sys::env::unix::getenv::{closure#0}
+0.184   9.09  0.235  11.59   malloc
+0.109   5.35  0.190   9.38   <static>@0x9fc63 (<libc.so.6>)
+0.101   4.96  0.127   6.24   <alloc::collections::btree::map::BTreeMap<i64, alloc::string::String>>::insert
+0.097   4.76  0.183   9.04   free
+0.090   4.42  0.175   8.64   getenv
+0.086   4.22  0.086   4.22   <core::hash::sip::Hasher<core::hash::sip::Sip13Rounds> as core::hash::Hasher>::write
+0.086   4.22  0.741  36.49   <rubash::executor::session_env::SessionEnvOverlay>::var
+0.079   3.88  0.165   8.10   <std::hash::random::RandomState as core::hash::BuildHasher>::hash_one::<&str>
+0.074   3.63  0.074   3.63   <static>@0x9de00 (<libc.so.6>)
+0.071   3.49  0.878  43.27   rubash::locale::read_effective_locale_var
+0.050   2.46  0.791  38.95   rubash::executor::session_env::active_session_env_var
+0.045   2.21  0.483  23.77   std::sys::env::unix::getenv
+0.043   2.11  1.286  63.36   rubash::executor::arrays::storage::push_indexed_segment
+0.039   1.92  0.537  26.47   rubash::executor::arrays::storage::ansic_quote_impl
+0.039   1.92  1.408  69.35   rubash::executor::arrays::storage::format_indexed_array_storage
+0.037   1.82  0.083   4.08   <rubash::executor::Executor>::execute_unset
+0.027   1.33  1.169  57.61   rubash::executor::arrays::storage::quote_array_value
+0.022   1.08  0.088   4.32   rubash::executor::substitution_metadata::push_escaped_text_with_carriers
+0.020   0.98  0.191   9.43   <rubash::executor::mapfile_helpers::record_source::MapfileRecordSource>::next_record
+0.017   0.83  0.551  27.16   rubash::executor::arrays::storage::ansic_shouldquote
+0.009   0.44  1.852  91.26   <rubash::executor::Executor>::execute_mapfile
+0.009   0.44  0.879  43.32   rubash::locale::locale_name
+0.      0.    1.458  71.81   rubash::executor::arrays::storage::store_indexed_array
+
+strip for ((i=0; i<600; i++)); do
+*** Collector Warning: Blocking SIGPROF ignored while in use for collection
+*** Collector Warning: Collection interval timer period was changed (997 -> 0); profile data may be unreliable
+  Clock-profiling, interval = 997 microsecs.
+Data Collection Duration: 11.432910134
+Objects sorted by metric: Exclusive Total CPU Time
+
+Excl. Total    Name
+CPU
+ sec.      %
+1.769 100.00   <Total>
+0.202  11.44   Second of execution 6
+0.186  10.54   Second of execution 10
+0.181  10.26   Second of execution 9
+0.177  10.03   Second of execution 7
+0.165   9.30   Second of execution 0
+0.157   8.85   Second of execution 3
+0.144   8.12   Second of execution 2
+0.138   7.78   Second of execution 1
+0.129   7.27   Second of execution 8
+0.122   6.88   Second of execution 4
+0.096   5.41   Second of execution 5
+0.073   4.11   Second of execution 11
+Selected functions (exclusive seconds, %, inclusive seconds, %, symbol)
+1.769 100.00  1.769 100.00   <Total>
+0.266  15.05  0.378  21.36   malloc
+0.265  14.99  0.315  17.81   <alloc::collections::btree::map::BTreeMap<i64, alloc::string::String>>::insert
+0.238  13.47  0.358  20.24   <static>@0x9fc63 (<libc.so.6>)
+0.135   7.61  1.363  77.06   <rubash::executor::Executor>::execute_mapfile
+0.132   7.44  0.179  10.15   rubash::executor::arrays::storage::push_indexed_segment
+0.122   6.88  0.122   6.88   <static>@0x9de00 (<libc.so.6>)
+0.095   5.36  0.095   5.36   <static>@0x161e67 (<libc.so.6>)
+0.057   3.21  0.242  13.70   free
+0.051   2.87  0.054   3.04   rubash::executor::substitution_metadata::push_escaped_text_with_carriers
+0.037   2.09  0.103   5.81   <alloc::collections::btree::map::BTreeMap<usize, alloc::string::String> as core::iter::traits::collect::FromIterator<(usize, alloc::string::String)>>::from_iter::<core::iter::adapters::enumerate::Enumerate<alloc::vec::into_iter::IntoIter<alloc::string::String>>>
+0.030   1.69  0.140   7.89   <rubash::executor::Executor>::execute_unset
+0.027   1.52  0.372  21.03   rubash::executor::arrays::storage::format_indexed_array_storage
+0.      0.    0.478  27.00   rubash::executor::arrays::storage::store_indexed_array
+
+skipStrip for ((i=0; i<600; i++)); do
+*** Collector Warning: Blocking SIGPROF ignored while in use for collection
+*** Collector Warning: Collection interval timer period was changed (997 -> 0); profile data may be unreliable
+  Clock-profiling, interval = 997 microsecs.
+Data Collection Duration: 14.765629071
+Objects sorted by metric: Exclusive Total CPU Time
+
+Excl. Total    Name
+CPU
+ sec.      %
+3.027 100.00   <Total>
+0.227   7.51   Second of execution 7
+0.222   7.35   Second of execution 4
+0.222   7.35   Second of execution 9
+0.220   7.28   Second of execution 12
+0.217   7.18   Second of execution 0
+0.217   7.18   Second of execution 11
+0.217   7.18   Second of execution 13
+0.205   6.79   Second of execution 5
+0.201   6.65   Second of execution 3
+0.197   6.52   Second of execution 2
+0.194   6.42   Second of execution 8
+0.182   6.03   Second of execution 1
+0.181   5.99   Second of execution 6
+0.164   5.40   Second of execution 10
+0.157   5.17   Second of execution 14
+Selected functions (exclusive seconds, %, inclusive seconds, %, symbol)
+3.027 100.00  3.027 100.00   <Total>
+0.506  16.73  0.694  22.92   malloc
+0.460  15.18  2.677  88.44   <rubash::executor::Executor>::execute_mapfile
+0.458  15.12  0.651  21.51   <static>@0x9fc63 (<libc.so.6>)
+0.244   8.07  0.272   8.99   <alloc::collections::btree::map::BTreeMap<i64, alloc::string::String>>::insert
+0.224   7.41  0.262   8.66   rubash::executor::substitution_metadata::push_escaped_text_with_carriers
+0.196   6.49  0.196   6.49   <static>@0x161e67 (<libc.so.6>)
+0.192   6.36  0.192   6.36   <static>@0x9de00 (<libc.so.6>)
+0.118   3.89  0.522  17.26   free
+0.111   3.66  0.163   5.37   rubash::executor::arrays::storage::push_indexed_segment
+0.095   3.13  0.095   3.13   core::slice::memchr::memchr_aligned
+0.067   2.21  0.067   2.21   <static>@0x9a6fc (<libc.so.6>)
+0.028   0.92  0.137   4.51   <rubash::executor::Executor>::execute_unset
+0.027   0.89  0.359  11.86   rubash::executor::arrays::storage::format_indexed_array_storage
+0.      0.    0.471  15.55   rubash::executor::arrays::storage::store_indexed_array

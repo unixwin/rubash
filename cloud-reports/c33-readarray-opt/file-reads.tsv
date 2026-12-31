@@ -1,0 +1,6 @@
+case	positive_reads	bytes_read	last_seek_result
+plain40	1	640000	-
+n1	2	16384	16000
+n10	20	163840	160000
+n40	79	640000	640000
+skip	1	640000	-
