@@ -1,0 +1,2 @@
+trap -p CHLD EXIT URG WINCH ERR DEBUG RETURN
+echo empty-$?

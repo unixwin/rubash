@@ -1,0 +1,2 @@
+trap ':' EXIT CHLD
+trap -p 0 CLD SIGCHLD EXIT 17
