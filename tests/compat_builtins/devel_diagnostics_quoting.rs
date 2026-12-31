@@ -86,10 +86,15 @@ fn complete_replays_a_multiline_word_list_for_an_option_like_name() {
     let spec = "complete -W $'a\\nb' -- -x\n";
     check(r"complete -W $'a\nb' -- -x; complete -p -- -x", spec, "", 0);
     check(&format!("{spec}complete -p -- -x"), spec, "", 0);
-    check(
-        "complete -W 'a b' -D; complete -p -D",
-        "complete -W 'a b' -D\n",
-        "",
-        0,
-    );
+    for name in ["-D", "-E", "-I"] {
+        for separator in ["", "-- "] {
+            let spec = format!("complete -W 'a b' {separator}{name}");
+            check(
+                &format!("{spec}; complete -p {separator}{name}; complete -p"),
+                &format!("{spec}\n{spec}\n"),
+                "",
+                0,
+            );
+        }
+    }
 }

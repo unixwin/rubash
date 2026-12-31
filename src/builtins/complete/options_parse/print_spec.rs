@@ -42,8 +42,7 @@ where
     if let Some(funcname) = cs.funcname.as_deref() {
         print_arg(Some(funcname), "-F", sh_contains_shell_metas(funcname), out)?;
     }
-    // -D/-E/-I denote the special specs in the registry, not operands.
-    if name.starts_with('-') && !matches!(name, "-D" | "-E" | "-I") {
+    if name.starts_with('-') && !cs.special {
         write!(out, "-- ")?;
     }
     let name = quote_multiline(name).unwrap_or_else(|| print_cmd_name(name));

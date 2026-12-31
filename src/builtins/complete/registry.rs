@@ -4,6 +4,9 @@ use super::*;
 /// complete_builtin builds it at lines 468-478).
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Compspec {
+    // complete.def:417-424 uses distinct keys for -D/-E/-I and literal
+    // command names. Keep the registration form for replayable output.
+    pub(crate) special: bool,
     pub(crate) actions: u64,
     pub(crate) options: u64,
     pub(crate) globpat: Option<String>,
@@ -18,6 +21,7 @@ pub(crate) struct Compspec {
 impl Compspec {
     pub(crate) fn from_parsed(p: &ParsedCompletionOptions) -> Self {
         Compspec {
+            special: p.dflag || p.eflag || p.iflag,
             actions: p.actions,
             options: p.options,
             globpat: p.globpat.clone(),
