@@ -20,6 +20,17 @@ UNROLL = 8
 CASES = sorted(p.stem for p in (HERE / "cases").glob("*.sh"))
 
 
+def write_scripts(directory, *, checked):
+    template = (HERE / "loop.sh.in").read_text()
+    for case in CASES:
+        body = (HERE / f"cases/{case}.sh").read_text().splitlines()
+        if checked:
+            # Exit on a wrong truth value. Omit the extra command list in timing.
+            body[0] += " && exit 1" if case.startswith("and-") else " || exit 1"
+        block = "\n".join("    " + line for line in body * UNROLL)
+        (directory / f"{case}.sh").write_text(template.replace("@BODY@", block))
+
+
 def prepare(directory):
     old, new = directory / "old.dat", directory / "new.dat"
     for path, stamp in [(old, 1600000000), (new, 1600000060)]:
@@ -29,12 +40,15 @@ def prepare(directory):
     os.link(old, link)
     if old.stat().st_mtime >= new.stat().st_mtime or not old.samefile(link):
         raise RuntimeError("invalid file fixture")
-    template = (HERE / "loop.sh.in").read_text()
-    for case in CASES:
-        body = (HERE / f"cases/{case}.sh").read_text()
-        (directory / f"{case}.sh").write_text(
-            template.replace("@BODY@", (body * UNROLL).rstrip())
-        )
+    write_scripts(directory, checked=False)
+
+
+def validate(case, loops, code, stdout, stderr):
+    status = int(case.startswith("and-"))
+    capture = "042" if case == "rematch" else "none"
+    expected = f"{loops} {status} unset {capture}\n".encode()
+    if code or stderr or stdout != expected:
+        raise RuntimeError(f"{case}: wanted {expected!r}, got {code}, {stdout!r}, {stderr!r}")
 
 
 def run(directory, shell, case, loops):
@@ -48,11 +62,7 @@ def run(directory, shell, case, loops):
     p = subprocess.run(command, cwd=directory, env=env, stdin=subprocess.DEVNULL,
                        capture_output=True, timeout=60)
     elapsed = time.perf_counter_ns() - start
-    status = int(case.startswith("and-"))
-    capture = "042" if case == "rematch" else "none"
-    expected = f"{loops} {status} unset {capture}\n".encode()
-    if p.returncode or p.stderr or p.stdout != expected:
-        raise RuntimeError(f"{command}: wanted {expected!r}, got {p!r}")
+    validate(case, loops, p.returncode, p.stdout, p.stderr)
     if shell == COUNTED:
         return {k: int(v) for k, v in
                 (field.split("=") for field in stats.read_text().split())}
@@ -66,6 +76,11 @@ def measure(directory, loops, reps):
     label = "UNCALIBRATED " + banner(BASH)
     print(label, file=sys.stderr)
     times = {case: {"rubash": [], "bash": []} for case in CASES}
+    write_scripts(directory, checked=True)
+    for case in CASES:
+        for shell in (RUBASH, BASH):
+            run(directory, shell, case, 3)
+    write_scripts(directory, checked=False)
     # Warm each script in both shells. Each timed pair gets two fresh processes.
     for case in CASES:
         for shell in (RUBASH, BASH):

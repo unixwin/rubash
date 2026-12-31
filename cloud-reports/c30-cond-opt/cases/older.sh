@@ -1,1 +1,1 @@
-[[ $old -ot $new ]] || exit 1
+[[ $old -ot $new ]]

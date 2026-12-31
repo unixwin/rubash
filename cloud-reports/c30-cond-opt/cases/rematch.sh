@@ -1,2 +1,2 @@
-[[ $x =~ $re ]] || exit 1
+[[ $x =~ $re ]]
 capture=${BASH_REMATCH[2]}

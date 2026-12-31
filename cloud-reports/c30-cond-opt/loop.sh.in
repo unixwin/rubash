@@ -7,6 +7,8 @@ re='^([a-z]+)-([0-9]+)$'
 old=old.dat
 new=new.dat
 link=link.dat
+abs_old=$PWD/old.dat
+abs_new=$PWD/new.dat
 unset trip
 capture=none
 for ((i=0; i<n; i++)); do

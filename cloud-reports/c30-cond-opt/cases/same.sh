@@ -1,1 +1,1 @@
-[[ $old -ef $link ]] || exit 1
+[[ $old -ef $link ]]

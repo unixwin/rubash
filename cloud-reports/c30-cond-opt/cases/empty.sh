@@ -1,1 +1,1 @@
-[[ -z $empty ]] || exit 1
+[[ -z $empty ]]

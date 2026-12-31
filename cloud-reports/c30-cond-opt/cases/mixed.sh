@@ -1,1 +1,1 @@
-[[ -n $x && -z $empty || -z $x ]] || exit 1
+[[ -n $x && -z $empty || -z $x ]]
