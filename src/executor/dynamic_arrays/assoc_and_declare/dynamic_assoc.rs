@@ -1,6 +1,25 @@
 use super::*;
+use crate::executor::builtin_diag::Diag;
 
 impl Executor {
+    /// The live BASH_CMDS setter (variables.c:1715 assign_hashcmd).
+    /// Bash 5.4-devel reports the key on a restricted write and leaves
+    /// both the hash and the assignment's status alone.
+    pub(in crate::executor) fn assign_bash_cmd(
+        &mut self,
+        key: &str,
+        value: &str,
+        diag: Option<&mut Diag>,
+    ) {
+        if self.shell_option_enabled("restricted") {
+            let key = crate::executor::substitution_metadata::fold_literal_char_escapes(key);
+            let line = format!("{}{key}: restricted\n", self.assignment_diagnostic_prefix());
+            self.emit_assignment_diag_for(diag, line);
+            return;
+        }
+        crate::builtins::hash::set_hashed_path(&mut self.shell_state.env_vars, key, value);
+    }
+
     /// The whole-variable assignment door for the two dynamic
     /// associative variables, BASH_ALIASES and BASH_CMDS (rubash#3211).
     /// GNU registers both with element assign hooks — assign_aliasvar
@@ -147,11 +166,7 @@ impl Executor {
                 // assign_hashcmd (variables.c:1715): phash_insert with
                 // found = 0 — a routed entry's hit count resets,
                 // unrouted entries are untouched.
-                crate::builtins::hash::set_hashed_path(
-                    &mut self.shell_state.env_vars,
-                    &key,
-                    &entry_value,
-                );
+                self.assign_bash_cmd(&key, &entry_value, None);
             }
         }
         self.sync_dynamic_assoc_vars();

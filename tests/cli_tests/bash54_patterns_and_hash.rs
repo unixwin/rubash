@@ -74,3 +74,68 @@ fn bracket_ranges_still_accept_literal_and_escaped_endpoints() {
         0,
     );
 }
+
+#[test]
+fn restricted_hash_p_refuses_a_command_on_path() {
+    check(
+        "hash -p ls z",
+        true,
+        b"",
+        b"p: line 1: hash: ls: restricted\n",
+        1,
+    );
+    check(
+        "hash -p ls first second; echo $?; hash -l",
+        true,
+        b"1\n",
+        b"p: line 1: hash: ls: restricted\n",
+        0,
+    );
+}
+
+#[test]
+fn restricted_bash_cmds_reports_the_key_and_preserves_assignment_status() {
+    check(
+        "BASH_CMDS[z]=ls",
+        true,
+        b"",
+        b"p: line 1: z: restricted\n",
+        0,
+    );
+    check(
+        "BASH_CMDS[other]=ls; echo $?; hash -l",
+        true,
+        b"0\n",
+        b"p: line 1: other: restricted\n",
+        0,
+    );
+}
+
+#[test]
+fn restricted_whole_array_writes_use_the_same_setter() {
+    check(
+        "BASH_CMDS=ls; BASH_CMDS=([other]=ls); hash -l",
+        true,
+        b"",
+        b"p: line 1: 0: restricted\np: line 1: other: restricted\n",
+        0,
+    );
+    check(
+        "unset BASH_CMDS; BASH_CMDS[z]=ls; hash -l",
+        true,
+        b"",
+        b"",
+        0,
+    );
+}
+
+#[test]
+fn unrestricted_hash_writes_still_reach_the_table() {
+    check(
+        "hash -p ls first; BASH_CMDS[second]=ls; hash -t first; hash -t second",
+        false,
+        b"ls\nls\n",
+        b"",
+        0,
+    );
+}

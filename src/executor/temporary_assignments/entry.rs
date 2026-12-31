@@ -488,11 +488,7 @@ impl Executor {
                         .insert("0".to_string(), Alias::new(&bound));
                     self.shell_state.bump_alias_generation();
                 } else {
-                    crate::builtins::hash::set_hashed_path(
-                        &mut self.shell_state.env_vars,
-                        "0",
-                        &bound,
-                    );
+                    self.assign_bash_cmd("0", &bound, diag);
                 }
                 self.sync_dynamic_assoc_vars();
                 return true;

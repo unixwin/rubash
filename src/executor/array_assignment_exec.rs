@@ -688,11 +688,7 @@ impl Executor {
                 .trim_end_matches(']')
                 .trim_matches('\'')
                 .trim_matches('"');
-            crate::builtins::hash::set_hashed_path(
-                &mut self.shell_state.env_vars,
-                command_name,
-                value,
-            );
+            self.assign_bash_cmd(command_name, value, None);
             self.sync_dynamic_assoc_vars();
             self.exit_code = 0;
             return true;

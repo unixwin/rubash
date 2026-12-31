@@ -216,19 +216,18 @@ where
         let folded_pathname =
             crate::executor::substitution_metadata::fold_literal_char_escapes(pathname);
         let pathname = folded_pathname.as_str();
-        // GNU builtins/hash.def:156-176: in a restricted shell `hash -p`
-        // refuses an absolute pathname (sh_restricted -> "hash: <path>:
-        // restricted") and requires a relative one to resolve through $PATH
-        // (sh_notfound -> "hash: <name>: not found"); both fail the builtin.
+        // Bash 5.4-devel (edeabcfb): even a successful PATH lookup
+        // cannot authorize a restricted hash -p. Keep the existing
+        // not-found diagnostic for an unresolved bare name.
         if crate::builtins::set::shell_option_enabled(env_vars, "restricted") {
-            if pathname.contains('/') || pathname.contains('\\') {
-                diag.free(format_args!("{pathname}: restricted"));
-                return Ok(EXECUTION_FAILURE);
-            }
-            if crate::executor::path::find_user_command(pathname, env_vars).is_none() {
+            if !pathname.contains(['/', '\\'])
+                && crate::executor::path::find_user_command(pathname, env_vars).is_none()
+            {
                 diag.free(format_args!("{pathname}: not found"));
-                return Ok(EXECUTION_FAILURE);
+            } else {
+                diag.report(DiagKind::Restricted(Some(folded_pathname)));
             }
+            return Ok(EXECUTION_FAILURE);
         }
         // (The no-name usage check for `-p` now lives above, before the
         // expunge flush, in hash_builtin's order — rubash#1382. The
