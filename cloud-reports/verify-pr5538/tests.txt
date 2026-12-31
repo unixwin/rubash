@@ -1,0 +1,124 @@
+305f14c0d43e6380fdd6825da6b3515f0367f0a2
+$ cargo test --locked --lib executor::job_builtins::
+test executor::job_builtins::reaped_pid_is_not_a_descriptor::reaping_a_job_leaves_the_descriptor_table_alone ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1718 filtered out; finished in 0.01s
+$ cargo test --locked --lib jobs
+test api::consumer_tests::views_and_completion::issue2859_jobs_face_background_running_counts ... ok
+test api::consumer_tests::views_and_completion::issue2859_jobs_face_disowned_job_does_not_count ... ok
+test api::consumer_tests::views_and_completion::issue2859_jobs_face_procsub_child_does_not_count ... ok
+test api::consumer_tests::views_and_completion::issue2859_jobs_face_reaped_job_does_not_count ... ok
+test api::consumer_tests::views_and_completion::issue2859_jobs_face_stopped_job_counts ... ok
+test api::consumer_tests::views_and_completion::issue2859_jobs_face_two_background_jobs_count ... ok
+test executor::limit_builtins::issue4680_kill_cont_tests::issue4680_kill_cont_jobspec_without_killpg_flips_stopped_job_to_running_immediately ... ok
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 1712 filtered out; finished in 0.25s
+$ cargo test --locked -p rubash-jobs --lib
+test table::tests::completion_can_be_waited_explicitly_after_reaping ... ok
+test table::tests::drained_current_marker_jobspecs_report_no_match ... ok
+test table::tests::jobspecs_resolve_in_job_order ... ok
+test table::tests::name_jobspec_match_beyond_first_stage_is_self_ambiguous ... ok
+test table::tests::name_jobspecs_count_matches_like_get_job_by_name ... ok
+test table::tests::pipeline_pgrp_is_recorded_for_jobs_x_substitution ... ok
+test table::tests::pipeline_state_waits_for_all_processes_and_uses_last_status ... ok
+test table::tests::removing_a_job_clears_pid_and_current_previous_indexes ... ok
+test table::tests::stopped_and_continued_processes_update_job_state ... ok
+test table::tests::wait_minus_removes_job_but_retains_explicit_pid_status ... ok
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+$ cargo test --locked --test issues_2700_2799 issue2529_job_lifetime::
+test issue2529_job_lifetime::issue2529_consumed_entry_frees_its_number_and_jobspec ... ok
+test issue2529_job_lifetime::issue2529_creation_collects_within_one_line ... ok
+test issue2529_job_lifetime::issue2529_kill_after_pid_wait_and_bare_wait_promptness ... ok
+test issue2529_job_lifetime::issue2529_repeated_wait_on_later_line_is_no_such_job ... ok
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 3284 filtered out; finished in 0.19s
+$ cargo test --locked --test issues_2700_2799 issue2768_subshell_job_table_regressions::
+test issue2768_subshell_job_table_regressions::command_substitution_inherits_parent_job_table ... ok
+test issue2768_subshell_job_table_regressions::subshell_jobs_read_face_starts_empty ... ok
+test issue2768_subshell_job_table_regressions::subshell_lists_only_its_own_jobs ... ok
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 3285 filtered out; finished in 15.25s
+$ cargo test --locked --test issues_2700_2799 issue2892_coproc_read_eof_regressions::
+test issue2892_coproc_read_eof_regressions::repeated_reads_past_coproc_eof_report_plain_eof ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3287 filtered out; finished in 5.03s
+$ cargo test --locked --test issues_2700_2799 issue2928_job_death_notice_c_mode_regressions::
+test issue2928_job_death_notice_c_mode_regressions::c_mode_second_line_notifies_with_line_2 ... ok
+test issue2928_job_death_notice_c_mode_regressions::c_mode_single_list_async_kill_prints_no_notice ... ok
+test issue2928_job_death_notice_c_mode_regressions::script_file_death_recorded_mid_stream_notifies_at_next_read ... ok
+test issue2928_job_death_notice_c_mode_regressions::script_file_multi_line_notifies_with_line_3 ... ok
+test issue2928_job_death_notice_c_mode_regressions::script_file_single_line_notifies_with_line_2 ... ok
+test issue2928_job_death_notice_c_mode_regressions::stopped_then_killed_job_notifies_once_at_wait ... ok
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 3282 filtered out; finished in 3.04s
+$ cargo test --locked --test issues_2700_2799 issue2931_jobs_x_form_check_regressions::
+test issue2931_jobs_x_form_check_regressions::jobs_l_before_x_is_an_error ... ok
+test issue2931_jobs_x_form_check_regressions::jobs_l_word_before_x_command_is_an_error ... ok
+test issue2931_jobs_x_form_check_regressions::jobs_p_before_x_is_an_error ... ok
+test issue2931_jobs_x_form_check_regressions::jobs_r_before_x_does_not_touch_the_form ... ok
+test issue2931_jobs_x_form_check_regressions::jobs_x_alone_runs_the_empty_command ... ok
+test issue2931_jobs_x_form_check_regressions::jobs_x_then_invalid_option_is_usage ... ok
+test issue2931_jobs_x_form_check_regressions::jobs_x_then_l_runs_the_command ... ok
+test issue2931_jobs_x_form_check_regressions::jobs_x_then_p_runs_the_command ... ok
+test issue2931_jobs_x_form_check_regressions::jobs_xl_cluster_runs_the_command ... ok
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 3279 filtered out; finished in 0.09s
+$ cargo test --locked --test issues_4200_4299 issue4572_4594_rework_pins::issue4594_
+test issue4572_4594_rework_pins::issue4594_idle_lines_expire_retired_job_link ... ok
+test issue4572_4594_rework_pins::issue4594_single_idle_line_expires_retired_job_link ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 718 filtered out; finished in 1.03s
+15014be0eadcf1f38400f40ca0b140de8f14b909
+$ cargo test --locked --lib executor::job_builtins::
+test executor::job_builtins::reaped_pid_is_not_a_descriptor::reaping_a_job_leaves_the_descriptor_table_alone ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1718 filtered out; finished in 0.00s
+$ cargo test --locked --lib jobs
+test api::consumer_tests::views_and_completion::issue2859_jobs_face_background_running_counts ... ok
+test api::consumer_tests::views_and_completion::issue2859_jobs_face_disowned_job_does_not_count ... ok
+test api::consumer_tests::views_and_completion::issue2859_jobs_face_procsub_child_does_not_count ... ok
+test api::consumer_tests::views_and_completion::issue2859_jobs_face_reaped_job_does_not_count ... ok
+test api::consumer_tests::views_and_completion::issue2859_jobs_face_stopped_job_counts ... ok
+test api::consumer_tests::views_and_completion::issue2859_jobs_face_two_background_jobs_count ... ok
+test executor::limit_builtins::issue4680_kill_cont_tests::issue4680_kill_cont_jobspec_without_killpg_flips_stopped_job_to_running_immediately ... ok
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 1712 filtered out; finished in 0.27s
+$ cargo test --locked -p rubash-jobs --lib
+test table::tests::completion_can_be_waited_explicitly_after_reaping ... ok
+test table::tests::drained_current_marker_jobspecs_report_no_match ... ok
+test table::tests::jobspecs_resolve_in_job_order ... ok
+test table::tests::name_jobspec_match_beyond_first_stage_is_self_ambiguous ... ok
+test table::tests::name_jobspecs_count_matches_like_get_job_by_name ... ok
+test table::tests::pipeline_pgrp_is_recorded_for_jobs_x_substitution ... ok
+test table::tests::pipeline_state_waits_for_all_processes_and_uses_last_status ... ok
+test table::tests::removing_a_job_clears_pid_and_current_previous_indexes ... ok
+test table::tests::stopped_and_continued_processes_update_job_state ... ok
+test table::tests::wait_minus_removes_job_but_retains_explicit_pid_status ... ok
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+$ cargo test --locked --test issues_2700_2799 issue2529_job_lifetime::
+test issue2529_job_lifetime::issue2529_consumed_entry_frees_its_number_and_jobspec ... ok
+test issue2529_job_lifetime::issue2529_creation_collects_within_one_line ... ok
+test issue2529_job_lifetime::issue2529_kill_after_pid_wait_and_bare_wait_promptness ... ok
+test issue2529_job_lifetime::issue2529_repeated_wait_on_later_line_is_no_such_job ... ok
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 3284 filtered out; finished in 0.07s
+$ cargo test --locked --test issues_2700_2799 issue2768_subshell_job_table_regressions::
+test issue2768_subshell_job_table_regressions::command_substitution_inherits_parent_job_table ... ok
+test issue2768_subshell_job_table_regressions::subshell_jobs_read_face_starts_empty ... ok
+test issue2768_subshell_job_table_regressions::subshell_lists_only_its_own_jobs ... ok
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 3285 filtered out; finished in 15.10s
+$ cargo test --locked --test issues_2700_2799 issue2892_coproc_read_eof_regressions::
+test issue2892_coproc_read_eof_regressions::repeated_reads_past_coproc_eof_report_plain_eof ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3287 filtered out; finished in 5.02s
+$ cargo test --locked --test issues_2700_2799 issue2928_job_death_notice_c_mode_regressions::
+test issue2928_job_death_notice_c_mode_regressions::c_mode_second_line_notifies_with_line_2 ... ok
+test issue2928_job_death_notice_c_mode_regressions::c_mode_single_list_async_kill_prints_no_notice ... ok
+test issue2928_job_death_notice_c_mode_regressions::script_file_death_recorded_mid_stream_notifies_at_next_read ... ok
+test issue2928_job_death_notice_c_mode_regressions::script_file_multi_line_notifies_with_line_3 ... ok
+test issue2928_job_death_notice_c_mode_regressions::script_file_single_line_notifies_with_line_2 ... ok
+test issue2928_job_death_notice_c_mode_regressions::stopped_then_killed_job_notifies_once_at_wait ... ok
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 3282 filtered out; finished in 2.94s
+$ cargo test --locked --test issues_2700_2799 issue2931_jobs_x_form_check_regressions::
+test issue2931_jobs_x_form_check_regressions::jobs_l_before_x_is_an_error ... ok
+test issue2931_jobs_x_form_check_regressions::jobs_l_word_before_x_command_is_an_error ... ok
+test issue2931_jobs_x_form_check_regressions::jobs_p_before_x_is_an_error ... ok
+test issue2931_jobs_x_form_check_regressions::jobs_r_before_x_does_not_touch_the_form ... ok
+test issue2931_jobs_x_form_check_regressions::jobs_x_alone_runs_the_empty_command ... ok
+test issue2931_jobs_x_form_check_regressions::jobs_x_then_invalid_option_is_usage ... ok
+test issue2931_jobs_x_form_check_regressions::jobs_x_then_l_runs_the_command ... ok
+test issue2931_jobs_x_form_check_regressions::jobs_x_then_p_runs_the_command ... ok
+test issue2931_jobs_x_form_check_regressions::jobs_xl_cluster_runs_the_command ... ok
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 3279 filtered out; finished in 0.09s
+$ cargo test --locked --test issues_4200_4299 issue4572_4594_rework_pins::issue4594_
+test issue4572_4594_rework_pins::issue4594_idle_lines_expire_retired_job_link ... ok
+test issue4572_4594_rework_pins::issue4594_single_idle_line_expires_retired_job_link ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 718 filtered out; finished in 1.06s
