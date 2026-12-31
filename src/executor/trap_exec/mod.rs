@@ -2014,17 +2014,15 @@ impl Executor {
     ///     the DISCARD classification the dispatch already records
     ///     (rubash#1662); an interactive shell also ignores SIGTERM
     ///     outright (sig.c:337-341).
-    ///     The signal universe is the same terminating set as
-    ///     exit_reroutes: the default-ignore pair (URG/WINCH), the stop
-    ///     class, SIGCONT and the realtime block have no SIG_DFL death
-    ///     to enact; SIGQUIT never reaches here (the dispatch drops it
-    ///     above — bash ignores QUIT for itself, sig.c:333).
+    /// A routed SIG_DFL death includes signals that never invoke
+    /// termsig_handler, such as PROF. The dispatch already dropped
+    /// the parent shell's ignored SIGQUIT (sig.c:333).
     #[cfg(unix)]
     pub(crate) fn note_routed_untrapped_termsig(&mut self, signal: i32) -> bool {
         if signal == libc::SIGINT
             || self.invocation_interactive()
             || crate::signals::direct_child_route_active()
-            || !crate::signals::exit_reroutes(signal)
+            || !crate::signals::default_fatal(signal)
         {
             return false;
         }

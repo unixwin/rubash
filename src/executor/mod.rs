@@ -1439,9 +1439,8 @@ pub struct Executor {
     /// rubash#1461: an in-process subshell layer was killed by a signal
     /// (a `kill` to that layer's fake BASHPID, intercepted in
     /// execute_kill): (subshell_depth of the dead layer, signal). The
-    /// subshell boundary that owns the depth consumes it — it skips the
-    /// layer's EXIT trap (a signal-killed GNU process runs none) and
-    /// queues the parent-side death notice.
+    /// owning boundary decides whether to run EXIT for that signal
+    /// and queues the parent-side death notice after restoring state.
     subshell_signal_death: Option<(usize, i32)>,
     /// rubash#1639: a foreground wait adjudicated an untrapped SIGINT
     /// job death for an interactive reader session (the wait sites in

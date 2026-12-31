@@ -54,14 +54,10 @@ impl Executor {
     /// Intercept before any real delivery when every operand is that
     /// fake pid: signal 0 is a liveness probe on a live layer (success);
     /// an untrapped, unignored default-fatal signal records the layer's
-    /// signal death (consumed by the subshell boundary in compound_exec,
-    /// which skips the EXIT trap and queues the notice) and unwinds the
-    /// body with ExitCode(128+sig), the same channel `exit` uses.
-    /// Anything else — trapped or ignored signals (no in-subshell trap
-    /// delivery channel exists), stop/cont signals, mixed operand lists,
-    /// spawn-realized levels (depth == origin, BASHPID is the real pid),
-    /// and fork-copy executors (comsub/pipeline clones, which do not own
-    /// the flat subshell frame) — keeps the legacy path; see REPORT.
+    /// signal death for the subshell boundary to handle. Explicit
+    /// traps and ignores take precedence over that default. Mixed
+    /// operand lists, stop/cont signals and real pids use the normal
+    /// delivery path.
     fn intercept_fake_bashpid_kill(
         &mut self,
         cmd: &CommandNode,
@@ -85,31 +81,7 @@ impl Executor {
         if request.check_only || request.signal == 0 {
             return Some(Ok(0));
         }
-        // Default-fatal set (Linux numbers, the kill wire contract):
-        // HUP INT QUIT ILL ABRT BUS FPE KILL USR1 SEGV USR2 PIPE ALRM
-        // TERM STKFLT XCPU XFSZ VTALRM PROF SYS.
-        if !matches!(
-            request.signal,
-            1 | 2
-                | 3
-                | 4
-                | 6
-                | 7
-                | 8
-                | 9
-                | 10
-                | 11
-                | 12
-                | 13
-                | 14
-                | 15
-                | 16
-                | 24
-                | 25
-                | 26
-                | 27
-                | 31
-        ) {
+        if !crate::signals::default_fatal(request.signal) {
             return None;
         }
         let name = super::trap_exec::signal_trap_name(request.signal)?;

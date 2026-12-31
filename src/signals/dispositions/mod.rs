@@ -543,42 +543,52 @@ pub fn reconcile_kernel_trap_dispositions(env_vars: &crate::shell::var_table::Va
     }
 }
 
-/// Whether an armed EXIT trap reroutes `sig` through the handler
-/// (sig.c:226-229 initialize_terminating_signals). GNU's terminating
-/// set is a compile-time C table (sig.c:127 terminating_signals[]), so
-/// it cannot name the realtime signals, and it excludes the
-/// default-ignore pair — oracle-verified against GNU 5.3.20 (EXIT trap
-/// armed, untrapped self-kill): ILL, FPE, TRAP, ABRT, ALRM, XCPU, PROF
-/// and SYS run the EXIT trap and die at 128+n, while URG and WINCH are
-/// ignored outright and RTMIN dies without the EXIT trap running.
-/// The same table names no stop-class signal and no SIGCONT — their
-/// default actions are stop/resume, not termination — so an armed EXIT
-/// trap must not reroute them either: an untrapped TSTP still stops
-/// the shell (rubash#2344). rubash#1511.
-#[cfg(unix)]
+/// GNU sig.c:127 terminating_signals[] is the positive set installed by
+/// initialize_terminating_signals (:231) for an EXIT trap. SIGIOT is
+/// named ABRT in our tables. PROF is compiled out (lines 198-202).
+/// Use the same host names as kill_request, including the Windows wire
+/// numbers, so e.g. USR1 need not have the Linux signal number.
 pub(crate) fn exit_reroutes(sig: i32) -> bool {
-    if sig == libc::SIGURG
-        || sig == libc::SIGWINCH
-        || kernel_signals::is_stop_class(sig)
-        || sig == libc::SIGCONT
-    {
-        return false;
+    matches!(
+        crate::platform::Platform::host().signal_name_for_number(sig),
+        Some(
+            "HUP"
+                | "INT"
+                | "ILL"
+                | "TRAP"
+                | "ABRT"
+                | "EMT"
+                | "FPE"
+                | "BUS"
+                | "SEGV"
+                | "SYS"
+                | "PIPE"
+                | "ALRM"
+                | "TERM"
+                | "XCPU"
+                | "XFSZ"
+                | "VTALRM"
+                | "USR1"
+                | "USR2"
+        )
+    )
+}
+
+/// Simulated delivery must also model SIG_DFL deaths that bypass
+/// termsig_handler entirely. The caller handles explicit traps and
+/// ignores (including the parent shell's special SIGQUIT policy).
+pub(crate) fn default_fatal(sig: i32) -> bool {
+    use crate::platform::Platform;
+    let platform = Platform::host();
+    match platform.signal_name_for_number(sig) {
+        Some("KILL" | "QUIT" | "STKFLT" | "PROF" | "PWR") => true,
+        Some("IO") => matches!(
+            platform,
+            Platform::Linux | Platform::Android | Platform::Windows
+        ),
+        Some(name) if name.starts_with("RT") => true,
+        _ => exit_reroutes(sig),
     }
-    exit_reroutes_platform(sig)
-}
-
-/// The realtime half of exit_reroutes: on Linux/Android the RT block
-/// sits at SIGRTMIN() and above and never reroutes; elsewhere there
-/// is no RT block to exclude.
-#[cfg(any(target_os = "linux", target_os = "android"))]
-fn exit_reroutes_platform(sig: i32) -> bool {
-    sig < libc::SIGRTMIN()
-}
-
-#[cfg(not(any(target_os = "linux", target_os = "android")))]
-#[cfg_attr(not(unix), allow(dead_code))]
-fn exit_reroutes_platform(_sig: i32) -> bool {
-    true
 }
 
 #[cfg(unix)]

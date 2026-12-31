@@ -326,6 +326,7 @@ impl Executor {
         // after the scope would re-open and truncate it, clobbering the
         // body's output.
         let mut body_status: Option<i32> = None;
+        let mut signal_death = None;
         let mut trap_result: Option<Result<i32, ExecuteError>> = None;
         // rubash#2246: storage for the EXIT trap's stdio node, built
         // lazily inside the body closure (see the trap call site).
@@ -440,17 +441,17 @@ impl Executor {
                         Err(error) => return Err(error),
                     };
                     body_status = Some(status);
-                    // rubash#1461: this layer was killed by a signal (a
-                    // `kill` to its fake BASHPID, intercepted in
-                    // execute_kill). A GNU process killed by a signal runs
-                    // no EXIT trap; consume the death mark here and let
-                    // the code after the state restore queue the parent's
-                    // jobs.c notice instead.
-                    if executor.subshell_signal_death == Some((saved_depth + 1, status - 128))
-                        && status >= 128
-                    {
-                        trap_result = None;
-                        return Ok(());
+                    // Only an intercepted kill marks a death. An ordinary
+                    // `exit 143` must retain normal EXIT semantics. Take
+                    // this layer's mark before the action can run another
+                    // subshell and use the same delivery slot.
+                    signal_death = executor.subshell_signal_death.take_if(|(depth, signal)| {
+                        *depth == saved_depth + 1 && status == 128 + *signal
+                    });
+                    if let Some((_, signal)) = signal_death {
+                        if !crate::signals::exit_reroutes(signal) {
+                            return Ok(());
+                        }
                     }
                     // rubash#2836 slice 4 (count shape rubash#2851):
                     // the stop-unwind's subshell arm. A child stopped by
@@ -499,11 +500,21 @@ impl Executor {
                     } else {
                         None
                     };
-                    trap_result =
-                        Some(executor.run_exit_trap_for_status_with_output_redirects(
-                            status,
-                            trap_redirect_arg,
-                        ));
+                    let trap_status = if signal_death.is_some() {
+                        // GNU sig.c:590 termsig_handler resets the return
+                        // context before run_exit_trap. The last completed
+                        // command is the successful kill (kill.def:85).
+                        // restore_flat_subshell restores the parent context.
+                        executor.shell_state.function_depth = 0;
+                        executor.shell_state.env_vars.remove("__RUBASH_IN_SOURCE");
+                        0
+                    } else {
+                        status
+                    };
+                    trap_result = Some(executor.run_exit_trap_for_status_with_output_redirects(
+                        trap_status,
+                        trap_redirect_arg,
+                    ));
                     Ok(())
                 })
             })
@@ -522,7 +533,19 @@ impl Executor {
                 return Err(error);
             }
         };
+        // sig.c:555,646: a second fatal delivery during cleanup
+        // kills the layer immediately. Otherwise kill_shell uses the
+        // original signal regardless of the EXIT action's return value.
+        let signal_death = self
+            .subshell_signal_death
+            .take_if(|(depth, _)| *depth == saved_depth + 1)
+            .or(signal_death);
         let status = match trap_result {
+            Some(Err(ExecuteError::ExitCode(_) | ExecuteError::Return(_)))
+                if signal_death.is_some() =>
+            {
+                status
+            }
             Some(Ok(trap_status)) => trap_status,
             Some(Err(ExecuteError::BrokenPipe)) => 141,
             Some(Err(error)) => {
@@ -556,21 +579,17 @@ impl Executor {
         // so record the emulated one, like the other whole-command
         // emulations (see note_emulated_foreground_wait).
         self.note_emulated_foreground_wait();
-        // rubash#1461: this layer died by a signal (see the trap skip in
-        // the body closure above) — queue the parent-side death notice
-        // with the layer's fake BASHPID, like a reaped job's (jobs.c:4625
-        // notify_of_job_status via note_child_signal_death).
-        if let Some((depth, signal)) = self.subshell_signal_death {
-            if depth == saved_depth + 1 {
-                self.subshell_signal_death = None;
-                let layer_pid = std::process::id().saturating_add(
-                    u32::try_from(depth.saturating_sub(self.bashpid_origin_depth))
-                        .unwrap_or(u32::MAX),
-                );
-                let text = self.signal_notice_command_text(cmd);
-                self.note_child_signal_death(layer_pid, signal, text, true);
-            }
-        }
+        // rubash#1461: report the death from the restored parent.
+        let status = if let Some((depth, signal)) = signal_death {
+            let layer_pid = std::process::id().saturating_add(
+                u32::try_from(depth.saturating_sub(self.bashpid_origin_depth)).unwrap_or(u32::MAX),
+            );
+            let text = self.signal_notice_command_text(cmd);
+            self.note_child_signal_death(layer_pid, signal, text, true);
+            128 + signal
+        } else {
+            status
+        };
         let finish_result = self.finish_compound_output_process_substitutions(group_outputs);
         // rubash#846 (GNU execute_cmd.c:1808-1833 execute_in_subshell): the
         // forked child lifts CMD_INVERT_RETURN off the direct body and flips
