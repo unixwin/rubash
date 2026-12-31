@@ -1,0 +1,2 @@
+tick output
+fg

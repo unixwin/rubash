@@ -60,6 +60,7 @@ int main(int argc, char **argv) {
         state(atoi(argv[2]));
         return 0;
     } else if (!strcmp(argv[1], "tty")) {
+        delay(90);  // Let the invoking shell complete fg before sampling.
         int fd = open("/dev/tty", O_RDONLY);
         pid_t group = tcgetpgrp(fd);
         puts(group < 0 ? "no tty" : group == getpgrp() ? "foreground" : "background");
