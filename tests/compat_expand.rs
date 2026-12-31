@@ -119,6 +119,9 @@ mod fuzz_quoted_operator_operand_regressions;
 #[path = "compat_expand/split_element_assignment_rhs_regressions.rs"]
 mod split_element_assignment_rhs_regressions;
 
+#[path = "compat_expand/split_compound_quoted_null_regressions.rs"]
+mod split_compound_quoted_null_regressions;
+
 #[path = "compat_expand/typed_braced_word_regressions.rs"]
 mod typed_braced_word_regressions;
 

@@ -842,6 +842,16 @@ impl Executor {
                     ));
                 }
             } else {
+                // Preserve empty quote spans beside an unquoted parameter
+                // (`$1""`, `""$x`) before the positional/dynamic path trims
+                // quote markers from both ends of the token; ordinary
+                // whole-word `$param` stays below so dynamic variables like
+                // `$EPOCHREALTIME` still hit the dynamic handler first.
+                if let Some(mut fields) = self.quoted_null_beside_parameter_fields(&token_raw) {
+                    changed = true;
+                    values.append(&mut fields);
+                    continue;
+                }
                 // GNU expand_words_no_vars -> shell_expand_word_list expands
                 // simple $0, $1, ... $N positional parameters in compound
                 // assignment words (array.tests: ARGV=( [0]=$0 "$@" )).

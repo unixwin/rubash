@@ -9,6 +9,11 @@ impl Executor {
         if !token.as_bytes().contains(&b'$') {
             return None;
         }
+        if !force_quoted {
+            if let Some(fields) = self.quoted_null_beside_parameter_fields(token) {
+                return Some(fields);
+            }
+        }
         let dq_wrapped = token.starts_with(ASSIGN_DATA_DQUOTE)
             && crate::executor::markers::ends_with_bare_sentinel(
                 token,
@@ -89,6 +94,84 @@ impl Executor {
             .into_iter()
             .map(|field| decode_compound_expansion_carriers(&field))
             .collect::<Vec<_>>(),
+            &self.ifs_first_char_separator(),
+        ))
+    }
+
+    /// `$name""` / `""$name`: an unquoted parameter beside empty quotes.
+    /// GNU splits the expansion together with the quoted null (subst.c:11876
+    /// expand_word_internal adds CTLNUL; list_string keeps it as a field), so
+    /// an empty field appears when the value is empty or when a delimiter
+    /// separates the null from the value.
+    pub(super) fn quoted_null_beside_parameter_fields(&self, token: &str) -> Option<Vec<String>> {
+        let quotes = std::iter::repeat_n(ASSIGN_DATA_DQUOTE, 2).collect::<String>();
+        let mut word = token;
+        let (mut leading, mut trailing) = (false, false);
+        while let Some(rest) = word.strip_prefix(&quotes) {
+            word = rest;
+            leading = true;
+        }
+        while let Some(rest) = word.strip_suffix(&quotes) {
+            word = rest;
+            trailing = true;
+        }
+        if !leading && !trailing {
+            return None;
+        }
+        let mut suffix = "";
+        let value = match single_unquoted_parameter_name(word) {
+            Some(name) => self
+                .dynamic_parameter_value(name)
+                .or_else(|| self.shell_variable_value(name))
+                .unwrap_or_default(),
+            None => {
+                let arg = word.strip_prefix('$')?;
+                let digits =
+                    if let Some(index) = arg.strip_prefix('{').and_then(|s| s.strip_suffix('}')) {
+                        index
+                    } else {
+                        // subst.c:10464 param_expand consumes one digit after '$'.
+                        let (digit, rest) = arg.split_at_checked(1)?;
+                        if !rest.bytes().all(|b| b.is_ascii_digit()) {
+                            return None;
+                        }
+                        suffix = rest;
+                        digit
+                    };
+                if !digits.bytes().all(|b| b.is_ascii_digit()) {
+                    return None;
+                }
+                self.numeric_parameter_value(digits.parse().ok()?)
+                    .unwrap_or_default()
+            }
+        };
+        // Split with the quoted null in place (subst.c:3119 list_string).
+        // A local NUL cannot occur in shell data or IFS. This lets the
+        // splitter consume mixed whitespace/non-whitespace delimiters once.
+        let mut input = String::new();
+        if leading {
+            input.push('\0');
+        }
+        input.push_str(&crate::executor::markers::ansi_c_ifs_guard_to_ifs_glue(
+            &value,
+        ));
+        if trailing || !suffix.is_empty() {
+            input.push('\0');
+        }
+        let ifs = self.shell_state.env_vars.get("IFS").map(String::as_str);
+        let mut fields: Vec<String> = field_split_values_with_ifs(&input, ifs)
+            .into_iter()
+            .map(|field| decode_compound_expansion_carriers(field.trim_matches('\0')))
+            .collect();
+        if let Some(last) = fields.last_mut() {
+            last.push_str(suffix);
+        }
+        if fields.len() == 1 && fields[0].is_empty() {
+            return Some(vec![quote_compound_field_value("")]);
+        }
+        Some(compound_field_split_transport(
+            &value,
+            fields,
             &self.ifs_first_char_separator(),
         ))
     }
