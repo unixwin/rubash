@@ -1,3 +1,6 @@
+#[path = "compat_expand/fuzz_declare_quoted_compound_status.rs"]
+mod fuzz_declare_quoted_compound_status;
+
 #[path = "compat_expand/fuzz_arith_shift_assign_nonvar.rs"]
 mod fuzz_arith_shift_assign_nonvar;
 

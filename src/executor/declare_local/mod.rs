@@ -343,7 +343,7 @@ impl Executor {
         args: &[String],
         word_metadata: &[crate::parser::WordMetadata],
         command_name: &str,
-    ) -> Result<Vec<String>, ()> {
+    ) -> Result<(Vec<String>, Option<ExecuteError>), ()> {
         // Whitelist fast path (rubash#117 discipline): a plain operand
         // list — no option words, no `[` subscript brackets, no `(`
         // compound parens, no compound-assignment marker — provably
@@ -360,7 +360,7 @@ impl Executor {
                 && !arg.contains(crate::executor::markers::COMPOUND_ASSIGNMENT_MARKER)
         });
         if plain {
-            return Ok(args.to_vec());
+            return Ok((args.to_vec(), None));
         }
         // Whether the invocation carries `-A`/`-a` (set form) in its
         // OPTION REGION; an unmarked variable declared with -A takes
@@ -383,9 +383,21 @@ impl Executor {
         // already rewritten. `pending` overlays them on env_vars only for
         // the duration of each compound-body expansion.
         let mut pending: Vec<(String, String, bool)> = Vec::new();
-        args.iter()
+        // array_expand_index -> evalexp failure jumps DISCARD out of the
+        // builtin (arrayfunc.c:1381-1388): the failing operand keeps what it
+        // bound and no later operand is processed.
+        let was_discarding = self.evalerror_pending.get();
+        let mut processed = args.len();
+        let mut fatal_nounset: Option<ExecuteError> = None;
+        let was_arith_error = self.shell_state.arithmetic_expansion_error.get();
+        let rewritten = args
+            .iter()
             .enumerate()
             .map(|(index, arg)| {
+                if fatal_nounset.is_some() || (!was_discarding && self.evalerror_pending.get()) {
+                    processed = processed.min(index);
+                    return Ok(String::new());
+                }
                 // GNU declare.def:429: assoc_noexpand requires W_ASSIGNMENT
                 // on the operand word, and parse.y:5787 only sets it on an
                 // UNQUOTED assignment-shaped token (general.c:480
@@ -944,7 +956,24 @@ impl Executor {
                         // 5.3.20). Propagate the hard failure; the caller's
                         // Err(()) arm returns 1 with the reader-level
                         // discard already armed.
-                        if self.evalerror_failglob_pending.get() {
+                        if self.nounset_force_eof.replace(false)
+                            || (!was_arith_error
+                                && self.shell_state.arithmetic_nounset_error.replace(false))
+                        {
+                            self.shell_state.arithmetic_expansion_error.set(false);
+                            self.evalerror_pending.set(false);
+                            let err = if self.expansion_error_is_interactive_discard() {
+                                self.note_unit_expansion_error_discard();
+                                self.exit_code = 1;
+                                ExecuteError::ExpansionFailure(1)
+                            } else {
+                                let code = self.expansion_fatal_status();
+                                self.exit_code = code;
+                                ExecuteError::ExitCode(code)
+                            };
+                            fatal_nounset = Some(err);
+                            processed = processed.min(index + 1);
+                        } else if self.evalerror_failglob_pending.get() {
                             return Err(());
                         }
                         // rubash#3613: an evalerror from a subscript's
@@ -975,13 +1004,46 @@ impl Executor {
                         partial
                     }
                 };
+                // An arithmetic error while the element words expand jumps
+                // DISCARD before any element binds (subst.c:13219
+                // expand_word_list_internal under expand_words_no_vars,
+                // arrayfunc.c:610): the array stays as flushed.
+                let rewritten = if !was_arith_error
+                    && self.shell_state.arithmetic_expansion_error.get()
+                {
+                    if self.shell_state.arithmetic_nounset_error.replace(false) {
+                        self.shell_state.arithmetic_expansion_error.set(false);
+                        self.evalerror_pending.set(false);
+                        let err = if self.expansion_error_is_interactive_discard() {
+                            self.note_unit_expansion_error_discard();
+                            self.exit_code = 1;
+                            ExecuteError::ExpansionFailure(1)
+                        } else {
+                            let code = self.expansion_fatal_status();
+                            self.exit_code = code;
+                            ExecuteError::ExitCode(code)
+                        };
+                        fatal_nounset = Some(err);
+                        processed = processed.min(index + 1);
+                        "()".to_string()
+                    } else {
+                        self.raise_evalerror_abort();
+                        "()".to_string()
+                    }
+                } else {
+                    rewritten
+                };
                 let marker = if marked { COMPOUND_ASSIGNMENT_MARKER } else { "" };
                 Ok(format!(
                     "{lhs}{}={marker}{rewritten}",
                     if append { "+" } else { "" }
                 ))
             })
-            .collect()
+            .collect::<Result<Vec<_>, ()>>();
+        rewritten.map(|mut args| {
+            args.truncate(processed);
+            (args, fatal_nounset)
+        })
     }
 
     /// rubash#2424: partition a global declare/typeset operand list,
@@ -1344,12 +1406,12 @@ impl Executor {
         // (rubash#2424).
         let written_args = self.expand_declare_assignment_args(&cmd.words[1..]);
         let command_name = cmd.words.first().map(String::as_str).unwrap_or("declare");
-        let mut args = match self.rewrite_declare_operand_subscripts(
+        let (mut args, fatal_nounset) = match self.rewrite_declare_operand_subscripts(
             &written_args,
             &cmd.word_metadata,
             command_name,
         ) {
-            Ok(args) => args,
+            Ok(pair) => pair,
             // array_expand_index -> evalexp failure: diagnostic + evalerror
             // abort already raised; GNU discards the rest of the list.
             Err(()) => return Ok(1),
@@ -2052,6 +2114,10 @@ impl Executor {
             );
         }
         self.finish_global_declare_for_local_names(global_local_values);
+        if let Some(err) = fatal_nounset {
+            self.sync_posix_mode_if_assignment_operands(&args);
+            return Err(err);
+        }
         // The evalerror DISCARD makes the command fail (GNU $? = 1) even
         // when the surviving prefix operands all bound cleanly.
         if arith_eval_failure.is_some() {

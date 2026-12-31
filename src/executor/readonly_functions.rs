@@ -89,12 +89,12 @@ impl Executor {
         // GNU readonly.def shares declare.def's operand handling: a
         // `readonly name[sub]=value` subscript resolves under the same
         // ExpandedOnce (W_ASSIGNMENT -> ASS_NOEXPAND) rules.
-        let args = match self.rewrite_declare_operand_subscripts(
+        let (args, fatal_nounset) = match self.rewrite_declare_operand_subscripts(
             &cmd.words[1..],
             &cmd.word_metadata,
             "readonly",
         ) {
-            Ok(args) => args,
+            Ok(pair) => pair,
             Err(()) => return Ok(1),
         };
         // GNU variables.c:3320 bind_variable_value → 2920-2937
@@ -220,7 +220,11 @@ impl Executor {
             self.raise_evalerror_abort();
             // Flush here: this early return skips the normal
             // buffered-output flush below (rubash#635).
+            self.sync_posix_mode_if_assignment_operands(&args);
             self.write_buffered_builtin_output(cmd, &stdout, &stderr)?;
+            if let Some(err) = fatal_nounset {
+                return Err(err);
+            }
             return Ok(1);
         }
         let status = if arith_eval_failure.is_some() || dirstack_failed {
@@ -267,6 +271,9 @@ impl Executor {
         // bind of POSIXLY_CORRECT re-derives the mode (rubash#3661).
         self.sync_posix_mode_if_assignment_operands(&args);
         self.write_buffered_builtin_output(cmd, &stdout, &stderr)?;
+        if let Some(err) = fatal_nounset {
+            return Err(err);
+        }
         Ok(status)
     }
 

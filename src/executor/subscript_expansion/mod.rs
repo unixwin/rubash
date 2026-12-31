@@ -1189,9 +1189,14 @@ impl Executor {
                             self.expand_subscript_string(&once)
                         };
                         if resolved.is_empty() {
-                            self.report_bad_array_subscript(&compound_element_diagnostic_word(
-                                inner, index, sub_end, &resolved, false,
-                            ));
+                            // An element word that failed arithmetically
+                            // already jumped DISCARD (arrayfunc.c:610);
+                            // its empty subscript is never diagnosed.
+                            if !self.shell_state.arithmetic_expansion_error.get() {
+                                self.report_bad_array_subscript(&compound_element_diagnostic_word(
+                                    inner, index, sub_end, &resolved, false,
+                                ));
+                            }
                             return Err(format!("({out})"));
                         }
                         // GNU arrayfunc.c:786-792 assign_compound_array_list:
@@ -1334,6 +1339,20 @@ impl Executor {
             tokens
         };
         let mut elements: Vec<String> = Vec::new();
+        // An arithmetic error in an element word jumps DISCARD out of
+        // expand_words_no_vars (arrayfunc.c:610) with nothing bound and no
+        // subscript diagnostic.
+        let was_arith_error = self.shell_state.arithmetic_expansion_error.get();
+        macro_rules! discard_on_arith_error {
+            () => {
+                if !was_arith_error && self.shell_state.arithmetic_expansion_error.get() {
+                    if !self.shell_state.arithmetic_nounset_error.get() {
+                        self.raise_evalerror_abort();
+                    }
+                    return Err("()".to_string());
+                }
+            };
+        }
 
         if assoc {
             // GNU kvpair_assignment_p (arrayfunc.c:665): the FIRST word
@@ -1380,6 +1399,7 @@ impl Executor {
                 // GNU arrayfunc.c:817/865: the assoc key takes one
                 // expand_subscript_string pass on the stored text.
                 let key = self.expand_subscript_string(sub);
+                discard_on_arith_error!();
                 if key.is_empty() {
                     self.report_bad_array_subscript(&compound_token_diagnostic_word(
                         token, sub_end, &key, true,
@@ -1423,6 +1443,7 @@ impl Executor {
                 // on this path).
                 let once = self.expand_subscript_string(sub);
                 let resolved = self.expand_subscript_string(&once);
+                discard_on_arith_error!();
                 if resolved.is_empty() {
                     self.report_bad_array_subscript(&compound_token_diagnostic_word(
                         token, sub_end, &resolved, false,

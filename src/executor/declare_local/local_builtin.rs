@@ -42,7 +42,7 @@ impl Executor {
         // `local -97 --help`, in scan order).
         let straight_help = cmd.words.get(1).is_some_and(|word| word == "--help");
         let region_help = local_args_request_help(&cmd.words[1..]);
-        let (status, final_args) = if straight_help
+        let (status, final_args, fatal_nounset) = if straight_help
             || (region_help && self.shell_state.function_depth != 0)
         {
             // Route straight to the core, whose BuiltinOpt emits the
@@ -79,14 +79,14 @@ impl Executor {
                 &mut written_hints,
             )?;
             diag.flush_with(|| prolog.build(&self.shell_state.env_vars));
-            (status, Vec::new())
+            (status, Vec::new(), None)
         } else if self.shell_state.function_depth == 0 {
             writeln!(
                 stderr,
                 "{}local: can only be used in a function",
                 self.diagnostic_prefix()
             )?;
-            (1, Vec::new())
+            (1, Vec::new(), None)
         } else if let Err(option) = validate_local_options(&cmd.words[1..]) {
             writeln!(
                 stderr,
@@ -94,7 +94,7 @@ impl Executor {
                 self.diagnostic_prefix()
             )?;
             writeln!(stderr, "local: usage: local [option] name[=value] ...")?;
-            (2, Vec::new())
+            (2, Vec::new(), None)
         } else if declare_has_function_option(&cmd.words[1..])
             && declare_invocation_has_operands(&cmd.words[1..])
         {
@@ -113,7 +113,7 @@ impl Executor {
             // prints the frame's locals, never function definitions.
             let status =
                 self.execute_declare_functions("local", &cmd.words[1..], &mut stdout, &mut stderr)?;
-            (status, Vec::new())
+            (status, Vec::new(), None)
         } else if declare_args_request_print(&cmd.words[1..])
             && !local_operands(&cmd.words[1..]).is_empty()
         {
@@ -122,13 +122,10 @@ impl Executor {
             // setattr.def:555 show_localname_attributes); see
             // execute_local_print_operands.
             let written_args = self.expand_declare_assignment_args(&cmd.words[1..]);
-            let args = match self.rewrite_declare_operand_subscripts(
-                &written_args,
-                &cmd.word_metadata,
-                "local",
-            ) {
-                Ok(args) => args,
-                Err(()) => return Ok(1),
+            let Ok((args, fatal_nounset)) =
+                self.rewrite_declare_operand_subscripts(&written_args, &cmd.word_metadata, "local")
+            else {
+                return Ok(1);
             };
             let mut written_hints = declare_written_operand_hints(&written_args, &args);
             let status = self.execute_local_print_operands(
@@ -137,16 +134,13 @@ impl Executor {
                 &mut stdout,
                 &mut stderr,
             )?;
-            (status, args)
+            (status, args, fatal_nounset)
         } else {
             let written_args = self.expand_declare_assignment_args(&cmd.words[1..]);
-            let mut args = match self.rewrite_declare_operand_subscripts(
-                &written_args,
-                &cmd.word_metadata,
-                "local",
-            ) {
-                Ok(args) => args,
-                Err(()) => return Ok(1),
+            let Ok((mut args, fatal_nounset)) =
+                self.rewrite_declare_operand_subscripts(&written_args, &cmd.word_metadata, "local")
+            else {
+                return Ok(1);
             };
             let mut written_hints = declare_written_operand_hints(&written_args, &args);
             // Same variables.c:2920-2944 rule as execute_declare: an
@@ -201,6 +195,10 @@ impl Executor {
             // `not a valid identifier` diagnostic, not the list branch
             // (rubash#1377).
             if !had_dash_operand && local_operands(&args).is_empty() {
+                if let Some(err) = fatal_nounset {
+                    self.write_buffered_builtin_output(cmd, &stdout, &stderr)?;
+                    return Err(err);
+                }
                 let local_names: Vec<String> = self
                     .shell_state
                     .local_var_scopes
@@ -578,7 +576,7 @@ impl Executor {
             // frame exit restores the globals as declare -g left them),
             // and the visible cells hold the outer locals again.
             self.finish_global_declare_for_local_names(global_local_values);
-            (status, args)
+            (status, args, fatal_nounset)
         };
         // Same PIPESTATUS shape transitions as execute_declare
         // (rubash#1363/#1364); the -p-rewritten listing form reports
@@ -622,6 +620,9 @@ impl Executor {
         self.sync_posix_mode_if_assignment_operands(&final_args);
         let stderr = local_stderr_from_declare(stderr);
         self.write_buffered_builtin_output(cmd, &stdout, &stderr)?;
+        if let Some(err) = fatal_nounset {
+            return Err(err);
+        }
         Ok(status)
     }
 
