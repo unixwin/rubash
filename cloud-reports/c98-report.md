@@ -26,6 +26,62 @@ B57 ["x\n", "", 0]
 B58 ["#1\na\n#2\nb\n", "", 0]
 ```
 
+## Branch results
+
+All 11 cases on `codex/c98-b54-history-help-fc` matched all three fields of the supplied 5.4-devel column. The tested code commit was `581bf0572`. A separate build of the development mirror at `f7043f64` also reproduced the 11 reference triples. The exact `fbf370326d` revision was absent from the mirror checkout.
+
+| Case | Verdict | What the probe verified |
+| --- | --- | --- |
+| F05 | implemented | `history -H` prints file entries without numbers. |
+| F06 | implemented | `history 2-1` includes both entries in descending order with their original numbers. |
+| F07 | implemented | `fc -D -e : 1` echoes the command to stderr and leaves one replayed copy. |
+| F08 | implemented | `help -L` puts the echo synopsis on its own line. |
+| B41 | implemented | A failed glob gets its own heading and diagnostic. The matching colon topic makes the command succeed. |
+| B53 | already-aligned | `history -r <(echo item)` already reads through EOF. No reader changes. |
+| B54 | implemented | The explicit missing read and directory write report their own errors. The final status is 1. |
+| B55 | implemented | An explicit read adds imported entries to the pending count. |
+| B56 | implemented | An explicit append leaves the same entries available for another append. |
+| B57 | implemented | A successful implicit write clears the pending count. |
+| B58 | implemented | Assigning `HISTFILESIZE=1` retains the preceding timestamp in the supplied file. |
+
+```text
+F05 ["hi\n", "", 0]
+F06 ["    2  b\n    1  a\n", "", 0]
+F07 ["x\n    1  echo x\n", "echo x\n", 0]
+F08 [" echo [-neE] [arg ...]\n", "", 0]
+B41 ["Shell commands matching pattern 'ZZ*':\n:: :\n", "p: line 1: help: no help topics match 'ZZ*'.\n", 0]
+B53 ["    1  item\n", "", 0]
+B54 ["", "p: line 1: history: missing: read error: No such file or directory\np: line 1: history: .: write error: Is a directory\n", 1]
+B55 ["one\n", "", 0]
+B56 ["x\n", "", 0]
+B57 ["", "", 0]
+B58 ["#2\nb\n", "", 0]
+```
+
+### Scope
+
+The changes target Rubash's own session history. The host provider and automatic startup and exit routines are unchanged. The help change applies to multi-topic searches containing globs. A single glob keeps its 5.3 heading. File error changes cover explicit noninteractive `-r` with a missing input and `-w` with a directory. The new scalar assignment hook only acts on a positive limit, an unarmed history comment character and a regular file starting with `#` and a digit. It retains one extra physical line. A plain file keeps main's behavior.
+
+## Regression checks
+
+I ran the same bounded checks on the clean base and the implementation. No existing failure set grew.
+
+| Check | Main | Branch |
+| --- | --- | --- |
+| Existing Rust tests | 485 passed, failures ∅ | 485 passed, failures ∅ |
+| New CLI tests in `tests/compat_builtins/history_help_fc.rs` | Absent | 8 passed, failures ∅ |
+| Live GNU 5.3.20 comparison, stdout differences | `builtins` 108 | `builtins` 108 |
+| Live GNU 5.3.20 comparison, stderr differences | `history` 28, `histexp` 4 | `history` 28, `histexp` 4 |
+| Live comparison, nonzero statuses or timeouts | ∅ | ∅ |
+| `run-83.sh check` differences, unified diff line counts | `history` 77, `builtins` 191 | `history` 77, `builtins` 191 |
+
+The live comparison ran `history`, `histexp` and `builtins`. Both shells returned 0 in each suite. Rubash stdout was byte-identical across revisions. Rubash stderr differed only in terminal process group numbers. The existing live differences include the two-column help listing, the executable name in non-TTY diagnostics and GNU broken-pipe messages in `histexp5.sub`. The checked-in reference comparison passed `histexp` on both revisions. Its other two diffs include platform-specific fixtures. No expected files were edited.
+
+- The Rust command used a 360-second bound on `cargo test --locked --offline -j 3 --no-fail-fast --lib`, with `--test` for `compat_builtins`, `audit_regressions`, `cli_tests`, `executor_tests`, `interactive`, `regression` and every top-level `issues_*.rs` target. Test filters were `history histfile histtime histcontrol histchars histsize help fc_ _fc ::fc`.
+- The Linux runs used temporary copies of `scripts/true-baseline.sh` (40 seconds per suite) and `tests/gnu-compat/run-83.sh check` (45 seconds per suite) with native binary and helper paths, an isolated TMPDIR and no Windows shell root. The Linux build of the `zecho` helper needed a mutable local buffer in a temporary copy. All 26 helper comparisons passed on each run. These harness changes stayed under `target/issue-suites/results/c98/`.
+- I repeated all 11 branch probes as script files. The results were identical to the command-string runs. I also compared 22 neighboring cases against the saved main binary, covering ordinary help, history counts and deletions, file operations, plain files and fc without `-D`. All 22 triples were unchanged.
+- `python3 scripts/check-rustfmt.py` checked 39 targets. `git diff --check` found no whitespace errors.
+
 ## Behavioral references
 
 The first references below are relative to `third_party/bash/` at `9c465866`. Development line numbers refer to the [public mirror at f7043f64](https://github.com/bash-collection/bash/tree/f7043f647e84a9642ff03d001062f47e53f631bb) containing the cited changes. The ledger supplies the acceptance bytes.
