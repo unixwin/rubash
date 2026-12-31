@@ -80,17 +80,52 @@ pub(super) fn expand_multi_globstar<S: BuildHasher>(
         }
         return expanded;
     }
-    let base = if absolute { "/" } else { "." };
-    // G-02: a relative multi-globstar walk roots at the session cwd.
-    let physical_base = if absolute {
-        shell_path_to_windows(base, env_vars)
+    // rubash#5592: resolve any contiguous literal prefix before the first
+    // glob / `**` segment directly via `dequote_pathname` + `anchored_physical`
+    // instead of enumerating from `/` or `.`. Listing `/` misses Windows drive
+    // roots (`/c/...`, `C:/...`), and component-by-component directory scans
+    // also fail on dotdir, symlink, or unreadable-parent literal prefixes.
+    let extglob = shopt_enabled(env_vars, "extglob");
+    let literal_prefix_len = segments
+        .iter()
+        .take_while(|segment| {
+            **segment != "**" && (segment.is_empty() || !unquoted_glob_pattern_p(segment, extglob))
+        })
+        .count();
+    let mut start_index = 0usize;
+    let mut base_owned: Option<String> = None;
+    let mut physical_base = if absolute {
+        shell_path_to_windows("/", env_vars)
     } else {
         cwd.to_path_buf()
     };
+    if literal_prefix_len > 0 {
+        let joined = segments[..literal_prefix_len]
+            .iter()
+            .map(|segment| dequote_pathname(segment))
+            .collect::<Vec<_>>()
+            .join("/");
+        let candidate_logical = if absolute {
+            format!("/{joined}")
+        } else {
+            joined
+        };
+        let candidate_physical = anchored_physical(&candidate_logical, env_vars, cwd);
+        if candidate_physical.is_dir() {
+            start_index = literal_prefix_len;
+            base_owned = Some(candidate_logical);
+            physical_base = candidate_physical;
+        } else if !nocaseglob {
+            return unmatched_expansion(word, nullglob, failglob);
+        }
+    }
+    let base = base_owned
+        .as_deref()
+        .unwrap_or(if absolute { "/" } else { "." });
     let mut matches = Vec::new();
     collect_multi_globstar_paths(
         &segments,
-        0,
+        start_index,
         base,
         &physical_base,
         dirs_only,
