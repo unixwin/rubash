@@ -1,0 +1,150 @@
+## main / fuzzfix3_trap_subshell_signal_exit
+
+running 3 tests
+test signals_that_run_no_exit_trap ... ok
+test the_exit_trap_cannot_change_the_signal_status ... FAILED
+test the_exit_trap_runs_before_a_signal_death ... FAILED
+
+failures:
+
+---- the_exit_trap_cannot_change_the_signal_status stdout ----
+
+thread 'the_exit_trap_cannot_change_the_signal_status' (9383) panicked at tests/fuzzfix3_trap_subshell_signal_exit.rs:15:5:
+assertion `left == right` failed: script: (trap 'echo X; exit 3' EXIT; kill -TERM $BASHPID); echo $?
+stderr: Terminated                 ( trap 'echo X; exit 3' EXIT; kill -TERM $BASHPID )
+
+  left: "143\n"
+ right: "X\n143\n"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- the_exit_trap_runs_before_a_signal_death stdout ----
+
+thread 'the_exit_trap_runs_before_a_signal_death' (9388) panicked at tests/fuzzfix3_trap_subshell_signal_exit.rs:15:5:
+assertion `left == right` failed: script: (trap 'echo X $?' EXIT; false; kill -HUP $BASHPID; echo no); echo rc=$?
+stderr: /workspace/scratch/verify5516-main/target/debug/rubash: line 1: 9392 Hangup                     ( trap 'echo X $?' EXIT; false; kill -HUP $BASHPID; echo no )
+
+  left: "rc=129\n"
+ right: "X 0\nrc=129\n"
+
+
+failures:
+    the_exit_trap_cannot_change_the_signal_status
+    the_exit_trap_runs_before_a_signal_death
+
+test result: FAILED. 1 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.46s
+
+error: test failed, to rerun pass `--test fuzzfix3_trap_subshell_signal_exit`
+
+## main / related tests (filtered)
+
+running 7 tests
+test issue70_subshell_trap_regressions::command_substitution_exit_trap_unchanged ... ok
+test issue70_subshell_trap_regressions::parent_exit_trap_does_not_fire_inside_subshell ... ok
+test issue70_subshell_trap_regressions::subshell_exit_trap_action_exit_replaces_status ... ok
+test issue70_subshell_trap_regressions::subshell_exit_trap_fires_after_body ... ok
+test issue70_subshell_trap_regressions::subshell_exit_trap_fires_without_other_body_output ... ok
+test issue70_subshell_trap_regressions::subshell_exit_trap_sees_subshell_variables ... ok
+test issue70_subshell_trap_regressions::subshell_status_preserved_by_default_trap ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 1383 filtered out; finished in 0.33s
+
+     Running tests/issues_1000_1299.rs (target/debug/build/rubash/4648410789d3582f/out/issues_1000_1299-4648410789d3582f)
+
+running 2 tests
+test issue1461_bashpid_subshell_regressions::killing_bashpid_in_subshell_spares_main_shell ... ok
+test issue1493_subshell_signal_notice_regressions::subshell_signal_death_is_noticed ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 1318 filtered out; finished in 0.08s
+
+     Running tests/issues_1500_1699.rs (target/debug/build/rubash/de19436e890d4a72/out/issues_1500_1699-de19436e890d4a72)
+
+running 7 tests
+test issue1654_subshell_trap_leak_regressions::issue1654_exit_trap_runs_on_parent_signal_death ... ok
+test issue1654_subshell_trap_leak_regressions::issue1654_nested_frames_continue_then_parent_dies ... ok
+test issue1654_subshell_trap_leak_regressions::issue1654_parent_ignore_drops_the_delivery ... ok
+test issue1654_subshell_trap_leak_regressions::issue1654_parent_trap_runs_after_subshell_completes ... ok
+test issue1654_subshell_trap_leak_regressions::issue1654_plain_self_kill_control_unchanged ... ok
+test issue1654_subshell_trap_leak_regressions::issue1654_subshell_catch_trap_does_not_consume_parent_delivery ... ok
+test issue1654_subshell_trap_leak_regressions::issue1654_subshell_ignore_does_not_shield_parent_from_term ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 1469 filtered out; finished in 0.13s
+
+## parent / fuzzfix3_trap_subshell_signal_exit
+
+running 3 tests
+test signals_that_run_no_exit_trap ... ok
+test the_exit_trap_cannot_change_the_signal_status ... FAILED
+test the_exit_trap_runs_before_a_signal_death ... FAILED
+
+failures:
+
+---- the_exit_trap_cannot_change_the_signal_status stdout ----
+
+thread 'the_exit_trap_cannot_change_the_signal_status' (10665) panicked at tests/fuzzfix3_trap_subshell_signal_exit.rs:15:5:
+assertion `left == right` failed: script: (trap 'echo X; exit 3' EXIT; kill -TERM $BASHPID); echo $?
+stderr: Terminated                 ( trap 'echo X; exit 3' EXIT; kill -TERM $BASHPID )
+
+  left: "143\n"
+ right: "X\n143\n"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- the_exit_trap_runs_before_a_signal_death stdout ----
+
+thread 'the_exit_trap_runs_before_a_signal_death' (10668) panicked at tests/fuzzfix3_trap_subshell_signal_exit.rs:15:5:
+assertion `left == right` failed: script: (trap 'echo X $?' EXIT; false; kill -HUP $BASHPID; echo no); echo rc=$?
+stderr: /workspace/scratch/verify5516-parent/target/debug/rubash: line 1: 10670 Hangup                     ( trap 'echo X $?' EXIT; false; kill -HUP $BASHPID; echo no )
+
+  left: "rc=129\n"
+ right: "X 0\nrc=129\n"
+
+
+failures:
+    the_exit_trap_cannot_change_the_signal_status
+    the_exit_trap_runs_before_a_signal_death
+
+test result: FAILED. 1 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+
+error: test failed, to rerun pass `--test fuzzfix3_trap_subshell_signal_exit`
+
+## head / fuzzfix3_trap_subshell_signal_exit
+
+running 3 tests
+test signals_that_run_no_exit_trap ... ok
+test the_exit_trap_cannot_change_the_signal_status ... ok
+test the_exit_trap_runs_before_a_signal_death ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.28s
+
+## head / related tests (filtered)
+
+running 7 tests
+test issue70_subshell_trap_regressions::command_substitution_exit_trap_unchanged ... ok
+test issue70_subshell_trap_regressions::parent_exit_trap_does_not_fire_inside_subshell ... ok
+test issue70_subshell_trap_regressions::subshell_exit_trap_action_exit_replaces_status ... ok
+test issue70_subshell_trap_regressions::subshell_exit_trap_fires_after_body ... ok
+test issue70_subshell_trap_regressions::subshell_exit_trap_fires_without_other_body_output ... ok
+test issue70_subshell_trap_regressions::subshell_exit_trap_sees_subshell_variables ... ok
+test issue70_subshell_trap_regressions::subshell_status_preserved_by_default_trap ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 1383 filtered out; finished in 0.14s
+
+     Running tests/issues_1000_1299.rs (target/debug/build/rubash/4648410789d3582f/out/issues_1000_1299-4648410789d3582f)
+
+running 2 tests
+test issue1461_bashpid_subshell_regressions::killing_bashpid_in_subshell_spares_main_shell ... ok
+test issue1493_subshell_signal_notice_regressions::subshell_signal_death_is_noticed ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 1318 filtered out; finished in 0.02s
+
+     Running tests/issues_1500_1699.rs (target/debug/build/rubash/de19436e890d4a72/out/issues_1500_1699-de19436e890d4a72)
+
+running 7 tests
+test issue1654_subshell_trap_leak_regressions::issue1654_exit_trap_runs_on_parent_signal_death ... ok
+test issue1654_subshell_trap_leak_regressions::issue1654_nested_frames_continue_then_parent_dies ... ok
+test issue1654_subshell_trap_leak_regressions::issue1654_parent_ignore_drops_the_delivery ... ok
+test issue1654_subshell_trap_leak_regressions::issue1654_parent_trap_runs_after_subshell_completes ... ok
+test issue1654_subshell_trap_leak_regressions::issue1654_plain_self_kill_control_unchanged ... ok
+test issue1654_subshell_trap_leak_regressions::issue1654_subshell_catch_trap_does_not_consume_parent_delivery ... ok
+test issue1654_subshell_trap_leak_regressions::issue1654_subshell_ignore_does_not_shield_parent_from_term ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 1469 filtered out; finished in 0.10s

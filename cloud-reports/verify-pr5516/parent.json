@@ -1,0 +1,107 @@
+{
+  "g01-kill": {
+    "stdout": "parent=137\n",
+    "stderr": "g01-kill.sh: line 2: 10542 Killed                     ( trap 'echo unexpected' EXIT; kill -KILL \"$BASHPID\" )\n",
+    "status": 0
+  },
+  "g02-quit": {
+    "stdout": "parent=131\n",
+    "stderr": "g02-quit.sh: line 2: 10544 Quit                       ( trap 'echo unexpected' EXIT; kill -QUIT \"$BASHPID\" )\n",
+    "status": 0
+  },
+  "n01-explicit-exit": {
+    "stdout": "regular=143\nparent=3\n",
+    "stderr": "",
+    "status": 0
+  },
+  "n02-ignore": {
+    "stdout": "alive=0\ncleanup=6\nparent=6\n",
+    "stderr": "",
+    "status": 0
+  },
+  "n03-handle": {
+    "stdout": "caught=0\nalive\ncleanup=4\nparent=4\n",
+    "stderr": "",
+    "status": 0
+  },
+  "n04-clear": {
+    "stdout": "parent=143\n",
+    "stderr": "Terminated                 ( trap 'echo stale' EXIT; trap - EXIT; kill -TERM \"$BASHPID\"; echo unreachable )\n",
+    "status": 0
+  },
+  "n05-parent-only": {
+    "stdout": "parent=129\nouter=0\n",
+    "stderr": "n05-parent-only.sh: line 3: 10554 Hangup                     ( kill -HUP \"$BASHPID\" )\n",
+    "status": 0
+  },
+  "n06-prof": {
+    "stdout": "parent=155\n",
+    "stderr": "n06-prof.sh: line 2: 10556 Profiling timer expired    ( trap 'echo prof=$?' EXIT; kill -PROF \"$BASHPID\"; echo unreachable )\n",
+    "status": 0
+  },
+  "n07-stkflt": {
+    "stdout": "parent=144\n",
+    "stderr": "n07-stkflt.sh: line 2: 10558 Stack fault                ( trap 'echo stkflt=$?' EXIT; kill -STKFLT \"$BASHPID\"; echo unreachable )\n",
+    "status": 0
+  },
+  "p01-term": {
+    "stdout": "143\n",
+    "stderr": "Terminated                 ( trap 'echo X' EXIT; kill -TERM $BASHPID )\n",
+    "status": 0
+  },
+  "p02-hup": {
+    "stdout": "parent=129\n",
+    "stderr": "p02-hup.sh: line 2: 10562 Hangup                     ( trap 'echo hup=$?' EXIT; false; kill -HUP \"$BASHPID\"; echo unreachable )\n",
+    "status": 0
+  },
+  "p03-int": {
+    "stdout": "parent=130\n",
+    "stderr": "",
+    "status": 0
+  },
+  "p04-usr1-exit": {
+    "stdout": "parent=138\n",
+    "stderr": "p04-usr1-exit.sh: line 2: 10566 User defined signal 1      ( trap 'echo usr1=$?; exit 3' EXIT; kill -USR1 \"$BASHPID\" )\n",
+    "status": 0
+  },
+  "p05-term-return": {
+    "stdout": "function=143\nparent=0\n",
+    "stderr": "Terminated                 ( trap 'echo term=$?; return 7' EXIT; kill -TERM \"$BASHPID\" )\n",
+    "status": 0
+  },
+  "p06-term-scope": {
+    "stdout": "outer saw=143\nouter exit=0\n",
+    "stderr": "Terminated                 ( tag=inner; trap 'echo \"$tag exit=$?\"' EXIT; kill -TERM \"$BASHPID\"; echo unreachable )\n",
+    "status": 0
+  },
+  "p07-usr2-redirect": {
+    "stdout": "parent=140\n",
+    "stderr": "body\np07-usr2-redirect.sh: line 2: 10572 User defined signal 2      ( trap 'echo cleanup=$?' EXIT; echo body; kill -USR2 \"$BASHPID\" ) 1>&2\n",
+    "status": 0
+  },
+  "p08-alrm": {
+    "stdout": "parent=142\n",
+    "stderr": "p08-alrm.sh: line 2: 10574 Alarm clock                ( trap 'echo alarm=$?' EXIT; kill -ALRM \"$BASHPID\"; echo unreachable )\n",
+    "status": 142
+  },
+  "p09-pipe": {
+    "stdout": "parent=141\n",
+    "stderr": "",
+    "status": 0
+  },
+  "p10-nested": {
+    "stdout": "observed=143\nouter=8\nparent=8\n",
+    "stderr": "Terminated                 ( trap 'echo inner=$?' EXIT; kill -15 \"$BASHPID\" )\n",
+    "status": 0
+  },
+  "p11-return-tail": {
+    "stdout": "function=143\nparent=0\n",
+    "stderr": "Terminated                 ( trap 'echo before=$?; return 7; echo after=$?' EXIT; kill -TERM \"$BASHPID\" )\n",
+    "status": 0
+  },
+  "p12-nounset": {
+    "stdout": "parent=143\n",
+    "stderr": "Terminated                 ( set -u; trap 'echo start=$?; echo \"$missing\"; echo unreachable' EXIT; kill -TERM \"$BASHPID\" )\n",
+    "status": 0
+  }
+}
