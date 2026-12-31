@@ -23,11 +23,11 @@ CASES = {
 }
 DATES = "".join(datetime.datetime.fromtimestamp(i, datetime.timezone.utc)
                 .strftime("%Y-%m-%dT%H:%M:%S") for i in range(1700000000, 1700000064))
-CASES.update(dates=DATES, **{"dates-empty": DATES})
+CASES.update({"dates": DATES, "dates-empty": DATES})
 # Only the last assignment, array length and a non-target cell are printed.
 BIND = {"scalar": "", "index8": "8 0 ", "index256": "256 0 ", "assoc": "2 keep "}
 COUNTS = dict.fromkeys([*CASES, *BIND], 40000)
-COUNTS.update(argv=2048, reuse=2048, lines=2048, dates=1024, **{"dates-empty": 1024})
+COUNTS.update({"argv": 2048, "reuse": 2048, "lines": 2048, "dates": 1024, "dates-empty": 1024})
 
 
 def expected(case, n):
@@ -58,10 +58,14 @@ def run(shell, case, n, verify=False):
 
 def summarize(report):
     print(report["comparison"])
-    print("case         calls   rubash ms    bash ms   ratio")
+    print("case         calls   rubash ms    bash ms   ratio    MAD ms (R, B)")
     for case, row in report["cases"].items():
-        r, b = (statistics.median(row[key]) / 1e6 for key in ("rubash", "bash"))
-        print(f"{case:11} {row['n']:6} {r:11.3f} {b:10.3f} {r/b:7.2f}x")
+        timings = [row["rubash"], row["bash"]]
+        r, b = map(statistics.median, timings)
+        dr, db = (statistics.median(abs(x - m) for x in samples)
+                  for samples, m in zip(timings, (r, b)))
+        print(f"{case:11} {row['n']:6} {r/1e6:11.3f} {b/1e6:10.3f} {r/b:7.2f}x"
+              f"   {dr/1e6:7.3f} {db/1e6:7.3f}")
 
 
 def main():
@@ -76,12 +80,16 @@ def main():
     if args.rounds < 5:
         parser.error("use at least five rounds")
     versions = {k: subprocess.check_output([path, "--version"], env=environment(""),
-                                           text=True).splitlines()[0]
+                                           text=True).splitlines()
                 for k, path in SHELLS.items()}
+    # Rubash's first line is a compatibility banner. Record its actual build stamp.
+    stamp = next((line for line in versions["rubash"] if line.startswith("build: ")), "")
+    if not stamp.endswith("(release)"):
+        parser.error("expected a release rubash with build provenance")
     rows = {case: {"n": n, "rubash": [], "bash": []} for case, n in COUNTS.items()}
     report = {
-        "comparison": "UNCALIBRATED vs " + versions["bash"],
-        "rubash": versions["rubash"], "affinity": sorted(os.sched_getaffinity(0)),
+        "comparison": "UNCALIBRATED vs " + versions["bash"][0],
+        "rubash": stamp, "affinity": sorted(os.sched_getaffinity(0)),
         "sha256": {k: hashlib.sha256(path.read_bytes()).hexdigest()
                    for k, path in {**SHELLS, "workload": SCRIPT}.items()},
         "units": "wall ns per process, chronological by round", "cases": rows,
