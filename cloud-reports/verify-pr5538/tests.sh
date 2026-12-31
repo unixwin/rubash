@@ -2,6 +2,8 @@
 # Run from the root of the revision under test. Keep going after a failed group.
 set -eu
 unset BASH_ENV WINUXSH_ROOT
+# On a fresh target, child launches from --lib can fall back to libtest itself.
+timeout -k 10s 300s cargo build --locked --bin rubash
 failed=0
 run_group() {
     printf '\n$ cargo test --locked %s\n' "$*"
