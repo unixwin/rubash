@@ -1,4 +1,4 @@
-# Keep the case attribute while unsetting and rebinding in a function
+# Inspect case attributes after unset and rebind inside a function
 f() {
   typeset -u lab=on
   unset lab
