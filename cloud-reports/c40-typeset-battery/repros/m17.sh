@@ -1,0 +1,1 @@
+declare -aA a
