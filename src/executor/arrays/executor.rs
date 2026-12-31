@@ -1483,19 +1483,7 @@ impl Executor {
                 // removal on `${!#}`, never a name list (rubash#3784).
                 .filter(|prefix| !prefix.is_empty() && is_shell_name(prefix))
             {
-                let mut names = self
-                    .shell_state
-                    .env_vars
-                    .keys()
-                    .map(String::as_str)
-                    // GNU param_expand lists shell_variables only; invalid-name
-                    // environment entries live in the invisible invalid_env
-                    // table (variables.c:3307) and never match (issue #102).
-                    .filter(|name| is_shell_name(name) && name.starts_with(prefix))
-                    .map(str::to_string)
-                    .collect::<Vec<_>>();
-                names.sort_unstable();
-                return Some(names);
+                return Some(self.variable_names_matching_prefix(prefix));
             }
         }
         if quoted_array_word {
@@ -1507,16 +1495,7 @@ impl Executor {
                 // suffix removal, not `${!prefix*}` (rubash#3784).
                 .filter(|prefix| !prefix.is_empty() && is_shell_name(prefix))
             {
-                let mut names = self
-                    .shell_state
-                    .env_vars
-                    .keys()
-                    .map(String::as_str)
-                    // Same invalid_env exclusion as the @ form above (issue #102).
-                    .filter(|name| is_shell_name(name) && name.starts_with(prefix))
-                    .map(str::to_string)
-                    .collect::<Vec<_>>();
-                names.sort_unstable();
+                let names = self.variable_names_matching_prefix(prefix);
                 return Some(vec![names.join(&self.ifs_first_char_separator())]);
             }
             if let Some(name) = word

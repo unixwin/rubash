@@ -262,15 +262,8 @@ impl Executor {
                 // identifiers, so the quoted fan-out and the unquoted
                 // join-then-split coincide; this arm serves both.
                 changed = true;
-                let mut names: Vec<&str> = self
-                    .shell_state
-                    .env_vars
-                    .keys()
-                    .map(String::as_str)
-                    .filter(|name| is_shell_name(name) && name.starts_with(prefix))
-                    .collect();
-                names.sort_unstable();
-                values.extend(names.iter().map(|name| store!(*name)));
+                let names = self.variable_names_matching_prefix(prefix);
+                values.extend(names.iter().map(|name| store!(name.as_str())));
             } else if let Some((array_name, at_list_quoted)) = token
                 .strip_prefix(STORAGE_WORD_PREFIX)
                 .and_then(whole_word_braced_parameter_body)

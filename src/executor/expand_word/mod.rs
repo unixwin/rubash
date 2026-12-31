@@ -581,16 +581,7 @@ impl Executor {
         if let Some(rest) = name.strip_prefix('!') {
             if let Some(prefix) = rest.strip_suffix(['@', '*']) {
                 if !prefix.is_empty() && is_shell_name(prefix) {
-                    let mut names: Vec<String> = self
-                        .shell_state
-                        .env_vars
-                        .keys()
-                        .filter(|candidate| {
-                            is_shell_name(candidate) && candidate.starts_with(prefix)
-                        })
-                        .cloned()
-                        .collect();
-                    names.sort_unstable();
+                    let names = self.variable_names_matching_prefix(prefix);
                     let separator = if rest.ends_with('*') {
                         self.ifs_first_char_separator()
                     } else {

@@ -229,17 +229,7 @@ impl Executor {
                 )
             }
             GluedListKind::IndirectNames(prefix) => {
-                // GNU subst.c:9978-10007: all_variables_matching_prefix
-                // in sort_variables (strcmp) order.
-                let mut names: Vec<&str> = self
-                    .shell_state
-                    .env_vars
-                    .keys()
-                    .map(String::as_str)
-                    .filter(|name| is_shell_name(name) && name.starts_with(prefix.as_str()))
-                    .collect();
-                names.sort_unstable();
-                Some(names.iter().map(|name| name.to_string()).collect())
+                Some(self.variable_names_matching_prefix(prefix.as_str()))
             }
         }
     }

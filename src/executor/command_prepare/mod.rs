@@ -4169,17 +4169,7 @@ impl Executor {
             {
                 if let Some(prefix) = body.strip_suffix('@') {
                     if !prefix.is_empty() && is_shell_name(prefix) {
-                        let mut names: Vec<String> = self
-                            .shell_state
-                            .env_vars
-                            .keys()
-                            .filter(|name| is_shell_name(name) && name.starts_with(prefix))
-                            .cloned()
-                            .collect();
-                        // all_variables_matching_prefix -> vapply ->
-                        // sort_variables: strcmp order (variables.c:4250).
-                        names.sort_unstable();
-                        return names;
+                        return self.variable_names_matching_prefix(prefix);
                     }
                 }
             }
