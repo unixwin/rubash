@@ -40,8 +40,8 @@ impl Executor {
         // prologue arms expand with no nounset gate, so report before
         // any procsub materialization or create side effect and unwind
         // as ExitCode(1), the same fatal the brace gate returns.
-        if self.compound_redirect_nounset_fatal(cmd)? {
-            return Err(ExecuteError::ExitCode(1));
+        if self.compound_redirect_rejected(cmd)? {
+            return Ok(());
         }
 
         // rubash#2246: GNU walks the stored tree by pointer and binds
@@ -113,8 +113,8 @@ impl Executor {
         // rubash#3454: same `set -u` unbound-target gate as `if` —
         // `while/until ... done > $nope` aborts in GNU's compound
         // do_redirections before any expansion side effect.
-        if self.compound_redirect_nounset_fatal(cmd)? {
-            return Err(ExecuteError::ExitCode(1));
+        if self.compound_redirect_rejected(cmd)? {
+            return Ok(());
         }
         // rubash#2246: same borrow conversion as the if wrapper —
         // cmd.clone() + loop_command.clone() existed only for the

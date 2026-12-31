@@ -267,6 +267,23 @@ impl Executor {
             || cmd.append.is_some()
             || cmd.redirect_err.is_some()
             || cmd.redirect_err_append.is_some();
+        // GNU execute_cmd.c:1759-1762: the forked child's do_redirections
+        // fails the whole subshell with status 1 before its body.
+        let undoable_walk = false;
+        let gate = self.walk_compound_redirect_gate(cmd, undoable_walk);
+        let rejected = !matches!(gate, Ok(None));
+        if rejected {
+            if matches!(gate, Ok(Some(_))) {
+                self.note_compound_redirect_failure();
+            }
+            self.restore_flat_subshell(saved_state);
+            self.fd_table = saved_fd_table;
+            self.command_expansion_failed.set(saved_expansion_failed);
+            self.exec_replaced = saved_exec_replaced;
+            gate?;
+            self.exit_code = 1;
+            return Ok(());
+        }
         if prepare_needed {
             let stdio_redirect_cmd = subshell_stdio_redirect_cmd(redirect_cmd);
             // rubash#846 (GNU execute_cmd.c:1759-1762): the subshell's own
