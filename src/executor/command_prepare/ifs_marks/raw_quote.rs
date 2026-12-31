@@ -668,12 +668,15 @@ fn try_mark_quoted_ifs_fast(
         return None;
     }
 
-    // Only shortcut literal bytes that both quote modes copy unchanged.
-    // Raw equality alone cannot prove this for carrier bytes or shell syntax.
+    // Only shortcut literal bytes that the active quote mode copies unchanged.
+    // Raw equality alone cannot prove this for carrier bytes or shell syntax,
+    // and double quotes cook `'-'` with CTLESC (remove_double_quoted_into_cursor).
     if cooked_with_marks == inner
-        && inner_bytes
-            .iter()
-            .all(|&b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.' | b'/'))
+        && inner_bytes.iter().all(|&b| {
+            b.is_ascii_alphanumeric()
+                || matches!(b, b'_' | b'.' | b'/')
+                || (first == b'\'' && b == b'-')
+        })
         && !ifs.as_bytes().iter().any(|b| inner_bytes.contains(b))
     {
         return Some((cooked_with_marks.to_string(), true));
