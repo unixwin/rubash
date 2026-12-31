@@ -7,3 +7,6 @@ mod redir_fast_lanes;
 
 #[path = "compat_redir/redir_exec_parked_fd.rs"]
 mod redir_exec_parked_fd;
+
+#[path = "compat_redir/redir_compound_readwrite.rs"]
+mod redir_compound_readwrite;

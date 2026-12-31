@@ -227,8 +227,7 @@ impl Executor {
     /// shared-offset descriptor semantics (rubash#260; see
     /// with_command_input_redirects_inner). Everything else — process
     /// substitutions, /dev-fd aliases, /proc synthetic files,
-    /// /dev/null, missing files, directories, `<>` read-write opens —
-    /// returns None and keeps the FUNCTION_STDIN text-mirror transport.
+    /// /dev/null, missing files, directories — returns None and keeps the FUNCTION_STDIN text-mirror transport.
     /// The distinction is load-bearing for FIFOs (rubash#1861): the
     /// mirror's fs::read_to_string (loop_redirect_input) reads a FIFO
     /// to EOF before the body runs — the bind stalls until the writer
@@ -238,6 +237,10 @@ impl Executor {
     /// seekable disk files take the buffered + rewind path), so the
     /// stream is consumed exactly as GNU's unbuffered pipe reads are
     /// (read.def keeps pipes unbuffered for the same reason).
+    ///
+    /// A `<> file` source is the same single open made O_RDWR
+    /// (redir.c:924 r_input_output, opened by redir_open); the caller
+    /// installs the returned descriptor on both arms of fd 0.
     pub(super) fn compound_fd0_stream_file(&mut self, cmd: &CommandNode) -> Option<Rc<FileFd>> {
         if std::env::var_os("RB_721").is_some() {
             eprintln!(
@@ -255,7 +258,8 @@ impl Executor {
         if redirect.fd.unwrap_or(0) != 0 || redirect.fd_var.is_some() {
             return None;
         }
-        if redirect.kind != crate::parser::RedirectKind::Input {
+        let readwrite = redirect.kind == crate::parser::RedirectKind::ReadWrite;
+        if !readwrite && redirect.kind != crate::parser::RedirectKind::Input {
             return None;
         }
         if redirect.target.starts_with("<(") {
@@ -342,18 +346,28 @@ impl Executor {
                     if !is_stream {
                         return None;
                     }
+                    let access = if readwrite {
+                        libc::O_RDWR
+                    } else {
+                        libc::O_RDONLY
+                    };
                     return self
-                        .open_via_cwd_anchor(&fs_operand, libc::O_RDONLY, 0)
+                        .open_via_cwd_anchor(&fs_operand, access, 0)
                         .and_then(|result| result.ok())
                         .map(|file| FileFd::from_file(file, path));
                 }
             }
         }
-        if !std::fs::metadata(&path)
-            .map(|meta| Self::compound_fd0_stream_source(&meta))
-            .unwrap_or(false)
-        {
+        let is_stream = match std::fs::metadata(&path) {
+            Ok(meta) => Self::compound_fd0_stream_source(&meta),
+            // `<>` creates a missing file (make_cmd.c O_RDWR|O_CREAT).
+            Err(error) => readwrite && error.kind() == std::io::ErrorKind::NotFound,
+        };
+        if !is_stream {
             return None;
+        }
+        if readwrite {
+            return FileFd::open_readwrite(path).ok();
         }
         FileFd::open_read(path).ok()
     }
