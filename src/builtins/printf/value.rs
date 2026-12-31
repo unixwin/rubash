@@ -390,6 +390,37 @@ fn format_integer<'a>(
     spec: &FormatSpec,
     scratch: &'a mut [u8; 64],
 ) -> Cow<'a, str> {
+    // Fast path for unpadded, unprefixed plain integer conversions (%d, %i, %u, %x, %X, %o).
+    if spec.width.is_none()
+        && spec.precision.is_none()
+        && !spec.explicit_sign
+        && !spec.leading_space_sign
+        && !spec.alternate_form
+    {
+        const LOWER: &[u8; 16] = b"0123456789abcdef";
+        const UPPER: &[u8; 16] = b"0123456789ABCDEF";
+        let (radix, table) = match spec.specifier {
+            'x' => (16u64, LOWER),
+            'X' => (16u64, UPPER),
+            'o' => (8u64, LOWER),
+            _ => (10u64, LOWER),
+        };
+        if magnitude == 0 {
+            return Cow::Borrowed("0");
+        }
+        let mut pos = scratch.len();
+        let mut v = magnitude;
+        while v > 0 {
+            pos -= 1;
+            scratch[pos] = table[(v % radix) as usize];
+            v /= radix;
+        }
+        if negative && matches!(spec.specifier, 'd' | 'i') {
+            pos -= 1;
+            scratch[pos] = b'-';
+        }
+        return Cow::Borrowed(std::str::from_utf8(&scratch[pos..]).unwrap_or("0"));
+    }
     let mut buf = [0u8; 32];
     let digits = if magnitude == 0 && spec.precision == Some(0) {
         ""

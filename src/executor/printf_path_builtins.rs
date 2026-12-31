@@ -152,6 +152,99 @@ impl Executor {
             return Ok(status);
         }
 
+        // Direct-stdout fast lane for non-`-v`, non-`--help` `printf`:
+        // bypasses `OrderedOutputLog`, chunk cloning, and redirect-router
+        // state cloning when stdout is error-free and either redirect-free
+        // with an open stdout/file endpoint, or a single literal `>/dev/null`
+        // or `>&N` file-backed dup. On any diagnostic or write failure, the
+        // already-rendered result is replayed through `OrderedOutputLog`
+        // without re-executing `printf` (preserving `%n` side effects).
+        #[cfg(any(test, debug_assertions))]
+        let write_fault_armed = crate::fault_injection::write_fault_armed();
+        #[cfg(not(any(test, debug_assertions)))]
+        let write_fault_armed = false;
+        if !saw_v_option && !saw_help_option && !write_fault_armed {
+            let direct_default_stdout = no_redirects
+                && match self.fd_table.entries.get(&1) {
+                    None => true,
+                    Some(entry) => {
+                        !entry.closed
+                            && matches!(
+                                entry.write.as_ref(),
+                                Some(
+                                    crate::executor::fd_table::FdWriteEndpoint::Stdout
+                                        | crate::executor::fd_table::FdWriteEndpoint::File(_)
+                                )
+                            )
+                    }
+                };
+            let fast_path = if direct_default_stdout {
+                None
+            } else {
+                self.classify_buffered_stdout_fast_path(cmd)
+            };
+            if direct_default_stdout || fast_path.is_some() {
+                let mut rendered = crate::builtins::printf::render_direct_stdout_and_store(
+                    words,
+                    &mut self.shell_state.env_vars,
+                    Some(&mut self.shell_state.variables),
+                );
+                let status = rendered.status;
+                if !rendered.has_error {
+                    let direct_ok = if direct_default_stdout {
+                        if rendered.bytes.is_empty() {
+                            Ok(true)
+                        } else {
+                            match self.write_default_stdout(&rendered.bytes) {
+                                Ok(()) => Ok(true),
+                                Err(ExecuteError::BrokenPipe) => Err(ExecuteError::BrokenPipe),
+                                Err(_) => Ok(false),
+                            }
+                        }
+                    } else {
+                        match fast_path {
+                            Some(super::trap_stack_builtins::BufferedStdoutFastPath::DevNull) => {
+                                Ok(true)
+                            }
+                            Some(super::trap_stack_builtins::BufferedStdoutFastPath::DupFile(
+                                file_fd,
+                            )) => {
+                                if rendered.bytes.is_empty()
+                                    || crate::fd::write_all(file_fd.handle, &rendered.bytes).is_ok()
+                                {
+                                    Ok(true)
+                                } else {
+                                    Ok(false)
+                                }
+                            }
+                            None => Ok(false),
+                        }
+                    }?;
+                    if direct_ok {
+                        crate::builtins::printf::recycle_stream_bytes_buf(std::mem::take(
+                            &mut rendered.bytes,
+                        ));
+                        self.last_builtin_write_failed.set(false);
+                        return Ok(status);
+                    }
+                }
+                let mut log = super::trap_stack_builtins::OrderedOutputLog::new();
+                log.mark_stdout_final_bytes();
+                let mut pass_boundary = log.pass_boundary_writer();
+                crate::builtins::printf::flush_rendered_to_io(
+                    &rendered,
+                    &mut log.stdout_writer(),
+                    &mut log.stderr_writer(),
+                    Some(&mut pass_boundary),
+                )?;
+                self.write_buffered_builtin_output_chunks(cmd, &log)?;
+                if self.take_builtin_write_failed() {
+                    return Ok(1);
+                }
+                return Ok(status);
+            }
+        }
+
         // rubash#3324: run against the ordered log (#2699) and route
         // the chunks in production order — GNU line-buffers stdout
         // (shell.c:1921-1922 sh_setlinebuf), so a conversion
