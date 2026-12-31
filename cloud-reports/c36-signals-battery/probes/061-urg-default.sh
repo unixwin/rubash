@@ -1,0 +1,2 @@
+kill -URG $$
+echo live-$?
