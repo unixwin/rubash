@@ -101,7 +101,7 @@ impl Executor {
                             self.diagnostic_prefix()
                         );
                         let _ = writeln!(stderr, "{READ_USAGE}");
-                        return Err(self.finish_read_error(cmd, &stderr, 2));
+                        return Err(self.finish_read_error(cmd, stderr, 2));
                     };
                     if is_shell_name(name) {
                         array_name = Some(
@@ -138,7 +138,7 @@ impl Executor {
                             self.diagnostic_prefix()
                         );
                         let _ = writeln!(stderr, "{READ_USAGE}");
-                        return Err(self.finish_read_error(cmd, &stderr, 2));
+                        return Err(self.finish_read_error(cmd, stderr, 2));
                     };
                     if is_shell_name(name) {
                         array_name = Some(
@@ -203,7 +203,7 @@ impl Executor {
                             self.diagnostic_prefix()
                         );
                         let _ = writeln!(stderr, "{READ_USAGE}");
-                        return Err(self.finish_read_error(cmd, &stderr, 2));
+                        return Err(self.finish_read_error(cmd, stderr, 2));
                     };
                     if is_shell_name(name) {
                         array_name = Some(
@@ -270,7 +270,7 @@ impl Executor {
                             self.diagnostic_prefix()
                         );
                         let _ = writeln!(stderr, "{READ_USAGE}");
-                        return Err(self.finish_read_error(cmd, &stderr, 2));
+                        return Err(self.finish_read_error(cmd, stderr, 2));
                     };
                     if is_shell_name(name) {
                         array_name = Some(
@@ -340,7 +340,7 @@ impl Executor {
                             self.diagnostic_prefix()
                         );
                         let _ = writeln!(stderr, "{READ_USAGE}");
-                        return Err(self.finish_read_error(cmd, &stderr, 2));
+                        return Err(self.finish_read_error(cmd, stderr, 2));
                     };
                     if is_shell_name(name) {
                         array_name = Some(
@@ -402,7 +402,7 @@ impl Executor {
                             self.diagnostic_prefix()
                         );
                         let _ = writeln!(stderr, "{READ_USAGE}");
-                        return Err(self.finish_read_error(cmd, &stderr, 2));
+                        return Err(self.finish_read_error(cmd, stderr, 2));
                     };
                     if is_shell_name(name) {
                         array_name = Some(
@@ -466,7 +466,7 @@ impl Executor {
                             self.diagnostic_prefix()
                         );
                         let _ = writeln!(stderr, "{READ_USAGE}");
-                        return Err(self.finish_read_error(cmd, &stderr, 2));
+                        return Err(self.finish_read_error(cmd, stderr, 2));
                     };
                     if is_shell_name(name) {
                         array_name = Some(
@@ -569,7 +569,7 @@ impl Executor {
                                 "{}read: {word}: invalid number",
                                 self.diagnostic_prefix()
                             );
-                            return Err(self.finish_read_error(cmd, &stderr, 1));
+                            return Err(self.finish_read_error(cmd, stderr, 1));
                         }
                     };
                     exact_char_limit = false;
@@ -587,7 +587,7 @@ impl Executor {
                                 "{}read: {word}: invalid number",
                                 self.diagnostic_prefix()
                             );
-                            return Err(self.finish_read_error(cmd, &stderr, 1));
+                            return Err(self.finish_read_error(cmd, stderr, 1));
                         }
                     };
                     exact_char_limit = true;
@@ -601,7 +601,7 @@ impl Executor {
                             self.diagnostic_prefix()
                         );
                         let _ = writeln!(stderr, "{READ_USAGE}");
-                        return Err(self.finish_read_error(cmd, &stderr, 2));
+                        return Err(self.finish_read_error(cmd, stderr, 2));
                     };
                     read_fd = match parse_read_fd(word) {
                         Ok(fd) => Some(fd),
@@ -611,7 +611,7 @@ impl Executor {
                                 "{}read: {word}: invalid file descriptor specification",
                                 self.diagnostic_prefix()
                             );
-                            return Err(self.finish_read_error(cmd, &stderr, 1));
+                            return Err(self.finish_read_error(cmd, stderr, 1));
                         }
                     };
                     index += 2;
@@ -631,7 +631,7 @@ impl Executor {
                             self.diagnostic_prefix()
                         );
                         let _ = writeln!(stderr, "{READ_USAGE}");
-                        return Err(self.finish_read_error(cmd, &stderr, 2));
+                        return Err(self.finish_read_error(cmd, stderr, 2));
                     };
                     match parse_read_timeout(word) {
                         Ok(secs) => {
@@ -644,7 +644,7 @@ impl Executor {
                                 "{}read: {word}: invalid timeout specification",
                                 self.diagnostic_prefix()
                             );
-                            return Err(self.finish_read_error(cmd, &stderr, 1));
+                            return Err(self.finish_read_error(cmd, stderr, 1));
                         }
                     }
                     index += 2;
@@ -687,7 +687,7 @@ impl Executor {
                                 "{}read: {word}: invalid number",
                                 self.diagnostic_prefix()
                             );
-                            return Err(self.finish_read_error(cmd, &stderr, 1));
+                            return Err(self.finish_read_error(cmd, stderr, 1));
                         }
                     };
                     exact_char_limit = false;
@@ -702,7 +702,7 @@ impl Executor {
                                 "{}read: {value}: invalid number",
                                 self.diagnostic_prefix()
                             );
-                            return Err(self.finish_read_error(cmd, &stderr, 1));
+                            return Err(self.finish_read_error(cmd, stderr, 1));
                         }
                     };
                     exact_char_limit = false;
@@ -720,7 +720,7 @@ impl Executor {
                                 "{}read: {word}: invalid number",
                                 self.diagnostic_prefix()
                             );
-                            return Err(self.finish_read_error(cmd, &stderr, 1));
+                            return Err(self.finish_read_error(cmd, stderr, 1));
                         }
                     };
                     exact_char_limit = true;
@@ -735,7 +735,7 @@ impl Executor {
                                 "{}read: {value}: invalid number",
                                 self.diagnostic_prefix()
                             );
-                            return Err(self.finish_read_error(cmd, &stderr, 1));
+                            return Err(self.finish_read_error(cmd, stderr, 1));
                         }
                     };
                     exact_char_limit = true;
@@ -753,7 +753,7 @@ impl Executor {
                                 "{}read: {word}: invalid number",
                                 self.diagnostic_prefix()
                             );
-                            return Err(self.finish_read_error(cmd, &stderr, 1));
+                            return Err(self.finish_read_error(cmd, stderr, 1));
                         }
                     };
                     exact_char_limit = false;
@@ -768,7 +768,7 @@ impl Executor {
                                 "{}read: {value}: invalid number",
                                 self.diagnostic_prefix()
                             );
-                            return Err(self.finish_read_error(cmd, &stderr, 1));
+                            return Err(self.finish_read_error(cmd, stderr, 1));
                         }
                     };
                     exact_char_limit = false;
@@ -787,7 +787,7 @@ impl Executor {
                                 "{}read: {word}: invalid number",
                                 self.diagnostic_prefix()
                             );
-                            return Err(self.finish_read_error(cmd, &stderr, 1));
+                            return Err(self.finish_read_error(cmd, stderr, 1));
                         }
                     };
                     exact_char_limit = false;
@@ -805,7 +805,7 @@ impl Executor {
                                 "{}read: {value}: invalid number",
                                 self.diagnostic_prefix()
                             );
-                            return Err(self.finish_read_error(cmd, &stderr, 1));
+                            return Err(self.finish_read_error(cmd, stderr, 1));
                         }
                     };
                     exact_char_limit = false;
@@ -823,7 +823,7 @@ impl Executor {
                                 "{}read: {word}: invalid number",
                                 self.diagnostic_prefix()
                             );
-                            return Err(self.finish_read_error(cmd, &stderr, 1));
+                            return Err(self.finish_read_error(cmd, stderr, 1));
                         }
                     };
                     exact_char_limit = true;
@@ -838,7 +838,7 @@ impl Executor {
                                 "{}read: {value}: invalid number",
                                 self.diagnostic_prefix()
                             );
-                            return Err(self.finish_read_error(cmd, &stderr, 1));
+                            return Err(self.finish_read_error(cmd, stderr, 1));
                         }
                     };
                     exact_char_limit = true;
@@ -857,7 +857,7 @@ impl Executor {
                                 "{}read: {word}: invalid number",
                                 self.diagnostic_prefix()
                             );
-                            return Err(self.finish_read_error(cmd, &stderr, 1));
+                            return Err(self.finish_read_error(cmd, stderr, 1));
                         }
                     };
                     exact_char_limit = true;
@@ -875,7 +875,7 @@ impl Executor {
                                 "{}read: {value}: invalid number",
                                 self.diagnostic_prefix()
                             );
-                            return Err(self.finish_read_error(cmd, &stderr, 1));
+                            return Err(self.finish_read_error(cmd, stderr, 1));
                         }
                     };
                     exact_char_limit = true;
@@ -992,7 +992,7 @@ impl Executor {
                             self.diagnostic_prefix()
                         );
                         let _ = writeln!(stderr, "{READ_USAGE}");
-                        return Err(self.finish_read_error(cmd, &stderr, 2));
+                        return Err(self.finish_read_error(cmd, stderr, 2));
                     };
                     match parse_read_timeout(word) {
                         Ok(secs) => {
@@ -1005,7 +1005,7 @@ impl Executor {
                                 "{}read: {word}: invalid timeout specification",
                                 self.diagnostic_prefix()
                             );
-                            return Err(self.finish_read_error(cmd, &stderr, 1));
+                            return Err(self.finish_read_error(cmd, stderr, 1));
                         }
                     }
                     index += 2;
@@ -1023,7 +1023,7 @@ impl Executor {
                                 "{}read: {value}: invalid timeout specification",
                                 self.diagnostic_prefix()
                             );
-                            return Err(self.finish_read_error(cmd, &stderr, 1));
+                            return Err(self.finish_read_error(cmd, stderr, 1));
                         }
                     }
                     index += 1;
@@ -1038,7 +1038,7 @@ impl Executor {
                             self.diagnostic_prefix()
                         );
                         let _ = writeln!(stderr, "{READ_USAGE}");
-                        return Err(self.finish_read_error(cmd, &stderr, 2));
+                        return Err(self.finish_read_error(cmd, stderr, 2));
                     };
                     match parse_read_timeout(word) {
                         Ok(secs) => {
@@ -1051,7 +1051,7 @@ impl Executor {
                                 "{}read: {word}: invalid timeout specification",
                                 self.diagnostic_prefix()
                             );
-                            return Err(self.finish_read_error(cmd, &stderr, 1));
+                            return Err(self.finish_read_error(cmd, stderr, 1));
                         }
                     }
                     index += 2;
@@ -1072,7 +1072,7 @@ impl Executor {
                                 "{}read: {value}: invalid timeout specification",
                                 self.diagnostic_prefix()
                             );
-                            return Err(self.finish_read_error(cmd, &stderr, 1));
+                            return Err(self.finish_read_error(cmd, stderr, 1));
                         }
                     }
                     index += 1;
@@ -1085,7 +1085,7 @@ impl Executor {
                             self.diagnostic_prefix()
                         );
                         let _ = writeln!(stderr, "{READ_USAGE}");
-                        return Err(self.finish_read_error(cmd, &stderr, 2));
+                        return Err(self.finish_read_error(cmd, stderr, 2));
                     };
                     read_fd = match parse_read_fd(word) {
                         Ok(fd) => Some(fd),
@@ -1095,7 +1095,7 @@ impl Executor {
                                 "{}read: {word}: invalid file descriptor specification",
                                 self.diagnostic_prefix()
                             );
-                            return Err(self.finish_read_error(cmd, &stderr, 1));
+                            return Err(self.finish_read_error(cmd, stderr, 1));
                         }
                     };
                     index += 2;
@@ -1110,7 +1110,7 @@ impl Executor {
                                 "{}read: {value}: invalid file descriptor specification",
                                 self.diagnostic_prefix()
                             );
-                            return Err(self.finish_read_error(cmd, &stderr, 1));
+                            return Err(self.finish_read_error(cmd, stderr, 1));
                         }
                     };
                     index += 1;
@@ -1125,7 +1125,7 @@ impl Executor {
                             self.diagnostic_prefix()
                         );
                         let _ = writeln!(stderr, "{READ_USAGE}");
-                        return Err(self.finish_read_error(cmd, &stderr, 2));
+                        return Err(self.finish_read_error(cmd, stderr, 2));
                     };
                     read_fd = match parse_read_fd(word) {
                         Ok(fd) => Some(fd),
@@ -1135,7 +1135,7 @@ impl Executor {
                                 "{}read: {word}: invalid file descriptor specification",
                                 self.diagnostic_prefix()
                             );
-                            return Err(self.finish_read_error(cmd, &stderr, 1));
+                            return Err(self.finish_read_error(cmd, stderr, 1));
                         }
                     };
                     index += 2;
@@ -1153,7 +1153,7 @@ impl Executor {
                                 "{}read: {value}: invalid file descriptor specification",
                                 self.diagnostic_prefix()
                             );
-                            return Err(self.finish_read_error(cmd, &stderr, 1));
+                            return Err(self.finish_read_error(cmd, stderr, 1));
                         }
                     };
                     index += 1;
@@ -1211,7 +1211,7 @@ impl Executor {
                                 self.diagnostic_prefix(),
                                 word
                             );
-                            return Err(self.finish_read_error(cmd, &stderr, 1));
+                            return Err(self.finish_read_error(cmd, stderr, 1));
                         }
                     };
                     initial_text = cmd.words.get(index + 2).cloned();
@@ -1234,7 +1234,7 @@ impl Executor {
                                 self.diagnostic_prefix(),
                                 word
                             );
-                            return Err(self.finish_read_error(cmd, &stderr, 1));
+                            return Err(self.finish_read_error(cmd, stderr, 1));
                         }
                     };
                     index += 3;
@@ -1305,7 +1305,7 @@ impl Executor {
                             self.diagnostic_prefix()
                         );
                         let _ = writeln!(stderr, "{READ_USAGE}");
-                        return Err(self.finish_read_error(cmd, &stderr, 2));
+                        return Err(self.finish_read_error(cmd, stderr, 2));
                     };
                     match parse_read_timeout(word) {
                         Ok(secs) => {
@@ -1318,7 +1318,7 @@ impl Executor {
                                 "{}read: {word}: invalid timeout specification",
                                 self.diagnostic_prefix()
                             );
-                            return Err(self.finish_read_error(cmd, &stderr, 1));
+                            return Err(self.finish_read_error(cmd, stderr, 1));
                         }
                     }
                     index += 2;
@@ -1336,7 +1336,7 @@ impl Executor {
                                 "{}read: {value}: invalid timeout specification",
                                 self.diagnostic_prefix()
                             );
-                            return Err(self.finish_read_error(cmd, &stderr, 1));
+                            return Err(self.finish_read_error(cmd, stderr, 1));
                         }
                     }
                     index += 1;
@@ -1349,7 +1349,7 @@ impl Executor {
                             self.diagnostic_prefix()
                         );
                         let _ = writeln!(stderr, "{READ_USAGE}");
-                        return Err(self.finish_read_error(cmd, &stderr, 2));
+                        return Err(self.finish_read_error(cmd, stderr, 2));
                     };
                     read_fd = match parse_read_fd(word) {
                         Ok(fd) => Some(fd),
@@ -1359,7 +1359,7 @@ impl Executor {
                                 "{}read: {word}: invalid file descriptor specification",
                                 self.diagnostic_prefix()
                             );
-                            return Err(self.finish_read_error(cmd, &stderr, 1));
+                            return Err(self.finish_read_error(cmd, stderr, 1));
                         }
                     };
                     index += 2;
@@ -1374,7 +1374,7 @@ impl Executor {
                                 "{}read: {value}: invalid file descriptor specification",
                                 self.diagnostic_prefix()
                             );
-                            return Err(self.finish_read_error(cmd, &stderr, 1));
+                            return Err(self.finish_read_error(cmd, stderr, 1));
                         }
                     };
                     index += 1;
@@ -1464,7 +1464,7 @@ impl Executor {
                                 "{}read: {word}: invalid number",
                                 self.diagnostic_prefix()
                             );
-                            return Err(self.finish_read_error(cmd, &stderr, 1));
+                            return Err(self.finish_read_error(cmd, stderr, 1));
                         }
                     };
                     exact_char_limit = false;
@@ -1483,7 +1483,7 @@ impl Executor {
                                 "{}read: {value}: invalid number",
                                 self.diagnostic_prefix()
                             );
-                            return Err(self.finish_read_error(cmd, &stderr, 1));
+                            return Err(self.finish_read_error(cmd, stderr, 1));
                         }
                     };
                     exact_char_limit = false;
@@ -1502,7 +1502,7 @@ impl Executor {
                                 "{}read: {word}: invalid number",
                                 self.diagnostic_prefix()
                             );
-                            return Err(self.finish_read_error(cmd, &stderr, 1));
+                            return Err(self.finish_read_error(cmd, stderr, 1));
                         }
                     };
                     exact_char_limit = false;
@@ -1526,7 +1526,7 @@ impl Executor {
                                 "{}read: {value}: invalid number",
                                 self.diagnostic_prefix()
                             );
-                            return Err(self.finish_read_error(cmd, &stderr, 1));
+                            return Err(self.finish_read_error(cmd, stderr, 1));
                         }
                     };
                     exact_char_limit = false;
@@ -1545,7 +1545,7 @@ impl Executor {
                                 "{}read: {word}: invalid number",
                                 self.diagnostic_prefix()
                             );
-                            return Err(self.finish_read_error(cmd, &stderr, 1));
+                            return Err(self.finish_read_error(cmd, stderr, 1));
                         }
                     };
                     exact_char_limit = true;
@@ -1564,7 +1564,7 @@ impl Executor {
                                 "{}read: {value}: invalid number",
                                 self.diagnostic_prefix()
                             );
-                            return Err(self.finish_read_error(cmd, &stderr, 1));
+                            return Err(self.finish_read_error(cmd, stderr, 1));
                         }
                     };
                     exact_char_limit = true;
@@ -1583,7 +1583,7 @@ impl Executor {
                                 "{}read: {word}: invalid number",
                                 self.diagnostic_prefix()
                             );
-                            return Err(self.finish_read_error(cmd, &stderr, 1));
+                            return Err(self.finish_read_error(cmd, stderr, 1));
                         }
                     };
                     exact_char_limit = true;
@@ -1607,7 +1607,7 @@ impl Executor {
                                 "{}read: {value}: invalid number",
                                 self.diagnostic_prefix()
                             );
-                            return Err(self.finish_read_error(cmd, &stderr, 1));
+                            return Err(self.finish_read_error(cmd, stderr, 1));
                         }
                     };
                     exact_char_limit = true;
@@ -1626,7 +1626,7 @@ impl Executor {
                                 "{}read: {word}: invalid number",
                                 self.diagnostic_prefix()
                             );
-                            return Err(self.finish_read_error(cmd, &stderr, 1));
+                            return Err(self.finish_read_error(cmd, stderr, 1));
                         }
                     };
                     exact_char_limit = false;
@@ -1642,7 +1642,7 @@ impl Executor {
                                 "{}read: {value}: invalid number",
                                 self.diagnostic_prefix()
                             );
-                            return Err(self.finish_read_error(cmd, &stderr, 1));
+                            return Err(self.finish_read_error(cmd, stderr, 1));
                         }
                     };
                     exact_char_limit = false;
@@ -1661,7 +1661,7 @@ impl Executor {
                                 "{}read: {word}: invalid number",
                                 self.diagnostic_prefix()
                             );
-                            return Err(self.finish_read_error(cmd, &stderr, 1));
+                            return Err(self.finish_read_error(cmd, stderr, 1));
                         }
                     };
                     exact_char_limit = true;
@@ -1677,7 +1677,7 @@ impl Executor {
                                 "{}read: {value}: invalid number",
                                 self.diagnostic_prefix()
                             );
-                            return Err(self.finish_read_error(cmd, &stderr, 1));
+                            return Err(self.finish_read_error(cmd, stderr, 1));
                         }
                     };
                     exact_char_limit = true;
@@ -1692,7 +1692,7 @@ impl Executor {
                             self.diagnostic_prefix()
                         );
                         let _ = writeln!(stderr, "{READ_USAGE}");
-                        return Err(self.finish_read_error(cmd, &stderr, 2));
+                        return Err(self.finish_read_error(cmd, stderr, 2));
                     };
                     read_fd = match parse_read_fd(word) {
                         Ok(fd) => Some(fd),
@@ -1702,7 +1702,7 @@ impl Executor {
                                 "{}read: {word}: invalid file descriptor specification",
                                 self.diagnostic_prefix()
                             );
-                            return Err(self.finish_read_error(cmd, &stderr, 1));
+                            return Err(self.finish_read_error(cmd, stderr, 1));
                         }
                     };
                     index += 2;
@@ -1718,7 +1718,7 @@ impl Executor {
                                 "{}read: {value}: invalid file descriptor specification",
                                 self.diagnostic_prefix()
                             );
-                            return Err(self.finish_read_error(cmd, &stderr, 1));
+                            return Err(self.finish_read_error(cmd, stderr, 1));
                         }
                     };
                     index += 1;
@@ -1733,7 +1733,7 @@ impl Executor {
                             self.diagnostic_prefix()
                         );
                         let _ = writeln!(stderr, "{READ_USAGE}");
-                        return Err(self.finish_read_error(cmd, &stderr, 2));
+                        return Err(self.finish_read_error(cmd, stderr, 2));
                     };
                     read_fd = match parse_read_fd(word) {
                         Ok(fd) => Some(fd),
@@ -1743,7 +1743,7 @@ impl Executor {
                                 "{}read: {word}: invalid file descriptor specification",
                                 self.diagnostic_prefix()
                             );
-                            return Err(self.finish_read_error(cmd, &stderr, 1));
+                            return Err(self.finish_read_error(cmd, stderr, 1));
                         }
                     };
                     index += 2;
@@ -1761,7 +1761,7 @@ impl Executor {
                                 "{}read: {value}: invalid file descriptor specification",
                                 self.diagnostic_prefix()
                             );
-                            return Err(self.finish_read_error(cmd, &stderr, 1));
+                            return Err(self.finish_read_error(cmd, stderr, 1));
                         }
                     };
                     index += 1;
@@ -1776,7 +1776,7 @@ impl Executor {
                             self.diagnostic_prefix()
                         );
                         let _ = writeln!(stderr, "{READ_USAGE}");
-                        return Err(self.finish_read_error(cmd, &stderr, 2));
+                        return Err(self.finish_read_error(cmd, stderr, 2));
                     };
                     read_fd = match parse_read_fd(word) {
                         Ok(fd) => Some(fd),
@@ -1786,7 +1786,7 @@ impl Executor {
                                 "{}read: {word}: invalid file descriptor specification",
                                 self.diagnostic_prefix()
                             );
-                            return Err(self.finish_read_error(cmd, &stderr, 1));
+                            return Err(self.finish_read_error(cmd, stderr, 1));
                         }
                     };
                     index += 2;
@@ -1809,7 +1809,7 @@ impl Executor {
                                 "{}read: {value}: invalid file descriptor specification",
                                 self.diagnostic_prefix()
                             );
-                            return Err(self.finish_read_error(cmd, &stderr, 1));
+                            return Err(self.finish_read_error(cmd, stderr, 1));
                         }
                     };
                     index += 1;
@@ -1878,7 +1878,7 @@ impl Executor {
                             self.diagnostic_prefix()
                         );
                         let _ = writeln!(stderr, "{READ_USAGE}");
-                        return Err(self.finish_read_error(cmd, &stderr, 2));
+                        return Err(self.finish_read_error(cmd, stderr, 2));
                     };
                     match parse_read_timeout(word) {
                         Ok(secs) => {
@@ -1891,7 +1891,7 @@ impl Executor {
                                 "{}read: {word}: invalid timeout specification",
                                 self.diagnostic_prefix()
                             );
-                            return Err(self.finish_read_error(cmd, &stderr, 1));
+                            return Err(self.finish_read_error(cmd, stderr, 1));
                         }
                     }
                     index += 2;
@@ -1912,7 +1912,7 @@ impl Executor {
                                 "{}read: {value}: invalid timeout specification",
                                 self.diagnostic_prefix()
                             );
-                            return Err(self.finish_read_error(cmd, &stderr, 1));
+                            return Err(self.finish_read_error(cmd, stderr, 1));
                         }
                     }
                     index += 1;
@@ -1927,7 +1927,7 @@ impl Executor {
                             self.diagnostic_prefix()
                         );
                         let _ = writeln!(stderr, "{READ_USAGE}");
-                        return Err(self.finish_read_error(cmd, &stderr, 2));
+                        return Err(self.finish_read_error(cmd, stderr, 2));
                     };
                     match parse_read_timeout(word) {
                         Ok(secs) => {
@@ -1940,7 +1940,7 @@ impl Executor {
                                 "{}read: {word}: invalid timeout specification",
                                 self.diagnostic_prefix()
                             );
-                            return Err(self.finish_read_error(cmd, &stderr, 1));
+                            return Err(self.finish_read_error(cmd, stderr, 1));
                         }
                     }
                     index += 2;
@@ -1966,7 +1966,7 @@ impl Executor {
                                 "{}read: {value}: invalid timeout specification",
                                 self.diagnostic_prefix()
                             );
-                            return Err(self.finish_read_error(cmd, &stderr, 1));
+                            return Err(self.finish_read_error(cmd, stderr, 1));
                         }
                     }
                     index += 1;
@@ -1980,7 +1980,7 @@ impl Executor {
                             self.diagnostic_prefix()
                         );
                         let _ = writeln!(stderr, "{READ_USAGE}");
-                        return Err(self.finish_read_error(cmd, &stderr, 2));
+                        return Err(self.finish_read_error(cmd, stderr, 2));
                     };
                     match parse_read_timeout(word) {
                         Ok(secs) => {
@@ -1993,7 +1993,7 @@ impl Executor {
                                 "{}read: {word}: invalid timeout specification",
                                 self.diagnostic_prefix()
                             );
-                            return Err(self.finish_read_error(cmd, &stderr, 1));
+                            return Err(self.finish_read_error(cmd, stderr, 1));
                         }
                     }
                     index += 2;
@@ -2012,7 +2012,7 @@ impl Executor {
                                 "{}read: {value}: invalid timeout specification",
                                 self.diagnostic_prefix()
                             );
-                            return Err(self.finish_read_error(cmd, &stderr, 1));
+                            return Err(self.finish_read_error(cmd, stderr, 1));
                         }
                     }
                     index += 1;
@@ -2026,7 +2026,7 @@ impl Executor {
                                 "{}read: {value}: invalid number",
                                 self.diagnostic_prefix()
                             );
-                            return Err(self.finish_read_error(cmd, &stderr, 1));
+                            return Err(self.finish_read_error(cmd, stderr, 1));
                         }
                     };
                     exact_char_limit = false;
@@ -2041,7 +2041,7 @@ impl Executor {
                                 "{}read: {value}: invalid number",
                                 self.diagnostic_prefix()
                             );
-                            return Err(self.finish_read_error(cmd, &stderr, 1));
+                            return Err(self.finish_read_error(cmd, stderr, 1));
                         }
                     };
                     exact_char_limit = true;
@@ -2066,7 +2066,7 @@ impl Executor {
                                 "{}read: {value}: invalid character count specification",
                                 self.diagnostic_prefix()
                             );
-                            return Err(self.finish_read_error(cmd, &stderr, 1));
+                            return Err(self.finish_read_error(cmd, stderr, 1));
                         }
                     } else if let Some(value) = word.strip_prefix("-n") {
                         if let Ok(limit) = value.parse::<usize>() {
@@ -2077,7 +2077,7 @@ impl Executor {
                                 "{}read: {value}: invalid character count specification",
                                 self.diagnostic_prefix()
                             );
-                            return Err(self.finish_read_error(cmd, &stderr, 1));
+                            return Err(self.finish_read_error(cmd, stderr, 1));
                         }
                     } else if let Some(value) = word.strip_prefix("-u") {
                         read_fd = match parse_read_fd(value) {
@@ -2088,7 +2088,7 @@ impl Executor {
                                     "{}read: {value}: invalid file descriptor specification",
                                     self.diagnostic_prefix()
                                 );
-                                return Err(self.finish_read_error(cmd, &stderr, 1));
+                                return Err(self.finish_read_error(cmd, stderr, 1));
                             }
                         };
                     } else if let Some(value) = word.strip_prefix("-t") {
@@ -2103,7 +2103,7 @@ impl Executor {
                                     "{}read: {value}: invalid timeout specification",
                                     self.diagnostic_prefix()
                                 );
-                                return Err(self.finish_read_error(cmd, &stderr, 1));
+                                return Err(self.finish_read_error(cmd, stderr, 1));
                             }
                         }
                     }
@@ -2120,7 +2120,7 @@ impl Executor {
                         self.diagnostic_prefix()
                     );
                     let _ = writeln!(stderr, "{READ_USAGE}");
-                    return Err(self.finish_read_error(cmd, &stderr, 2));
+                    return Err(self.finish_read_error(cmd, stderr, 2));
                 }
                 word if !stop_scalar_names => {
                     seen_plain_name = true;
