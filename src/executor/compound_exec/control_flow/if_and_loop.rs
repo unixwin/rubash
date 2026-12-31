@@ -325,7 +325,7 @@ impl Executor {
         Ok(())
     }
 
-    pub(in crate::executor) fn with_loop_fd_heredocs<T, F>(
+    pub(crate) fn with_loop_fd_heredocs<T, F>(
         &mut self,
         cmd: &CommandNode,
         f: F,

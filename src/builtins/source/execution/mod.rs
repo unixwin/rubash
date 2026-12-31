@@ -69,8 +69,10 @@ pub(super) fn execute_text_maybe_redirected(
         // whole sourced text (redir.c do_redirection_internal). The outer
         // scope opens/anchors the targets; each executed group then carries
         // the inherited per-leaf redirects like the script driver.
-        executor.with_compound_output_redirects(redirect_cmd, |executor| {
-            execute_source_with_args(executor, source, args, source_name, Some(redirect_cmd))
+        executor.with_command_input_redirects(redirect_cmd, |executor| {
+            executor.with_loop_fd_heredocs(redirect_cmd, |executor| {
+                execute_source_with_args(executor, source, args, source_name, Some(redirect_cmd))
+            })
         })
     } else {
         execute_source_with_args(executor, source, args, source_name, None)
