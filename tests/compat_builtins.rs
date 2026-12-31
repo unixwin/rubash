@@ -24,6 +24,10 @@ mod help_pages;
 #[path = "compat_builtins/help_pattern_scan_regressions.rs"]
 mod help_pattern_scan_regressions;
 
+#[cfg(unix)]
+#[path = "compat_builtins/history_help_fc.rs"]
+mod history_help_fc;
+
 #[path = "compat_builtins/pr2822_compgen_directory_symlinks_regressions.rs"]
 mod pr2822_compgen_directory_symlinks_regressions;
 

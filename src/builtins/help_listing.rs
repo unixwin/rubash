@@ -1,8 +1,12 @@
-//! Two-column bare `help` listing renderer and layout helpers.
+//! Bare `help` listing renderer and layout helpers.
 
 use super::*;
 
-pub(super) fn print_help_list<W>(stdout: &mut W, layout: &HelpListingLayout) -> io::Result<()>
+pub(super) fn print_help_list<W>(
+    stdout: &mut W,
+    layout: &HelpListingLayout,
+    single_column: bool,
+) -> io::Result<()>
 where
     W: Write,
 {
@@ -41,8 +45,26 @@ where
         "A star (*) next to a name means that the command is disabled."
     )?;
     writeln!(stdout)?;
-    render_builtin_listing(stdout, layout)?;
-    Ok(())
+    if single_column {
+        // help.def disprow uses the full width and has no column separator.
+        // wdisprow uses the same boundary as a multibyte left cell.
+        let columns = default_columns(layout.columns_var.as_deref());
+        let width = if layout.multibyte {
+            columns
+        } else {
+            columns.min(256) + 1
+        };
+        for doc in HELP_ENTRIES {
+            writeln!(
+                stdout,
+                "{}",
+                listing_cell(doc, width, true, layout.multibyte)
+            )?;
+        }
+        Ok(())
+    } else {
+        render_builtin_listing(stdout, layout)
+    }
 }
 
 // general.c:1461 default_columns: the COLUMNS variable when atoi parses

@@ -75,7 +75,7 @@ where
     W: Write,
     E: Write,
 {
-    // builtins/bashgetopt.c internal_getopt(list, "dms"): option processing
+    // builtins/bashgetopt.c internal_getopt: option processing
     // stops at the first non-option word (NOTOPT at bashgetopt.c:37 also
     // treats a bare `-` as a non-option, so `help -` searches for the topic
     // `-`); `--` ends options; a `--help` word in option position (ISHELP,
@@ -85,6 +85,7 @@ where
     let mut dflag = false;
     let mut sflag = false;
     let mut mflag = false;
+    let mut single_column = false;
     let mut patterns: Vec<&str> = Vec::new();
     let mut index = 0;
     while index < args.len() {
@@ -110,6 +111,7 @@ where
                 'd' => dflag = true,
                 'm' => mflag = true,
                 's' => sflag = true,
+                'L' => single_column = true,
                 _ => {
                     writeln!(
                         stderr,
@@ -125,26 +127,13 @@ where
     }
 
     if patterns.is_empty() {
-        print_help_list(stdout, layout)?;
+        print_help_list(stdout, layout, single_column)?;
         return Ok(EXECUTION_SUCCESS);
     }
 
-    // help.def:131-136: when the first pattern word is a glob pattern,
-    // announce the search (ngettext picks keyword/keywords on whether the
-    // whole word list has more than one member).
-    if glob_pattern_p(patterns[0]) {
-        let keyword = if patterns.len() > 1 {
-            "keywords"
-        } else {
-            "keyword"
-        };
-        writeln!(
-            stdout,
-            "Shell commands matching {keyword} `{}'",
-            patterns.join(", ")
-        )?;
-        writeln!(stdout)?;
-    }
+    // Keep 5.3's single-topic headings and diagnostics. In a multi-topic
+    // search with globs, each pattern owns its heading and any miss.
+    let separate = patterns.len() > 1 && patterns.iter().any(|p| glob_pattern_p(p));
 
     // help.def:138-181: for each pattern, pass 1 takes exact or pattern
     // (strmatch, FNMATCH_EXTFLAG) matches over shell_builtins order; pass 2
@@ -153,6 +142,12 @@ where
     let mut match_found = 0usize;
     let last_pattern = patterns[patterns.len() - 1];
     for &pattern in &patterns {
+        let glob = glob_pattern_p(pattern);
+        if glob && separate {
+            writeln!(stdout, "Shell commands matching pattern '{pattern}':")?;
+        } else if glob {
+            writeln!(stdout, "Shell commands matching keyword `{pattern}'\n")?;
+        }
         let mut this_found = false;
         // A literal pattern (no glob metacharacters, no backslash) can
         // only match the identical topic name under shell pattern
@@ -175,6 +170,9 @@ where
                 if !matched {
                     continue;
                 }
+                if separate && glob && !this_found {
+                    writeln!(stdout)?;
+                }
                 this_found = true;
                 match_found += 1;
                 // help.def:161-176: -d wins over -m; without them print
@@ -194,24 +192,34 @@ where
                 break;
             }
         }
+        if separate && !this_found {
+            write!(
+                stderr,
+                "{}help: no help topics match '{pattern}'.",
+                diagnostic_prefix()
+            )?;
+            if !glob {
+                write!(
+                    stderr,
+                    " Try 'help help', 'man -k {pattern}', or 'info {pattern}'."
+                )?;
+            }
+            writeln!(stderr)?;
+        }
     }
 
-    // help.def:183-187: no topic matched any pattern; the diagnostic names
-    // the last pattern searched.  (`help bash' deliberately does nothing
-    // special, per the comment at help.def:129.) GNU has no `sudo` help
-    // topic either — rubash#759 item 4: with the sudo builtin hidden behind
-    // the embedding-host elevation handler, `help sudo` takes this same
-    // no-topics form instead of a hand-written page.
-    if match_found == 0 {
+    if match_found != 0 {
+        return Ok(EXECUTION_SUCCESS);
+    }
+    // 5.3 help.def:183-187 names the last pattern on a complete miss.
+    if !separate {
         writeln!(
             stderr,
             "{}help: no help topics match `{last_pattern}'.  Try `help help' or `man -k {last_pattern}' or `info {last_pattern}'.",
             diagnostic_prefix()
         )?;
-        return Ok(EXECUTION_FAILURE);
     }
-
-    Ok(EXECUTION_SUCCESS)
+    Ok(EXECUTION_FAILURE)
 }
 
 fn find_topic(name: &str) -> Option<&'static HelpTopic> {
