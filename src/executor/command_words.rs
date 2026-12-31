@@ -739,6 +739,7 @@ impl Executor {
         // not reproduce the cooked word, so a procsub-materialized
         // expand_input simply goes unmarked.
         let marked;
+        let mut quoted_site_only_marked = false;
         let expand_input = match raw {
             Some(raw) if for_word_has_unquoted_expansion(word, Some(raw)) => {
                 let ifs = self
@@ -753,6 +754,21 @@ impl Executor {
                     ifs,
                     self.posix_mode_enabled(),
                 );
+                &marked
+            }
+            // rubash#5591: a `for` word with only quoted expansions beside an
+            // unquoted glob (`"$(echo '*')"*`, `"$v"*`) skips field splitting,
+            // so mark quoted expansion sites with empty `ifs` so `expand_word`
+            // CTLESC-protects their glob metacharacters (GNU subst.c:4773
+            // `quote_string`) without injecting `IFS_GLUE` on literal text.
+            Some(raw) if !suppress_glob && (raw.contains('"') || raw.contains('\'')) => {
+                marked = super::command_prepare::mark_quoted_ifs_from_raw(
+                    raw,
+                    expand_input,
+                    "",
+                    self.posix_mode_enabled(),
+                );
+                quoted_site_only_marked = true;
                 &marked
             }
             _ => expand_input,
@@ -829,6 +845,21 @@ impl Executor {
             // quoted text where GNU sees plain data).
             return Ok(vec![finalize_for_list_value(expanded)]);
         }
+        // rubash#5591: drop field-split transport markers (`IFS_GLUE`, bare
+        // `QUOTED_NULL_MARKER`) that the quoted-site pass above may have added
+        // inside `expand_word`, while keeping the `CTLESC` glob-protection
+        // marks for `pathname_expand_word`.
+        let expanded = if quoted_site_only_marked {
+            let stripped = crate::executor::markers::strip_ifs_glue(&expanded);
+            crate::executor::markers::restore_bare_sentinel_cow(
+                &stripped,
+                crate::executor::markers::QUOTED_NULL_MARKER,
+                "",
+            )
+            .into_owned()
+        } else {
+            expanded
+        };
         // Apply glob expansion for for-loop words. A literal-only source
         // word carries its quoting oracle in `raw`; rebuild the protected
         // pattern at this glob boundary (subst.c:4773 quote_string) rather
