@@ -139,3 +139,14 @@ fn unrestricted_hash_writes_still_reach_the_table() {
         0,
     );
 }
+
+#[test]
+fn incomplete_range_class_does_not_hide_a_later_class() {
+    check(
+        r#"p='[a-[:bad\][:digit:]]'; [[ 1 == $p && - != $p ]]"#,
+        false,
+        b"",
+        b"",
+        0,
+    );
+}

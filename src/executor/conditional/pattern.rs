@@ -851,6 +851,7 @@ pub(in crate::executor) fn case_bracket_expression_matches_with_case(
     let mut matched = false;
     let mut saw_member = false;
     let mut no_colon_close = false;
+    let mut next_close = 0;
     let mut no_dot_close = false;
     let mut no_eq_close = false;
     let candidate = candidate?;
@@ -858,6 +859,40 @@ pub(in crate::executor) fn case_bracket_expression_matches_with_case(
     while index < pattern.len() {
         if pattern[index] == ']' && saw_member {
             return Some((if negated { !matched } else { matched }, index + 1));
+        }
+
+        // lib/glob/glob.c parse_bracket: a backslash-escaped `]` is a literal
+        // bracket member, not the closing bracket. `[[:alpha:]\]` therefore
+        // has an unterminated bracket (the `]` after `\` is a member), so the
+        // pattern never closes and cannot match (posixpat.tests ok 21).
+        // `\x18` is a legacy protected-literal-backslash marker that may still
+        // reach this matcher; treat it exactly like a real backslash here.
+        if matches!(
+            pattern[index],
+            '\\' | crate::executor::markers::PATTERN_LITERAL_BACKSLASH
+                | crate::executor::markers::CTLESC
+        ) && index + 1 < pattern.len()
+        {
+            let lit = pattern[index + 1];
+            if chars_match(lit, candidate, nocase) {
+                matched = true;
+            }
+            saw_member = true;
+            // sm_loop.c BRACKET:527-534+568: the escaped member may anchor a
+            // range (`[\a-z]` is the range a-z); the range end may itself be
+            // escaped (`[\a-\z]`).
+            if let Some(end_index) = bracket_range_end(pattern, index + 2, &mut next_close) {
+                let end = pattern[end_index];
+                let start_cmp = comparable_char(lit, nocase);
+                let end_cmp = comparable_char(end, nocase);
+                if start_cmp <= candidate_cmp && candidate_cmp <= end_cmp {
+                    matched = true;
+                }
+                index = end_index + 1;
+                continue;
+            }
+            index += 2;
+            continue;
         }
 
         // POSIX bracket prefixes: [.sym.] collating symbols and [=c=]
@@ -913,62 +948,25 @@ pub(in crate::executor) fn case_bracket_expression_matches_with_case(
             }
         }
 
-        if let Some((class_matched, next_index)) =
-            bracket_posix_class_matches(pattern, index, candidate, &mut no_colon_close)
-        {
-            matched |= class_matched;
-            saw_member = true;
-            index = next_index;
-            continue;
-        }
-
-        // lib/glob/glob.c parse_bracket: a backslash-escaped `]` is a literal
-        // bracket member, not the closing bracket. `[[:alpha:]\]` therefore
-        // has an unterminated bracket (the `]` after `\` is a member), so the
-        // pattern never closes and cannot match (posixpat.tests ok 21).
-        // `\x18` is a legacy protected-literal-backslash marker that may still
-        // reach this matcher; treat it exactly like a real backslash here.
-        let escaped = matches!(
-            pattern[index],
-            '\\' | crate::executor::markers::PATTERN_LITERAL_BACKSLASH
-                | crate::executor::markers::CTLESC
-        ) && index + 1 < pattern.len();
-        if escaped {
-            index += 1;
-        }
         let current = pattern[index];
-        if index + 2 < pattern.len() && pattern[index + 1] == '-' && pattern[index + 2] != ']' {
-            // Bash 5.4-devel (6edfd0bf): a complete [:class:] is a
-            // member, never a range endpoint. Match all three members
-            // together, leaving malformed or escaped '[' on the range path.
+        if current == '[' && pattern.get(index + 1) == Some(&':') && !no_colon_close {
             if let Some((class_matched, next_index)) =
-                bracket_posix_class_matches(pattern, index + 2, candidate, &mut no_colon_close)
+                bracket_posix_class_matches(pattern, index, candidate)
             {
-                matched |= class_matched
-                    || chars_match('-', candidate, nocase)
-                    || chars_match(current, candidate, nocase);
+                if class_matched {
+                    matched = true;
+                }
                 saw_member = true;
                 index = next_index;
                 continue;
             }
-            // sm_loop.c BRACKET:568-572: the range end may be an escaped
-            // character (`[a-\z]` is the range a-z).
-            let mut end_index = index + 2;
-            if matches!(
-                pattern[end_index],
-                '\\' | crate::executor::markers::PATTERN_LITERAL_BACKSLASH
-                    | crate::executor::markers::CTLESC
-            ) && end_index + 1 < pattern.len()
-            {
-                end_index += 1;
-            }
+            no_colon_close = true;
+        }
+        if let Some(end_index) = bracket_range_end(pattern, index + 1, &mut next_close) {
             let end = pattern[end_index];
             let current_cmp = comparable_char(current, nocase);
             let end_cmp = comparable_char(end, nocase);
-            // Keep the literal match for an escaped start, even on a reversed range.
-            if (escaped && chars_match(current, candidate, nocase))
-                || (current_cmp <= candidate_cmp && candidate_cmp <= end_cmp)
-            {
+            if current_cmp <= candidate_cmp && candidate_cmp <= end_cmp {
                 matched = true;
             }
             saw_member = true;
@@ -983,6 +981,43 @@ pub(in crate::executor) fn case_bracket_expression_matches_with_case(
     }
 
     None
+}
+
+/// Resolve a character range after a plain or escaped member. Bash
+/// 5.4-devel (6edfd0bf) treats a complete [:class:] as a separate
+/// member, so the caller visits the hyphen and class on their own.
+fn bracket_range_end(pattern: &[char], dash: usize, next_close: &mut usize) -> Option<usize> {
+    if pattern.get(dash) != Some(&'-') {
+        return None;
+    }
+    let mut end_index = dash + 1;
+    if *pattern.get(end_index)? == ']' {
+        return None;
+    }
+    if pattern[end_index..].starts_with(&['[', ':']) {
+        // PARSE_SUBBRACKET stops at the first ']'. Cache its position
+        // to keep repeated incomplete prefixes linear. An escaped ']'
+        // can still be followed by another class in the outer bracket.
+        let name = end_index + 2;
+        if *next_close < name {
+            *next_close = (name..pattern.len())
+                .find(|&i| pattern[i] == ']')
+                .unwrap_or(pattern.len());
+        }
+        if *next_close < pattern.len() && *next_close > name && pattern[*next_close - 1] == ':' {
+            return None;
+        }
+    }
+    // sm_loop.c BRACKET:568-572: a range may end at an escaped character.
+    if matches!(
+        pattern[end_index],
+        '\\' | crate::executor::markers::PATTERN_LITERAL_BACKSLASH
+            | crate::executor::markers::CTLESC
+    ) && end_index + 1 < pattern.len()
+    {
+        end_index += 1;
+    }
+    Some(end_index)
 }
 
 /// Parses a `[.sym.]` collating symbol or `[=c=]` equivalence class at
@@ -1143,9 +1178,8 @@ fn bracket_posix_class_matches(
     pattern: &[char],
     start: usize,
     candidate: char,
-    no_colon_close: &mut bool,
 ) -> Option<(bool, usize)> {
-    if *no_colon_close || pattern.get(start) != Some(&'[') || pattern.get(start + 1) != Some(&':') {
+    if pattern.get(start) != Some(&'[') || pattern.get(start + 1) != Some(&':') {
         return None;
     }
 
@@ -1154,7 +1188,6 @@ fn bracket_posix_class_matches(
         // GNU lib/glob/sm_loop.c:383 PARSE_SUBBRACKET stops a class
         // name at a bare ']' before a later ':]' can claim the suffix.
         if pattern[end] == ']' {
-            *no_colon_close = true;
             return None;
         }
         if pattern[end] == ':' && pattern[end + 1] == ']' {
@@ -1218,7 +1251,6 @@ fn bracket_posix_class_matches(
         }
         end += 1;
     }
-    *no_colon_close = true;
     None
 }
 
