@@ -95,8 +95,9 @@ impl Executor {
             let procsub_pipe = |path: &std::path::Path, handle: crate::fd::HANDLE| -> bool {
                 let spelling = path.to_string_lossy();
                 crate::fd::is_pipe_handle(handle)
-                    && spelling.starts_with("<(")
-                    && spelling.ends_with(')')
+                    && ((spelling.starts_with("<(") && spelling.ends_with(')'))
+                        // the live stdin of a streaming pipeline reader
+                        || spelling == "<rubash-pipeline-stdin>")
             };
             match &entry.read {
                 Some(FdReadEndpoint::File(file)) => {

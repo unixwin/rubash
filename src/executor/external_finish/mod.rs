@@ -378,6 +378,13 @@ impl Executor {
         self.owns_process_image && crate::builtins::exec::real_shell_children_enabled()
     }
 
+    /// niubash#1517: whether a compound pipeline writer may run as a respawn
+    /// of this binary next to its reader. Only for the rooted executor of a
+    /// host that opted in (enable_pipeline_shell_writers).
+    pub(in crate::executor) fn pipeline_shell_writers_apply(&self) -> bool {
+        self.owns_process_image && crate::builtins::exec::pipeline_shell_writers_enabled()
+    }
+
     pub(in crate::executor) fn execute_same_shell_script(
         &mut self,
         cmd: &CommandNode,

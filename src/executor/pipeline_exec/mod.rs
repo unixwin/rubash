@@ -4697,6 +4697,7 @@ impl Executor {
                     vec![Some(child)],
                     vec![0; 2],
                     vec![],
+                    true,
                 );
             }
         }
@@ -4709,7 +4710,7 @@ impl Executor {
         // pairs, keeping the reader in the normal streaming tail executor.
         let writer = commands[0];
         if tail_index == 1
-            && self.real_shell_children_apply()
+            && self.pipeline_shell_writers_apply()
             && self.host_external_command_handler.is_none()
             && !self.lastpipe_enabled()
             && !self.shell_state.job_control.get()
@@ -4736,6 +4737,7 @@ impl Executor {
                     vec![Some(child)],
                     vec![0; 2],
                     vec![],
+                    true,
                 );
             }
         }
@@ -4957,7 +4959,14 @@ impl Executor {
             is_socket: false,
             datagram_buf: Default::default(),
         });
-        self.finish_streaming_tail(tail, reader, processes, statuses, prefix_stderr_drains)
+        self.finish_streaming_tail(
+            tail,
+            reader,
+            processes,
+            statuses,
+            prefix_stderr_drains,
+            false,
+        )
     }
 
     #[cfg(any(windows, unix))]
@@ -4968,9 +4977,12 @@ impl Executor {
         mut processes: Vec<Option<std::process::Child>>,
         mut statuses: Vec<i32>,
         prefix_stderr_drains: Vec<std::thread::JoinHandle<std::io::Result<Vec<u8>>>>,
+        shell_writer: bool,
     ) -> Result<Option<()>, ExecuteError> {
         let tail_index = processes.len();
         let tail_handle = reader.handle;
+        let held_reader = shell_writer.then(|| std::rc::Rc::clone(&reader));
+        let started = std::time::Instant::now();
         let saved_fd0 = self.fd_table.entries.insert(
             0,
             FdEntry {
@@ -4988,6 +5000,9 @@ impl Executor {
         let tail_result = self.execute_pipeline_stage(tail, "", false, false, true);
         self.pipeline_final_stage.set(saved_final_stage);
         self.pipeline_stdin_stream = saved_stdin_stream;
+        if let (Some(reader), Some(Some(writer))) = (held_reader, processes.first_mut()) {
+            hold_pipe_for_shell_writer(&reader, writer, started);
+        }
         // Restoring fd 0 drops the File endpoint's read handle (FileFd::drop
         // -> close_handle): the producers' next write is a broken pipe.
         match saved_fd0 {
@@ -5716,6 +5731,30 @@ impl Executor {
             word.as_str(),
             "true" | ":" | "false" | "echo" | "printf" | "read"
         ) && !self.command_first_word_is_function(command)
+            || self.simple_tail_runs_in_shell(command)
+    }
+
+    /// rubash#5582: whether a simple reader is a function, a builtin or a
+    /// missing command, so that no external program needs the pipe as its own
+    /// stdin. Most of these exit without reading, and GNU's writer then dies
+    /// of SIGPIPE; those that do read get the live pipe as fd 0. `exec` keeps
+    /// the sequential path, and so does every reader that lastpipe runs in the
+    /// parent shell.
+    #[cfg(any(windows, unix))]
+    fn simple_tail_runs_in_shell(&self, command: &CommandNode) -> bool {
+        let name = command.words[0].as_str();
+        let literal = !name.is_empty()
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"_-+./:[,@%".contains(&b));
+        if !literal || name == "exec" || self.lastpipe_enabled() {
+            return false;
+        }
+        self.command_first_word_is_function(command)
+            || self.is_enabled_shell_builtin_name(name)
+            || (!self.routes_as_builtin(name)
+                && !pipeline_standin_claims(name)
+                && find_user_command(name, &self.shell_state.env_vars).is_none())
     }
 
     /// Run the maximal leading run of concurrent-eligible external stages

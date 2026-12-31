@@ -1643,6 +1643,15 @@ pub fn create_capture_pipe() -> std::io::Result<(HANDLE, HANDLE)> {
     Ok((r, w))
 }
 
+/// How many bytes a reader of this pipe could take now. None if unknown,
+/// also when every writer is gone.
+pub(crate) fn pipe_bytes_waiting(handle: HANDLE) -> Option<usize> {
+    let mut waiting: DWORD = 0;
+    let null = std::ptr::null_mut();
+    let ok = unsafe { sys_peek_named_pipe(handle, null.cast(), 0, null, &mut waiting, null) };
+    (ok != 0).then_some(waiting as usize)
+}
+
 /// Read all bytes currently available on an anonymous-pipe read handle
 /// without blocking (rubash#169 background-capture drain). Non-pipe handles
 /// read to EOF; a pipe is peeked then read in chunks until empty.

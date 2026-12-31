@@ -413,6 +413,45 @@ pub(super) fn kill_lingerer(process: &mut std::process::Child) {
     let _ = process.kill();
 }
 
+/// Keeps the pipe of a respawned shell writer open for a moment after its
+/// reader ended. GNU's writer is a fork that writes at once, so its short
+/// output is in the pipe before the reader is gone and it exits 0. Ours has
+/// to start first, and would nearly always die of SIGPIPE instead. Hold the
+/// pipe until the writer has exited, has paused after its first output, or
+/// has used up the time a start may take. The shell waits for the writer
+/// after this in any case, and an endless one is held for 50 ms at most once
+/// it writes.
+#[cfg(any(windows, unix))]
+pub(super) fn hold_pipe_for_shell_writer(
+    reader: &FileFd,
+    writer: &mut std::process::Child,
+    started: std::time::Instant,
+) {
+    use std::time::{Duration, Instant};
+    const START: Duration = Duration::from_millis(500);
+    const OUTPUT: Duration = Duration::from_millis(50);
+    const PAUSE: Duration = Duration::from_millis(10);
+    let mut waiting = 0;
+    let mut last_growth = None;
+    let mut limit = started + START;
+    while !reader.closed.get() && matches!(writer.try_wait(), Ok(None)) {
+        let Some(now_waiting) = crate::fd::pipe_bytes_waiting(reader.handle) else {
+            return;
+        };
+        let now = Instant::now();
+        if now_waiting != waiting {
+            waiting = now_waiting;
+            if last_growth.replace(now).is_none() {
+                limit = now + OUTPUT;
+            }
+        }
+        if now >= limit || last_growth.is_some_and(|last| now >= last + PAUSE) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
 #[cfg(any(windows, unix))]
 pub(super) fn wait_for_windows_pipeline_member(
     executor: &mut Executor,

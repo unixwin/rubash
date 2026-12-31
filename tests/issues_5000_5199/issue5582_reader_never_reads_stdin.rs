@@ -103,3 +103,36 @@ fn builtin_and_function_readers_still_get_all_input() {
         "0 0",
     );
 }
+
+/// The writer is a respawned shell, which starts later than GNU's fork. A
+/// short one must still count as done before the reader left. GNU loses this
+/// race now and then, so single runs of it may differ.
+#[test]
+fn short_writers_do_not_die_when_the_reader_ignores_them() {
+    for reader in ["{ :; }", "test x", "f"] {
+        let (out, err) = run(&format!(
+            "f() {{ :; }}; for i in 1 2 3 4 5 6 7 8; do {{ echo a; echo b; }} | {reader}; \
+             printf '%s ' \"${{PIPESTATUS[0]}}\"; done"
+        ));
+        assert_eq!(out, "0 0 0 0 0 0 0 0 ", "{reader}: {err:?}");
+    }
+}
+
+#[test]
+fn lastpipe_readers_still_run_in_the_shell() {
+    let (out, err) =
+        run("shopt -s lastpipe; { echo a; echo b; } | mapfile -t v; echo a b | read -r x y; echo \"${#v[@]} $y\"");
+    assert_eq!(out, "2 b\n", "{err:?}");
+}
+
+#[test]
+fn readers_see_that_their_stdin_is_a_pipe() {
+    for writer in ["/bin/echo a", "{ echo a; }"] {
+        for reader in ["[ -p /dev/stdin ]", "{ [ -p /dev/stdin ]; }", "f"] {
+            let (out, err) = run(&format!(
+                "f() {{ [ -p /dev/stdin ]; }}; {writer} | {reader}; echo $?"
+            ));
+            assert_eq!(out, "0\n", "{writer} | {reader}: {err:?}");
+        }
+    }
+}
