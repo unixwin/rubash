@@ -116,6 +116,31 @@ fn history_pending_entries_follow_the_filename_operand() {
 }
 
 #[test]
+fn histfilesize_assignment_preserves_the_apparent_timestamp() {
+    check(
+        "B58",
+        r"printf '#1\na\n#2\nb\n' >hist; HISTFILE=hist; HISTFILESIZE=1; cat hist",
+        "#2\nb\n",
+        "",
+        0,
+    );
+    check(
+        "physical-lines",
+        r"printf '#1\na\n#2\nb\n#3\nc\n' >hist; HISTFILE=hist; HISTFILESIZE=$((2)); cat hist",
+        "b\n#3\nc\n",
+        "",
+        0,
+    );
+    check(
+        "unmarked",
+        r"printf 'a\n#2\nb\n' >hist; HISTFILE=hist; HISTFILESIZE=1; cat hist",
+        "a\n#2\nb\n",
+        "",
+        0,
+    );
+}
+
+#[test]
 fn fc_deletes_only_the_successfully_edited_selection() {
     check(
         "F07",

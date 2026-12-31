@@ -557,6 +557,36 @@ impl SessionHistory {
         Ok(n)
     }
 
+    /// histfile.c history_truncate_file: without an armed comment character,
+    /// a leading #digit gives the physical-line limit one extra line. This
+    /// does not enable timestamp parsing or change the session's file state.
+    pub(crate) fn truncate_apparent_timestamp_file(
+        path: &std::path::Path,
+        lines: usize,
+    ) -> io::Result<()> {
+        use std::io::{Read, Seek, Write};
+
+        if lines == 0 || !path.is_file() {
+            return Ok(());
+        }
+        let mut file = fs::OpenOptions::new().read(true).write(true).open(path)?;
+        let mut prefix = [0; 2];
+        file.read_exact(&mut prefix)?;
+        if prefix[0] != b'#' || !prefix[1].is_ascii_digit() {
+            return Ok(());
+        }
+
+        let mut rest = Vec::new();
+        file.read_to_end(&mut rest)?;
+        if let Some(boundary) = memchr::memrchr_iter(b'\n', &rest).nth(lines.saturating_add(1)) {
+            let tail = &rest[boundary + 1..];
+            file.rewind()?;
+            file.write_all(tail)?;
+            file.set_len(tail.len() as u64)?;
+        }
+        Ok(())
+    }
+
     /// histfile.c:540-668 history_truncate_file: keep only the last `lines`
     /// command lines of the file. When timestamps are being written, a
     /// command's `#<epoch>` line travels with it and does not count toward

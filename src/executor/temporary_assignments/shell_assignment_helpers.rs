@@ -180,6 +180,20 @@ impl Executor {
         if allexport {
             self.mark_exported(base);
         }
+        // subst.c:3628 runs sv_histsize at bind time (variables.c:6066).
+        // Both literal assignments and expanded scalar binds land here,
+        // even when the shell has no in-memory history list yet.
+        if base == "HISTFILESIZE" && !crate::executor::history_exec::comment_char_armed_of(self) {
+            use crate::history::SessionHistory;
+            if let (Some(name), Some(limit)) = (
+                self.get_env("HISTFILE"),
+                SessionHistory::size_limit(self.get_env("HISTFILESIZE")),
+            ) {
+                let path =
+                    crate::executor::path::anchored_file_operand(name, &self.shell_state.env_vars);
+                let _ = SessionHistory::truncate_apparent_timestamp_file(&path, limit);
+            }
+        }
         Some(true)
     }
 
