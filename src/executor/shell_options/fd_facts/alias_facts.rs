@@ -98,6 +98,15 @@ impl Executor {
                     && spelling.starts_with("<(")
                     && spelling.ends_with(')')
             };
+            // A copy of a coproc descriptor (`exec 4>&${C[1]}`) is a File
+            // endpoint too, and its stored path is a label the coproc
+            // spawn made up, not a filesystem name. A pipe whose path
+            // names nothing answers from the handle; GNU stats the
+            // descriptor itself (lib/sh/eaccess.c sh_stat). A named fifo
+            // keeps its path, so its mode bits still decide.
+            let unnamed_pipe = |path: &std::path::Path, handle: crate::fd::HANDLE| -> bool {
+                crate::fd::is_pipe_handle(handle) && std::fs::metadata(path).is_err()
+            };
             match &entry.read {
                 Some(FdReadEndpoint::File(file)) => {
                     if let Some(device) = dos_device_class(&file.path) {
@@ -108,7 +117,9 @@ impl Executor {
                         class = 'p';
                         can_r = true;
                         can_w = true;
-                    } else if !file.path.as_os_str().is_empty() {
+                    } else if !file.path.as_os_str().is_empty()
+                        && !unnamed_pipe(&file.path, file.handle)
+                    {
                         target = Some(file.path.to_string_lossy().into_owned());
                     } else if crate::fd::is_pipe_handle(file.handle) {
                         class = 'p';
@@ -171,7 +182,9 @@ impl Executor {
                         } else if procsub_pipe(&file.path, file.handle) {
                             class = 'p';
                             can_w = true;
-                        } else if !file.path.as_os_str().is_empty() {
+                        } else if !file.path.as_os_str().is_empty()
+                            && !unnamed_pipe(&file.path, file.handle)
+                        {
                             target = Some(file.path.to_string_lossy().into_owned());
                         } else if crate::fd::is_pipe_handle(file.handle) {
                             class = 'p';

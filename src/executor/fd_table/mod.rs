@@ -727,6 +727,18 @@ impl FdTable {
             .filter(|entry| entry.read.is_some() || entry.write.is_some())
             .map(|entry| (entry.read.clone(), entry.write.clone()))
             .ok_or(FdError::Closed)?;
+        // A copy of a coproc descriptor is an ordinary descriptor. GNU's
+        // struct coproc records only its own c_rfd/c_wfd, so what it does
+        // to them (coproc_closeall in a forked child, execute_cmd.c:2215;
+        // coproc_close at the reap, :2199) never reaches the user's dup.
+        let read = read.map(|endpoint| match endpoint {
+            FdReadEndpoint::CoprocStdout { fd, .. } => FdReadEndpoint::File(fd),
+            other => other,
+        });
+        let write = write.map(|endpoint| match endpoint {
+            FdWriteEndpoint::CoprocStdin { fd, .. } => FdWriteEndpoint::File(fd),
+            other => other,
+        });
         // dup2 snapshot bookkeeping (rubash#223): copying the live `Stdout`
         // marker freezes WHICH stdout object the fd holds — the active
         // capture's generation, or the real process stdout when no capture
