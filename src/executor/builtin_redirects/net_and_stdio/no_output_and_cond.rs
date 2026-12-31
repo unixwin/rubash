@@ -224,7 +224,7 @@ impl Executor {
             if redirect.fd_var.is_some() {
             } else if !is_closed_redirect_target(&target)
                 && !is_null_device(&target)
-                && redirect_target_fd(&target).is_none()
+                && redirect_target_fd_and_move(&target).is_none()
             {
                 // Skipped when the walk above already opened this
                 // plain-file position (rubash#3828), or when an
@@ -396,7 +396,11 @@ impl Executor {
                 crate::parser::RedirectKind::DuplicateInput
                 | crate::parser::RedirectKind::DuplicateOutput => {
                     if let Some((source_fd, _)) = redirect_target_fd_and_move(&target) {
-                        self.validate_builtin_dup_source(cmd, index, source_fd)?;
+                        // redir.c:1151: `N>&N` performs no dup2, so it
+                        // cannot fail, open or not.
+                        if source_fd != fd {
+                            self.validate_builtin_dup_source(cmd, index, source_fd)?;
+                        }
                     }
                 }
                 _ => {}
