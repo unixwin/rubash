@@ -1,0 +1,317 @@
+{
+  "main": {
+    "regression": {
+      "status": 0,
+      "stdout": "moved\nexpanded\nn=1\ninput\n",
+      "stderr": "swap\nvariable\n"
+    },
+    "zero-padded": {
+      "status": 0,
+      "stdout": "back\n",
+      "stderr": "zero\n"
+    },
+    "quoted-digit": {
+      "status": 0,
+      "stdout": "",
+      "stderr": "quoted\n"
+    },
+    "escaped-digit": {
+      "status": 0,
+      "stdout": "",
+      "stderr": "",
+      "files": {
+        "\\2": "escaped\n"
+      }
+    },
+    "ampersand-file": {
+      "status": 0,
+      "stdout": "",
+      "stderr": "file\n"
+    },
+    "digit-prefix-file": {
+      "status": 0,
+      "stdout": "O\nE\n",
+      "stderr": "",
+      "files": {
+        "2log": "O\nE\n"
+      }
+    },
+    "dynamic": {
+      "status": 0,
+      "stdout": "restored\n",
+      "stderr": "dynamic\n"
+    },
+    "nested": {
+      "status": 0,
+      "stdout": "B\nC\nD\n",
+      "stderr": "A\n"
+    },
+    "input-offset": {
+      "status": 0,
+      "stdout": "first/second\n",
+      "stderr": ""
+    },
+    "command-subst": {
+      "status": 0,
+      "stdout": "X",
+      "stderr": "sub\n",
+      "files": {
+        "marks": "X"
+      }
+    },
+    "failed-first": {
+      "status": 0,
+      "stdout": "rc=1 n=0\n",
+      "stderr": "case.sh: line 2: 9: Bad file descriptor\n"
+    },
+    "bad-move": {
+      "status": 1,
+      "stdout": "kept\n",
+      "stderr": "case.sh: line 3: 7: Bad file descriptor\n"
+    },
+    "binary": {
+      "status": 0,
+      "stdout": "end\n",
+      "stderr": "A\u0000B\u00ff\n"
+    },
+    "parked-fd": {
+      "status": 0,
+      "stdout": "z\nOLDCONTENT\n",
+      "stderr": "",
+      "files": {
+        "c3": "z\n",
+        "old": "OLDCONTENT\n"
+      }
+    },
+    "redir4.sub": {
+      "status": 0,
+      "stdout": "from stdin: aa\nto stdout\nerr-and-out:\nto stdout\nto stderr\nerr-and-out:\nto stdout\nto stderr\n",
+      "stderr": "redir4.sub: line 45: $fd: ambiguous redirect\nredir4.sub: line 46: $fd: ambiguous redirect\n"
+    },
+    "redir8.sub": {
+      "status": 0,
+      "stdout": "fd 10\nfd 8\nfd 10\nnext fd\nfd 10\nfd 8\n1\n2\n3\n4\n1\n2\n3\n4\n",
+      "stderr": ""
+    },
+    "redir9.sub": {
+      "status": 0,
+      "stdout": "hey\nto stdout\nto stderr\n\nto stdout\nto stderr\n\nto stdout\n\nhey\nto stdout\nlogfunc is a function\nlogfunc () \n{ \n    echo \"$@\" &>> $TMPDIR/log\n}\nfoo\nbix is a function\nbix () \n{ \n    echo foo 2>&1 | cat\n}\nfoo\n",
+      "stderr": "to stderr\nto stderr\n"
+    },
+    "redir11.sub": {
+      "status": 0,
+      "stdout": "1\n7\nafter: 42\nafter: 42\na+=3\n42\n",
+      "stderr": "redir11.sub: line 55: $(ss= declare -i ss): ambiguous redirect\nfoo\nfoo\nredir11.sub: line 77: 42: No such file or directory\n"
+    }
+  },
+  "base": {
+    "regression": {
+      "status": 0,
+      "stdout": "moved\nexpanded\nn=1\ninput\n",
+      "stderr": "swap\nvariable\n"
+    },
+    "zero-padded": {
+      "status": 0,
+      "stdout": "back\n",
+      "stderr": "zero\n"
+    },
+    "quoted-digit": {
+      "status": 0,
+      "stdout": "",
+      "stderr": "quoted\n"
+    },
+    "escaped-digit": {
+      "status": 0,
+      "stdout": "",
+      "stderr": "",
+      "files": {
+        "\\2": "escaped\n"
+      }
+    },
+    "ampersand-file": {
+      "status": 0,
+      "stdout": "",
+      "stderr": "file\n"
+    },
+    "digit-prefix-file": {
+      "status": 0,
+      "stdout": "O\nE\n",
+      "stderr": "",
+      "files": {
+        "2log": "O\nE\n"
+      }
+    },
+    "dynamic": {
+      "status": 0,
+      "stdout": "restored\n",
+      "stderr": "dynamic\n"
+    },
+    "nested": {
+      "status": 0,
+      "stdout": "B\nC\nD\n",
+      "stderr": "A\n"
+    },
+    "input-offset": {
+      "status": 0,
+      "stdout": "first/second\n",
+      "stderr": ""
+    },
+    "command-subst": {
+      "status": 0,
+      "stdout": "X",
+      "stderr": "sub\n",
+      "files": {
+        "marks": "X"
+      }
+    },
+    "failed-first": {
+      "status": 0,
+      "stdout": "rc=1 n=0\n",
+      "stderr": "case.sh: line 2: 9: Bad file descriptor\n"
+    },
+    "bad-move": {
+      "status": 1,
+      "stdout": "kept\n",
+      "stderr": "case.sh: line 3: 7: Bad file descriptor\n"
+    },
+    "binary": {
+      "status": 0,
+      "stdout": "end\n",
+      "stderr": "A\u0000B\u00ff\n"
+    },
+    "parked-fd": {
+      "status": 0,
+      "stdout": "OLDCONTENT\n",
+      "stderr": "case.sh: line 3: echo: write error: Bad file descriptor\n",
+      "files": {
+        "c3": "",
+        "old": "OLDCONTENT\n"
+      }
+    },
+    "redir4.sub": {
+      "status": 0,
+      "stdout": "from stdin: aa\nto stdout\nerr-and-out:\nto stdout\nto stderr\nerr-and-out:\nto stdout\nto stderr\n",
+      "stderr": "redir4.sub: line 45: $fd: ambiguous redirect\nredir4.sub: line 46: $fd: ambiguous redirect\n"
+    },
+    "redir8.sub": {
+      "status": 0,
+      "stdout": "fd 10\nfd 8\nfd 10\nnext fd\nfd 10\nfd 8\n1\n2\n3\n4\n1\n2\n3\n4\n",
+      "stderr": ""
+    },
+    "redir9.sub": {
+      "status": 0,
+      "stdout": "hey\nto stdout\nto stderr\n\nto stdout\nto stderr\n\nto stdout\n\nhey\nto stdout\nlogfunc is a function\nlogfunc () \n{ \n    echo \"$@\" &>> $TMPDIR/log\n}\nfoo\nbix is a function\nbix () \n{ \n    echo foo 2>&1 | cat\n}\nfoo\n",
+      "stderr": "to stderr\nto stderr\n"
+    },
+    "redir11.sub": {
+      "status": 0,
+      "stdout": "1\n7\nafter: 42\nafter: 42\na+=3\n42\n",
+      "stderr": "redir11.sub: line 55: $(ss= declare -i ss): ambiguous redirect\nfoo\nfoo\nredir11.sub: line 77: 42: No such file or directory\n"
+    }
+  },
+  "head": {
+    "regression": {
+      "status": 0,
+      "stdout": "moved\nexpanded\nn=1\ninput\n",
+      "stderr": "swap\nvariable\n"
+    },
+    "zero-padded": {
+      "status": 0,
+      "stdout": "back\n",
+      "stderr": "zero\n"
+    },
+    "quoted-digit": {
+      "status": 0,
+      "stdout": "",
+      "stderr": "quoted\n"
+    },
+    "escaped-digit": {
+      "status": 0,
+      "stdout": "",
+      "stderr": "",
+      "files": {
+        "\\2": "escaped\n"
+      }
+    },
+    "ampersand-file": {
+      "status": 0,
+      "stdout": "",
+      "stderr": "file\n"
+    },
+    "digit-prefix-file": {
+      "status": 0,
+      "stdout": "O\nE\n",
+      "stderr": "",
+      "files": {
+        "2log": "O\nE\n"
+      }
+    },
+    "dynamic": {
+      "status": 0,
+      "stdout": "restored\n",
+      "stderr": "dynamic\n"
+    },
+    "nested": {
+      "status": 0,
+      "stdout": "B\nC\nD\n",
+      "stderr": "A\n"
+    },
+    "input-offset": {
+      "status": 0,
+      "stdout": "first/second\n",
+      "stderr": ""
+    },
+    "command-subst": {
+      "status": 0,
+      "stdout": "X",
+      "stderr": "sub\n",
+      "files": {
+        "marks": "X"
+      }
+    },
+    "failed-first": {
+      "status": 0,
+      "stdout": "rc=1 n=0\n",
+      "stderr": "case.sh: line 2: 9: Bad file descriptor\n"
+    },
+    "bad-move": {
+      "status": 1,
+      "stdout": "kept\n",
+      "stderr": "case.sh: line 3: 7: Bad file descriptor\n"
+    },
+    "binary": {
+      "status": 0,
+      "stdout": "end\n",
+      "stderr": "A\u0000B\u00ff\n"
+    },
+    "parked-fd": {
+      "status": 0,
+      "stdout": "OLDCONTENT\n",
+      "stderr": "case.sh: line 3: echo: write error: Bad file descriptor\n",
+      "files": {
+        "c3": "",
+        "old": "OLDCONTENT\n"
+      }
+    },
+    "redir4.sub": {
+      "status": 0,
+      "stdout": "from stdin: aa\nto stdout\nerr-and-out:\nto stdout\nto stderr\nerr-and-out:\nto stdout\nto stderr\n",
+      "stderr": "redir4.sub: line 45: $fd: ambiguous redirect\nredir4.sub: line 46: $fd: ambiguous redirect\n"
+    },
+    "redir8.sub": {
+      "status": 0,
+      "stdout": "fd 10\nfd 8\nfd 10\nnext fd\nfd 10\nfd 8\n1\n2\n3\n4\n1\n2\n3\n4\n",
+      "stderr": ""
+    },
+    "redir9.sub": {
+      "status": 0,
+      "stdout": "hey\nto stdout\nto stderr\n\nto stdout\nto stderr\n\nto stdout\n\nhey\nto stdout\nlogfunc is a function\nlogfunc () \n{ \n    echo \"$@\" &>> $TMPDIR/log\n}\nfoo\nbix is a function\nbix () \n{ \n    echo foo 2>&1 | cat\n}\nfoo\n",
+      "stderr": "to stderr\nto stderr\n"
+    },
+    "redir11.sub": {
+      "status": 0,
+      "stdout": "1\n7\nafter: 42\nafter: 42\na+=3\n42\n",
+      "stderr": "redir11.sub: line 55: $(ss= declare -i ss): ambiguous redirect\nfoo\nfoo\nredir11.sub: line 77: 42: No such file or directory\n"
+    }
+  }
+}

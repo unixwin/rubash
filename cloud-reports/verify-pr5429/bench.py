@@ -65,13 +65,13 @@ def run(command, work, env):
         raise RuntimeError(result)
 
 
-def benchmark(shells, work, rounds, short):
+def benchmark(shells, work, rounds, short, only):
     env = environment(work)
     output = csv.writer(sys.stdout, lineterminator="\n")
     output.writerow(["shape", "iterations", "round", "revision", "launches", "total_ns"])
     labels = list(shells)
     for shape, n, args, launches in cases(work):
-        if short and n != 2000:
+        if (short and n != 2000) or (only and shape not in only):
             continue
         samples = {label: [] for label in labels}
         for shell in shells.values():
@@ -96,8 +96,10 @@ if __name__ == "__main__":
     parser.add_argument("--rounds", type=int, default=9)
     parser.add_argument("--cpu", type=int, default=2)
     parser.add_argument("--short", action="store_true", help="only the 2,000-iteration loops")
+    parser.add_argument("--only", action="append", choices=[*LOOPS, "empty", "true", "defs"],
+                        help="restrict to a shape (repeatable)")
     parser.add_argument("shell", nargs="+", metavar="LABEL=PATH")
     args = parser.parse_args()
     os.sched_setaffinity(0, {args.cpu})
     with tempfile.TemporaryDirectory() as tmp:
-        benchmark(binaries(args.shell), Path(tmp), args.rounds, args.short)
+        benchmark(binaries(args.shell), Path(tmp), args.rounds, args.short, args.only)
