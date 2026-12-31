@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Run LF script files independently. Output byte-exact Python repr strings in JSON."""
 import argparse
+from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
@@ -133,8 +134,8 @@ echo "$x/$y"
 }
 
 
-def probe(binary, name, script):
-    with tempfile.TemporaryDirectory() as td:
+def probe(binary, name, script, trace_dir):
+    with tempfile.TemporaryDirectory() as td, ExitStack() as files:
         root = Path(td)
         for path, data in {
             "data": b"one\ntwo\n", "alt": b"other\n", "in": b"a\nb\nc\n",
@@ -144,6 +145,19 @@ def probe(binary, name, script):
             (root / path).write_bytes(data)
         (root / "dir").mkdir()
         (root / "link").symlink_to("data")
+        # On Linux Python opens DEVNULL read/write. Rubash handles that
+        # differently from inheriting a read-only stdin at low RLIMIT_NOFILE.
+        stdin = subprocess.DEVNULL
+        if name == "limit8_ro":
+            stdin = files.enter_context(open(os.devnull, "rb"))
+        elif name == "limit8_file":
+            stdin = files.enter_context((root / "in").open("rb"))
+        elif name == "limit8_pipe":
+            stdin = subprocess.PIPE
+        argv = [binary, "probe.sh"]
+        if trace_dir:
+            argv = ["strace", "-f", "-qq", "-yy", "-o", trace_dir / (name + ".trace"),
+                    "-e", "trace=open,openat,openat2,close,dup,dup2,dup3,fcntl,prlimit64"] + argv
         writer = None
         server = None
         if name == "fifo":
@@ -162,7 +176,7 @@ def probe(binary, name, script):
                                        str(server.fileno())], pass_fds=(server.fileno(),))
         try:
             (root / "probe.sh").write_text(script)
-            result = subprocess.run([binary, "probe.sh"], cwd=td, stdin=subprocess.DEVNULL,
+            result = subprocess.run(argv, cwd=td, stdin=stdin,
                                     env={"PATH": "/usr/bin:/bin", "LC_ALL": "C", "HOME": td},
                                     capture_output=True, timeout=8)
             if writer and writer.wait(timeout=3) != 0:
@@ -179,9 +193,17 @@ def probe(binary, name, script):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
+    parser.add_argument("--trace-dir", type=Path, help="save strace logs in a separate run")
     args = parser.parse_args()
     binary = args.binary.resolve(strict=True)
-    results = {key: probe(binary, key, script) for key, script in CASES.items()}
+    traces = args.trace_dir
+    if traces:
+        traces = traces.resolve()
+        traces.mkdir(exist_ok=True, parents=True)
+    cases = dict(CASES)
+    for suffix in ("ro", "file", "pipe"):
+        cases["limit8_" + suffix] = CASES["limit8"]
+    results = {key: probe(binary, key, script, traces) for key, script in cases.items()}
     print(json.dumps(results, indent=2))
 
 

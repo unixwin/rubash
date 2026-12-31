@@ -3,6 +3,7 @@
 import argparse
 import csv
 import itertools
+import os
 from pathlib import Path
 import random
 import re
@@ -52,7 +53,7 @@ def child_cpu_us():
     return round((r.ru_utime + r.ru_stime) * 1e6)
 
 
-def run(root, name, binary, n, trace=False):
+def run(root, name, binary, n, stdin, trace=False):
     argv = [binary, name + ".sh"]
     if trace:
         argv = ["strace", "-f", "-qq", "-yy", "-o", "calls", "-e",
@@ -61,7 +62,7 @@ def run(root, name, binary, n, trace=False):
     cpu = child_cpu_us()
     t = time.perf_counter_ns()
     p = subprocess.run(argv, cwd=root, env=env, capture_output=True,
-                       stdin=subprocess.DEVNULL, timeout=30)
+                       stdin=stdin, timeout=30)
     wall = time.perf_counter_ns() - t
     cpu = child_cpu_us() - cpu
     expected = f"{n}|{CASES[name][3]}\n".encode()
@@ -91,25 +92,28 @@ def main():
     parser.add_argument("-n", type=int, default=4000, help="reads per shell")
     parser.add_argument("-r", type=int, default=12, help="timed rounds after warmup")
     parser.add_argument("--trace", action="store_true", help="one untimed run per shape")
+    parser.add_argument("--read-only", action="store_true", help="open /dev/null for reading only")
     args = parser.parse_args()
     if len(args.binaries) > 3:
         parser.error("use up to three revisions")
     bins = {label: Path(path).resolve(strict=True)
             for label, path in (item.split("=", 1) for item in args.binaries)}
     writer = csv.writer(sys.stdout, lineterminator="\n")
-    with tempfile.TemporaryDirectory() as tmp:
+    mode = "rb" if args.read_only else "r+b"
+    with tempfile.TemporaryDirectory() as tmp, open(os.devnull, mode) as stdin:
         root = Path(tmp).resolve()
         prepare(root, args.n)
         if args.trace:
             writer.writerow(["case", "rev", "n", "opens", "closes", "path_stats"])
             for case in CASES:
                 for label, binary in bins.items():
-                    writer.writerow([case, label, args.n, *run(root, case, binary, args.n, True)])
+                    counts = run(root, case, binary, args.n, stdin, trace=True)
+                    writer.writerow([case, label, args.n, *counts])
             return
         writer.writerow(["case", "round", "position", "rev", "n", "cpu_us", "wall_ns"])
         for case in CASES:
             for binary in bins.values():
-                run(root, case, binary, args.n)
+                run(root, case, binary, args.n, stdin)
         rng = random.Random(5478)
         cases = list(CASES)
         orders = list(itertools.permutations(bins))
@@ -119,7 +123,7 @@ def main():
                 rng.shuffle(orders)
             for case in cases:
                 for pos, label in enumerate(orders[i % len(orders)], 1):
-                    result = run(root, case, bins[label], args.n)
+                    result = run(root, case, bins[label], args.n, stdin)
                     writer.writerow([case, i + 1, pos, label, args.n, *result])
                 sys.stdout.flush()
 
