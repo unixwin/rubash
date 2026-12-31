@@ -14,7 +14,10 @@ import sys
 OUT = Path("target/issue-suites/results/verify-pr5534")
 # Include all tests in cat-named modules, individual cat-named tests, and
 # less obvious cat option callers (host flag, dup'd fd and word expansion).
-SELECT = re.compile(r"(?:^|[^a-z0-9])cat(?:$|[^a-z0-9])|^issue(?:2066_|3792_)|issue_1184_word_starting_with_two_decodes", re.I)
+SELECT = re.compile(
+    r"(?:^|[^a-z0-9])cat(?:$|[^a-z0-9])|^issue(?:2066_|3792_)|issue_1184_word_starting_with_two_decodes",
+    re.I,
+)
 
 
 def run(key, exe, unit):
@@ -32,12 +35,25 @@ def run(key, exe, unit):
         p = subprocess.run(args, stdin=subprocess.DEVNULL, stdout=log,
                            stderr=subprocess.STDOUT, timeout=420)
     text = logfile.read_text(errors="replace")
-    statuses = dict(re.findall(r"^test (\S+) \.\.\. (ok|FAILED|ignored)\b", text, re.M))
+    # Some unit tests spawn the test executable again with an exact filter.
+    # Those child summaries come before the one for the entire process.
+    end = text.rfind("\ntest result: ")
+    assert end >= 0, logfile
+    summary = re.match(r"\ntest result: \S+ (\d+) passed; (\d+) failed; (\d+) ignored;", text[end:])
+    assert summary, logfile
+    seen = set(re.findall(r"^test (\S+) \.\.\.", text[:end], re.M))
+    assert set(chosen) <= seen, (logfile, set(chosen) - seen)
+    ignored = set(re.findall(r"^test (\S+) \.\.\. ignored\b", text[:end], re.M))
+    failed = set()
+    if int(summary.group(2)):
+        _, marker, listing = text[:end].rpartition("\nfailures:\n")
+        assert marker, logfile
+        failed = set(listing.split())
+    assert (failed | ignored) <= set(chosen), logfile
+    statuses = {n: "FAILED" if n in failed else "ignored" if n in ignored else "ok" for n in chosen}
     counts = Counter(statuses.values())
-    summary = re.search(r"test result: \S+ (\d+) passed; (\d+) failed; (\d+) ignored;", text)
-    assert summary and tuple(map(int, summary.groups())) == (
+    assert tuple(map(int, summary.groups())) == (
         counts["ok"], counts["FAILED"], counts["ignored"]), logfile
-    assert set(chosen) == statuses.keys(), (logfile, set(chosen) ^ statuses.keys())
     assert p.returncode == (101 if counts["FAILED"] else 0), (logfile, p.returncode)
     print(key, len(chosen), counts, flush=True)
     return {key + "::" + name: outcome for name, outcome in statuses.items()}
