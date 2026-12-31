@@ -608,8 +608,10 @@ impl Executor {
         // installs them; the output half keeps its existing
         // application inside execute_eval_source and nests under
         // this binding.
-        self.with_command_input_redirects(cmd, |executor| {
-            executor.execute_eval_execute_arm(cmd, &source)
+        self.with_loop_fd_heredocs(cmd, |executor| {
+            executor.with_command_input_redirects(cmd, |executor| {
+                executor.execute_eval_execute_arm(cmd, &source)
+            })
         })
     }
 
