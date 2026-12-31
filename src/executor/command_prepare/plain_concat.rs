@@ -79,6 +79,26 @@ fn cooked_matches(cooked: &str, inner: &str) -> bool {
 }
 
 impl Executor {
+    /// A literal or a concatenation of literals and stored scalar reads
+    /// can be sized without executing shell code. The document expander
+    /// still owns quote removal and the actual bytes (redir.c heredoc_expand).
+    #[cfg(target_os = "linux")]
+    pub(super) fn passive_document_word(&self, raw: &str) -> bool {
+        let inner = raw
+            .strip_prefix('"')
+            .and_then(|s| s.strip_suffix('"'))
+            .unwrap_or(raw);
+        if !inner.contains(['$', '`']) {
+            return true;
+        }
+        segments(inner).is_some_and(|parts| {
+            parts.iter().all(|part| match part {
+                Segment::Literal(_) => true,
+                Segment::Name(name) => self.plain_scalar_value_ref(name).flatten().is_some(),
+            })
+        })
+    }
+
     /// Expansion of the quoted word `raw` (lexed as `cooked`), or `None`.
     pub(in crate::executor) fn expand_plain_quoted_concat(
         &self,

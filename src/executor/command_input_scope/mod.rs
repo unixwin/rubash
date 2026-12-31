@@ -1031,6 +1031,15 @@ impl Executor {
         let Some(input) = self.command_input_redirect(cmd) else {
             return Ok(None);
         };
+        #[cfg(target_os = "linux")]
+        if matches!(
+            super::shell_options::fd0_stdin_redirect_winner(cmd),
+            Some(crate::parser::RedirectKind::HereDoc | crate::parser::RedirectKind::HereString)
+        ) {
+            if let Some(file) = Self::large_document_file(&input) {
+                return self.bind_document_file(file).map(Some);
+            }
+        }
         let saved_fd0_entry = self.fd_table.saved_entry(0)?;
         let saved_function_stdin = self
             .shell_state
@@ -1095,6 +1104,38 @@ impl Executor {
             saved_mirror_fact,
             procsub_stream_path: None,
         }))
+    }
+
+    /// The shell and its children share the document's open description.
+    /// Hide any outer buffered input until restore_command_fd0_input.
+    #[cfg(target_os = "linux")]
+    pub(in crate::executor) fn bind_document_file(
+        &mut self,
+        file: std::fs::File,
+    ) -> Result<CommandFd0InputGuard, ExecuteError> {
+        let guard = CommandFd0InputGuard {
+            saved_fd0_entry: self.fd_table.saved_entry(0)?,
+            saved_function_stdin: self.shell_state.env_vars.remove(FUNCTION_STDIN),
+            saved_function_stdin_offset: self.shell_state.env_vars.remove(FUNCTION_STDIN_OFFSET),
+            saved_timed_stdin: self.timed_stdin.take(),
+            saved_stage_pipe_fact: self.shell_state.env_vars.remove(FD0_STAGE_PIPE),
+            saved_mirror_fact: self.shell_state.env_vars.remove(FD0_MIRROR_FACT),
+            procsub_stream_path: None,
+        };
+        let endpoint = FileFd::from_file(file, PathBuf::new());
+        self.fd_table
+            .open_input(0, FdReadEndpoint::File(endpoint), false);
+        Ok(guard)
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(in crate::executor) fn large_document_file(input: &str) -> Option<std::fs::File> {
+        if input.len() <= libc::PIPE_BUF {
+            return None;
+        }
+        // Size and write the bytes the child actually receives.
+        let bytes = super::substitution_metadata::shell_text_to_raw_bytes(input);
+        crate::fd::anonymous_heredoc(&bytes)
     }
 
     /// The unwind half of bind_command_fd0_input. GNU redir.c

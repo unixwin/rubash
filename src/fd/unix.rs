@@ -22,6 +22,40 @@ use std::os::unix::process::ExitStatusExt;
 #[allow(clippy::upper_case_acronyms)]
 pub type HANDLE = RawFd; // isize-compatible integer fd
 
+/// Bash 5.4-devel redir.c here_document_to_fd: a document too large
+/// for a fresh pipe can use a seekable anonymous file. Leave the caller's
+/// original transport available if the kernel disallows memfd_create.
+#[cfg(target_os = "linux")]
+pub(crate) fn anonymous_heredoc(bytes: &[u8]) -> Option<std::fs::File> {
+    use std::io::{Seek, Write};
+    use std::os::fd::AsRawFd;
+    use std::os::unix::fs::PermissionsExt;
+
+    if bytes.len() <= libc::PIPE_BUF {
+        return None;
+    }
+    // The kernel can reduce the default pipe capacity under user limits.
+    let capacity = {
+        let (reader, _writer) = std::io::pipe().ok()?;
+        let size = unsafe { libc::fcntl(reader.as_raw_fd(), libc::F_GETPIPE_SZ) };
+        usize::try_from(size).ok()?
+    };
+    if bytes.len() <= capacity {
+        return None;
+    }
+    let fd = unsafe { libc::memfd_create(c"sh-ahd".as_ptr(), libc::MFD_CLOEXEC) };
+    if fd < 0 {
+        return None;
+    }
+    // SAFETY: memfd_create returned a fresh descriptor owned by this File.
+    let mut file = unsafe { std::fs::File::from_raw_fd(fd) };
+    file.set_permissions(std::fs::Permissions::from_mode(0o600))
+        .ok()?;
+    file.write_all(bytes).ok()?;
+    file.rewind().ok()?;
+    Some(file)
+}
+
 /// niubash#519: DOS device names (CON, CONIN$, NUL, COMx, …) are a
 /// Windows spelling class — no path is one off Windows. Stub mirror of
 /// `windows_impl::is_dos_device_path` so `crate::fd` consumers resolve

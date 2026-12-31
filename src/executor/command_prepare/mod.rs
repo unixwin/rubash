@@ -471,6 +471,31 @@ impl Executor {
         Ok(())
     }
 
+    // The conditional path normally skips stdin body expansion. Only
+    // size documents whose expansion is passive: running a substitution
+    // just to discover a small body would introduce new side effects.
+    #[cfg(target_os = "linux")]
+    fn conditional_document_file(&mut self, cmd: &CommandNode) -> Option<std::fs::File> {
+        use crate::parser::RedirectKind;
+        let redirect = super::shell_options::fd0_stdin_redirect_winner_redirect(cmd)?;
+        let source = match redirect.kind {
+            RedirectKind::HereString => &redirect.target_metadata.raw,
+            RedirectKind::HereDoc => cmd
+                .heredoc_redirects
+                .iter()
+                .rev()
+                .find(|doc| !doc.here_string && doc.fd_var.is_none() && doc.fd.unwrap_or(0) == 0)?
+                .body
+                .as_ref()?,
+            _ => return None,
+        };
+        if !self.passive_document_word(source) {
+            return None;
+        }
+        let input = self.stdin_string_for_command_mut(cmd)?;
+        Self::large_document_file(&input)
+    }
+
     fn execute_conditional_command_with_redirects(
         &mut self,
         cmd: &CommandNode,
@@ -525,6 +550,13 @@ impl Executor {
         // (closed) on the bind-error path, so nothing leaks.
         let saved_stdout = self.fd_table.saved_entry(1)?;
         let saved_stderr = self.fd_table.saved_entry(2)?;
+        // execute_cmd.c:854 applies the command's own redirections before
+        // expanding the conditional operands, including their $(...) children.
+        #[cfg(target_os = "linux")]
+        let saved_input = self
+            .conditional_document_file(cmd)
+            .map(|file| self.bind_document_file(file))
+            .transpose()?;
         // rubash#2131: stash the command's redirection list for the
         // fd-alias sync's own-redirect overlay — `[[ ]]` binds only
         // fds 1/2, so without the list the sync answers its fd-0
@@ -539,6 +571,10 @@ impl Executor {
         // lifetime execute_materialized_command gives simple commands.
         let procsub_fd_base = self.command_scoped_procsub_input_fds.len();
         if let Err(error) = self.bind_conditional_stdio_redirects(cmd) {
+            #[cfg(target_os = "linux")]
+            if let Some(guard) = saved_input {
+                self.restore_command_fd0_input(guard);
+            }
             self.current_conditional_redirects = saved_conditional_redirects;
             return Err(error);
         }
@@ -550,6 +586,10 @@ impl Executor {
             self.err_trap_line.set(cmd.line);
         }
         self.exit_code = self.execute_conditional_command(conditional_command);
+        #[cfg(target_os = "linux")]
+        if let Some(guard) = saved_input {
+            self.restore_command_fd0_input(guard);
+        }
         // rubash#1130: a [[ ]] operand hit a FATAL word-expansion error
         // (nounset unbound) — the diagnostic and exit_code are already
         // in place from expand_conditional_word; unwind with the

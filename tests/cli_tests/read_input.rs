@@ -2,6 +2,45 @@
 
 use super::rubash_command;
 
+#[cfg(target_os = "linux")]
+#[test]
+fn large_here_string_binds_the_document_during_conditional_expansion() {
+    let output = rubash_command()
+        .args([
+            "-c",
+            r#"
+            printf -v x %100000s y
+            [[ $(readlink /proc/self/fd/0) = /memfd:* ]] <<<"$x" || exit 1
+            [[ $(wc -c) = 100001 ]] <<<"$x" || exit 2
+            [[ $(readlink /proc/self/fd/0) != /memfd:* ]] <<<small || exit 3
+            [[ $(readlink /proc/self/fd/0) != /memfd:* ]] || exit 4
+            wc -c <<<"$x"
+            { readlink /proc/self/fd/0; wc -c; } <<EOF
+$x
+EOF
+        "#,
+        ])
+        .env("LC_ALL", "C")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    assert!(output.stderr.is_empty());
+    assert!(output.stdout.starts_with(b"100001\n/memfd:"));
+    assert!(output.stdout.ends_with(b"\n100001\n"));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn small_conditional_here_string_does_not_gain_expansion_side_effects() {
+    let output = rubash_command()
+        .args(["-c", r#"v=1; [[ x = x ]] <<<"$((++v))"; echo "$v""#])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(output.stdout, b"1\n");
+    assert!(output.stderr.is_empty());
+}
+
 #[test]
 fn read_timeout_accepts_locale_radix_and_dot() {
     for (locale, timeout, valid) in [

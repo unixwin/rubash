@@ -1109,6 +1109,28 @@ impl Executor {
                     }
                 }
             }
+            // The simple-command path has already expanded its stdin bodies.
+            // A memfd supplies the bytes directly, so the post-spawn pipe
+            // feeder (child.stdin.take()) has nothing to send a second time.
+            #[cfg(target_os = "linux")]
+            if cmd
+                .here_string
+                .iter()
+                .chain(&cmd.heredoc)
+                .any(|s| s.len() >= libc::PIPE_BUF)
+                || cmd.heredoc_redirects.iter().any(|doc| {
+                    doc.fd == Some(0)
+                        && doc.body.as_ref().is_some_and(|s| s.len() >= libc::PIPE_BUF)
+                })
+            {
+                if let Some(file) = self
+                    .stdin_string_for_command_mut(cmd)
+                    .and_then(|input| Self::large_document_file(&input))
+                {
+                    process.stdin(Stdio::from(file));
+                    return Ok(());
+                }
+            }
             process.stdin(Stdio::piped());
         } else if let Some(ref redirect) = cmd.redirect_in {
             let target = self.expand_redirect_target(redirect);
