@@ -17,14 +17,15 @@ pub(super) fn execute_source_with_args(
     };
     let old_source_marker = executor.get_env("__RUBASH_IN_SOURCE").map(str::to_string);
     let old_script_name = executor.get_env("__RUBASH_SCRIPT_NAME").map(str::to_string);
-    let old_bash_argv0 = executor.get_env("BASH_ARGV0").map(str::to_string);
     executor.set_env("__RUBASH_IN_SOURCE", "1");
     if executor.get_env("__RUBASH_TOP_LEVEL_NAME").is_none() {
-        let top_level_name = old_bash_argv0
-            .as_deref()
+        let top_level_name = executor
+            .get_env("BASH_ARGV0")
+            .or_else(|| executor.get_env("__RUBASH_ARGV0_AFTER_UNSET"))
             .or(old_script_name.as_deref())
-            .unwrap_or("rubash");
-        executor.set_env("__RUBASH_TOP_LEVEL_NAME", top_level_name);
+            .unwrap_or("rubash")
+            .to_string();
+        executor.set_env("__RUBASH_TOP_LEVEL_NAME", &top_level_name);
     }
     let old_current_line = executor
         .get_env("__RUBASH_CURRENT_LINE")
@@ -51,9 +52,11 @@ pub(super) fn execute_source_with_args(
             .to_string();
         executor.push_source_call_frame(source_call_line);
         executor.push_bash_source(source_name.to_string());
-        if let Some(top_level_name) = old_script_name.as_deref().or(old_bash_argv0.as_deref()) {
-            executor.set_env("BASH_ARGV0", top_level_name);
-        }
+        // GNU bash does not touch $0 / BASH_ARGV0 across `source` (rubash#5579):
+        // leave BASH_ARGV0 alone so assignments or `unset BASH_ARGV0` before or
+        // inside the sourced file persist. __RUBASH_TOP_LEVEL_NAME preserves $0
+        // when BASH_ARGV0 is absent while __RUBASH_SCRIPT_NAME tracks the file
+        // for diagnostics.
         executor.set_env("__RUBASH_SCRIPT_NAME", source_name);
     }
     if had_source_args {
@@ -127,10 +130,6 @@ pub(super) fn execute_source_with_args(
     match old_script_name {
         Some(value) => executor.set_env("__RUBASH_SCRIPT_NAME", &value),
         None => executor.remove_env("__RUBASH_SCRIPT_NAME"),
-    }
-    match old_bash_argv0 {
-        Some(value) => executor.set_env("BASH_ARGV0", &value),
-        None => executor.remove_env("BASH_ARGV0"),
     }
     match old_source_marker {
         Some(value) => executor.set_env("__RUBASH_IN_SOURCE", &value),
