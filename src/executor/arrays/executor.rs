@@ -1895,7 +1895,7 @@ impl Executor {
                 return Some(vec![]);
             }
             let pattern = self.expand_parameter_pattern_word(pattern);
-            let replacement = self.expand_patsub_replacement_text(replacement);
+            let replacement = self.expand_patsub_replacement_text(replacement, quoted_array_word);
             return self
                 .array_modified_word_values(&target, quoted_array_word, |value| {
                     self.replace_patsub_pattern(value, &pattern, &replacement, global)

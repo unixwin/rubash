@@ -144,7 +144,10 @@ impl Executor {
         let replacement: std::borrow::Cow<'_, str> = if plain_replacement {
             std::borrow::Cow::Borrowed(replacement)
         } else {
-            std::borrow::Cow::Owned(self.expand_patsub_replacement_text(replacement))
+            std::borrow::Cow::Owned(self.expand_patsub_replacement_text(
+                replacement,
+                super::expand_word::extquote_name_quoted_context(),
+            ))
         };
         if let Some(value) =
             self.indirect_replacement_parameter(var_name, &pattern, &replacement, global)
@@ -344,7 +347,11 @@ impl Executor {
     /// (expand_string_for_pat); and quote_string_for_repl (subst.c:3891)
     /// turns quoted `&`/backslash into the `\&`/`\\` data consumed by the
     /// strcreplace pass in pat_subst.
-    pub(in crate::executor) fn expand_patsub_replacement_text(&self, replacement: &str) -> String {
+    pub(in crate::executor) fn expand_patsub_replacement_text(
+        &self,
+        replacement: &str,
+        quoted: bool,
+    ) -> String {
         if is_plain_patsub_replacement(replacement) {
             return replacement.to_string();
         }
@@ -360,7 +367,8 @@ impl Executor {
         // only the quotable set and otherwise stays literal, and a leading
         // tilde is not expanded.
         if crate::builtins::shopt::compatibility_level(&self.shell_state.env_vars) <= 42 {
-            let marked = Self::mark_patsub_replacement_quotes_compat42(&chars);
+            let marked =
+                Self::mark_patsub_replacement_quotes_compat42(&chars, quoted && patsub_replacement);
             let expanded = self.expand_embedded_parameters(&marked);
             return self.finish_patsub_replacement(&expanded, patsub_replacement);
         }
@@ -384,7 +392,10 @@ impl Executor {
     /// literal data (DATA_SQUOTE/DATA_DQUOTE) instead of span delimiters,
     /// so the expander walks straight through them and the finish pass
     /// restores them as literal quotes in the output.
-    fn mark_patsub_replacement_quotes_compat42(chars: &[char]) -> String {
+    fn mark_patsub_replacement_quotes_compat42(
+        chars: &[char],
+        preserve_amp_escape: bool,
+    ) -> String {
         let mut marked = String::with_capacity(chars.len() + 8);
         let mut index = 0;
         while index < chars.len() {
@@ -405,7 +416,12 @@ impl Executor {
                     index += 1;
                 }
                 '\\' => {
-                    index = quote_scan::push_unquoted_escape_compat42(&mut marked, chars, index);
+                    index = quote_scan::push_unquoted_escape_compat42(
+                        &mut marked,
+                        chars,
+                        index,
+                        preserve_amp_escape,
+                    );
                 }
                 crate::executor::markers::DATA_BACKSLASH => {
                     marked.push(PATSUB_QUOTED_BACKSLASH);

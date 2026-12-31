@@ -528,7 +528,6 @@ impl Executor {
                             ],
                             "/",
                         ));
-                    let replacement = self.expand_patsub_replacement_text(replacement);
                     changed = true;
                     // GNU expand_words_no_vars (arrayfunc.c:557): an UNQUOTED
                     // element word's expansion is field-split on IFS
@@ -544,6 +543,8 @@ impl Executor {
                             || core.starts_with('"')
                             || token_raw.starts_with(ASSIGN_DATA_DQUOTE)
                     };
+                    let replacement =
+                        self.expand_patsub_replacement_text(replacement, element_quoted);
                     let split_fields = |text: String| -> Vec<String> {
                         if element_quoted {
                             vec![text]

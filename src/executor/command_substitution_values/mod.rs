@@ -548,7 +548,7 @@ impl Executor {
                 return Some(vec![]);
             }
             let pattern = self.expand_parameter_pattern_word(pattern);
-            let replacement = self.expand_patsub_replacement_text(replacement);
+            let replacement = self.expand_patsub_replacement_text(replacement, quoted);
             return self.positional_modified_values(var_name, quoted, |value| {
                 self.replace_patsub_pattern(value, &pattern, &replacement, global)
             });

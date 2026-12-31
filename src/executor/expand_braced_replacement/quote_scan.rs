@@ -271,17 +271,22 @@ pub(super) fn push_ansi_c_replacement_span(
     cursor
 }
 
-/// The compat <= 42 backslash rule (rubash#1109 item 1): a backslash
-/// quotes only the quotable set (`& $ ` " ' \` — the escape is consumed
-/// and the character becomes protected data); before any other character
-/// the backslash itself is literal data and stays (`\n` -> `\n`).
+/// The compat <= 42 backslash rule (rubash#1109 item 1). Preserve the
+/// backslash before an ampersand in the quoted replacement case below.
+/// Other escapes keep the legacy quoting rules.
 pub(super) fn push_unquoted_escape_compat42(
     marked: &mut String,
     chars: &[char],
     index: usize,
+    preserve_amp_escape: bool,
 ) -> usize {
     match chars.get(index + 1) {
         Some('&') => {
+            // Bash 5.4-devel (2cdb2f9b): in a quoted legacy replacement
+            // both characters survive the subsequent match substitution.
+            if preserve_amp_escape {
+                marked.push(PATSUB_QUOTED_BACKSLASH);
+            }
             marked.push(PATSUB_QUOTED_AMP);
             index + 2
         }

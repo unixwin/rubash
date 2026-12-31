@@ -5,6 +5,8 @@ use std::{fs, path::Path};
 
 use regex::Regex;
 
+#[path = "cli_tests/bash54_patterns_and_hash.rs"]
+mod bash54_patterns_and_hash;
 #[path = "cli_tests/bashdb_compat.rs"]
 mod bashdb_compat;
 #[path = "cli_tests/compat_issue198_194_compound_param_elements.rs"]
