@@ -3743,13 +3743,38 @@ impl Executor {
                 .unwrap_or(SubstitutionQuoteContext::Unquoted);
             let expanded =
                 self.expand_embedded_parameters_mut_with_context(raw_substitution, context);
+            // rubash#5594 (GNU subst.c:12026-12052, expand_word_internal):
+            // an unquoted command substitution whose expansion is empty drops
+            // the word rather than leaving an empty argument (`vec![""]`).
+            // `splits_unquoted_expanded_word` returns false on empty strings
+            // assuming the null-removal gate has already run.
+            let word_is_unquoted = !cmd.words.first().is_some_and(|word| word == "[[")
+                && !raw_word_is_partially_quoted(Some(raw_substitution));
+            let expanded = if word_is_unquoted {
+                crate::executor::markers::restore_bare_sentinel_cow(
+                    &expanded,
+                    crate::executor::markers::QUOTED_NULL_MARKER,
+                    "",
+                )
+            } else {
+                std::borrow::Cow::Borrowed(expanded.as_str())
+            };
+            if expanded.is_empty() {
+                if cmd.words.first().is_some_and(|word| word == "[[")
+                    || (!word_is_unquoted
+                        && self.empty_expanded_word_keeps_field(cmd, index, Some(raw_substitution)))
+                {
+                    return vec![String::new()];
+                }
+                return Vec::new();
+            }
             if self.splits_unquoted_expanded_word(cmd, index, &expanded) {
                 return field_split_escaped_ifs(
                     &expanded,
                     self.shell_state.env_vars.get("IFS").map(String::as_str),
                 );
             }
-            return vec![expanded];
+            return vec![expanded.into_owned()];
         }
         if cmd
             .process_substitutions
