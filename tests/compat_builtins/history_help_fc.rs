@@ -29,6 +29,43 @@ fn check(tag: &str, script: &str, stdout: &str, stderr: &str, status: i32) {
 }
 
 #[test]
+fn history_file_format_uses_raw_stamps() {
+    check("F05", "history -s hi; history -H", "hi\n", "", 0);
+    check(
+        "raw-stamps",
+        r"printf '#12\na\n#14\nb\n' >h; HISTTIMEFORMAT=; history -r h; history -H 2-1",
+        "#14\nb\n#12\na\n",
+        "",
+        0,
+    );
+}
+
+#[test]
+fn history_ranges_preserve_original_numbers() {
+    check(
+        "F06",
+        "history -s a; history -s b; history 2-1",
+        "    2  b\n    1  a\n",
+        "",
+        0,
+    );
+    check(
+        "offsets",
+        "history -s a; history -s b; history -s c; history 2-3; history -- -1--2",
+        "    2  b\n    3  c\n    3  c\n    2  b\n",
+        "",
+        0,
+    );
+    check(
+        "bad-offset",
+        "history -s a; history 1-2",
+        "",
+        "p: line 1: history: 2: history position out of range\n",
+        1,
+    );
+}
+
+#[test]
 fn fc_deletes_only_the_successfully_edited_selection() {
     check(
         "F07",

@@ -9,6 +9,22 @@ use super::{
 use crate::executor::Executor;
 use crate::history::SessionHistory;
 
+// history.def parse_range: a leading minus belongs to the first offset.
+fn split_range(arg: &str) -> Option<(&str, &str)> {
+    let skip = usize::from(arg.starts_with('-'));
+    let separator = skip + arg[skip..].find('-')?;
+    Some((&arg[..separator], &arg[separator + 1..]))
+}
+
+fn history_position(text: &str, base: usize, len: usize) -> Option<i128> {
+    let value = text.parse::<i128>().ok()?;
+    Some(match value.cmp(&0) {
+        std::cmp::Ordering::Less => value + len as i128,
+        std::cmp::Ordering::Greater => value - base as i128,
+        std::cmp::Ordering::Equal => 0,
+    })
+}
+
 /// Execute the history builtin against the session list.
 pub(in crate::executor) fn execute_history_session(
     executor: &Executor,
@@ -19,6 +35,8 @@ pub(in crate::executor) fn execute_history_session(
 ) -> Result<i32, ExecuteErrorAlias> {
     let mut clear = false;
     let mut mode = HistoryMode::List;
+    let mut file_format = false;
+    let mut list_range = None;
     let mut count: Option<usize> = None;
     let mut delete_offset: Option<String> = None;
     let mut operands: Vec<String> = Vec::new();
@@ -47,6 +65,7 @@ pub(in crate::executor) fn execute_history_session(
             for (position, c) in arg[1..].char_indices() {
                 match c {
                     'c' => clear = true,
+                    'H' => file_format = true,
                     'd' => {
                         mode = HistoryMode::Delete;
                         // internal_getopt: -d's optarg is the rest of the
@@ -142,15 +161,40 @@ pub(in crate::executor) fn execute_history_session(
         }
     }
 
-    // GNU display_history -> get_numeric_arg(list, 0, &limit): the operand
-    // is validated as a number first (sh_neednumarg, EX_USAGE), then
-    // no_args() rejects any further operands with `too many arguments`.
-    // no_args jumps to DISCARD, so the listing never runs on error paths.
+    // A range names inclusive positions. A single count still follows
+    // get_numeric_arg and no_args, including the DISCARD on surplus words.
     if mode == HistoryMode::List {
         let mut rest = operands.as_slice();
         if count.is_none() {
             if let Some(first) = rest.first() {
-                if first.parse::<i64>().is_err() {
+                if let Some((left, right)) = split_range(first) {
+                    let shell = session.borrow();
+                    let len = shell.entries.len();
+                    let position = |text| history_position(text, shell.base, len);
+                    let valid = 0..len as i128;
+                    let bad = match (position(left), position(right)) {
+                        (Some(start), Some(end))
+                            if valid.contains(&start) && valid.contains(&end) =>
+                        {
+                            list_range = Some((start as usize, end as usize));
+                            None
+                        }
+                        (Some(start), Some(_)) => {
+                            Some(if valid.contains(&start) { right } else { left })
+                        }
+                        _ => Some(first.as_str()),
+                    };
+                    if let Some(bad) = bad {
+                        writeln!(
+                            stderr,
+                            "{}history: {bad}: history position out of range",
+                            executor.diagnostic_prefix()
+                        )?;
+                        return Ok(1);
+                    }
+                } else if first.parse::<i64>().is_ok() {
+                    count = first.parse::<usize>().ok();
+                } else {
                     let _ = writeln!(
                         stderr,
                         "{}history: {first}: numeric argument required",
@@ -158,7 +202,6 @@ pub(in crate::executor) fn execute_history_session(
                     );
                     return Ok(2);
                 }
-                count = first.parse::<usize>().ok();
                 rest = &rest[1..];
             }
         }
@@ -190,8 +233,7 @@ pub(in crate::executor) fn execute_history_session(
             // leading '-' (`-2-4` = start -2, end 4); negative numbers
             // count back from the end of the list (-1 is the last entry);
             // positive numbers are displayed numbers, offset by
-            // history_base (bashhist.c). valid_number accepts strtoimax
-            // base-0 spellings (0xaf). The C code NUL-terminates the
+            // history_base (bashhist.c). The C code NUL-terminates the
             // separator in place, so erange diagnostics print the
             // offending SIDE (start text on start errors, end text on
             // end errors); first > last fails silently
@@ -200,16 +242,7 @@ pub(in crate::executor) fn execute_history_session(
             // GNU valid_number (general.c:248) uses strtoimax base 10 --
             // no hex/octal spellings ("0xaf" is INVALID and reports the
             // whole argument after restoring the '-' separator).
-            let parse_pos = |text: &str| -> Option<i128> {
-                let value: i128 = text.parse().ok()?;
-                if text.starts_with('-') && value < 0 {
-                    Some(value + len)
-                } else if value > 0 {
-                    Some(value - shell.base as i128)
-                } else {
-                    Some(0)
-                }
-            };
+            let parse_pos = |text: &str| history_position(text, shell.base, shell.entries.len());
             // rubash#1210: the SINGLE-offset delete follows history.def
             // delete_history_offset -> history_offset_arg: a bare 0 (or -0)
             // names no entry — GNU errors `history: 0: history position
@@ -226,10 +259,7 @@ pub(in crate::executor) fn execute_history_session(
                 }
             };
             if let Some(arg) = delete_offset.as_deref() {
-                let search_from = if arg.starts_with('-') { 1 } else { 0 };
-                let range_pos = arg[search_from..].find('-').map(|pos| pos + search_from);
-                let ok = if let Some(pos) = range_pos {
-                    let (start_text, end_text) = (&arg[..pos], &arg[pos + 1..]);
+                let ok = if let Some((start_text, end_text)) = split_range(arg) {
                     match (parse_pos(start_text), parse_pos(end_text)) {
                         (Some(start), Some(end))
                             if start >= 0
@@ -550,8 +580,8 @@ pub(in crate::executor) fn execute_history_session(
         }
         HistoryMode::List => {
             let base = shell.base;
-            let entries = shell.entries.clone();
-            let timestamps = shell.timestamps.clone();
+            let entries = &shell.entries;
+            let timestamps = &shell.timestamps;
             // GNU builtins/history.def (display_history): with
             // HISTTIMEFORMAT set and non-null, each line carries the
             // entry's timestamp rendered by histtime between the
@@ -559,11 +589,18 @@ pub(in crate::executor) fn execute_history_session(
             let time_format = executor
                 .get_env("HISTTIMEFORMAT")
                 .filter(|value| !value.is_empty());
-            let start = match count {
-                Some(n) => entries.len().saturating_sub(n),
-                None => 0,
-            };
-            for (index, entry) in entries.iter().enumerate().skip(start) {
+            let write_ts = write_timestamps_of(executor);
+            let display = |index: usize| {
+                let entry = &entries[index];
+                if file_format {
+                    if write_ts {
+                        if let Some(stamp) = timestamps.get(index).filter(|s| !s.is_empty()) {
+                            let _ = writeln!(stdout, "{stamp}");
+                        }
+                    }
+                    let _ = writeln!(stdout, "{entry}");
+                    return;
+                }
                 // GNU history.def:407-408: %5d%c %s with the continuation
                 // marker "*" for entries carrying multi-line histdata.
                 // histdata is only set for interactive continuations;
@@ -587,6 +624,14 @@ pub(in crate::executor) fn execute_history_session(
                     None => {
                         let _ = writeln!(stdout, "{:>5}{} {}", base + index, mark, entry);
                     }
+                }
+            };
+            match list_range {
+                Some((start, end)) if start > end => (end..=start).rev().for_each(display),
+                Some((start, end)) => (start..=end).for_each(display),
+                None => {
+                    let start = entries.len().saturating_sub(count.unwrap_or(entries.len()));
+                    (start..entries.len()).for_each(display);
                 }
             }
         }
