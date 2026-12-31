@@ -1448,6 +1448,44 @@ impl From<std::process::Child> for SpawnedChild {
     }
 }
 
+/// Numeric gaps in the old inclusive 3..=max_fd sweep, computed before
+/// fork. Descriptor identity matters: neither renumber the extras nor
+/// close the cwd anchor. u32 also represents i32::MAX + 1 at the end.
+fn child_close_spans(max_fd: RawFd, extras: &[RawFd], anchor: Option<RawFd>) -> Vec<(u32, u32)> {
+    let mut keep = extras.to_vec();
+    keep.extend(anchor);
+    keep.sort_unstable();
+    let mut first = 3u32;
+    let mut spans = Vec::new();
+    for fd in keep.into_iter().filter(|&fd| (3..=max_fd).contains(&fd)) {
+        let fd = fd as u32;
+        if first < fd {
+            spans.push((first, fd - 1));
+        }
+        first = fd + 1;
+    }
+    if max_fd >= 3 && first <= max_fd as u32 {
+        spans.push((first, max_fd as u32));
+    }
+    spans
+}
+
+/// Child half of the spawn: each span contains only unlisted descriptors.
+/// GNU execute_cmd.c:4566 closes its private fd bitmap before piping the
+/// forked command. Keep exactly the old Rubash descriptor set, including
+/// the same upper bound, with no allocation or locking after fork.
+unsafe fn close_child_span(first: u32, last: u32) {
+    // A raw syscall does not require a recent glibc. Older kernels or
+    // filters that reject it fall back to the same per-fd close loop.
+    #[cfg(all(target_os = "linux", any(target_env = "gnu", target_env = "musl")))]
+    if unsafe { libc::syscall(libc::SYS_close_range, first, last, 0u32) } == 0 {
+        return;
+    }
+    for fd in first..=last {
+        unsafe { libc::close(fd as RawFd) };
+    }
+}
+
 /// Spawn with exactly the whitelisted fd numbers visible to the child.
 /// Unix translation of the HANDLE_LIST whitelist: between fork and exec,
 /// dup2 each spec fd onto its own number, then close everything else.
@@ -1568,6 +1606,7 @@ pub fn spawn_whitelisted(spec: &WhitelistedSpawn) -> std::io::Result<SpawnedChil
     // for child shells), the child is born with those pairs applied —
     // the virtualized set never moved the spawning process's hard side.
     let limit_pairs = crate::builtins::ulimit::emulated_limit_pairs_from_env(&spec.env);
+    let close_spans = child_close_spans(max_fd, &extras, anchor_fd);
     unsafe {
         use std::os::unix::process::CommandExt;
         cmd.pre_exec(move || {
@@ -1584,18 +1623,8 @@ pub fn spawn_whitelisted(spec: &WhitelistedSpawn) -> std::io::Result<SpawnedChil
             // above). Every other inherited descriptor — the signal
             // self-pipe included — dies here, so the child's startup
             // adoption can only see what the parent's table stamped.
-            // Async-signal-safe: close(2) only, no allocation (the keep
-            // check is a linear scan of the already-moved extras).
-            for fd in 3..=max_fd {
-                if extras.contains(&fd) {
-                    continue;
-                }
-                if Some(fd) == anchor_fd {
-                    continue;
-                }
-                // The whole pre_exec closure body is one unsafe block,
-                // so close() needs no nested unsafe of its own.
-                libc::close(fd);
+            for &(first, last) in &close_spans {
+                close_child_span(first, last);
             }
             // GNU's forked children restore the entry signal dispositions
             // between fork and exec (trap.c:1489 restore_original_signals,
@@ -1973,6 +2002,52 @@ mod tests {
         let buf = read_some(rfd, 64).unwrap();
         assert!(buf.is_empty());
         close_handle(rfd);
+    }
+
+    #[test]
+    fn child_close_spans_preserve_sparse_and_adjacent_handles() {
+        assert_eq!(child_close_spans(8, &[], None), vec![(3, 8)]);
+        assert!(child_close_spans(2, &[4], None).is_empty());
+        assert_eq!(
+            child_close_spans(12, &[11, 3, 7, 7, 4, 15, -1], Some(8)),
+            vec![(5, 6), (9, 10), (12, 12)]
+        );
+        assert_eq!(
+            child_close_spans(i32::MAX, &[i32::MAX], None),
+            vec![(3, i32::MAX as u32 - 1)]
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn spawn_whitelisted_closes_holes_between_kept_descriptors() {
+        use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+        let file = std::fs::File::open("/dev/null").unwrap();
+        let dup = || {
+            // Non-CLOEXEC on purpose: only the whitelist pass can close it.
+            let fd = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_DUPFD, 32) };
+            assert!(fd >= 32);
+            unsafe { OwnedFd::from_raw_fd(fd) }
+        };
+        let handles = [dup(), dup(), dup(), dup(), dup()];
+        let [a, b, c, d, e] = handles.each_ref().map(|h| h.as_raw_fd());
+        let check = format!(
+            "test ! -e /proc/self/fd/{a} && test -e /proc/self/fd/{b} && \
+             test ! -e /proc/self/fd/{c} && test -e /proc/self/fd/{d} && \
+             test ! -e /proc/self/fd/{e}"
+        );
+        let mut child = spawn_whitelisted(&WhitelistedSpawn {
+            program: "/bin/sh".into(),
+            args: vec!["-c".into(), check],
+            env: vec![],
+            std_handles: [0, 1, 2],
+            extra_handles: vec![d, b],
+            cwd: None,
+            cwd_anchor_fd: None,
+            new_process_group: false,
+        })
+        .unwrap();
+        assert!(child.wait().unwrap().success());
     }
 
     #[test]
