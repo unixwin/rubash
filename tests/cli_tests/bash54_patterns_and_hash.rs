@@ -50,3 +50,27 @@ fn replacement_quoting_does_not_change_unquoted_or_modern_expansions() {
         0,
     );
 }
+
+#[test]
+fn hyphen_before_a_posix_class_is_literal() {
+    check("[[ - == [a-[:digit:]] ]]", false, b"", b"", 0);
+    check(
+        r#"[[ a == [a-[:digit:]] && 2 == [a-[:digit:]] && q != [a-[:digit:]] ]] &&
+           [[ - == [\a-[:digit:]] && - != [!a-[:digit:]] && q == [!a-[:digit:]] ]]"#,
+        false,
+        b"",
+        b"",
+        0,
+    );
+}
+
+#[test]
+fn bracket_ranges_still_accept_literal_and_escaped_endpoints() {
+    check(
+        r#"[[ c == [a-z] && c == [\a-\z] && - != [a-z] && - == [[:digit:]-a] ]]"#,
+        false,
+        b"",
+        b"",
+        0,
+    );
+}
