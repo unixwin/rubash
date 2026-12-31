@@ -1,0 +1,1 @@
+> >(rev) printf 'delta\n'
