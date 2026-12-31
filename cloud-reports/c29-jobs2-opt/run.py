@@ -35,11 +35,11 @@ def kill_workers():
     # Once the shell has exited, the subreaper owns any stranded helpers,
     # including stopped jobs in their own process groups.
     me = os.getpid()
-    children = Path(f"/proc/{me}/task/{me}/children").read_text()
-    for pid in children.split():
+    for entry in Path("/proc").glob("[0-9]*/status"):
         try:
-            os.kill(int(pid), signal.SIGKILL)
-        except ProcessLookupError:
+            if f"PPid:\t{me}\n" in entry.read_text():
+                os.kill(int(entry.parent.name), signal.SIGKILL)
+        except (FileNotFoundError, PermissionError, ProcessLookupError):
             pass
     while True:
         try:

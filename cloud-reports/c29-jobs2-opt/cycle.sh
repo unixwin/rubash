@@ -2,7 +2,8 @@
 set -m
 turns=$1
 ./worker cycle "$turns"
-[[ $? == 147 ]] || exit 21
+initial=$?
+[[ $initial == 147 ]] || { echo "initial status $initial" >&2; exit 21; }
 jobs -s || exit 22
 echo BEGIN "$EPOCHREALTIME"
 for ((i=1; i<=turns; ++i)); do
