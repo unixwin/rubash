@@ -29,10 +29,8 @@
 //!   literal word bytes — `declare -a d=([ empty ] =)` stores the two
 //!   elements `[ empty ]` and `=` exactly like the bare `arr=` path.
 
-use std::process::Command;
-
 fn rubash(script: &str) -> (String, Option<i32>) {
-    let output = Command::new(env!("CARGO_BIN_EXE_rubash"))
+    let output = crate::bash_command::rubash_as_bash()
         .arg("-c")
         .arg(script)
         .output()
@@ -44,7 +42,7 @@ fn rubash(script: &str) -> (String, Option<i32>) {
 }
 
 fn rubash_stdout(script: &str) -> (String, String, Option<i32>) {
-    let output = Command::new(env!("CARGO_BIN_EXE_rubash"))
+    let output = crate::bash_command::rubash_as_bash()
         .arg("-c")
         .arg(script)
         .output()

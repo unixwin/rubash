@@ -35,6 +35,7 @@ fn run_script(script: &str) -> (String, String, Option<i32>) {
     let output = Command::new(env!("CARGO_BIN_EXE_rubash"))
         .arg(path.to_str().expect("utf8 path"))
         .env("LC_ALL", "C")
+        .env("TMPDIR", &dir)
         .stdin(Stdio::null())
         .output()
         .expect("run rubash");

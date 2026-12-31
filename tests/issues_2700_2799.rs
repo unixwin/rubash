@@ -1,3 +1,5 @@
+#[path = "common/bash_command.rs"]
+mod bash_command;
 mod common;
 
 #[path = "issues_2700_2799/issue2700_declare_dynamic_listing_regressions.rs"]

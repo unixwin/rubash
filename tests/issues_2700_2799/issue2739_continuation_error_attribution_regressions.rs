@@ -8,7 +8,6 @@
 //! `-c` strings, 2026-11-04).
 
 use std::path::PathBuf;
-use std::process::Command;
 
 struct Run {
     stdout: String,
@@ -22,7 +21,7 @@ fn run_file(tag: &str, script: &str) -> Run {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("create tempdir");
     std::fs::write(dir.join("case.sh"), script).expect("write fixture");
-    let output = Command::new(env!("CARGO_BIN_EXE_rubash"))
+    let output = crate::bash_command::rubash_as_bash()
         .current_dir(&dir)
         .arg("case.sh")
         .env_clear()
@@ -39,7 +38,7 @@ fn run_file(tag: &str, script: &str) -> Run {
 }
 
 fn run_c(script: &str) -> Run {
-    let output = Command::new(env!("CARGO_BIN_EXE_rubash"))
+    let output = crate::bash_command::rubash_as_bash()
         .arg("-c")
         .arg(script)
         .env_clear()

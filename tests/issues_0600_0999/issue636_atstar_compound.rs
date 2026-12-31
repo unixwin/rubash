@@ -27,8 +27,6 @@
 //! pre-existing `[]=` gap on that route). The declare test below pins the
 //! message bytes only, deliberately not the status.
 
-use std::process::Command;
-
 struct Run {
     stdout: String,
     stderr: String,
@@ -36,7 +34,7 @@ struct Run {
 }
 
 fn run(script: &str) -> Run {
-    let output = Command::new(env!("CARGO_BIN_EXE_rubash"))
+    let output = crate::bash_command::rubash_as_bash()
         .arg("-c")
         .arg(script)
         .output()

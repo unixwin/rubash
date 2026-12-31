@@ -1,3 +1,6 @@
+#[path = "common/bash_command.rs"]
+mod bash_command;
+
 #[path = "compat_expand/fuzz_declare_quoted_compound_status.rs"]
 mod fuzz_declare_quoted_compound_status;
 

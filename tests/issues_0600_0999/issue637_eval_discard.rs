@@ -22,8 +22,6 @@
 //! 5.3.20 locally (the repo oracle is WSL 5.3.0 — no version-specific
 //! behavior is asserted here).
 
-use std::process::Command;
-
 struct Run {
     stdout: String,
     stderr: String,
@@ -31,7 +29,7 @@ struct Run {
 }
 
 fn run(script: &str) -> Run {
-    let output = Command::new(env!("CARGO_BIN_EXE_rubash"))
+    let output = crate::bash_command::rubash_as_bash()
         .arg("-c")
         .arg(script)
         .output()
@@ -47,7 +45,7 @@ fn run_file(script: &str) -> Run {
     let dir = std::env::temp_dir();
     let path = dir.join(format!("issue637_{}.sh", std::process::id()));
     std::fs::write(&path, script).expect("write probe");
-    let output = Command::new(env!("CARGO_BIN_EXE_rubash"))
+    let output = crate::bash_command::rubash_as_bash()
         .arg(&path)
         .output()
         .expect("run rubash");

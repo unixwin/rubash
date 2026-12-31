@@ -8,8 +8,6 @@
 //! as a body. Expectations measured against GNU bash 5.3.20
 //! (2026-11-04).
 
-use std::process::Command;
-
 struct Run {
     stdout: String,
     stderr: String,
@@ -17,7 +15,7 @@ struct Run {
 }
 
 fn run_c(script: &str) -> Run {
-    let output = Command::new(env!("CARGO_BIN_EXE_rubash"))
+    let output = crate::bash_command::rubash_as_bash()
         .arg("-c")
         .arg(script)
         .env_clear()
