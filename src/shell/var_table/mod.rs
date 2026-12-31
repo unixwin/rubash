@@ -186,12 +186,6 @@ struct Layer {
     shadow: (FxHashMap<String, String>, FxHashMap<String, VarAttrs>),
 }
 
-/// A write stamp no table has handed out yet.
-fn next_write_stamp() -> u64 {
-    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-}
-
 /// The attribute lists a prefix assignment snapshots and replays.
 const SNAPSHOT_LISTS: [&str; 2] = [EXPORTED_VARS, NAMEREF_VARS];
 
@@ -377,12 +371,13 @@ pub struct VarTable {
     /// fresh when it is tracked and absent here (plus epoch equality, see
     /// below). Cleared per name by `mark_cell_synced`.
     stale: FxHashSet<String>,
+    /// Names under a write watch (see `watch_writes`): `None` until the first
+    /// write, then the value that write replaced. Empty except while a
+    /// `mapfile -C` callback runs.
+    write_watches: FxHashMap<String, Option<String>>,
     /// Per-name mirror-write epoch, bumped by every choked write to a
     /// tracked name. Lets read gates compare versions instead of only set
     /// membership (P1b/P1c).
-    /// Names under a write watch and the stamp of their last write (see
-    /// `watch_writes`). Empty except while a `mapfile -C` callback runs.
-    write_stamps: FxHashMap<String, u64>,
     mirror_epoch: FxHashMap<String, u64>,
     /// Epoch the typed cell was last synced at (P1b sync helpers record
     /// here via `mark_cell_synced`).
@@ -506,7 +501,7 @@ impl Default for VarTable {
             array_cells_dirty: false,
             tracked: FxHashSet::default(),
             stale: FxHashSet::default(),
-            write_stamps: FxHashMap::default(),
+            write_watches: FxHashMap::default(),
             mirror_epoch: FxHashMap::default(),
             synced_epoch: FxHashMap::default(),
             journal: Vec::new(),
@@ -553,7 +548,7 @@ impl Clone for VarTable {
             array_cells_dirty: self.array_cells_dirty,
             tracked: self.tracked.clone(),
             stale: self.stale.clone(),
-            write_stamps: self.write_stamps.clone(),
+            write_watches: self.write_watches.clone(),
             mirror_epoch: self.mirror_epoch.clone(),
             synced_epoch: self.synced_epoch.clone(),
             journal: self.journal.clone(),
@@ -918,9 +913,11 @@ impl VarTable {
         if !self.shadowed.is_empty() {
             self.shadowed.remove(name);
         }
-        if !self.write_stamps.is_empty() {
-            if let Some(stamp) = self.write_stamps.get_mut(name) {
-                *stamp = next_write_stamp();
+        // Callers get here before they change the value, so the first write
+        // to a watched name can still save what it is about to replace.
+        if !self.write_watches.is_empty() {
+            if let Some(prior @ None) = self.write_watches.get_mut(name) {
+                *prior = self.values.get(name).cloned();
             }
         }
         // rubash#3232: family generations bump FIRST, before the
@@ -1045,7 +1042,7 @@ impl VarTable {
         self.trap_generation = self.trap_generation.wrapping_add(1);
         self.setopt_generation = self.setopt_generation.wrapping_add(1);
         // It can rewrite a watched name too: end every write watch.
-        self.write_stamps.clear();
+        self.write_watches.clear();
         // `retain` can drop or rewrite any key: fail safe for the plan epoch.
         crate::executor::loop_plan::bump_armed_epoch();
         self.histtimeformat_known.set(None);
@@ -1292,23 +1289,26 @@ impl VarTable {
         done
     }
 
-    /// Start watching writes to `name` and return its current stamp, or
-    /// `None` when it has no value. Every write through the choke point gives
-    /// a watched name a stamp never used before, so a later `end_write_watch`
-    /// that returns the same stamp proves the value did not move.
-    pub(crate) fn watch_writes(&mut self, name: &str) -> Option<u64> {
-        if !self.values.contains_key(name) {
-            return None;
+    /// Start watching the value of `name`. Nothing is copied unless a write
+    /// comes: the first one saves the value it replaces.
+    pub(crate) fn watch_writes(&mut self, name: &str) {
+        if self.values.contains_key(name) {
+            self.write_watches.insert(name.to_string(), None);
+        } else {
+            self.write_watches.remove(name);
         }
-        let stamp = self.write_stamps.entry(name.to_string());
-        Some(*stamp.or_insert_with(next_write_stamp))
     }
 
-    /// Stop watching `name` and return its stamp. `None`, which proves
-    /// nothing, when it is not watched: a nested watch on the same name ended
-    /// first, or the table was rebuilt.
-    pub(crate) fn end_write_watch(&mut self, name: &str) -> Option<u64> {
-        self.write_stamps.remove(name)
+    /// Stop watching `name`; true when its value is provably what it was at
+    /// `watch_writes`: never written, or written back to the same bytes.
+    /// False, which proves nothing, when the watch is gone: the name had no
+    /// value, a nested watch on it ended first, or the table was rebuilt.
+    pub(crate) fn end_write_watch(&mut self, name: &str) -> bool {
+        match self.write_watches.remove(name) {
+            Some(None) => true,
+            Some(prior) => self.values.get(name) == prior.as_ref(),
+            None => false,
+        }
     }
 
     // ---- Per-name freshness protocol (read gates consume this in P1c). ----

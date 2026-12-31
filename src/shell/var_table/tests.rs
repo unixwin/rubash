@@ -544,41 +544,51 @@ fn line_stamps_are_independent_across_boundary_rollback() {
 }
 
 #[test]
-fn write_watch_sees_every_choked_write() {
+fn write_watch_sees_every_choked_change() {
     let writes: [fn(&mut VarTable); 6] = [
-        |t| drop(t.insert("a".to_string(), "(1 2)".to_string())),
+        |t| drop(t.insert("a".to_string(), "(1 3)".to_string())),
         |t| drop(t.remove("a")),
         |t| t.get_mut("a").unwrap().push(' '),
         |t| drop(t.entry("a".to_string()).and_modify(|v| v.push(' '))),
         |t| t.retain(|_, _| true),
         |t| {
-            t.remove("a");
-            t.insert("a".to_string(), "(1 2)".to_string());
+            // The second write must not replace the saved value.
+            t.insert("a".to_string(), "(8)".to_string());
+            t.insert("a".to_string(), "(9)".to_string());
         },
     ];
     for (case, write) in writes.into_iter().enumerate() {
         let mut t = table();
         t.insert("a".to_string(), "(1 2)".to_string());
-        let before = t.watch_writes("a");
-        assert!(before.is_some());
+        t.watch_writes("a");
         write(&mut t);
-        assert_ne!(t.end_write_watch("a"), before, "write {case}");
+        assert!(!t.end_write_watch("a"), "write {case}");
     }
+}
+
+#[test]
+fn write_watch_accepts_the_same_bytes_written_back() {
+    let mut t = table();
+    t.insert("a".to_string(), "(1 2)".to_string());
+    t.watch_writes("a");
+    t.remove("a");
+    t.insert("a".to_string(), "(1 2)".to_string());
+    assert!(t.end_write_watch("a"));
 }
 
 #[test]
 fn write_watch_ignores_other_names_and_survives_a_copy() {
     let mut t = table();
-    assert_eq!(t.watch_writes("a"), None);
+    t.watch_writes("a");
+    assert!(!t.end_write_watch("a"), "no value, nothing to prove");
     t.insert("a".to_string(), "(1 2)".to_string());
-    let before = t.watch_writes("a");
+    t.watch_writes("a");
     t.insert("b".to_string(), "x".to_string());
     // A subshell works on a copy: its writes are not the parent's.
     let mut child = t.clone();
     child.insert("a".to_string(), "(9)".to_string());
-    assert_ne!(child.end_write_watch("a"), before);
-    assert_eq!(t.end_write_watch("a"), before);
-    // The watch is over, and a new one never repeats an old stamp.
-    assert_eq!(t.end_write_watch("a"), None);
-    assert_ne!(t.watch_writes("a"), before);
+    assert!(!child.end_write_watch("a"));
+    assert!(t.end_write_watch("a"));
+    // The watch is over, as it is for an outer watch after a nested one.
+    assert!(!t.end_write_watch("a"));
 }
