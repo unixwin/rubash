@@ -24,8 +24,9 @@
 //!   and evaluated when the left-to-right word walk reaches it, so its
 //!   bare-name trap precedes a later word's `$undef` (#3498).
 //!
-//! Every expectation below is the GNU bash 5.3.20 `bash -c` measurement
+//! The baseline is the GNU bash 5.3.20 `bash -c` measurement
 //! (`/usr/local/bin/bash` in WSL), byte-for-byte on the message tail.
+//! B25 changes the status when a direct $name word traps first.
 
 use std::process::{Command, Stdio};
 
@@ -182,12 +183,19 @@ fn earlier_arith_expansion_traps_first() {
 
 #[test]
 fn walk_order_is_kept() {
-    expect_unbound("set -u; echo $undef $(( i )); echo AFTER", "undef");
+    expect(
+        "set -u; echo $undef $(( i )); echo AFTER",
+        "",
+        "undef: unbound variable",
+        1,
+    );
     // Expansion precedes evaluation inside one `$((...))`.
     expect_unbound("set -u; echo $(( $undef + i )); echo AFTER", "undef");
     // A non-trapping evaluation lets the walk move on.
-    expect_unbound(
+    expect(
         "set -u; i=1; echo $(( i )) $(( 0 && j )) $undef; echo AFTER",
-        "undef",
+        "",
+        "undef: unbound variable",
+        1,
     );
 }
