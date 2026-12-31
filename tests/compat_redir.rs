@@ -7,3 +7,6 @@ mod redir_fast_lanes;
 
 #[path = "compat_redir/redir_exec_parked_fd.rs"]
 mod redir_exec_parked_fd;
+
+#[path = "compat_redir/redir_dup_close_kernel.rs"]
+mod redir_dup_close_kernel;
