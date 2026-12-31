@@ -11,8 +11,8 @@ use fragment_analysis::*;
 use operator_context_and_ascii::*;
 use quote_helpers::*;
 pub(in crate::executor) use quote_helpers::{
-    decode_double_quotes_in_quoted_parameter_word, dequote_stored_parameter_value,
-    restore_deferred_operator_backslashes, unescape_parameter_operator_result,
+    dequote_stored_parameter_value, restore_deferred_operator_backslashes,
+    unescape_parameter_operator_result,
 };
 
 /// The RUBASH_TRACE_APPAE debug switch is fixed for the process lifetime,
@@ -270,13 +270,13 @@ impl Executor {
     /// dequote_string strips only CTLESC). Live source escapes still
     /// resolve in the pass — the walk's fall-through backslash arm stays
     /// unprotected, so source `\}` still folds to `}`.
-    fn expand_quoted_operator_word_protected(&self, word: &str) -> String {
+    fn expand_quoted_operator_word_protected(&self, word: &str, operator: char) -> String {
         restore_deferred_operator_backslashes(&unescape_parameter_operator_result(
             &self.expand_embedded_parameters_protect_data_double_quoted(
-                &decode_double_quotes_in_quoted_parameter_word(
+                &self.decode_operator_word_for_context(
                     word,
-                    self.posix_mode_enabled(),
-                    false,
+                    SubstitutionQuoteContext::DoubleQuoted,
+                    operator,
                 ),
             ),
             SubstitutionQuoteContext::DoubleQuoted,
@@ -370,13 +370,13 @@ impl Executor {
                     if !joined.is_empty() {
                         return joined;
                     }
-                    return self.expand_quoted_operator_word_protected(default);
+                    return self.expand_quoted_operator_word_protected(default, '-');
                 }
                 return self
                     .parameter_operator_value(var_name)
                     .filter(|value| !value.is_empty())
                     .map(|value| shell_safe_value(&value))
-                    .unwrap_or_else(|| self.expand_quoted_operator_word_protected(default));
+                    .unwrap_or_else(|| self.expand_quoted_operator_word_protected(default, '-'));
             }
         }
 
@@ -386,7 +386,7 @@ impl Executor {
             if is_parameter_error_name(var_name) {
                 if let Some((joined, _)) = self.list_operand_joined_word(var_name) {
                     if !joined.is_empty() {
-                        return self.expand_quoted_operator_word_protected(alternate);
+                        return self.expand_quoted_operator_word_protected(alternate, '+');
                     }
                     return String::new();
                 }
@@ -394,7 +394,7 @@ impl Executor {
                     .parameter_operator_value(var_name)
                     .is_some_and(|value| !value.is_empty())
                 {
-                    return self.expand_quoted_operator_word_protected(alternate);
+                    return self.expand_quoted_operator_word_protected(alternate, '+');
                 }
                 return String::new();
             }
@@ -529,12 +529,12 @@ impl Executor {
             if is_parameter_error_name(var_name) {
                 if let Some((_, non_empty)) = self.list_operand_joined_word(var_name) {
                     if non_empty {
-                        return self.expand_quoted_operator_word_protected(alternate);
+                        return self.expand_quoted_operator_word_protected(alternate, '+');
                     }
                     return String::new();
                 }
                 if self.parameter_operator_value(var_name).is_some() {
-                    return self.expand_quoted_operator_word_protected(alternate);
+                    return self.expand_quoted_operator_word_protected(alternate, '+');
                 }
                 return String::new();
             }
@@ -548,12 +548,12 @@ impl Executor {
                     if non_empty {
                         return joined;
                     }
-                    return self.expand_quoted_operator_word_protected(default);
+                    return self.expand_quoted_operator_word_protected(default, '-');
                 }
                 return self
                     .parameter_operator_value(var_name)
                     .map(|value| shell_safe_value(&value))
-                    .unwrap_or_else(|| self.expand_quoted_operator_word_protected(default));
+                    .unwrap_or_else(|| self.expand_quoted_operator_word_protected(default, '-'));
             }
         }
 
@@ -1219,7 +1219,7 @@ impl Executor {
                         return joined;
                     }
                     let default = self.tilde_expand_operator_word(default, context);
-                    return self.expand_operator_rhs_for_context(&default, context);
+                    return self.expand_operator_rhs_for_context(&default, context, '-');
                 }
                 return self
                     .parameter_operator_value(var_name)
@@ -1228,7 +1228,7 @@ impl Executor {
                     .map(dequote_stored_parameter_value)
                     .unwrap_or_else(|| {
                         let default = self.tilde_expand_operator_word(default, context);
-                        self.expand_operator_rhs_for_context(&default, context)
+                        self.expand_operator_rhs_for_context(&default, context, '-')
                     });
             }
         }
@@ -1238,7 +1238,7 @@ impl Executor {
                 if let Some((joined, _)) = self.list_operand_joined_word(var_name) {
                     if !joined.is_empty() {
                         let alternate = self.tilde_expand_operator_word(alternate, context);
-                        return self.expand_operator_rhs_for_context(&alternate, context);
+                        return self.expand_operator_rhs_for_context(&alternate, context, '+');
                     }
                     return String::new();
                 }
@@ -1247,7 +1247,7 @@ impl Executor {
                     .is_some_and(|value| !value.is_empty())
                 {
                     let alternate = self.tilde_expand_operator_word(alternate, context);
-                    return self.expand_operator_rhs_for_context(&alternate, context);
+                    return self.expand_operator_rhs_for_context(&alternate, context, '+');
                 }
                 return String::new();
             }
@@ -1431,13 +1431,13 @@ impl Executor {
                 if let Some((_, non_empty)) = self.list_operand_joined_word(var_name) {
                     if non_empty {
                         let alternate = self.tilde_expand_operator_word(alternate, context);
-                        return self.expand_operator_rhs_for_context(&alternate, context);
+                        return self.expand_operator_rhs_for_context(&alternate, context, '+');
                     }
                     return String::new();
                 }
                 if self.parameter_operator_value(var_name).is_some() {
                     let alternate = self.tilde_expand_operator_word(alternate, context);
-                    return self.expand_operator_rhs_for_context(&alternate, context);
+                    return self.expand_operator_rhs_for_context(&alternate, context, '+');
                 }
                 return String::new();
             }
@@ -1450,7 +1450,7 @@ impl Executor {
                         return joined;
                     }
                     let default = self.tilde_expand_operator_word(default, context);
-                    return self.expand_operator_rhs_for_context(&default, context);
+                    return self.expand_operator_rhs_for_context(&default, context, '-');
                 }
                 return self
                     .parameter_operator_value(var_name)
@@ -1458,7 +1458,7 @@ impl Executor {
                     .map(dequote_stored_parameter_value)
                     .unwrap_or_else(|| {
                         let default = self.tilde_expand_operator_word(default, context);
-                        self.expand_operator_rhs_for_context(&default, context)
+                        self.expand_operator_rhs_for_context(&default, context, '-')
                     });
             }
         }

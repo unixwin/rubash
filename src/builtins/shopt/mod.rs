@@ -591,6 +591,18 @@ pub(crate) fn compatibility_level<S: BuildHasher>(env_vars: &HashMap<String, Str
     )
 }
 
+/// Unlike the shipping default, an explicit 53 requests the old
+/// quote-removal order for double-quoted defaults (devel subst.c:8299).
+pub(crate) fn explicit_compatibility_level<S: BuildHasher>(
+    env_vars: &HashMap<String, String, S>,
+) -> Option<u32> {
+    first_set_compat_level(env_vars).or_else(|| {
+        env_vars
+            .get("BASH_COMPAT")
+            .and_then(|s| parse_bash_compat_value(s))
+    })
+}
+
 /// GNU `variables.c:6460-6508 sv_shcompat()` port for `BASH_COMPAT`
 /// assignments (bare, `declare`/`export`/`local`, prefix, `read`, ...):
 /// re-derive the shopt compat flags from the bound value. The raw value is

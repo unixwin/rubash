@@ -5,9 +5,24 @@ pub(in crate::executor) fn decode_double_quotes_in_quoted_parameter_word(
     word: &str,
     posix: bool,
     heredoc: bool,
+    preserve_names: bool,
 ) -> String {
     let mut output = String::new();
     let chars = word.chars().collect::<Vec<_>>();
+    // GNU devel subst.c:859 string_extract_double_quoted (SX_SKIPDQ)
+    // keeps inner delimiters until expand_word_internal scans the name.
+    // Use the lexer's existing boundary for an unbraced $name, so the
+    // walkers stop at either quote without treating it as literal data.
+    let quote_boundary = |out: &mut String| {
+        if preserve_names
+            && out.ends_with(crate::executor::is_shell_name_char)
+            && out
+                .trim_end_matches(crate::executor::is_shell_name_char)
+                .ends_with('$')
+        {
+            out.push(crate::lexer::PARAM_NAME_END_MARKER);
+        }
+    };
     let mut index = 0usize;
     while index < chars.len() {
         // GNU parse.y:4451 parse_comsub / parse.y:3877 parse_matched_pair:
@@ -199,6 +214,7 @@ pub(in crate::executor) fn decode_double_quotes_in_quoted_parameter_word(
             continue;
         }
 
+        quote_boundary(&mut output);
         index += 1;
         while index < chars.len() {
             // Nested substitution units stay verbatim inside a
@@ -219,6 +235,7 @@ pub(in crate::executor) fn decode_double_quotes_in_quoted_parameter_word(
             }
             match chars[index] {
                 '"' => {
+                    quote_boundary(&mut output);
                     index += 1;
                     break;
                 }

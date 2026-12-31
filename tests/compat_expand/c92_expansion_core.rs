@@ -58,3 +58,16 @@ fn unquoted_lists_split_at_a_trailing_nonblank_separator() {
         "<a><><b><c><a::><b:><c><a:::b::c>",
     );
 }
+
+#[test]
+fn quoted_default_respects_parameter_name_boundaries_until_compat_53() {
+    check(
+        r#"x=A; xy=B; echo "${u:-"$x"y}"; BASH_COMPAT=53; echo "${u:-"$x"y}""#,
+        "Ay\nB\n",
+    );
+    check(
+        r#"x=A; xy=B; BASH_COMPAT=5.3; echo "${u:-"$x"y}"
+unset BASH_COMPAT; echo "pre${u:-"$x"y}post" "${u:-$x"y"}" "${u:-"$xy"}""#,
+        "B\npreAypost Ay B\n",
+    );
+}

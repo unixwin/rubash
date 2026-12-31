@@ -4980,10 +4980,10 @@ impl Executor {
                 crate::executor::parameter_words::restore_deferred_operator_backslashes(
                     &crate::executor::parameter_words::unescape_parameter_operator_result(
                         &self.expand_embedded_parameters_mut_with_context_no_restore(
-                            &crate::executor::parameter_words::decode_double_quotes_in_quoted_parameter_word(
+                            &self.decode_operator_word_for_context(
                                 alternate,
-                                self.posix_mode_enabled(),
-                                false,
+                                SubstitutionQuoteContext::DoubleQuoted,
+                                if use_when_set { '+' } else { '-' },
                             ),
                             SubstitutionQuoteContext::DoubleQuoted,
                         ),

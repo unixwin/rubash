@@ -82,10 +82,10 @@ impl Executor {
         }
         // Remove double quotes from the alternate (matching the `+`/`-`
         // operator path which calls decode_double_quotes_in_quoted_parameter_word).
-        let decoded = decode_double_quotes_in_quoted_parameter_word(
+        let decoded = self.decode_operator_word_for_context(
             &protected,
-            self.posix_mode_enabled(),
-            false,
+            SubstitutionQuoteContext::DoubleQuoted,
+            '=',
         );
         // Use DoubleQuoted context so single quotes are treated as data
         // (not quote delimiters), matching GNU's expand_string_for_rhs

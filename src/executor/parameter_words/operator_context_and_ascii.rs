@@ -38,19 +38,27 @@ impl Executor {
     /// original
     /// quote syntax so the walker's quote removal strips it (`o=${x-' '}`
     /// stores a space; `${f-'$HOME'}` keeps `$HOME` unexpanded).
-    pub(super) fn decode_operator_word_for_context(
+    pub(in crate::executor) fn decode_operator_word_for_context(
         &self,
         word: &str,
         context: SubstitutionQuoteContext,
+        operator: char,
     ) -> String {
         if matches!(
             context,
             SubstitutionQuoteContext::DoubleQuoted | SubstitutionQuoteContext::HereDocument
         ) {
+            let heredoc = matches!(context, SubstitutionQuoteContext::HereDocument);
+            let preserve_names = operator == '-'
+                && !heredoc
+                && word.contains('"')
+                && crate::builtins::shopt::explicit_compatibility_level(&self.shell_state.env_vars)
+                    .is_none_or(|level| level > 53);
             decode_double_quotes_in_quoted_parameter_word(
                 word,
                 self.posix_mode_enabled(),
-                matches!(context, SubstitutionQuoteContext::HereDocument),
+                heredoc,
+                preserve_names,
             )
         } else {
             word.to_string()
@@ -74,6 +82,7 @@ impl Executor {
         &mut self,
         word: &str,
         context: SubstitutionQuoteContext,
+        operator: char,
     ) -> String {
         let outer_dq = matches!(context, SubstitutionQuoteContext::DoubleQuoted);
         crate::executor::expand_word::with_pending_diagnostic_raw(word, outer_dq, || {
@@ -86,7 +95,7 @@ impl Executor {
                 // carriers; the helper restores them after the pass.
                 let unescaped = unescape_parameter_operator_result(
                     &self.expand_embedded_parameters_mut_with_context_no_restore(
-                        &self.decode_operator_word_for_context(word, context),
+                        &self.decode_operator_word_for_context(word, context, operator),
                         context,
                     ),
                     context,
