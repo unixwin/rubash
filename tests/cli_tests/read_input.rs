@@ -3,6 +3,35 @@
 use super::rubash_command;
 
 #[test]
+fn read_timeout_accepts_locale_radix_and_dot() {
+    for (locale, timeout, valid) in [
+        ("fr_FR.UTF-8", "0,5", true),
+        ("fr_FR.UTF-8", "0.5", true),
+        ("fr_FR.UTF-8", "0,5,1", false),
+        ("fr_FR.UTF-8", "0,5e1", false),
+        ("C", "0,5", false),
+    ] {
+        let output = rubash_command()
+            .args(["-c", r#"read -t "$1" x <<<ok && echo "$x""#, "p", timeout])
+            .env("LC_ALL", locale)
+            .output()
+            .unwrap();
+        if valid {
+            assert_eq!(output.status.code(), Some(0), "{locale} {timeout}");
+            assert_eq!(output.stdout, b"ok\n");
+            assert!(output.stderr.is_empty());
+        } else {
+            assert_eq!(output.status.code(), Some(1), "{locale} {timeout}");
+            assert!(output.stdout.is_empty());
+            assert_eq!(
+                output.stderr,
+                format!("p: line 1: read: {timeout}: invalid timeout specification\n").as_bytes()
+            );
+        }
+    }
+}
+
+#[test]
 fn getopts_opterr_requires_a_complete_zero() {
     for (value, noisy) in [
         ("0x", true),

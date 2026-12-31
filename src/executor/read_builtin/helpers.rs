@@ -532,7 +532,16 @@ pub(super) fn parse_read_fd(value: &str) -> Result<u32, ()> {
 }
 
 pub(super) fn parse_read_timeout(value: &str) -> Result<f64, ()> {
-    let timeout = value.parse::<f64>().map_err(|_| ())?;
+    // Bash 5.4-devel lib/sh/uconvert.c accepts the LC_NUMERIC radix
+    // alongside '.'. Keep the ordinary parser for existing spellings.
+    let timeout = value.parse::<f64>().or_else(|_| {
+        let radix = crate::locale::decimal_point();
+        let (_, fraction) = value.split_once(radix).ok_or(())?;
+        if radix == '.' || !fraction.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(());
+        }
+        value.replacen(radix, ".", 1).parse::<f64>().map_err(|_| ())
+    })?;
     if !timeout.is_finite() || timeout < 0.0 {
         return Err(());
     }
