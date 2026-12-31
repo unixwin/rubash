@@ -1,0 +1,4 @@
+cat <<$""
+$HOME
+
+echo next

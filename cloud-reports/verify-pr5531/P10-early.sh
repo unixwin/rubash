@@ -1,0 +1,5 @@
+cat <<$":"
+before
+$:
+:
+echo after
