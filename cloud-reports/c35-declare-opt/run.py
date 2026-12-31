@@ -26,7 +26,9 @@ def environment(case):
 
 def fingerprint(path):
     version = subprocess.check_output([path, "--version"], env=BASE, timeout=10)
-    return {"path": str(path), "version": version.decode().splitlines()[0],
+    lines = version.decode().splitlines()
+    return {"path": str(path), "version": lines[0],
+            "build": next((line for line in lines if line.startswith("build:")), None),
             "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
 
 
@@ -63,13 +65,14 @@ def stats(ns):
 
 def report(data):
     print("UNCALIBRATED", data["binaries"]["bash"]["version"], file=sys.stderr)
-    print("case             rubash ms   bash ms    R/B     MAD R,B (ms)", file=sys.stderr)
+    print("case             rubash ms   bash ms    R/B     MAD R,B (ms)    R>B", file=sys.stderr)
     rows = []
     for case, ns in data["samples_ns"].items():
         (r, dr), (b, db) = stats(ns["rubash"]), stats(ns["bash"])
-        rows.append((r / b, case, r, b, dr, db))
-    for ratio, case, r, b, dr, db in sorted(rows, reverse=True):
-        print(f"{case:16} {r:9.3f} {b:9.3f} {ratio:6.2f}  {dr:7.3f} {db:7.3f}",
+        slower = sum(x > y for x, y in zip(ns["rubash"], ns["bash"]))
+        rows.append((r / b, case, r, b, dr, db, slower))
+    for ratio, case, r, b, dr, db, slower in sorted(rows, reverse=True):
+        print(f"{case:16} {r:9.3f} {b:9.3f} {ratio:6.2f}  {dr:7.3f} {db:7.3f} {slower:5}",
               file=sys.stderr)
 
 
@@ -77,6 +80,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--cpu", type=int, default=min(os.sched_getaffinity(0)))
     ap.add_argument("--runs", type=int, default=9)
+    ap.add_argument("--resume", type=Path, help="include prior rounds towards --runs")
     ap.add_argument("--summary", type=Path, help="read existing JSON instead of measuring")
     args = ap.parse_args()
     if args.summary:
@@ -89,12 +93,30 @@ def main():
     data = {"comparison": "UNCALIBRATED", "binaries": {s: fingerprint(p) for s, p in SHELLS.items()},
             "cpu": args.cpu, "python": platform.python_version(), "kernel": platform.release(),
             "samples_ns": samples}
+    start = 0
+    batches = []
+    if args.resume:
+        earlier = json.loads(args.resume.read_text())
+        for key in ("cpu", "kernel", "python", "binaries"):
+            if earlier[key] != data[key]:
+                ap.error(f"changed {key} since prior batch")
+        start = len(earlier["samples_ns"][CASES[0]]["rubash"])
+        batches = earlier.get("batches", [start])
+        for case in CASES:
+            for shell in SHELLS:
+                times = earlier["samples_ns"][case][shell]
+                if len(times) != start:
+                    ap.error("incomplete prior batch")
+                samples[case][shell].extend(times)
+        if start >= args.runs:
+            ap.error("increase --runs to add rounds")
+    data["batches"] = batches + [args.runs - start]
     for case in CASES:
         for shell in SHELLS:
             run(shell, case, preflight=True)
         print(f"checked {case}", file=sys.stderr)
     # Rotate the first case and reverse the order within each pair on each pass.
-    for i in range(args.runs):
+    for i in range(start, args.runs):
         k = i % len(CASES)
         for case in CASES[k:] + CASES[:k]:
             for shell in (list(SHELLS)[::-1] if i % 2 else SHELLS):

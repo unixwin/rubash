@@ -1,0 +1,70 @@
+{
+  "binary": {
+    "path": "/workspace/rubash/target/c35-alloc/release/rubash",
+    "version": "GNU bash, version 5.3.20(1)-release (x86_64-pc-linux-gnu)",
+    "build": "build: 305f14c0d (release)",
+    "sha256": "52e1c9fcc19f66dbdca9a4a66623575ba094a0e1bc812e244cd93dca9af0d0ff"
+  },
+  "cases": {
+    "assoc": {
+      "alloc_count": 2617720,
+      "realloc_count": 396118,
+      "alloc_bytes": 112125337
+    },
+    "dump": {
+      "alloc_count": 37108,
+      "realloc_count": 1293,
+      "alloc_bytes": 24000510
+    },
+    "export": {
+      "alloc_count": 2281677,
+      "realloc_count": 180176,
+      "alloc_bytes": 43473117
+    },
+    "indexed": {
+      "alloc_count": 1969625,
+      "realloc_count": 252208,
+      "alloc_bytes": 78519699
+    },
+    "integer": {
+      "alloc_count": 881789,
+      "realloc_count": 64178,
+      "alloc_bytes": 21290309
+    },
+    "local": {
+      "alloc_count": 1650116,
+      "realloc_count": 110689,
+      "alloc_bytes": 75696762
+    },
+    "loop-control": {
+      "alloc_count": 571204,
+      "realloc_count": 120146,
+      "alloc_bytes": 16131570
+    },
+    "lower": {
+      "alloc_count": 881792,
+      "realloc_count": 64184,
+      "alloc_bytes": 21067171
+    },
+    "nameref": {
+      "alloc_count": 1169752,
+      "realloc_count": 64188,
+      "alloc_bytes": 23574604
+    },
+    "recurse-control": {
+      "alloc_count": 471573,
+      "realloc_count": 72276,
+      "alloc_bytes": 12790797
+    },
+    "typeset": {
+      "alloc_count": 1141242,
+      "realloc_count": 120154,
+      "alloc_bytes": 38678670
+    },
+    "upper": {
+      "alloc_count": 881792,
+      "realloc_count": 64184,
+      "alloc_bytes": 21067171
+    }
+  }
+}

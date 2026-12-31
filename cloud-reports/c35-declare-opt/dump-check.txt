@@ -1,0 +1,5 @@
+UNCALIBRATED GNU bash, version 5.2.37(1)-release (x86_64-pc-linux-gnu)
+rubash 67136 lines, 65536 seeded lines
+rubash {'write': 32}
+bash 67104 lines, 65536 seeded lines
+bash {'write': 67104}
