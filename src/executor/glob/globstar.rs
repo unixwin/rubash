@@ -82,9 +82,13 @@ pub(super) fn globstar_expand<S: BuildHasher>(
     let match_all = raw_suffix.is_empty();
     let suffix = raw_suffix.trim_matches('/');
 
-    let logical_base_dir = if prefix.is_empty() {
+    // rubash#5592: strip CTLESC / quoting escapes from the literal directory
+    // prefix before opening it (`"my-dir"/**/f`, `my\-dir/**/f`), matching
+    // GNU glob_filename's dequoted directory name.
+    let dequoted_prefix = dequote_pathname(prefix);
+    let logical_base_dir = if dequoted_prefix.is_empty() {
         ".".to_string()
-    } else if prefix == "/" {
+    } else if dequoted_prefix == "/" {
         "/".to_string()
     } else {
         // GNU glob_filename hands glob_vector the directory string
@@ -94,7 +98,10 @@ pub(super) fn globstar_expand<S: BuildHasher>(
         // supplying exactly one `/`. Drop only that boundary slash —
         // stripping every trailing slash loses the empty pathname
         // components GNU preserves (rubash#2709).
-        prefix.strip_suffix('/').unwrap_or(prefix).to_string()
+        dequoted_prefix
+            .strip_suffix('/')
+            .unwrap_or(&dequoted_prefix)
+            .to_string()
     };
     // G-02: the walk's physical root anchors at the session cwd.
     let physical_base_dir = anchored_physical(&logical_base_dir, env_vars, cwd);
@@ -142,7 +149,7 @@ pub(super) fn globstar_expand<S: BuildHasher>(
     // `./ ./d/ ./d/e/`): the walk normalizes the base `.` away when
     // joining, so re-attach the literal prefix to the walked entries.
     // The zero-depth entry pushed above already carries it (`./`).
-    if prefix == "./" {
+    if dequoted_prefix == "./" {
         for entry in &mut matches {
             if entry != "./" && !entry.starts_with("./") {
                 *entry = format!("./{entry}");
