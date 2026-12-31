@@ -21,7 +21,21 @@ pub(in crate::executor) fn split_expanded_fragments(
         let mut marker_positions = Vec::new();
         for fragment in fragments {
             record_source_carrier_markers(fragment, bytes.len(), &mut marker_positions);
-            bytes.extend(fragment.bytes.iter().copied());
+            if fragment.quoted && !fragment.ctlesc_markers {
+                // rubash#5591 (GNU subst.c:4773 quote_string): a quoted
+                // command-substitution capture fragment's glob metacharacters
+                // are literal data and must carry CTLESC into pathname
+                // expansion when another fragment of the word is glob-active.
+                for &byte in &fragment.bytes {
+                    if is_glob_meta_byte(byte) {
+                        marker_positions.push(bytes.len());
+                        bytes.push(CTLESC_MARKER_BYTE);
+                    }
+                    bytes.push(byte);
+                }
+            } else {
+                bytes.extend(fragment.bytes.iter().copied());
+            }
         }
         return vec![materialize_field_text(&bytes, &marker_positions)];
     }
@@ -40,6 +54,7 @@ pub(in crate::executor) fn split_expanded_fragments(
     let mut pending_non_whitespace = false;
     for fragment in fragments {
         record_source_carrier_markers(fragment, current.len(), &mut current_markers);
+        let glob_escape_quoted_capture = fragment.quoted && !fragment.ctlesc_markers;
         for byte in &fragment.bytes {
             let is_ifs = ifs.as_bytes().contains(byte);
             if fragment.splittable && !fragment.quoted && is_ifs {
@@ -62,6 +77,10 @@ pub(in crate::executor) fn split_expanded_fragments(
             if pending_non_whitespace && current.is_empty() {
                 pending_non_whitespace = false;
             }
+            if glob_escape_quoted_capture && is_glob_meta_byte(*byte) {
+                current_markers.push(current.len());
+                current.push(CTLESC_MARKER_BYTE);
+            }
             current.push(*byte);
         }
     }
@@ -74,6 +93,11 @@ pub(in crate::executor) fn split_expanded_fragments(
 /// The byte a live CTLESC marker occupies inside source-text fragments.
 pub(in crate::executor::substitution_metadata) const CTLESC_MARKER_BYTE: u8 =
     crate::executor::markers::CTLESC as u8;
+
+#[inline]
+fn is_glob_meta_byte(byte: u8) -> bool {
+    matches!(byte, b'*' | b'?' | b'[' | b']' | b'-' | b'@' | b'+' | b'!')
+}
 
 /// Record the absolute positions of every live carrier-family byte of a
 /// SOURCE-TEXT fragment appended at `base_len`.
