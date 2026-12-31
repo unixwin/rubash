@@ -30,7 +30,7 @@ impl FdTable {
         // EISDIR (read.def:911) — record the strerror the read
         // builtin's error channel renders, and serve no record.
         if matches!(endpoint, FdReadEndpoint::Directory) {
-            self.read_error = Some("Is a directory".to_string());
+            self.read_error = Some(FdReadError::Directory);
             return None;
         }
         let coproc_pid = match &endpoint {
@@ -305,7 +305,7 @@ impl FdTable {
                             // (rubash#1495); bytes already consumed keep
                             // the plain partial-record path.
                             if result.is_empty() && self.read_error.is_none() {
-                                self.read_error = Some(crate::posix_errors::message(&error));
+                                self.read_error = Some(error.into());
                             }
                             break;
                         }
@@ -339,7 +339,7 @@ impl FdTable {
                         // (rubash#1495); bytes already consumed keep the
                         // plain partial-record path.
                         if result.is_empty() && self.read_error.is_none() {
-                            self.read_error = Some(crate::posix_errors::message(&error));
+                            self.read_error = Some(error.into());
                         }
                         break;
                     }
@@ -456,7 +456,7 @@ impl FdTable {
                     // (read.def:911). Bytes already consumed keep the
                     // plain partial-record path, as in the byte-wise arm.
                     if result.is_empty() && self.read_error.is_none() {
-                        self.read_error = Some(crate::posix_errors::message(&error));
+                        self.read_error = Some(error.into());
                     }
                     break;
                 }
@@ -501,7 +501,7 @@ impl FdTable {
         if let Some(back) = rewind.filter(|&back| back > 0) {
             if let Err(error) = crate::fd::seek_back(file.handle, back) {
                 self.seekable_reader = std::rc::Weak::new();
-                self.read_error = Some(crate::posix_errors::message(&error));
+                self.read_error = Some(error.into());
                 return None;
             }
         }
@@ -547,7 +547,7 @@ impl FdTable {
                         // entry, so recording here cannot leak into an
                         // unrelated later read.
                         if out.is_empty() && self.read_error.is_none() {
-                            self.read_error = Some(crate::posix_errors::message(&error));
+                            self.read_error = Some(error.into());
                         }
                         break;
                     }

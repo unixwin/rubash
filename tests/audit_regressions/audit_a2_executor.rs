@@ -128,7 +128,7 @@ fn a2_15_read_error_binds_nothing() {
         &dir,
         "l=PRE; exec 3</tmp; read -u 3 l; echo \"dirfd: rc=$? l=[$l]\"",
     );
-    assert_eq!(stdout, "dirfd: rc=1 l=[PRE]\n");
+    assert_eq!(stdout, "dirfd: rc=2 l=[PRE]\n");
     assert!(
         stderr.contains("read error: Is a directory"),
         "stderr: {stderr}"

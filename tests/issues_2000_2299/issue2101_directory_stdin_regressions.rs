@@ -122,7 +122,7 @@ fn issue2101_compound_read_reports_the_read_error() {
          while read x; do echo body; done < $D\necho loop_rc=$?\n",
     );
     assert_eq!(code, Some(0));
-    assert!(stdout.contains("rc=1"), "read must fail: {stdout}");
+    assert!(stdout.contains("rc=2"), "read must fail: {stdout}");
     assert!(
         stdout.contains("loop_rc=0"),
         "a failed read ends the loop with status 0: {stdout}"

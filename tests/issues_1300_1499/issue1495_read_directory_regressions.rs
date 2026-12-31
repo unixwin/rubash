@@ -1,9 +1,9 @@
 //! rubash#1495 — `read` from a directory failed silently; GNU
-//! diagnoses "read: 0: read error: Is a directory" with rc=1 (a read
+//! diagnoses "read: 0: read error: Is a directory" with rc=2 (a read
 //! from /dev/null is the silent rc=1 control).
 //!
 //! Probe: clusters/x4/repro/1495.sh.
-//! Expectations verified against GNU bash 5.3.20 (script files).
+//! The diagnostic is unchanged from 5.3.20. B22 reserves 1 for EOF.
 
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -33,7 +33,7 @@ fn read_from_directory_diagnoses() {
         .expect("run rubash");
     let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
     let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-    assert_eq!(stdout, "rc=1\nrc2=1\n");
+    assert_eq!(stdout, "rc=2\nrc2=1\n");
     assert!(
         stderr.contains("read: 0: read error: Is a directory"),
         "stderr: {stderr}"

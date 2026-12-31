@@ -434,7 +434,7 @@ impl Executor {
             && self.fd_table.is_open(fd)
             && self.fd_table.read_error.is_none()
         {
-            self.fd_table.read_error = Some("Bad file descriptor".to_string());
+            self.fd_table.read_error = Some(fd_table::FdReadError::BadDescriptor);
         }
         // Coprocess readers are stream endpoints, not text mirrors. Once the
         // pipe reaches EOF, do not interpret the legacy environment adapter

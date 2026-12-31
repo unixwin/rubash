@@ -17,6 +17,35 @@ use std::rc::Rc;
 
 use crate::executor::substitution_metadata::bytes_to_shell_text;
 
+/// Keep EISDIR distinct until the consumer chooses its exit status.
+/// The read builtin and cat share the diagnostic but not that status.
+#[derive(Debug, Clone)]
+pub(crate) enum FdReadError {
+    Directory,
+    BadDescriptor,
+    Other(String),
+}
+
+impl From<std::io::Error> for FdReadError {
+    fn from(error: std::io::Error) -> Self {
+        if error.kind() == std::io::ErrorKind::IsADirectory {
+            Self::Directory
+        } else {
+            Self::Other(crate::posix_errors::message(&error))
+        }
+    }
+}
+
+impl std::fmt::Display for FdReadError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Directory => "Is a directory",
+            Self::BadDescriptor => "Bad file descriptor",
+            Self::Other(message) => message,
+        })
+    }
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct FdTable {
     pub(crate) entries: FdEntries,
@@ -33,13 +62,13 @@ pub(crate) struct FdTable {
     /// EXECUTION_SUCCESS` fails the builtin while still assigning the
     /// partial record.
     pub(crate) read_eof_no_delimiter: bool,
-    /// The strerror text of the first hard read(2) failure since the
+    /// The first hard read(2) failure since the
     /// current record read began (e.g. EISDIR "Is a directory" when the
     /// descriptor names a directory). GNU read.def:911 reports it as
     /// `read: <fd>: read error: <strerror>` and fails the builtin;
     /// treating it as plain EOF made `read x < dir` silent
     /// (rubash#1495). Cleared at the top of every record read.
-    pub(crate) read_error: Option<String>,
+    pub(crate) read_error: Option<FdReadError>,
     /// One-shot evidence that the coproc stdout pipe behind the current
     /// record read reached EOF (an empty read after the writer closed),
     /// keyed by the coproc pid in the endpoint. This is deliberately not

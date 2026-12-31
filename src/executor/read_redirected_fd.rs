@@ -889,7 +889,7 @@ impl Executor {
                     )
                 } else {
                     if self.fd_table.read_error.is_none() {
-                        self.fd_table.read_error = Some("Bad file descriptor".to_string());
+                        self.fd_table.read_error = Some(fd_table::FdReadError::BadDescriptor);
                     }
                     None
                 }

@@ -16,6 +16,8 @@
 //! there is no directory handle to hand a child process; GNU's
 //! `cat: -: Is a directory` is not reproducible there.
 //!
+//! B22 advances the read status for EISDIR from 1 to 2 on every descriptor.
+//!
 //! Windows-gated: off Windows a real directory FileFd serves the
 //! descriptor and fails its reads natively.
 
@@ -62,7 +64,7 @@ fn issue1937_read_from_proc_self_cwd_reports_eisdir() {
         "stderr={}",
         run.stderr
     );
-    assert!(run.stdout.contains("rc=1"), "stdout={}", run.stdout);
+    assert!(run.stdout.contains("rc=2"), "stdout={}", run.stdout);
     assert!(run.stdout.contains("q=[]"), "stdout={}", run.stdout);
 }
 
@@ -84,7 +86,7 @@ fn issue1937_exec_bind_of_directory_succeeds_read_fails_eisdir() {
         "stderr={}",
         run.stderr
     );
-    assert!(run.stdout.contains("rc=1"), "stdout={}", run.stdout);
+    assert!(run.stdout.contains("rc=2"), "stdout={}", run.stdout);
     assert!(run.stdout.contains("q=[]"), "stdout={}", run.stdout);
 }
 
@@ -97,7 +99,7 @@ fn issue1937_compound_bind_of_directory_read_fails_eisdir() {
         "stderr={}",
         run.stderr
     );
-    assert!(run.stdout.contains("rc=1"), "stdout={}", run.stdout);
+    assert!(run.stdout.contains("rc=2"), "stdout={}", run.stdout);
 }
 
 #[test]

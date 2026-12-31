@@ -130,7 +130,7 @@ impl Executor {
         // (`{prog}: -: ...`, status 1); the caller takes it from
         // fd_table.read_error.
         if self.cat_stdin_write_only_dup_source(cmd).is_some() {
-            self.fd_table.read_error = Some("Bad file descriptor".to_string());
+            self.fd_table.read_error = Some(fd_table::FdReadError::BadDescriptor);
             return Vec::new();
         }
         if !matches!(

@@ -2727,14 +2727,13 @@ impl Executor {
                 // abort so it cannot leak into a later read.
                 let _ = self.take_read_interrupted_signal();
                 1
-            } else if self.fd_table.read_error.is_some() {
+            } else if let Some(error) = self.fd_table.read_error.take() {
                 // GNU read.def:911: a hard read(2) failure (EISDIR when
                 // the input descriptor names a directory) is reported as
                 // `read: <fd>: read error: <strerror>` and the builtin
                 // fails — it is not plain EOF (rubash#1495). The fd-table
-                // reader recorded the strerror text; the closed-fd arm
+                // reader recorded the failure; the closed-fd arm
                 // below is the EBADF special case of the same shape.
-                let message = self.fd_table.read_error.take().unwrap_or_default();
                 let fd = read_fd.unwrap_or(0);
                 // A hard read error binds NOTHING (read.def:911) —
                 // the same rule the EBADF arm below follows
@@ -2761,11 +2760,15 @@ impl Executor {
                 }
                 let _ = writeln!(
                     &mut stderr,
-                    "{}read: {fd}: read error: {message}",
+                    "{}read: {fd}: read error: {error}",
                     self.diagnostic_prefix()
                 );
                 if initial_text.is_none() {
-                    self.finish_read_error(cmd, &stderr, 1)
+                    let status = match error {
+                        fd_table::FdReadError::Directory => 2,
+                        _ => 1,
+                    };
+                    self.finish_read_error(cmd, &stderr, status)
                 } else {
                     0
                 }

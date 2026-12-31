@@ -119,7 +119,7 @@ impl Executor {
         // and no transport runs.
         if self.own_list_leaves_fd_write_only(cmd, read_fd.unwrap_or(0), cmd.redirects.len()) {
             if self.fd_table.read_error.is_none() {
-                self.fd_table.read_error = Some("Bad file descriptor".to_string());
+                self.fd_table.read_error = Some(fd_table::FdReadError::BadDescriptor);
             }
             return None;
         }
@@ -970,7 +970,7 @@ impl Executor {
             if crate::proc_vfs::proc_unary_facts(&expanded_target)
                 .is_some_and(|facts| facts.is_link && facts.link_target_is_dir)
             {
-                self.fd_table.read_error = Some("Is a directory".to_string());
+                self.fd_table.read_error = Some(fd_table::FdReadError::Directory);
                 return None;
             }
             // Perf (read dossier H2): a plain regular file is served
