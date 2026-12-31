@@ -1,0 +1,77 @@
+case	build	status	stdout	stderr	files
+stderr-append	main	0	b'0 rc=1\n'	b'restored'	{'log': b'seedcase.sh: line 2: printf: oops: invalid number\n'}
+stderr-append	head	0	b'0 rc=1\n'	b'restored'	{'log': b'seedcase.sh: line 2: printf: oops: invalid number\n'}
+stderr-append	base	0	b'0 rc=1\n'	b'restored'	{'log': b'seedcase.sh: line 2: printf: oops: invalid number\n'}
+stderr-append	control	0	b'0 rc=1\n'	b'restored'	{'log': b'seedcase.sh: line 2: printf: oops: invalid number\n'}
+noclobber	main	1	b''	b'case.sh: line 3: taken: cannot overwrite existing file\n'	{'taken': b'keep'}
+noclobber	head	1	b''	b'case.sh: line 3: taken: cannot overwrite existing file\n'	{'taken': b'keep'}
+noclobber	base	1	b''	b'case.sh: line 3: taken: cannot overwrite existing file\n'	{'taken': b'keep'}
+noclobber	control	1	b''	b'case.sh: line 3: taken: cannot overwrite existing file\n'	{'taken': b'keep'}
+ordered-failure	main	0	b'rc=1\n'	b'back\n'	{'diag': b'case.sh: line 2: absent: No such file or directory\n', 'first': b''}
+ordered-failure	head	0	b'rc=1\n'	b'back\n'	{'diag': b'case.sh: line 2: absent: No such file or directory\n', 'first': b''}
+ordered-failure	base	0	b'rc=1\n'	b'back\n'	{'diag': b'case.sh: line 2: absent: No such file or directory\n', 'first': b''}
+ordered-failure	control	0	b'rc=1\n'	b'back\n'	{'diag': b'case.sh: line 2: absent: No such file or directory\n', 'first': b''}
+same-fd	main	0	b''	b''	{'a': b'A', 'b': b''}
+same-fd	head	0	b''	b''	{'a': b'A', 'b': b''}
+same-fd	base	0	b''	b''	{'a': b'A', 'b': b''}
+same-fd	control	0	b''	b''	{'a': b'A', 'b': b''}
+subshell	main	0	b''	b''	{'inner': b'child', 'outer': b'parent'}
+subshell	head	0	b''	b''	{'inner': b'child', 'outer': b'parent'}
+subshell	base	0	b''	b''	{'inner': b'child', 'outer': b'parent'}
+subshell	control	0	b''	b''	{'inner': b'child', 'outer': b'parent'}
+restore-input	main	0	b'first/second\n'	b''	{'data': b'first\nsecond\n'}
+restore-input	head	0	b'first/second\n'	b''	{'data': b'first\nsecond\n'}
+restore-input	base	0	b'first/second\n'	b''	{'data': b'first\nsecond\n'}
+restore-input	control	0	b'first/second\n'	b''	{'data': b'first\nsecond\n'}
+high-fd	main	0	b'visible\n'	b''	{'inner': b'', 'outer': b'kept'}
+high-fd	head	0	b'visible\n'	b''	{'inner': b'', 'outer': b'kept'}
+high-fd	base	0	b'visible\n'	b''	{'inner': b'', 'outer': b'kept'}
+high-fd	control	0	b'visible\n'	b''	{'inner': b'', 'outer': b'kept'}
+move	main	1	b''	b'case.sh: line 5: 4: Bad file descriptor\n'	{'out': b'moved'}
+move	head	1	b''	b'case.sh: line 5: 4: Bad file descriptor\n'	{'out': b'moved'}
+move	base	1	b''	b'case.sh: line 5: 4: Bad file descriptor\n'	{'out': b'moved'}
+move	control	1	b''	b'case.sh: line 5: 4: Bad file descriptor\n'	{'out': b'moved'}
+dynamic	main	0	b''	b''	{'auto': b'A', 'log': b'B'}
+dynamic	head	0	b''	b''	{'auto': b'A', 'log': b'B'}
+dynamic	base	0	b''	b''	{'auto': b'A', 'log': b'B'}
+dynamic	control	0	b''	b''	{'auto': b'A', 'log': b'B'}
+arithmetic-target	main	0	b'1\n'	b''	{'f1': b'', 'plain': b''}
+arithmetic-target	head	0	b'1\n'	b''	{'f1': b'', 'plain': b''}
+arithmetic-target	base	0	b'1\n'	b''	{'f1': b'', 'plain': b''}
+arithmetic-target	control	0	b'1\n'	b''	{'f1': b'', 'plain': b''}
+quoted-target	main	0	b''	b''	{'<(echo fake)': b'literal'}
+quoted-target	head	0	b''	b''	{'<(echo fake)': b'literal'}
+quoted-target	base	0	b''	b''	{'<(echo fake)': b'literal'}
+quoted-target	control	0	b''	b''	{'<(echo fake)': b'literal'}
+procsub-word	main	0	b'payload'	b''	{'empty': b''}
+procsub-word	head	0	b'payload'	b''	{'empty': b''}
+procsub-word	base	0	b'payload'	b''	{'empty': b''}
+procsub-word	control	0	b'payload'	b''	{'empty': b''}
+heredoc	main	0	b''	b''	{'sink': b'$literal'}
+heredoc	head	0	b''	b''	{'sink': b'$literal'}
+heredoc	base	0	b''	b''	{'sink': b'$literal'}
+heredoc	control	0	b''	b''	{'sink': b'$literal'}
+alias-cursor	main	0	b'a/b\n'	b''	{'in': b'a\nb\n'}
+alias-cursor	head	0	b'a/b\n'	b''	{'in': b'a\nb\n'}
+alias-cursor	base	0	b'a/b\n'	b''	{'in': b'a\nb\n'}
+alias-cursor	control	0	b'a/b\n'	b''	{'in': b'a\nb\n'}
+mixed-rw	main	0	b'original\n'	b''	{'c3': b'z\n', 'old': b'original\n'}
+mixed-rw	head	0	b'original\n'	b'case.sh: line 3: echo: write error: Bad file descriptor\n'	{'c3': b'', 'old': b'original\n'}
+mixed-rw	base	0	b'original\n'	b'case.sh: line 3: echo: write error: Bad file descriptor\n'	{'c3': b'', 'old': b'original\n'}
+mixed-rw	control	0	b'original\n'	b'case.sh: line 3: echo: write error: Bad file descriptor\n'	{'c3': b'', 'old': b'original\n'}
+clean-env	main	0	b'__RUBASH_FD_WHANDLE_9=0xa\n__RUBASH_FD_WPATH_9=/dev/null\n'	b''	{}
+clean-env	head	0	b''	b''	{}
+clean-env	base	0	b'__RUBASH_FD_WHANDLE_9=0xa\n__RUBASH_FD_WPATH_9=/dev/null\n'	b''	{}
+clean-env	control	0	b''	b''	{}
+clean-write	main	0	b''	b''	{'out': b'inherited'}
+clean-write	head	0	b''	b''	{'out': b'inherited'}
+clean-write	base	0	b''	b''	{'out': b'inherited'}
+clean-write	control	0	b''	b''	{'out': b'inherited'}
+ordinary-env	main	0	b'kept\n'	b''	{}
+ordinary-env	head	0	b'kept\n'	b''	{}
+ordinary-env	base	0	b'kept\n'	b''	{}
+ordinary-env	control	0	b'kept\n'	b''	{}
+index-error	main	0	"b'next 1 unset\ndeclare -a a=([0]=""ok"")\n'"	"b'case.sh: line 1: 1/0: division by 0 (error token is ""0"")\n'"	{}
+index-error	head	0	"b'next 1 2\ndeclare -a a=([0]=""ok"")\n'"	"b'case.sh: line 1: 1/0: division by 0 (error token is ""0"")\n'"	{}
+index-error	base	0	"b'next 1 2\ndeclare -a a=([0]=""ok"")\n'"	"b'case.sh: line 1: 1/0: division by 0 (error token is ""0"")\n'"	{}
+index-error	control	0	"b'next 1 2\ndeclare -a a=([0]=""ok"")\n'"	"b'case.sh: line 1: 1/0: division by 0 (error token is ""0"")\n'"	{}
