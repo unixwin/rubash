@@ -86,6 +86,11 @@ set -- after
 shopt -u extdebug
 declare -p BASH_ARGC BASH_ARGV"""
 
+CASES["debug_exit"] = CASES["debug_named"].replace(
+    "declare -p BASH_ARGC BASH_ARGV", '[[ ${BASH_ARGV[0]} == after ]]')
+IMPORT["debug_exit"] = "extdebug"
+CASES["exit_control"] = CASES["debug_exit"]
+
 
 def run(binary, name, cwd):
     env = {"PATH": "/usr/bin:/bin", "LC_ALL": "C", "HOME": str(cwd), "TERM": "dumb"}
