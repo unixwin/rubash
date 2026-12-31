@@ -1,0 +1,76 @@
+release/rubash quoted 40000
+samples 1926
+inclusive   leaf  nearest  function
+     1926      0        0  <std::sys::thread::unix::Thread>::new::thread_start
+     1926    546        0  [other external]
+     1925      0        0  <std::thread::lifecycle::spawn_unchecked<rubash::main::{closure#0}, i32>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0}
+     1925      0        0  rubash::main_startup::run_script_file_with_init
+     1925      0        0  rubash::run_args
+     1925      0        0  rubash::script_driver::run_script_grouped_at_line_offset
+     1925      0        0  std::sys::backtrace::__rust_begin_short_backtrace::<rubash::main::{closure#0}, i32>
+     1924      0        0  <rubash::executor::Executor>::execute_ast
+     1924     32       32  <rubash::executor::Executor>::execute_ast_inner_body
+     1924      0        0  <rubash::executor::Executor>::execute_ast_inner_walk
+     1924     30       52  <rubash::executor::Executor>::execute_command
+     1924      0        0  rubash::script_driver::run_history_group
+     1924      0        0  rubash::script_driver::run_source_impl
+     1924      0        0  rubash::script_driver::run_source_impl_inner_body
+     1923      5        7  <rubash::executor::Executor>::execute_for_command
+     1923      0        0  <rubash::executor::Executor>::execute_for_command_with_redirects
+     1923      0        0  <rubash::executor::Executor>::execute_for_command_with_redirects::{closure#0}
+     1923      0        0  <rubash::executor::Executor>::with_command_input_redirects_inner::<(), <rubash::executor::Executor>::with_command_input_redirects<(), <rubash::executor::Executor>::execute_for_command_with_redirects::{closure#0}::{closure#0}>::{closure#0}>
+     1849      1        1  <rubash::executor::Executor>::execute_loop_body_planned
+     1486     38      203  <rubash::executor::Executor>::execute_conditional_command_with_redirects
+     1218     33      121  <rubash::executor::Executor>::execute_conditional_command
+     1021      3       14  <rubash::executor::Executor>::conditional_status_with_metadata
+      993      6       31  <rubash::executor::Executor>::quoted_conditional_pattern_status
+      363     23      100  <rubash::executor::Executor>::quote_aware_glob_rhs
+      326     33      120  <rubash::executor::Executor>::expand_conditional_word_inner
+      244    145        0  libc::free
+      227     21       46  rubash::executor::conditional::pattern::case_pattern_matches
+      225    166        0  libc::malloc
+      220     33        0  <alloc::vec::Vec<char> as alloc::vec::spec_from_iter_nested::SpecFromIterNested<char, core::str::iter::Chars>>::from_iter
+      204      5       43  <rubash::executor::Executor>::expand_conditional_double_quoted_segment
+      202     27        0  <alloc::raw_vec::RawVecInner<_>>::reserve::do_reserve_and_handle::<alloc::alloc::Global>
+      195      1       44  <rubash::executor::Executor>::conditional_rhs_word_is_quoted
+      180     24        0  <alloc::raw_vec::RawVecInner>::finish_grow
+      174      2        2  <rubash::executor::Executor>::expand_conditional_word
+      168      4      144  rubash::executor::conditional::pattern::case_pattern_matches_prechecked
+      167     29        0  <alloc::vec::Vec<char>>::extend_desugared::<core::str::iter::Chars>
+      151      4       66  rubash::parser::word_quote::word_quotes_in_raw
+      144     12       12  <rubash::executor::Executor>::expand_word_mut_with_context
+      132     25       98  <rubash::executor::Executor>::fast_plain_var_word
+      129     14       21  <rubash::executor::Executor>::set_current_line
+      128     51        0  libc::realloc
+       85      7       53  rubash::parser::word_quote::quoted_segment
+       76      1       76  <rubash::executor::conditional::ConditionalArgRawsGuard as core::ops::drop::Drop>::drop
+       59     29        0  <core::iter::adapters::cloned::Cloned<core::slice::iter::Iter<char>> as alloc::string::SpecExtendChars>::spec_extend_into
+       59      5        6  <rubash::executor::Executor>::eval_arithmetic_command_value_with_flags
+       57      5       45  <rubash::shell::var_table::VarTable>::write_line
+       50      6        0  <&str as core::str::pattern::Pattern>::is_contained_in
+       50     33        0  <hashbrown::map::HashMap<alloc::string::String, rubash::shell::var_table::VarAttrs, rustc_hash::FxBuildHasher>>::get::<str>
+       42      3        0  core::ptr::drop_glue::<rubash::parser::nodes::words::WordQuote>
+       41     20       20  <rubash::executor::Executor>::run_pending_signal_traps
+       37     22       37  <rubash::executor::Executor>::sync_dynamic_assoc_cells
+       34     25        0  <hashbrown::map::HashMap<alloc::string::String, alloc::string::String, rustc_hash::FxBuildHasher>>::get_mut::<str>
+       31     12        0  alloc::fmt::format::format_inner
+       31      5       31  rubash::parser::word_quote::delimiter_metadata
+       29     22        0  <hashbrown::map::HashMap<alloc::string::String, alloc::string::String, rustc_hash::FxBuildHasher>>::get::<str>
+       29     15       29  rubash::executor::conditional::regex::posix_ere::append_traced_quoted_text
+       27     17       17  <rubash::executor::Executor>::parameter_expansion_error_in_word_isolated_with_raw
+       25      5       17  rubash::executor::parse_helpers::is_marked_var
+       24      4       24  <rubash::executor::session_env::SessionEnvOverlay>::record
+       21     12       15  <rubash::executor::Executor>::apply_dynamic_fd_var_redirects
+       21     10       10  rubash::executor::conditional::pattern::case_pattern_matches_at_with_case
+       21      8       16  rubash::lexer::quotes::cook_double_quoted_segment
+       20     20       20  rubash::signals::dispositions::reconcile_kernel_trap_dispositions
+       18     13       13  <rubash::executor::Executor>::apply_no_output_builtin_redirects_with_status
+       16      4       16  rubash::builtins::trap::state::active_trap_action_ref::<rustc_hash::FxBuildHasher>
+       16      0       16  rubash::executor::markers::replace_ansi_c_ifs_guard
+       14     14        0  <core::slice::iter::Iter<u8> as core::iter::traits::iterator::Iterator>::try_fold::<(), core::iter::adapters::copied::copy_try_fold<u8, (), core::ops::control_flow::ControlFlow<()>, core::iter::traits::iterator::Iterator::all::check<u8, <rubash::executor::Executor>::fast_plain_var_word::{closure#2}>::{closure#0}>::{closure#0}, core::ops::control_flow::ControlFlow<()>>
+       13     11       13  <rubash::shell::var_table::VarTable>::note_mirror_write
+       13     13       13  rubash::executor::conditional::pattern::sides_need_byte_locale_units
+       13      8       13  rubash::executor::markers::restore_bare_sentinels
+       11     10       10  <rubash::executor::fd_table::endpoints::FdEntry>::dup_file_endpoints
+       11     11       11  rubash::executor::conditional::pattern::case_pattern_atom_matches
+       10      6       10  <rubash::executor::Executor>::set_pipestatus::<[i32; 1]>

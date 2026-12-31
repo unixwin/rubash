@@ -51,6 +51,22 @@ def stack(space, context):
     return pcs
 
 
+def libc_symbols(maps):
+    # Only label PCs inside a known exported symbol's exact address range.
+    image = next(line for line in maps if line.endswith("/libc.so.6"))
+    base = int(image.split("-")[0], 16)
+    symbols = subprocess.check_output(
+        ["nm", "-DS", "--defined-only", image.split()[-1]], text=True)
+    ranges = []
+    for entry in symbols.splitlines():
+        parts = entry.split()
+        name = parts[-1].split("@")[0]
+        if len(parts) == 4 and name in {"statx", "malloc", "free", "realloc", "calloc"}:
+            start = base + int(parts[0], 16)
+            ranges.append((start, start + int(parts[1], 16), "libc::" + name))
+    return ranges
+
+
 def collect(pid, binary):
     tid = worker(pid)
     maps = Path(f"/proc/{pid}/maps").read_text().splitlines()
@@ -58,6 +74,16 @@ def collect(pid, binary):
     spans = [tuple(int(x, 16) for x in line.split()[0].split("-"))
              for line in maps if line.endswith(" " + str(binary))]
     base = spans[0][0]
+    ranges = libc_symbols(maps)
+
+    def resolve(pc):
+        if any(a <= pc < b for a, b in spans):
+            return pc - base
+        for start, end, name in ranges:
+            if start <= pc < end:
+                return name
+        return "[other external]"
+
     access = c.c_char.in_dll(upt, "_UPT_accessors")
     space = c.c_void_p(unwind._Ux86_64_create_addr_space(c.byref(access), 0))
     unwind._Ux86_64_set_caching_policy(space, 1)
@@ -84,8 +110,7 @@ def collect(pid, binary):
                 pcs = stack(space, context)
             finally:
                 trace(CONT, tid)
-            samples.append([pc - base if any(a <= pc < b for a, b in spans) else None
-                            for pc in pcs])
+            samples.append([resolve(pc) for pc in pcs])
     finally:
         upt._UPT_destroy(context)
         unwind._Ux86_64_destroy_addr_space(space)
@@ -93,10 +118,10 @@ def collect(pid, binary):
 
 
 def report(binary, samples):
-    pcs = sorted({pc for s in samples for pc in s if pc is not None})
+    pcs = sorted({pc for s in samples for pc in s if isinstance(pc, int)})
     out = subprocess.check_output(["addr2line", "-afiC", "-e", binary], text=True,
                                   input="".join(f"{pc:x}\n" for pc in pcs))
-    names = {None: ["[outside rubash binary]"]}
+    names = {pc: [pc] for s in samples for pc in s if isinstance(pc, str)}
     lines = iter(out.splitlines())
     for line in lines:
         if line.startswith("0x"):
@@ -105,8 +130,12 @@ def report(binary, samples):
             frames.append(line)
             next(lines)  # file:line
     inclusive, leaf, nearest = Counter(), Counter(), Counter()
+    probes = Counter()
     for sample in samples:
         frames = [name for pc in sample for name in names[pc]]
+        if "libc::statx" in frames:
+            lookup = any("::shell_path_to_windows_for_lookup" in f for f in frames)
+            probes["via lookup" if lookup else "outside lookup"] += 1
         inclusive.update(set(frames))
         leaf[frames[0]] += 1
         # Attribute standard library and allocator work to the nearest shell frame.
@@ -115,20 +144,22 @@ def report(binary, samples):
                 nearest[name] += 1
                 break
     print(f"samples {len(samples)}")
+    for kind, n in sorted(probes.items()):
+        print(f"statx {kind} {n}")
     print("inclusive   leaf  nearest  function")
     for name in sorted(inclusive, key=lambda n: (-inclusive[n], n)):
         count = inclusive[name]
-        if max(count / 4, leaf[name], nearest[name]) >= len(samples) * .005:
+        # Keep inclusive shares >= 2% or leaf/nearest shares >= 0.5%.
+        if count >= len(samples) * .02 or max(leaf[name], nearest[name]) >= len(samples) * .005:
             print(f"{count:9} {leaf[name]:6} {nearest[name]:8}  {name}")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("case", choices=CASES)
-    parser.add_argument("--loops", type=int, default=50000)
-    parser.add_argument("--symbols", action="store_true", help="use release with debug info")
+    parser.add_argument("--loops", type=int, default=40000)
     args = parser.parse_args()
-    binary = TARGET / "c30-prof/release/rubash" if args.symbols else RUBASH
+    binary = RUBASH
     with tempfile.TemporaryDirectory(dir=TARGET, prefix="c30-") as tmp:
         prepare(Path(tmp))
         env = {"LC_ALL": "C", "PATH": "/usr/bin:/bin", "HOME": tmp}

@@ -4,12 +4,12 @@ import argparse
 import json
 import os
 import random
-import statistics
 import subprocess
 import sys
 import tempfile
 import time
 from pathlib import Path
+from statistics import median
 
 HERE = Path(__file__).resolve().parent
 TARGET = HERE.parents[1] / "target"
@@ -71,7 +71,8 @@ def run(directory, shell, case, loops):
 
 def measure(directory, loops, reps):
     def banner(shell):
-        return subprocess.check_output([shell, "--version"], text=True).splitlines()[0]
+        lines = subprocess.check_output([shell, "--version"], text=True).splitlines()
+        return " ".join([lines[0]] + [line for line in lines if line.startswith("build:")])
 
     label = "UNCALIBRATED " + banner(BASH)
     print(label, file=sys.stderr)
@@ -102,14 +103,20 @@ def measure(directory, loops, reps):
 
 
 def summarize(data):
+    def show(values):
+        mid = median(values)
+        mad = median(abs(x - mid) for x in values)
+        return f"{mid / 1e6:,.2f} ({mad / 1e6:.1f})"
+
     print(data["comparison"])
-    print("case          rubash_ms   bash_ms  ratio  delta_ms")
+    print("case           rubash ms (MAD)     bash ms (MAD)     R/B   paired")
     rows = []
     for case, samples in data["wall_ns"].items():
-        rub, bash = (statistics.median(samples[key]) / 1e6 for key in ("rubash", "bash"))
-        rows.append((rub / bash, case, rub, bash))
-    for ratio, case, rub, bash in sorted(rows, reverse=True):
-        print(f"{case:<13} {rub:9.3f} {bash:9.3f} {ratio:6.2f} {rub - bash:9.3f}")
+        r, b = samples["rubash"], samples["bash"]
+        paired = median(x / y for x, y in zip(r, b, strict=True))
+        rows.append((median(r) / median(b), case, show(r), show(b), paired))
+    for ratio, case, rub, bash, paired in sorted(rows, reverse=True):
+        print(f"{case:<11} {rub:>18} {bash:>17} {ratio:7.2f} {paired:8.2f}")
 
 
 def main():
@@ -119,7 +126,7 @@ def main():
     mode.add_argument("--summary", type=Path, help="summarize saved timing JSON")
     mode.add_argument("--alloc", action="store_true", help="use the alloc-counter build")
     parser.add_argument("--loops", type=int, default=5000)
-    parser.add_argument("--reps", type=int, default=7)
+    parser.add_argument("--reps", type=int, default=9)
     args = parser.parse_args()
     if args.summary:
         summarize(json.loads(args.summary.read_text()))

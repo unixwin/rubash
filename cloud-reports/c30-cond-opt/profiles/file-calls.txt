@@ -1,0 +1,16 @@
+UNCALIBRATED GNU bash, version 5.2.37(1)-release (x86_64-pc-linux-gnu)
+shell case tests syscall path count
+rubash newer 800 statx absolute 1600
+rubash newer 800 statx cwd 1600
+rubash newer 800 statx relative 1600
+rubash older 800 statx absolute 1600
+rubash older 800 statx cwd 1600
+rubash older 800 statx relative 1600
+rubash same 800 statx absolute 1600
+rubash same 800 statx cwd 1600
+rubash same 800 statx relative 1600
+rubash absolute 800 statx absolute 3200
+bash newer 800 newfstatat relative 1600
+bash older 800 newfstatat relative 1600
+bash same 800 newfstatat relative 1600
+bash absolute 800 newfstatat absolute 1600
