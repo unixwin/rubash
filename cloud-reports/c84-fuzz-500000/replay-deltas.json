@@ -1,0 +1,124 @@
+{
+  "original_sha256": "006aeecb87a3aaafc405bd05d8ed830239e2f9957d0bf541e1269400ca5f8917",
+  "replay_sha256": "ab8c14607049ff5e993b662fb5776d82f4f256433a979fe2e90bc3c7be82ab33",
+  "original": {
+    "verdicts": {
+      "MATCH": 1822,
+      "DIVERGENCE": 178
+    },
+    "inclusive": {
+      "stdout": 140,
+      "stderr": 86,
+      "status": 41
+    },
+    "exclusive": {
+      "match": 1822,
+      "stdout": 86,
+      "stdout+stderr": 38,
+      "status": 6,
+      "stdout+stderr+status": 16,
+      "stderr": 13,
+      "stderr+status": 19
+    }
+  },
+  "replay": {
+    "verdicts": {
+      "MATCH": 1822,
+      "DIVERGENCE": 178
+    },
+    "inclusive": {
+      "stdout": 140,
+      "stderr": 86,
+      "status": 41
+    },
+    "exclusive": {
+      "match": 1822,
+      "stdout": 86,
+      "stdout+stderr": 38,
+      "status": 6,
+      "stdout+stderr+status": 16,
+      "stderr": 13,
+      "stderr+status": 19
+    }
+  },
+  "changed_rows": [
+    {
+      "seed": 500454,
+      "sha256": "27cd8eac3e665e46f35c9e7d92f4a04e33ce5ba9cfd40bf03f16f4fb9aa98e7f",
+      "features": [
+        "arithmetic",
+        "command substitution",
+        "parameter",
+        "pathname",
+        "process substitution"
+      ],
+      "verdict": "DIVERGENCE",
+      "diff": [
+        "stdout",
+        "stderr",
+        "status"
+      ],
+      "rubash": {
+        "stdout": "<4>\n<1>\n",
+        "stderr": "case.sh: line 3: %s: No such file or directory\ncat: '<(printf <%s>\\n d/*.txt d/*)': No such file or directory\n",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "<4>\n<1>\n<d/A1.txt>\n<d/a b.txt>\n<d/a1.txt>\n<d/a2.txt>\n<d/ab.txt>\n<d/b1.txt>\n<d/A1.txt>\n<d/a b.txt>\n<d/a1.txt>\n<d/a2.txt>\n<d/ab.txt>\n<d/b1.txt>\n<d/b2.dat>\n<d/sub>\n<d/x>\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    {
+      "seed": 500626,
+      "sha256": "5864a1f4f72beba3a0a1093123d7b05a06bc4af88741765b96be4aea5c071c68",
+      "features": [
+        "command substitution",
+        "parameter",
+        "pathname",
+        "process substitution"
+      ],
+      "verdict": "DIVERGENCE",
+      "diff": [
+        "stdout",
+        "stderr",
+        "status"
+      ],
+      "rubash": {
+        "stdout": "",
+        "stderr": "cat: '<(cat < ( printf <%s>\\n  A* A:A:A:Bb:c:B: d/[!x]*.* ))': No such file or directory\ncase.sh: line 4: %s: No such file or directory\ncat: '<(printf <%s>\\n  A* A:A:A:Bb:c:B: d/[!x]*.*)': No such file or directory\ncase.sh: line 4: %s: No such file or directory\n",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "< A* A:A:A:Bb:c:B:>\n<d/A1.txt>\n<d/a b.txt>\n<d/a1.txt>\n<d/a2.txt>\n<d/ab.txt>\n<d/b1.txt>\n<d/b2.dat>\n",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    {
+      "seed": 501284,
+      "sha256": "3ad5efb3f874153cd4366537434e30b9f0a915b4980717b65565e448a2add984",
+      "features": [
+        "command substitution",
+        "parameter",
+        "pathname",
+        "process substitution"
+      ],
+      "verdict": "DIVERGENCE",
+      "diff": [
+        "stdout",
+        "stderr"
+      ],
+      "rubash": {
+        "stdout": "<A>\n<ab>\n<c>\n<aba>\n<<a><b><a>>\n",
+        "stderr": "cat: '<(printf %s: pre<A>\n<ab c>\n<b c>\n<a>\n<A>\n<b>\n<c>\n<X>_ d/**)': No such file or directory\ncase.sh: -c: line 5: syntax error near unexpected token `newline'\ncase.sh: -c: line 5: `printf %s: pre < A >'\n",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "<pre<A>>\n<<ab>\n<c>>\n<<b>\n<c>>\n<<a>>\n<<A>>\n<<b>>\n<<c>>\n<<X>_:d/A1.txt:d/a>\n<b.txt:d/a1.txt:d/a2.txt:d/ab.txt:d/b1.txt:d/b2.dat:d/sub:d/x:A>\n<ab>\n<c>\n<aba>\n<<a><b><a>>\n",
+        "stderr": "",
+        "status": 0
+      }
+    }
+  ]
+}
