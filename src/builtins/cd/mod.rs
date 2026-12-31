@@ -167,7 +167,7 @@ where
     E: Write,
 {
     let args: Vec<&str> = args.into_iter().collect();
-    let (mode, first_operand) = match parse_options(&args, env_vars, stderr)? {
+    let (mode, physical_e, first_operand) = match parse_options(&args, env_vars, stderr)? {
         Ok(parsed) => parsed,
         Err(status) => {
             return Ok(CdOutcome {
@@ -639,7 +639,9 @@ where
                     )?;
                     stderr.flush()?;
                     return Ok(CdOutcome {
-                        status: EXECUTION_FAILURE,
+                        // B23: -Pe distinguishes chdir failure from a
+                        // failure to determine PWD after a successful move.
+                        status: if physical_e { 2 } else { EXECUTION_FAILURE },
                         path_adopting_move: false,
                     });
                 }

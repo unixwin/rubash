@@ -6,7 +6,7 @@ pub(super) fn parse_options<W, S: BuildHasher>(
     args: &[&str],
     env_vars: &HashMap<String, String, S>,
     stderr: &mut W,
-) -> io::Result<Result<(Mode, usize), i32>>
+) -> io::Result<Result<(Mode, bool, usize), i32>>
 where
     W: Write,
 {
@@ -18,11 +18,13 @@ where
     } else {
         Mode::Logical
     };
+    let mut eflag = false;
     let mut index = 0;
 
     while let Some(arg) = args.get(index) {
         if *arg == "--" {
-            return Ok(Ok((mode, index + 1)));
+            index += 1;
+            break;
         }
 
         if !arg.starts_with('-') || *arg == "-" {
@@ -33,7 +35,7 @@ where
             match byte {
                 b'L' => mode = Mode::Logical,
                 b'P' => mode = Mode::Physical,
-                b'e' => {}
+                b'e' => eflag = true,
                 _ => {
                     let other = arg[1 + idx..].chars().next().unwrap_or('?');
                     writeln!(
@@ -51,7 +53,8 @@ where
         index += 1;
     }
 
-    Ok(Ok((mode, index)))
+    // cd.def:311: only the final -L/-P choice determines whether -e applies.
+    Ok(Ok((mode, eflag && mode == Mode::Physical, index)))
 }
 
 /// rubash#3372: the pre-fold byte spelling of a cd pathname, when it
@@ -501,6 +504,35 @@ pub(super) fn logical_posix_test_dir<S: BuildHasher>(
 mod tests {
     #[cfg(windows)]
     use super::resolve_target;
+
+    #[test]
+    fn cd_physical_e_only_changes_the_status_of_a_failed_move() {
+        let mut env = crate::shell::var_table::VarTable::default();
+        let mut cwd = std::env::current_dir().unwrap();
+        let mut logical = None;
+        for (opts, status) in [
+            ("-Pe", 2),
+            ("-eP", 2),
+            ("-e -P --", 2),
+            ("-PeL", 1),
+            ("-P", 1),
+            ("-e", 1),
+        ] {
+            let mut err = Vec::new();
+            let result = super::execute_with_io(
+                opts.split_whitespace().chain(["rubash-c96-missing-dir"]),
+                &mut env,
+                &mut cwd,
+                None,
+                &mut logical,
+                &mut Vec::new(),
+                &mut err,
+            )
+            .unwrap();
+            assert_eq!(result, status, "{opts}");
+            assert!(err.ends_with(b"cd: rubash-c96-missing-dir: No such file or directory\n"));
+        }
+    }
 
     #[test]
     fn cd_d_remains_invalid_bash_option() {
