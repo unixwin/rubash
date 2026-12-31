@@ -176,3 +176,77 @@ fn issue_1511_signal_storm_completes() {
         "storm survivor line: {stdout:?}"
     );
 }
+
+// GNU sig.c:127 terminating_signals and :590 termsig_handler. A kill
+// addressed to a simulated subshell completes successfully before EXIT,
+// but the parent still observes death by signal, even after an explicit exit.
+#[cfg(unix)]
+#[test]
+fn subshell_signal_exit_caught_terminators() {
+    for sig in [
+        libc::SIGHUP,
+        libc::SIGINT,
+        libc::SIGTERM,
+        libc::SIGUSR1,
+        libc::SIGUSR2,
+        libc::SIGPIPE,
+        libc::SIGALRM,
+        libc::SIGXCPU,
+        libc::SIGXFSZ,
+        libc::SIGVTALRM,
+        libc::SIGSYS,
+    ] {
+        let script = format!(
+            "(trap 'echo X $?; exit 3' EXIT; false; kill -{sig} $BASHPID; echo no); echo rc=$?"
+        );
+        let (out, err, code, _) = rubash(&script);
+        assert_eq!(code, Some(0), "{script}: {err}");
+        assert_eq!(out, format!("X 0\nrc={}\n", 128 + sig), "{script}: {err}");
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn subshell_signal_exit_uncaught_signals_skip_cleanup() {
+    for (sig, n) in [
+        ("PROF", libc::SIGPROF),
+        ("STKFLT", libc::SIGSTKFLT),
+        ("KILL", libc::SIGKILL),
+        ("QUIT", libc::SIGQUIT),
+    ] {
+        let script = format!(
+            "trap 'echo parent' EXIT; (trap 'echo cleanup; exit 3' EXIT; kill -{sig} $BASHPID; echo no); echo rc=$?"
+        );
+        let (out, err, code, _) = rubash(&script);
+        assert_eq!(code, Some(0), "{script}: {err}");
+        assert_eq!(out, format!("rc={}\nparent\n", 128 + n), "{script}: {err}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn subshell_signal_exit_preserves_return_diagnostic_and_normal_exit() {
+    let (out, err, code, _) = rubash(
+        "g() { (trap 'return 7; echo after' EXIT; kill -TERM $BASHPID); echo $?; }; g
+         (trap 'echo normal $?; exit 3' EXIT; exit 143); echo $?",
+    );
+    assert_eq!(code, Some(0));
+    assert_eq!(out, "after\n143\nnormal 143\n3\n");
+    assert!(
+        err.contains("can only `return' from a function or sourced script"),
+        "{err}"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn uncaught_signals_skip_cleanup_for_direct_and_routed_delivery() {
+    for sig in [libc::SIGPROF, libc::SIGSTKFLT, libc::SIGIO, libc::SIGPWR] {
+        for kill in [format!("kill -{sig} $$"), format!("(kill -{sig} $$)")] {
+            let script = format!("trap 'echo cleanup' EXIT; {kill}; echo no");
+            let (out, err, _, death) = rubash(&script);
+            assert_eq!(death, Some(sig), "{script}: {err}");
+            assert_eq!(out, "", "{script}: {err}");
+        }
+    }
+}
