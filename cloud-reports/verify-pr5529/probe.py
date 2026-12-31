@@ -20,6 +20,7 @@ declare -f f""",
     "neighbor fd close": "f() { echo ok; } 7>&-\ndeclare -f f; f",
     "neighbor redefine": "f() { cat; } <<D\nold\nD\nf() { echo new; }; declare -f f; f",
     "neighbor loop": "f() { for i in a b; do echo $i; done; }; declare -f f; f",
+    "neighbor inner document": 'f() { { cat <<D\ninner\nD\necho ok; } &\nwait; }\ndeclare -f f',
 }
 for label, source in cases.items():
     with TemporaryDirectory() as d:
