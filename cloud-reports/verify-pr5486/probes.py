@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Run LF script files with an unmodified Linux rubash. Output is Python bytes repr."""
+"""Run LF script files directly with the supplied rubash. Output is Python bytes repr."""
 from pathlib import Path
 from subprocess import run
 from tempfile import TemporaryDirectory
 import os
+import shlex
 import shutil
 import sys
 
@@ -50,6 +51,15 @@ CASES = {
     "L12": "unset SystemRoot WINDIR; env -i ./native.exe",
     "L13": "env -i ./shell.test",
     "L14": "exec -c ./shell.test",
+    "L15": "env -i WINUXCMD_HOME=/other ./tools/applet.exe",
+    "L16": "env -i ./tools/other.exe",
+    "L17": "env -i WinDir= ./ssh.exe",
+    "L18": "env -i ./applet.test via-script",
+    "L19": "exec -c ./native.exe",
+    "L20": 'exec -c "$N" -e "$q"',
+    "L21": 'env -i "$N" -e "$q"',
+    "L22": """env -i "$P" -I -c 'import socket; socket.socket(); print("ok")'""",
+    "L23": 'env -i SYSTEMROOT=\'C:\\WINDOWS\' "$N" -e "$q"',
     "N01": "env -i -0 B=two A=one B=last",
     "N02": "env -i -C / /usr/bin/pwd",
     "N03": "env -u HOME /usr/bin/printenv LEAK HOME",
@@ -58,6 +68,10 @@ CASES = {
     "N06": "env -i ./MoSh.ExE /var/log/x",
     "N07": "env -i ONE=1 ./native.exe 9>fd.out",
     "N08": "exec /usr/bin/printenv LEAK SystemRoot WINDIR",
+    "N09": "env -i __RUBASH_ARGV_DIALECT=legacy ./tools/applet.exe",
+    "N10": "export __RUBASH_ARGV_DIALECT=legacy; exec -c ./tools/winuxcmd.exe",
+    "N11": "env -i WINUXCMD_HOME=/other ./tools/other.exe",
+    "N12": "env -i -0 ./native.exe",
 }
 
 
@@ -72,15 +86,20 @@ def main(binary):
         dispatcher = d / "tools/winuxcmd.exe"
         shutil.copy2(d / "native.exe", dispatcher)
         os.link(dispatcher, d / "tools/applet.exe")
+        shutil.copy2(dispatcher, d / "tools/other.exe")
         for name, content in [
+            ("applet.test", f"#!{d}/tools/applet.exe\n"),
             ("native.test", f"#!{d}/native.exe\n"),
             ("shell.test", '#!/bin/dash\nprintf "shell <%s><%s><%s>\\n" "$SystemRoot" "$WINDIR" "$LEAK"\n'),
         ]:
             (d / name).write_bytes(content.encode())
             (d / name).chmod(0o755)
+        node = shlex.quote(str(Path(shutil.which("node")).resolve(strict=True)))
+        python = shlex.quote(str(Path(sys.executable).resolve(strict=True)))
+        setup = f"N={node}\nP={python}\nq='console.log(Object.keys(process.env).sort().join())'\n"
         for label, command in CASES.items():
             script = d / (label + ".sh")
-            script.write_bytes((EXPORTS + command + "\n").encode())
+            script.write_bytes((EXPORTS + setup + command + "\n").encode())
             result = run([binary, "--noprofile", "--norc", script.name],
                          env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"}, cwd=d,
                          capture_output=True, timeout=10)
