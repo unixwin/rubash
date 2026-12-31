@@ -21,7 +21,8 @@
 //! NULL word list) and must keep iterating zero times; that form keeps
 //! `default_positional = false` and still prints empty.
 //!
-//! Verified against WSL GNU Bash 5.3.20 (script-file probes,
+//! Except for the B43 EOF newline, verified against WSL GNU Bash
+//! 5.3.20 (script-file probes,
 //! `MSYS_NO_PATHCONV=1 wsl bash <file>`): every expected byte string
 //! below was taken from the GNU run.
 
@@ -215,9 +216,8 @@ fn procsub_select_no_in_reads_function_positionals() {
     // materialization. With stdin at EOF the loop exits after printing
     // the menu once; the menu items are the FUNCTION's positionals —
     // before the fix the imported body was `select S in ;` (empty list),
-    // which prints no menu at all. GNU (WSL 5.3.20, script-file probe):
-    // stdout `V: \n`, stderr `1) a\n2) b\n#? ` (trailing space, no
-    // newline), exit 0 — byte-identical.
+    // which prints no menu at all. With B43 the EOF newline stays on
+    // stderr with the menu, leaving no record for the parent to read.
     let (stdout, stderr, code) = rubash_stdin(concat!(
         "fs() { select S do echo \"S=$S\"; done; }\n",
         "exec 9< <( fs a b < /dev/null )\n",
@@ -225,9 +225,9 @@ fn procsub_select_no_in_reads_function_positionals() {
         "exec 9<&-\n",
     ));
     assert_eq!(code, Some(0), "stdout: {stdout}");
-    assert_eq!(stdout, "V: \n", "stdout: {stdout}");
+    assert_eq!(stdout, "", "stdout: {stdout}");
     assert_eq!(
-        stderr, "1) a\n2) b\n#? ",
+        stderr, "1) a\n2) b\n#? \n",
         "select menu from function positionals"
     );
 }
