@@ -1,0 +1,134 @@
+#!/usr/bin/env python3
+"""Generate self-contained scripts, check results and time the two shells."""
+import argparse
+import json
+import os
+import random
+import statistics
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+TARGET = HERE.parents[1] / "target"
+RUBASH = TARGET / "release/rubash"
+BASH = Path("/usr/bin/bash")
+COUNTED = TARGET / "c30-alloc/release/rubash"
+UNROLL = 8
+CASES = sorted(p.stem for p in (HERE / "cases").glob("*.sh"))
+
+
+def prepare(directory):
+    old, new = directory / "old.dat", directory / "new.dat"
+    for path, stamp in [(old, 1600000000), (new, 1600000060)]:
+        path.touch()
+        os.utime(path, (stamp, stamp))
+    link = directory / "link.dat"
+    os.link(old, link)
+    if old.stat().st_mtime >= new.stat().st_mtime or not old.samefile(link):
+        raise RuntimeError("invalid file fixture")
+    template = (HERE / "loop.sh.in").read_text()
+    for case in CASES:
+        body = (HERE / f"cases/{case}.sh").read_text()
+        (directory / f"{case}.sh").write_text(
+            template.replace("@BODY@", (body * UNROLL).rstrip())
+        )
+
+
+def run(directory, shell, case, loops):
+    env = {"LC_ALL": "C", "PATH": "/usr/bin:/bin", "HOME": str(directory)}
+    stats = directory / "alloc.txt"
+    if shell == COUNTED:
+        stats.unlink(missing_ok=True)
+        env["RUBASH_ALLOC_STATS"] = str(stats)
+    command = [shell, "--noprofile", "--norc", f"{case}.sh", str(loops)]
+    start = time.perf_counter_ns()
+    p = subprocess.run(command, cwd=directory, env=env, stdin=subprocess.DEVNULL,
+                       capture_output=True, timeout=60)
+    elapsed = time.perf_counter_ns() - start
+    status = int(case.startswith("and-"))
+    capture = "042" if case == "rematch" else "none"
+    expected = f"{loops} {status} unset {capture}\n".encode()
+    if p.returncode or p.stderr or p.stdout != expected:
+        raise RuntimeError(f"{command}: wanted {expected!r}, got {p!r}")
+    if shell == COUNTED:
+        return {k: int(v) for k, v in
+                (field.split("=") for field in stats.read_text().split())}
+    return elapsed
+
+
+def measure(directory, loops, reps):
+    def banner(shell):
+        return subprocess.check_output([shell, "--version"], text=True).splitlines()[0]
+
+    label = "UNCALIBRATED " + banner(BASH)
+    print(label, file=sys.stderr)
+    times = {case: {"rubash": [], "bash": []} for case in CASES}
+    # Warm each script in both shells. Each timed pair gets two fresh processes.
+    for case in CASES:
+        for shell in (RUBASH, BASH):
+            run(directory, shell, case, loops)
+    rng = random.Random(30)
+    for r in range(reps):
+        order = CASES.copy()
+        rng.shuffle(order)
+        for case in order:
+            pair = [("rubash", RUBASH), ("bash", BASH)]
+            if (r + CASES.index(case)) % 2:
+                pair.reverse()
+            for name, shell in pair:
+                times[case][name].append(run(directory, shell, case, loops))
+        print(f"round {r + 1}/{reps}", file=sys.stderr, flush=True)
+    return {"comparison": label, "rubash": banner(RUBASH),
+            "cpus": sorted(os.sched_getaffinity(0)), "loops": loops,
+            "unroll": UNROLL, "reps": reps, "wall_ns": times}
+
+
+def summarize(data):
+    print(data["comparison"])
+    print("case          rubash_ms   bash_ms  ratio  delta_ms")
+    rows = []
+    for case, samples in data["wall_ns"].items():
+        rub, bash = (statistics.median(samples[key]) / 1e6 for key in ("rubash", "bash"))
+        rows.append((rub / bash, case, rub, bash))
+    for ratio, case, rub, bash in sorted(rows, reverse=True):
+        print(f"{case:<13} {rub:9.3f} {bash:9.3f} {ratio:6.2f} {rub - bash:9.3f}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--prepare", action="store_true", help="keep fixtures and print path")
+    mode.add_argument("--summary", type=Path, help="summarize saved timing JSON")
+    mode.add_argument("--alloc", action="store_true", help="use the alloc-counter build")
+    parser.add_argument("--loops", type=int, default=5000)
+    parser.add_argument("--reps", type=int, default=7)
+    args = parser.parse_args()
+    if args.summary:
+        summarize(json.loads(args.summary.read_text()))
+        return
+    if args.loops < 1 or args.reps < 1:
+        parser.error("loops and reps must be positive")
+    TARGET.mkdir(exist_ok=True)
+    if args.prepare:
+        directory = Path(tempfile.mkdtemp(dir=TARGET, prefix="c30-"))
+        prepare(directory)
+        print(directory)
+        return
+    with tempfile.TemporaryDirectory(dir=TARGET, prefix="c30-") as tmp:
+        directory = Path(tmp)
+        prepare(directory)
+        if args.alloc:
+            data = {"unroll": UNROLL, "stats": {
+                case: {n: run(directory, COUNTED, case, n) for n in (1000, 2000)}
+                for case in CASES
+            }}
+        else:
+            data = measure(directory, args.loops, args.reps)
+        print(json.dumps(data, indent=2))
+
+
+if __name__ == "__main__":
+    main()

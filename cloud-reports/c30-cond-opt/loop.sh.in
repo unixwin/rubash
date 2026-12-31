@@ -1,0 +1,15 @@
+# Generated as one file per case. Run from the fixture directory.
+n=$1
+x=alpha-042
+rhs=alpha-042
+empty=
+re='^([a-z]+)-([0-9]+)$'
+old=old.dat
+new=new.dat
+link=link.dat
+unset trip
+capture=none
+for ((i=0; i<n; i++)); do
+@BODY@
+done
+printf '%s %s %s %s\n' "$i" "$?" "${trip-unset}" "$capture"
