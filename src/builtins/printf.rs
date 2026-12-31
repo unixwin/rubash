@@ -469,7 +469,7 @@ thread_local! {
 pub(crate) fn render_direct_stdout_and_store(
     words: &[String],
     env_vars: &mut crate::shell::var_table::VarTable,
-    mut variables: Option<&mut VariableStore>,
+    variables: Option<&mut VariableStore>,
 ) -> RenderedPrintf {
     let mut stack_args = [""; 16];
     let mut stack_len = 0usize;
@@ -494,36 +494,32 @@ pub(crate) fn render_direct_stdout_and_store(
     };
 
     let mut index = 0usize;
-    while let Some(&word) = args.get(index) {
+    if let Some(&word) = args.get(index) {
         if word == "--" {
             index += 1;
-            break;
-        }
-        if !word.starts_with('-') || word == "-" {
-            break;
-        }
-        let rest = &word[1..];
-        if let Some(option) = rest.chars().next() {
-            if option != 'v' {
-                return RenderedPrintf {
-                    segments: vec![
-                        PrintfSegment::Error(format!(
-                            "{}printf: -{option}: invalid option",
-                            diagnostic_prefix(env_vars)
-                        )),
-                        PrintfSegment::Error(
-                            "printf: usage: printf [-v var] format [arguments]".to_string(),
-                        ),
-                    ],
-                    bytes: Vec::new(),
-                    var_text: String::new(),
-                    status: EX_USAGE,
-                    bound_arrays: Vec::new(),
-                    has_error: true,
-                };
+        } else if word.starts_with('-') && word != "-" {
+            let rest = &word[1..];
+            if let Some(option) = rest.chars().next() {
+                if option != 'v' {
+                    return RenderedPrintf {
+                        segments: vec![
+                            PrintfSegment::Error(format!(
+                                "{}printf: -{option}: invalid option",
+                                diagnostic_prefix(env_vars)
+                            )),
+                            PrintfSegment::Error(
+                                "printf: usage: printf [-v var] format [arguments]".to_string(),
+                            ),
+                        ],
+                        bytes: Vec::new(),
+                        var_text: String::new(),
+                        status: EX_USAGE,
+                        bound_arrays: Vec::new(),
+                        has_error: true,
+                    };
+                }
             }
         }
-        break;
     }
 
     let Some(&format) = args.get(index) else {
@@ -553,7 +549,7 @@ pub(crate) fn render_direct_stdout_and_store(
         .flatten()
         .unwrap_or_default();
     let rendered = render_with_bytes_buf(format, value_args, env_vars, false, reuse_buf);
-    if let Some(store) = variables.as_deref_mut() {
+    if let Some(store) = variables {
         for name in &rendered.bound_arrays {
             if let Some(mirror) = env_vars.get(name) {
                 if is_marked(env_vars, "__RUBASH_ASSOC_VARS", name) {
