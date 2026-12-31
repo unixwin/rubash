@@ -6,6 +6,7 @@ import csv
 import itertools
 import os
 import random
+import resource
 import subprocess
 import sys
 import tempfile
@@ -73,7 +74,12 @@ def run(root, work, case, build, counter, profile="release"):
     return counts if counter else elapsed
 
 
-def measure(root, work, counter):
+def child_cpu_us():
+    usage = resource.getrusage(resource.RUSAGE_CHILDREN)
+    return round((usage.ru_utime + usage.ru_stime) * 1_000_000)
+
+
+def measure(root, work, counter, repeat):
     writer = csv.writer(sys.stdout, delimiter="\t", lineterminator="\n")
     for case in CASES:
         cwd = work / case
@@ -88,8 +94,11 @@ def measure(root, work, counter):
                     writer.writerow([case, rep, build, *run(root, work, case, build, counter)])
         return
 
-    writer.writerow(["case", "block", "order", *(b + "_ns" for b in BUILDS)])
-    rng = random.Random(5152)
+    header = ["case", "block", "order", *(b + "_ns" for b in BUILDS)]
+    if repeat:
+        header.extend(b + "_cpu_us" for b in BUILDS)
+    writer.writerow(header)
+    rng = random.Random(5153 if repeat else 5152)
     orders = {}
     for case in CASES:
         for _ in range(2):
@@ -102,9 +111,17 @@ def measure(root, work, counter):
         rng.shuffle(cases)
         for case in cases:
             order = orders[case][block]
-            times = {b: run(root, work, case, b, None) for b in order}
-            writer.writerow([case, block + 1, "".join(b[0] for b in order),
-                             *(times[b] for b in BUILDS)])
+            times, cpu = {}, {}
+            for b in order:
+                if repeat:
+                    before = child_cpu_us()
+                times[b] = run(root, work, case, b, None)
+                if repeat:
+                    cpu[b] = child_cpu_us() - before
+            row = [case, block + 1, "".join(b[0] for b in order), *(times[b] for b in BUILDS)]
+            if repeat:
+                row.extend(cpu[b] for b in BUILDS)
+            writer.writerow(row)
         sys.stdout.flush()
 
 
@@ -112,8 +129,12 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path, help="directory of release worktrees")
     parser.add_argument("--cpu", type=int, default=3)
-    parser.add_argument("--counter", type=Path, help="count.so for untimed runs only")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--repeat-with-cpu", action="store_true",
+                      help="second seed, include child user + system CPU time")
+    mode.add_argument("--counter", type=Path, help="count.so for untimed runs only")
     args = parser.parse_args()
     os.sched_setaffinity(0, {args.cpu})
     with tempfile.TemporaryDirectory() as temp:
-        measure(args.root.resolve(), Path(temp), args.counter and args.counter.resolve())
+        measure(args.root.resolve(), Path(temp), args.counter and args.counter.resolve(),
+                args.repeat_with_cpu)
