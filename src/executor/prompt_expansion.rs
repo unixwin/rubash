@@ -713,7 +713,7 @@ impl Executor {
         // off, so a `$-` read from inside the prefix omits `x`
         // (rubash#1042) while every other flag — and `$-` anywhere else —
         // is unaffected.
-        if self.shell_state.xtrace_suspended.get() > 0 {
+        if self.shell_state.ps4_xtrace.get().is_some() {
             if let Some(bit) = crate::builtins::set::shell_option_bit("xtrace") {
                 bitmap &= !(1u64 << bit);
             }

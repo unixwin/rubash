@@ -41,14 +41,9 @@ impl Executor {
     }
 
     pub(in crate::executor) fn xtrace_enabled(&self) -> bool {
-        // GNU print_cmd.c:462 indirection_level_string runs the PS4
-        // expansion with the `x` flag off (change_flag ('x', FLAG_OFF)
-        // around decode_prompt_string): nothing expanded as part of the
-        // prefix — command substitutions included — may trace (rubash#1040).
-        // The suspension counter is that flag flip; it also gates the
-        // `$-` read below (rubash#1042).
+        // Suppression during PS4 rendering is independent of the option.
         const XTRACE: u64 = crate::builtins::set::shell_option_mask(&["xtrace"]);
-        self.shell_state.xtrace_suspended.get() == 0
+        self.shell_state.ps4_xtrace.get().is_none()
             && self.shell_state.env_vars.any_shell_option(XTRACE)
     }
 
@@ -132,7 +127,7 @@ impl Executor {
         *self.shell_state.xtrace_fd_source.borrow_mut() = value;
     }
 
-    pub(in crate::executor) fn xtrace_prefix(&self) -> String {
+    pub(in crate::executor) fn xtrace_prefix(&mut self) -> String {
         // GNU print_cmd.c:455-466 indirection_level_string reads PS4 via
         // get_string_value: an UNSET PS4 yields NULL and an empty one
         // yields "" — both render an EMPTY prefix, not the startup
@@ -153,16 +148,11 @@ impl Executor {
         // old expansion-only pipeline left `\w` literal in the prefix
         // (rubash#1343).
         let decoded = self.decode_prompt_string(&ps4);
-        // GNU print_cmd.c:462-466 indirection_level_string: `change_flag
-        // ('x', FLAG_OFF)` around decode_prompt_string, restored after —
-        // the prefix expansion runs untraced. The suspension counter is
-        // that flag flip: command substitutions inside PS4 execute with
-        // xtrace off (rubash#1040), and `$-` expanded there reads without
-        // `x` (rubash#1042). The cloned comsub child inherits the count
-        // through Clone, and the shared-executor fast paths read it
-        // through xtrace_enabled/shell_option_flags, so both routes agree.
-        let suspended = self.shell_state.xtrace_suspended.get();
-        self.shell_state.xtrace_suspended.set(suspended + 1);
+        // print_cmd.c:445 indirection_level_string, devel 19133527.
+        // Keep recursive tracing suspended for the entire expansion, even
+        // if a body enables xtrace. Commit only the final option value.
+        let before = self.shell_state.env_vars.shell_option_enabled("xtrace");
+        let saved = self.shell_state.ps4_xtrace.replace(Some(before));
         // rubash#3542: PS4 expands through the same containment channel
         // as PS1/`${var@P}` — GNU expand_prompt_string (subst.c:4392-4418)
         // runs the pass under no_longjmp_on_fatal_error and falls back to
@@ -170,7 +160,15 @@ impl Executor {
         // `q: err` and the prefix stays `+${q:?err}` instead of
         // substituting the message (`+err`).
         let expanded = self.expand_embedded_parameters_double_quoted(&decoded);
-        self.shell_state.xtrace_suspended.set(suspended);
+        if let Some(after) = self.shell_state.ps4_xtrace.replace(saved) {
+            if after != before {
+                crate::builtins::set::set_shell_option(
+                    &mut self.shell_state.env_vars,
+                    "xtrace",
+                    after,
+                );
+            }
+        }
         let expanded = strip_prompt_ignore_markers(&expanded);
         // Decode the transport pairs before the indirection repeat so the
         // repeated first character is the same byte GNU would repeat.

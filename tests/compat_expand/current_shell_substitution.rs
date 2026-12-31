@@ -30,3 +30,23 @@ fn semicolon_funsub_keeps_trailing_newlines_only_for_its_own_capture() {
         b"",
     );
 }
+
+// T73 B49 (19133527). Suppressing recursive traces during PS4 expansion
+// must still allow a current-shell body to turn off subsequent traces.
+#[test]
+fn ps4_funsub_can_disable_tracing() {
+    check(
+        r#"PS4='${ set +x; }'; set -x; :; echo done"#,
+        b"done\n",
+        b":\n",
+    );
+}
+
+#[test]
+fn ps4_command_substitution_keeps_its_option_changes_local() {
+    check(
+        r#"PS4='$(set +x)'; set -x; :; echo done"#,
+        b"done\n",
+        b":\necho done\n",
+    );
+}

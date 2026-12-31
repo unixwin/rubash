@@ -172,7 +172,7 @@ pub(crate) struct InteriorSnapshot {
     subshell_body_no_fork: bool,
     in_command_substitution: bool,
     stdin_redir: bool,
-    xtrace_suspended: usize,
+    ps4_xtrace: Option<bool>,
     arithmetic_expansion_error: bool,
     arithmetic_nonfatal_error: bool,
     arithmetic_nonfatal_errexit: bool,
@@ -250,7 +250,7 @@ impl ShellState {
             subshell_body_no_fork: self.subshell_body_no_fork.get(),
             in_command_substitution: self.in_command_substitution.get(),
             stdin_redir: self.stdin_redir.get(),
-            xtrace_suspended: self.xtrace_suspended.get(),
+            ps4_xtrace: self.ps4_xtrace.get(),
             arithmetic_expansion_error: self.arithmetic_expansion_error.get(),
             arithmetic_nonfatal_error: self.arithmetic_nonfatal_error.get(),
             arithmetic_nonfatal_errexit: self.arithmetic_nonfatal_errexit.get(),
@@ -345,7 +345,7 @@ impl ShellState {
         self.in_command_substitution
             .set(snapshot.in_command_substitution);
         self.stdin_redir.set(snapshot.stdin_redir);
-        self.xtrace_suspended.set(snapshot.xtrace_suspended);
+        self.ps4_xtrace.set(snapshot.ps4_xtrace);
         self.arithmetic_expansion_error
             .set(snapshot.arithmetic_expansion_error);
         self.arithmetic_nonfatal_error
@@ -470,7 +470,7 @@ impl Clone for ShellState {
             subshell_body_no_fork: Cell::new(self.subshell_body_no_fork.get()),
             reader_unit_source: std::cell::RefCell::new(self.reader_unit_source.borrow().clone()),
             xtrace_indirection_level: Cell::new(self.xtrace_indirection_level.get()),
-            xtrace_suspended: Cell::new(self.xtrace_suspended.get()),
+            ps4_xtrace: Cell::new(self.ps4_xtrace.get()),
             in_command_substitution: Cell::new(self.in_command_substitution.get()),
             stdin_redir: Cell::new(self.stdin_redir.get()),
             element_pipe_stdin: Cell::new(self.element_pipe_stdin.get()),

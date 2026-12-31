@@ -1397,7 +1397,7 @@ impl Executor {
                 stdin_redir: Cell::new(false),
                 element_pipe_stdin: Cell::new(false),
                 xtrace_indirection_level: Cell::new(0),
-                xtrace_suspended: Cell::new(0),
+                ps4_xtrace: Cell::new(None),
                 job_table: crate::jobs::table::JobTable::default(),
                 last_background_pid: None,
                 last_procsub_pid: None,

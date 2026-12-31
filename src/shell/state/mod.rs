@@ -820,17 +820,11 @@ pub struct ShellState {
     /// `set -x`. rubash's base is 0 (indistinguishable from GNU's 1: both
     /// render the PS4 unchanged); each nested trap action adds one.
     pub(crate) xtrace_indirection_level: Cell<usize>,
-    /// print_cmd.c:445 indirection_level_string suspends xtrace while it
-    /// expands PS4 (`change_flag ('x', FLAG_OFF)` around
-    /// decode_prompt_string, restored afterwards). While suspended,
-    /// `xtrace_enabled()` reads false so command substitutions inside PS4
-    /// run untraced (rubash#1040), and `shell_option_flags()` omits `x`
-    /// so `$-` expanded in PS4 context has no `x` (rubash#1042) — both
-    /// match the C flag flip. A depth counter (not the env var itself)
-    /// so an inner `set -x` cannot re-enable tracing mid-expansion and
-    /// recurse unboundedly (a `PS4='$(set -x; ...)'` body hangs GNU 5.3
-    /// the same way; the gate terminates instead).
-    pub(crate) xtrace_suspended: Cell<usize>,
+    /// While rendering PS4, suppress trace output and hide `x` in `$-`
+    /// (#1040, #1042). The enclosed value is the xtrace option after any
+    /// current-shell substitutions in the prefix. A fork inherits its
+    /// own copy, so ordinary command substitutions cannot change it here.
+    pub(crate) ps4_xtrace: Cell<Option<bool>>,
     /// execute_cmd.c:199 stdin_redir — the global recording whether the
     /// currently executing control structure redirected fd 0
     /// (execute_cmd.c:828 sets it from stdin_redirects, redir.c:1435).

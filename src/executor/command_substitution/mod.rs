@@ -2072,6 +2072,18 @@ impl Executor {
         }
         // G-02: no process-cwd save/restore (see the comsub site above).
         let mut subshell = self.command_substitution_executor();
+        // The read-only PS4 walker runs a current-shell body in a clone.
+        // Carry just xtrace between successive bodies, leaving the rest of
+        // the prompt's state isolated. Ordinary $(...) never writes it back.
+        if let Some(enabled) = self.shell_state.ps4_xtrace.get() {
+            if enabled != subshell.shell_state.env_vars.shell_option_enabled("xtrace") {
+                crate::builtins::set::set_shell_option(
+                    &mut subshell.shell_state.env_vars,
+                    "xtrace",
+                    enabled,
+                );
+            }
+        }
         // rubash#815 profiler: the `${ ... }` funsub runs as "nofork comsub"
         // (subst.c:7101) — same independent fork-face frame as `$(...)`.
         let _profiler_comsub = super::profiler::enter_comsub();
@@ -2134,6 +2146,11 @@ impl Executor {
             output.extend_from_slice(&thread_captured);
             (result, Some(output))
         };
+        if self.shell_state.ps4_xtrace.get().is_some() {
+            self.shell_state.ps4_xtrace.set(Some(
+                subshell.shell_state.env_vars.shell_option_enabled("xtrace"),
+            ));
+        }
         subshell.comsub_drain_permit.set(false);
         // rubash#3401 (face 1): hand a termsig death the conduit
         // recorded back to the parent — re-queue the raw signal so the
