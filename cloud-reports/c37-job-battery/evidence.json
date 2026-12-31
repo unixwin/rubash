@@ -1,0 +1,4053 @@
+{
+  "reference": "UNCALIBRATED GNU bash, version 5.2.37(1)-release (x86_64-pc-linux-gnu)",
+  "rubash": [
+    "GNU bash, version 5.3.20(1)-release (x86_64-pc-linux-gnu)",
+    "build: 305f14c0d (debug)"
+  ],
+  "bash_sha256": "223fe8564b60636bc738b6178d3ba9a50ef7d791266b0efae6363bb716e4c47f",
+  "rubash_sha256": "41aa6cede8e5f1223aa1a0d9d9c79a5080039105efb7c1921d3c9622ea2a2cfe",
+  "fixture_sha256": "23f5b1e11db31b273268b015a74c035fb466ed6778a15ed42229b8904add3a44",
+  "runner_sha256": "8ec56ed393aae743744a2357772245c02a7314ef77ad4a452750e781aa33d297",
+  "probes": {
+    "001-fg-implicit": {
+      "mode": [],
+      "sha256": "c87ee8530b7a35fc296b9b9d25d8ab68d38dcab378daa234b391e81153e8aa54",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "7469636b2039352032320a",
+        "stderr_hex": "",
+        "returncode": 22
+      },
+      "bash": {
+        "stdout_hex": "7469636b2039352032320a",
+        "stderr_hex": "",
+        "returncode": 22
+      }
+    },
+    "002-fg-plus": {
+      "mode": [],
+      "sha256": "17da0173d15882b0029006afaf4f1ad647b40f41a57313d5bd0836c5c0f0db3d",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "7469636b2039352032320a",
+        "stderr_hex": "",
+        "returncode": 22
+      },
+      "bash": {
+        "stdout_hex": "7469636b2039352032320a",
+        "stderr_hex": "",
+        "returncode": 22
+      }
+    },
+    "003-fg-percent": {
+      "mode": [],
+      "sha256": "9ed2ed89eb101efda434c71259cd2cd9c8e5ebe7ed4b434982a8cd7ddff46e70",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "7469636b2039352032320a",
+        "stderr_hex": "",
+        "returncode": 22
+      },
+      "bash": {
+        "stdout_hex": "7469636b2039352032320a",
+        "stderr_hex": "",
+        "returncode": 22
+      }
+    },
+    "004-fg-short": {
+      "mode": [],
+      "sha256": "1c5f27e2efc3b5369889d84f775a58e4b5b4e73ab0a6805d3622faecbf686a99",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "7469636b2039352032320a",
+        "stderr_hex": "",
+        "returncode": 22
+      },
+      "bash": {
+        "stdout_hex": "7469636b2039352032320a",
+        "stderr_hex": "",
+        "returncode": 22
+      }
+    },
+    "005-fg-minus": {
+      "mode": [],
+      "sha256": "598cd3f1777877de3e50d63763d909ffe2652a8386a3f08892947fc021c86832",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "7469636b203139302031310a",
+        "stderr_hex": "",
+        "returncode": 11
+      },
+      "bash": {
+        "stdout_hex": "7469636b203139302031310a",
+        "stderr_hex": "",
+        "returncode": 11
+      }
+    },
+    "006-fg-terminated-minus": {
+      "mode": [],
+      "sha256": "c1109cd761a9cbec72cef6801674d941bc97018acc17f8009c5ffc090fbb91ea",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "7469636b203139302031310a",
+        "stderr_hex": "",
+        "returncode": 11
+      },
+      "bash": {
+        "stdout_hex": "7469636b203139302031310a",
+        "stderr_hex": "",
+        "returncode": 11
+      }
+    },
+    "007-fg-previous-then-current": {
+      "mode": [],
+      "sha256": "3f487ad1056294cd15708a852baee5755631bc3e4d9d1ff5240834604c60142f",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "7469636b2039352031340a66697273743d31340a7469636b203234302032370a",
+        "stderr_hex": "",
+        "returncode": 27
+      },
+      "bash": {
+        "stdout_hex": "7469636b2039352031340a66697273743d31340a7469636b203234302032370a",
+        "stderr_hex": "",
+        "returncode": 27
+      }
+    },
+    "008-fg-substring": {
+      "mode": [],
+      "sha256": "b2968f229e1c24700a29aa1e5afbd278c0ddb2ea8e96fb5bf77cf18d3ba86d04",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "7469636b203139302031310a",
+        "stderr_hex": "",
+        "returncode": 11
+      },
+      "bash": {
+        "stdout_hex": "7469636b203139302031310a",
+        "stderr_hex": "",
+        "returncode": 11
+      }
+    },
+    "009-fg-after-removal": {
+      "mode": [],
+      "sha256": "0435873ee940b330ecd792d776153250eda7477b5edef099cb90ec1440c30da4",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "7469636b2039352031370a",
+        "stderr_hex": "",
+        "returncode": 17
+      },
+      "bash": {
+        "stdout_hex": "7469636b2039352031370a",
+        "stderr_hex": "",
+        "returncode": 17
+      }
+    },
+    "010-fg-ambiguous": {
+      "mode": [],
+      "sha256": "8de45ae7e47ac616eb45e9fcbd93b6b1e1257a113b0cbf02a00707bf48bd784b",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "703a206c696e6520343a2066673a207469636b3a20616d626967756f7573206a6f6220737065630a",
+        "returncode": 1
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "703a206c696e6520343a2066673a207469636b3a20616d626967756f7573206a6f6220737065630a",
+        "returncode": 1
+      }
+    },
+    "011-fg-single-minus": {
+      "mode": [],
+      "sha256": "8af0a615d0b69d2f0ea5e9139ca25b0b5ef343651fa3f56adc83c1511b523457",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "7469636b2031313020380a",
+        "stderr_hex": "",
+        "returncode": 8
+      },
+      "bash": {
+        "stdout_hex": "7469636b2031313020380a",
+        "stderr_hex": "",
+        "returncode": 8
+      }
+    },
+    "012-fg-empty-current": {
+      "mode": [],
+      "sha256": "a237e51e0037b9eff2c29b98db9427019c9115e20eaeb2361b7aef1a0f2a4626",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "703a206c696e6520323a2066673a20252b3a206e6f2073756368206a6f620a",
+        "returncode": 1
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "703a206c696e6520323a2066673a20252b3a206e6f2073756368206a6f620a",
+        "returncode": 1
+      }
+    },
+    "013-fg-stopped-current": {
+      "mode": [],
+      "sha256": "b4c9242fb136b7b035a459f745854e3bcb171e49e83245001e9e9916612532ae",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "7469636b203138302033310a",
+        "stderr_hex": "",
+        "returncode": 31
+      },
+      "bash": {
+        "stdout_hex": "7469636b203138302033310a",
+        "stderr_hex": "",
+        "returncode": 31
+      }
+    },
+    "014-fg-stopped-previous": {
+      "mode": [],
+      "sha256": "9a400197837d98b4c6098e35c2c7a7bcb464118b03deee6dbb046e9094fddd7f",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "7469636b203139302031360a",
+        "stderr_hex": "",
+        "returncode": 16
+      },
+      "bash": {
+        "stdout_hex": "7469636b203139302031360a",
+        "stderr_hex": "",
+        "returncode": 16
+      }
+    },
+    "015-fg-pipeline-tail": {
+      "mode": [],
+      "sha256": "ba283c174771e22d0d85b6f7751b35949aebe329e524d1d80d43f9dab591a0b3",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "7469636b203730203131207c207469636b203130302033320a",
+        "stderr_hex": "",
+        "returncode": 32
+      },
+      "bash": {
+        "stdout_hex": "7469636b203730203131207c207469636b203130302033320a",
+        "stderr_hex": "",
+        "returncode": 32
+      }
+    },
+    "016-fg-tty-handoff": {
+      "mode": [],
+      "sha256": "6f5e54198f1920f3fbc76120d519d9ddd6c4790529c3f92ba5a96740b7adfdd7",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "6261636b67726f756e640a7469636b207474790a",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "7469636b207474790a6261636b67726f756e640a",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "017-fg-consume-then-wait": {
+      "mode": [],
+      "sha256": "0bacc9bf71f34666dd3d4a96088817f8c98e2035a4ec6a59ae87fecf1b8f7776",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "7469636b2038352032360a66673d32360a",
+        "stderr_hex": "",
+        "returncode": 26
+      },
+      "bash": {
+        "stdout_hex": "7469636b2038352032360a66673d32360a",
+        "stderr_hex": "",
+        "returncode": 127
+      }
+    },
+    "018-fg-second-spec": {
+      "mode": [],
+      "sha256": "bcac0f45694e3f5cc2bb814302e007efe29c3a0459c03af56923cc539b690000",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "7469636b203139302031310a",
+        "stderr_hex": "",
+        "returncode": 11
+      },
+      "bash": {
+        "stdout_hex": "7469636b203139302031310a",
+        "stderr_hex": "",
+        "returncode": 11
+      }
+    },
+    "019-fg-monitor-off": {
+      "mode": [],
+      "sha256": "a6264382403cd833c9c95597efcfe4c2bef198f8b221689468bb3428e1b6f521",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "703a206c696e6520333a2066673a206e6f206a6f6220636f6e74726f6c0a",
+        "returncode": 1
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "703a206c696e6520333a2066673a206e6f206a6f6220636f6e74726f6c0a",
+        "returncode": 1
+      }
+    },
+    "020-bg-implicit": {
+      "mode": [],
+      "sha256": "841abe52af1ac5b2433959dbb95b7d3a2af4c7e92ae5fb4d137af52b28d03834",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "5b315d2b20736c656570203220260a",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "5b315d2b20736c656570203220260a",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "021-bg-plus": {
+      "mode": [],
+      "sha256": "b2c366f02883311ec5ee7e49fb0cd7ce4acf94de93b7882fd466805e96c0aef8",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "5b315d2b20736c656570203220260a",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "5b315d2b20736c656570203220260a",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "022-bg-percent": {
+      "mode": [],
+      "sha256": "1b13da224a056c125370991710167f8c1ef320bd002e57c8277a45f6ef07e7bd",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "5b315d2b20736c656570203220260a",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "5b315d2b20736c656570203220260a",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "023-bg-short": {
+      "mode": [],
+      "sha256": "8b5fde9e660ac14243e3bed826cb72779dc7a87a456b4c2957ea356608b14206",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "5b315d2b20736c656570203220260a",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "5b315d2b20736c656570203220260a",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "024-bg-minus": {
+      "mode": [],
+      "sha256": "77ce66ed901b1367b7abd0220738a8950f9517e9e812a5e944e6553c007fa39d",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "5b325d2d20736c656570203320260a",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "5b325d2d20736c656570203320260a",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "025-bg-terminated-minus": {
+      "mode": [],
+      "sha256": "a6a653fa5c0427410e8753f826cc902688aad628fe8d451db43c9203bd050add",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "5b325d2d20736c656570203320260a",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "5b325d2d20736c656570203320260a",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "026-bg-all-stopped": {
+      "mode": [],
+      "sha256": "7da7e27f92f51b9e3a1a1f6667f51f975ef76f9616a50530d11d3a1445fe6a2c",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "5b315d2b20736c656570203220260a",
+        "stderr_hex": "703a206c696e6520393a2062673a206a6f62203120616c726561647920696e206261636b67726f756e640a",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "5b315d2b20736c656570203220260a",
+        "stderr_hex": "703a206c696e6520393a2062673a206a6f62203120616c726561647920696e206261636b67726f756e640a",
+        "returncode": 0
+      }
+    },
+    "027-bg-by-id-then-current": {
+      "mode": [],
+      "sha256": "d75b560449629b9a29c40ebb40e459aca1a6d7c17314a9b099c504a75eab4226",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "5b315d2b20736c656570203220260a5b325d2b20736c656570203320260a",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "5b315d2b20736c656570203220260a5b325d2b20736c656570203320260a",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "028-bg-already-running": {
+      "mode": [],
+      "sha256": "71dace98699ca192d4741910ab64fb9fe5eb02f154b6accb8b6a20c88ab5d77e",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "703a206c696e6520343a2062673a206a6f62203120616c726561647920696e206261636b67726f756e640a",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "703a206c696e6520343a2062673a206a6f62203120616c726561647920696e206261636b67726f756e640a",
+        "returncode": 0
+      }
+    },
+    "029-bg-second-resume": {
+      "mode": [],
+      "sha256": "2a77b4e3d158799b0b2ef14d478a24cf45e0004202cd077f59fddf4602f32a48",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "5b315d2b20736c656570203220260a",
+        "stderr_hex": "703a206c696e6520373a2062673a206a6f62203120616c726561647920696e206261636b67726f756e640a",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "5b315d2b20736c656570203220260a",
+        "stderr_hex": "703a206c696e6520373a2062673a206a6f62203120616c726561647920696e206261636b67726f756e640a",
+        "returncode": 0
+      }
+    },
+    "030-bg-single-minus": {
+      "mode": [],
+      "sha256": "604d6425c1ef480d0c4c7c39a635f9e39c623e9ba6bdc27f5bdac8652cce785f",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "703a206c696e6520333a2062673a206a6f62203120616c726561647920696e206261636b67726f756e640a",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "703a206c696e6520333a2062673a206a6f62203120616c726561647920696e206261636b67726f756e640a",
+        "returncode": 0
+      }
+    },
+    "031-bg-empty-current": {
+      "mode": [],
+      "sha256": "32068d33aca9dd57f354570321a2a155580b42e6e6ea446de1af0e7cdec4acfa",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "703a206c696e6520323a2062673a2025253a206e6f2073756368206a6f620a",
+        "returncode": 1
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "703a206c696e6520323a2062673a2025253a206e6f2073756368206a6f620a",
+        "returncode": 1
+      }
+    },
+    "032-bg-bad-then-valid": {
+      "mode": [],
+      "sha256": "276342548f9f4fc4d0b019c8c4654ff8456a9cc6f0d07a83fe7868b06020af45",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "5b315d2b20736c656570203220260a",
+        "stderr_hex": "703a206c696e6520363a2062673a2025373a206e6f2073756368206a6f620a",
+        "returncode": 1
+      },
+      "bash": {
+        "stdout_hex": "5b315d2b20736c656570203220260a",
+        "stderr_hex": "703a206c696e6520363a2062673a2025373a206e6f2073756368206a6f620a",
+        "returncode": 1
+      }
+    },
+    "033-bg-promote-stop": {
+      "mode": [],
+      "sha256": "127caf7eddce200f91aa612f5ad8f9231af95d61f435896170b55321e31d6580",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "5b315d2b20736c656570203220260a300a",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "5b315d2b20736c656570203220260a300a",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "034-bg-saved-last-pid": {
+      "mode": [],
+      "sha256": "f6aad02dc4235db06b04e6acf27f431844a8365f721c7f34465131cf51c81ebe",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "5b315d2b20736c656570203220260a",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "5b315d2b20736c656570203220260a",
+        "stderr_hex": "",
+        "returncode": 1
+      }
+    },
+    "035-bg-resume-and-wait": {
+      "mode": [],
+      "sha256": "9823bfef037e8eaba20639c6a0da2e649f81b0983f8c4607aa94dd2a49a02a35",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "5b315d2b207469636b2031363520333720260a",
+        "stderr_hex": "",
+        "returncode": 37
+      },
+      "bash": {
+        "stdout_hex": "5b315d2b207469636b2031363520333720260a",
+        "stderr_hex": "",
+        "returncode": 37
+      }
+    },
+    "036-bg-monitor-off": {
+      "mode": [],
+      "sha256": "05aaebe3bf361b9823862be859258dc95fc3e67b9099bc862897b122075b18e2",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "703a206c696e6520323a2062673a206e6f206a6f6220636f6e74726f6c0a",
+        "returncode": 1
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "703a206c696e6520323a2062673a206e6f206a6f6220636f6e74726f6c0a",
+        "returncode": 1
+      }
+    },
+    "037-jobs-plain": {
+      "mode": [],
+      "sha256": "557e4ee1353e6632df73960383c0077455d6fd9e88a5d2166b925b69b9321d8a",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "5b315d2b202052756e6e696e672020202020202020202020202020202020202020736c656570203120260a",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "5b315d2b202052756e6e696e672020202020202020202020202020202020736c656570203120260a",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "038-jobs-markers": {
+      "mode": [],
+      "sha256": "71168516d302196f3f045d29359308c25ab933dca8a3a74cd9b20b6a42888e11",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "5b315d20202052756e6e696e672020202020202020202020202020202020202020736c656570203120260a5b325d2d202052756e6e696e672020202020202020202020202020202020202020736c656570203220260a5b335d2b202052756e6e696e672020202020202020202020202020202020202020736c656570203320260a",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "5b315d20202052756e6e696e672020202020202020202020202020202020736c656570203120260a5b325d2d202052756e6e696e672020202020202020202020202020202020736c656570203220260a5b335d2b202052756e6e696e672020202020202020202020202020202020736c656570203320260a",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "039-jobs-reverse-operands": {
+      "mode": [],
+      "sha256": "f4c0e11eade03c5b3ea5a0d5c646d41d2b7ac2dd4f03d0f609287a2122253afe",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "5b325d2b202052756e6e696e672020202020202020202020202020202020202020736c656570203320260a5b315d2d202052756e6e696e672020202020202020202020202020202020202020736c656570203220260a",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "5b325d2b202052756e6e696e672020202020202020202020202020202020736c656570203320260a5b315d2d202052756e6e696e672020202020202020202020202020202020736c656570203220260a",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "040-jobs-repeated-spec": {
+      "mode": [],
+      "sha256": "4e10fa759ad2dd10c12f2662e4cb30ba6181249255bf78c882b325e2046c7b49",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "5b325d2b202052756e6e696e672020202020202020202020202020202020202020736c656570203320260a5b325d2b202052756e6e696e672020202020202020202020202020202020202020736c656570203320260a",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "5b325d2b202052756e6e696e672020202020202020202020202020202020736c656570203320260a5b325d2b202052756e6e696e672020202020202020202020202020202020736c656570203320260a",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "041-jobs-substring": {
+      "mode": [],
+      "sha256": "9fbbc2d310a455ffab77ace48fbe0aac48be0eacefd69f2ee244e58ce1628678",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "5b315d2d202052756e6e696e672020202020202020202020202020202020202020736c656570203220260a",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "5b315d2d202052756e6e696e672020202020202020202020202020202020736c656570203220260a",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "042-jobs-prefix-collision": {
+      "mode": [],
+      "sha256": "c1520a5ec61250790f15a6745de75e29b0057a8ba6369f97a2cd259ec9b61765",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "703a206c696e6520343a206a6f62733a20736c653a20616d626967756f7573206a6f6220737065630a703a206c696e6520343a206a6f62733a2025736c653a206e6f2073756368206a6f620a",
+        "returncode": 1
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "703a206c696e6520343a206a6f62733a20736c653a20616d626967756f7573206a6f6220737065630a703a206c696e6520343a206a6f62733a2025736c653a206e6f2073756368206a6f620a",
+        "returncode": 1
+      }
+    },
+    "043-jobs-missing-between": {
+      "mode": [],
+      "sha256": "239405e98475acdf538b4ea773f3abd6c682586fb6e9913ceea186bbb91ccc58",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "5b315d2d202052756e6e696e672020202020202020202020202020202020202020736c656570203220260a5b325d2b202052756e6e696e672020202020202020202020202020202020202020736c656570203320260a",
+        "stderr_hex": "703a206c696e6520343a206a6f62733a2025393a206e6f2073756368206a6f620a",
+        "returncode": 1
+      },
+      "bash": {
+        "stdout_hex": "5b315d2d202052756e6e696e672020202020202020202020202020202020736c656570203220260a5b325d2b202052756e6e696e672020202020202020202020202020202020736c656570203320260a",
+        "stderr_hex": "703a206c696e6520343a206a6f62733a2025393a206e6f2073756368206a6f620a",
+        "returncode": 1
+      }
+    },
+    "044-jobs-running": {
+      "mode": [],
+      "sha256": "2779dfbe8cea2ad69af5178b37db8788684a25bf97e4314b7c5d423be15f9285",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "5b325d2d202052756e6e696e672020202020202020202020202020202020202020736c656570203320260a",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "5b325d2d202052756e6e696e672020202020202020202020202020202020736c656570203320260a",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "045-jobs-stopped": {
+      "mode": [],
+      "sha256": "0b69c6cb89f430d3f9717c51e0436e68ac1ffeabbc3de5ff586ca90891a8771f",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "5b315d2b202053746f707065642020202020202020202020202020202020202020736c65657020320a",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "5b315d2b202053746f707065642020202020202020202020202020202020736c65657020320a",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "046-jobs-both-filters": {
+      "mode": [],
+      "sha256": "e046028c3ff1682fccfce1b0d8bcfc817035a065e41fece0776751208ea5c4b2",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "5b315d2b202053746f707065642020202020202020202020202020202020736c65657020320a",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "047-jobs-stopped-running": {
+      "mode": [],
+      "sha256": "bd869f56c62e54ebb190e880663b0a4e180c8a661860be5700fe1d9f00983fc0",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "5b325d2d202052756e6e696e672020202020202020202020202020202020736c656570203320260a",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "048-jobs-new-twice": {
+      "mode": [],
+      "sha256": "be991cd9cce45eb2b25e4da3750bdda2d919a467e6078d364cfee0689f470bd7",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "5b315d2b202052756e6e696e672020202020202020202020202020202020202020736c656570203120260a7365636f6e640a",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "5b315d2b202052756e6e696e672020202020202020202020202020202020736c656570203120260a7365636f6e640a",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "049-jobs-change-after-list": {
+      "mode": [],
+      "sha256": "71194c4cc26ed88411a6ae9e4d93262abe13e8c8d46ce1239396d7d908f62563",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "050-jobs-listed-then-stopped": {
+      "mode": [],
+      "sha256": "cfbd666f84fef58f345e6df4f90ab6ece36942f7803a4ccbb5d3b1c4915b7996",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "5b315d2b202053746f707065642020202020202020202020202020202020202020736c65657020320a",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "5b315d2b202053746f707065642020202020202020202020202020202020736c65657020320a",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "051-jobs-pipeline": {
+      "mode": [],
+      "sha256": "70813889ee8cbb51d8908ee64832d8c1bc13a2a10e921e843a1c5064ad8e7eb0",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "5b315d2b202052756e6e696e672020202020202020202020202020202020202020736c6565702032207c2063617420260a",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "5b315d2b202052756e6e696e672020202020202020202020202020202020736c6565702032207c2063617420260a",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "052-jobs-compound": {
+      "mode": [],
+      "sha256": "1be32e4984e0603a5493f9556d3da9e162a8f20f8e390a27882d176407c354ea",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "5b315d2b202052756e6e696e6720202020202020202020202020202020202020202820736c65657020323b20657869742038202920260a",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "5b315d2b202052756e6e696e6720202020202020202020202020202020202820736c65657020323b20657869742038202920260a",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "053-jobs-pid-last": {
+      "mode": [],
+      "sha256": "90d4fcc4f1e388a928df831cabaa977a1d77a5582b1ce10f9093b30a375e3d07",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "054-jobs-pid-previous": {
+      "mode": [],
+      "sha256": "c1b61ec96e12dd26eba51dd27ff84fcb4d50ea4d3fbb004ac04020eebf4b0d88",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "055-jobs-pid-filter": {
+      "mode": [],
+      "sha256": "6b868d5c9912d3013543f96f00ddc0bf24c379044706602aef36a13d9091575f",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "310a310a",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "310a310a",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "056-jobs-pid-pipeline": {
+      "mode": [],
+      "sha256": "0423705f16b4566a354b140e7ec1a7fdecaf77d3f7e33419754c5c638fe82622",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 1
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "057-jobs-long-leader": {
+      "mode": [],
+      "sha256": "5b872a4f5df4160bf8aa8bb0b21707ec78c47834830748c90c121428e6a0c0d4",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "5b315d2b2f52756e6e696e672f736c656570203220260a",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "5b315d2b2f52756e6e696e672f736c656570203220260a",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "058-jobs-long-pipeline": {
+      "mode": [],
+      "sha256": "896f12035500e450eedf16fa493f5f749e92dce5d67131adf316ebfb248c462d",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "3820260a",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "3520320a3420260a",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "059-jobs-long-stopped": {
+      "mode": [],
+      "sha256": "f8b9d56ff63af67d4a85013cc4d38df5c36107bd975118c1e2f1f17a6871c3fe",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "5b315d2b2f53746f707065642f736c65657020320a",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "5b315d2b2f53746f707065642f736c65657020320a",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "060-jobs-long-pid-order": {
+      "mode": [],
+      "sha256": "f079ab0872cf078c4321bf9df558c09a3d17b1c14bf670964c01f5cc9a4bada7",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "061-jobs-pid-long-order": {
+      "mode": [],
+      "sha256": "b3efd390c590a5b558c444c47397143a2ebad3cc0d2827f0b1701f1e85b28af5",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 1
+      }
+    },
+    "062-jobs-execute-current": {
+      "mode": [],
+      "sha256": "421b7232c97af70af0dda886c2ead8ef5aabcd5233570960f65b58274dbdce66",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "063-jobs-execute-previous": {
+      "mode": [],
+      "sha256": "77e951867703e46645aaff4300a8e7a5e1d51d9216315fb66f50ce602cc7fa7d",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "064-jobs-execute-unknown": {
+      "mode": [],
+      "sha256": "19a51ebd10b86f62eddc0bd629e54203cf0e421059e013407bee2eafe747bca3",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "25370a",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "25370a",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "065-jobs-incompatible": {
+      "mode": [],
+      "sha256": "4da36b5b00e3c6c3718f1050f13942d2642c7e649c7636d821d9f33b6ecc633d",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "703a206c696e6520333a206a6f62733a206e6f206f74686572206f7074696f6e7320616c6c6f776564207769746820602d78270a",
+        "returncode": 1
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "703a206c696e6520333a206a6f62733a206e6f206f74686572206f7074696f6e7320616c6c6f776564207769746820602d78270a",
+        "returncode": 1
+      }
+    },
+    "066-jobs-completed": {
+      "mode": [],
+      "sha256": "fb31f55d6b0a31ec5897d0bc6e802445501ce0081bd07eaa2a287bcc15cb16b5",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "5b315d2b20204578697420313720202020202020202020202020202020202020207469636b2033302031370a",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "5b315d2b20204578697420313720202020202020202020202020202020207469636b2033302031370a",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "067-jobs-after-wait": {
+      "mode": [],
+      "sha256": "f79b05a3b44b6c7099a2484edf340f473cfc0839820407a37f39fb9310778c3a",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "068-next-none": {
+      "mode": [],
+      "sha256": "c880be6b15ce28e00f5bbee235cb3c20ae2fb049a6192a0460f8485953da2d3e",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 127
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 127
+      }
+    },
+    "069-next-unset-on-empty": {
+      "mode": [],
+      "sha256": "2a371da17ba0687770b7fcce94105453253f695dce4d001c1312d5748cdacb67",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "3132372f756e7365740a",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "3132372f756e7365740a",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "070-next-single": {
+      "mode": [],
+      "sha256": "91fa686000777019c626db674b445afbeb3ec91d7a47281cd8eca79dca1688d1",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 19
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 19
+      }
+    },
+    "071-next-faster-last": {
+      "mode": [],
+      "sha256": "977eacc68f83919ae07890ccf355f26bc1832b99bccf3f12951d28780d54abc5",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 12
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 12
+      }
+    },
+    "072-next-faster-first": {
+      "mode": [],
+      "sha256": "d322fa014236e57ef95a9c757e8b51b7678f09bdd1a482257ff9d5b2982ebc3f",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 14
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 14
+      }
+    },
+    "073-next-drain": {
+      "mode": [],
+      "sha256": "8de68564764a7c18560105e41f8dca0991d6c5fb3ce93962dac20f89366de5a0",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "66697273743d31320a7365636f6e643d32310a",
+        "stderr_hex": "",
+        "returncode": 127
+      },
+      "bash": {
+        "stdout_hex": "66697273743d31320a7365636f6e643d32310a",
+        "stderr_hex": "",
+        "returncode": 127
+      }
+    },
+    "074-next-pid-only": {
+      "mode": [],
+      "sha256": "ec1ce1165793bd719db13c4c3f423c242682521fe3f6af46da412a31ea65ca3f",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 21
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 21
+      }
+    },
+    "075-next-pid-reverse": {
+      "mode": [],
+      "sha256": "2bae092e53e9e03212dce87666a601a45e747b072099e53b23063afa5c0d0316",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 14
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 14
+      }
+    },
+    "076-next-pid-pair": {
+      "mode": [],
+      "sha256": "c38629b8014bd62942f73dcc45aee33ff63a52aa5bc064513b02731f879117c9",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 12
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 12
+      }
+    },
+    "077-next-pid-subset": {
+      "mode": [],
+      "sha256": "77fa58725903d0065e155e704d3342b764ab29f3307d98e686ed3b593114c888",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 18
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 18
+      }
+    },
+    "078-next-duplicate": {
+      "mode": [],
+      "sha256": "411301d7fb2c2272be354deef00b73e0040b0cdd2f27ebdb0ef2bb329e5d6b86",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 12
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 12
+      }
+    },
+    "079-next-restrict-then-any": {
+      "mode": [],
+      "sha256": "10f7c430272ab89bdb4e0495b3bce51efb774392a618992f51b4ea902e269c9e",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "73656c65637465643d32360a",
+        "stderr_hex": "",
+        "returncode": 14
+      },
+      "bash": {
+        "stdout_hex": "73656c65637465643d32360a",
+        "stderr_hex": "",
+        "returncode": 14
+      }
+    },
+    "080-next-which-pid": {
+      "mode": [],
+      "sha256": "db8f39f985952c97ebfc39e118f7052dc675326932d47e4fa8d265cad2e3460a",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "776f6e3d31320a",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "776f6e3d31320a",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "081-next-reuse-variable": {
+      "mode": [],
+      "sha256": "5333674e264155ff9a154df48dd396d8291301e4d94312e1c0e8ed73fba7bed4",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "66697273740a",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "66697273740a",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "082-next-cleared-after-drain": {
+      "mode": [],
+      "sha256": "abe92c9e8ab4a0b3586966085618a8bfbe3c9613678252a8797d66365ce28e91",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "3132372f0a",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "3132372f0a",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "083-next-consumed-pid": {
+      "mode": [],
+      "sha256": "d0d748091cf997f1615714e23c9633e36b06e10f80e082301298e4bbc0497da6",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 15
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 127
+      }
+    },
+    "084-next-plain-before-next": {
+      "mode": [],
+      "sha256": "eb3bb34bd11016aaf927c298e5469c56bc41354331908557f37a129bb252471f",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 127
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 127
+      }
+    },
+    "085-next-done-before-next": {
+      "mode": [],
+      "sha256": "3e43454e997fede76fbece83d281190d4b0ac85568ef30b2d85e1eccfa4c9219",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 6
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 6
+      }
+    },
+    "086-next-invalid-only": {
+      "mode": [],
+      "sha256": "4092da53366fa12258a4033117ebf016083ef1fef114168524e742a30c178873",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "703a206c696e6520313a20776169743a206039393939393939273a206e6f74206120706964206f722076616c6964206a6f6220737065630a",
+        "returncode": 127
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "703a206c696e6520313a20776169743a20393939393939393a206e6f2073756368206a6f620a",
+        "returncode": 127
+      }
+    },
+    "087-next-invalid-mixed": {
+      "mode": [],
+      "sha256": "9f347047ab055a65f3d1c1255614b42ff72bfa24a54c4a927d380570a173a068",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "703a206c696e6520323a20776169743a206039393939393939273a206e6f74206120706964206f722076616c6964206a6f6220737065630a",
+        "returncode": 23
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "703a206c696e6520323a20776169743a20393939393939393a206e6f2073756368206a6f620a",
+        "returncode": 23
+      }
+    },
+    "088-next-missing-job": {
+      "mode": [],
+      "sha256": "941974655abc225b8717cbadca1c1d9e9a1fcbc279a891f9dab13c5a2273ef1c",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "703a206c696e6520313a20776169743a2025373a206e6f2073756368206a6f620a",
+        "returncode": 127
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "703a206c696e6520313a20776169743a2025373a206e6f2073756368206a6f620a",
+        "returncode": 127
+      }
+    },
+    "089-next-bad-variable": {
+      "mode": [],
+      "sha256": "8558286cbb280839648eb10d534e937dd72508fed47be9da83922eb6f84bf714",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "703a206c696e6520323a20776169743a20606261642d6e616d65273a206e6f7420612076616c6964206964656e7469666965720a",
+        "returncode": 1
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "703a206c696e6520323a20776169743a20606261642d6e616d65273a206e6f7420612076616c6964206964656e7469666965720a",
+        "returncode": 1
+      }
+    },
+    "090-next-signal": {
+      "mode": [],
+      "sha256": "eecc88e5f50036eeec038d83e71ce08cbaa223aeae3d492632a826f10609554a",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 143
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 143
+      }
+    },
+    "091-next-pipeline": {
+      "mode": [],
+      "sha256": "bce13ccd3f6c6405c0a788bbcaaf4b346a9d4124a15632c9735fa7db7758a517",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "7374617475733d370a",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "7374617475733d370a",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "092-next-current": {
+      "mode": [],
+      "sha256": "234ed3b4d2448662029a95872dc258cdd701774d726fc91e80e0a656103f5d34",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 26
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 26
+      }
+    },
+    "093-next-previous": {
+      "mode": [],
+      "sha256": "a73be6c749506a133c6947f8145f463a7816955e21842f38fc6f96f1ee4d4424",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 21
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 21
+      }
+    },
+    "094-next-spec-and-pid": {
+      "mode": [],
+      "sha256": "9f790334a5d75471ac98399dfa684043a9519482b3ba31035d3e9e688f33b31b",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "7374617475733d31340a",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "7374617475733d31340a",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "095-next-force-running": {
+      "mode": [],
+      "sha256": "48d501c8d7609dc7a3b229c5e85c6dc1710bac1e6fcb1831fc82cf6fee6e1f15",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 12
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 12
+      }
+    },
+    "096-next-skip-stopped": {
+      "mode": [],
+      "sha256": "f353aa2fe494f89d3042b1a07f908b6e90a63404892e722e770bdb2a5e941c2c",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "7374617475733d32340a",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "7374617475733d32340a",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "097-list-forward": {
+      "mode": [],
+      "sha256": "92f5bbece2ec2d5d1b8bf87182a2ef3d48a23b0e562bdc743a2289a2a1280e91",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 12
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 12
+      }
+    },
+    "098-list-reverse": {
+      "mode": [],
+      "sha256": "f9ebc26825b9df6216be37bf49d6fdd8e5bc7f1b9cd534f48af120efe3acb5ea",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 21
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 21
+      }
+    },
+    "099-list-three": {
+      "mode": [],
+      "sha256": "fe7e6c57dafb966175fbdd98b4e2d51b89408de24493de1e0dfeaf05aff47758",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 32
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 32
+      }
+    },
+    "100-list-duplicate": {
+      "mode": [],
+      "sha256": "a8f11e58273b10f64cf25b39742b8f7444f917bc137bfa76d297e4a76fe557f8",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 26
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 26
+      }
+    },
+    "101-list-repeat-single": {
+      "mode": [],
+      "sha256": "13103ae627e10c6446bff4a105194dfd8ce560d769d5d92ecb5f98cdbeda7342",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 9
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 9
+      }
+    },
+    "102-list-twice": {
+      "mode": [],
+      "sha256": "40c8cd394ee7c21e85742c4fcf12c99720ca9f98ffa8ba0900f81370a2a3a886",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "66697273743d31320a",
+        "stderr_hex": "",
+        "returncode": 12
+      },
+      "bash": {
+        "stdout_hex": "66697273743d31320a",
+        "stderr_hex": "",
+        "returncode": 12
+      }
+    },
+    "103-list-options-end": {
+      "mode": [],
+      "sha256": "01c69ed918047dc36fe8096ecb65945ea068b588c0f6ff5d6be14f76bdd3dea3",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 14
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 14
+      }
+    },
+    "104-list-bad-first": {
+      "mode": [],
+      "sha256": "cd6527e8db805731ee67eae04883c3fd475c6c4375a05f2eccfa18783afc0a7d",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "703a206c696e6520323a20776169743a207069642039393939393939206973206e6f742061206368696c64206f662074686973207368656c6c0a",
+        "returncode": 9
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "703a206c696e6520323a20776169743a207069642039393939393939206973206e6f742061206368696c64206f662074686973207368656c6c0a",
+        "returncode": 9
+      }
+    },
+    "105-list-bad-last": {
+      "mode": [],
+      "sha256": "ddad9d0cbbdfa3428ecda3e2d2e2be7740e75cf9fe8f0dd6a679e69f9750fff8",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "703a206c696e6520323a20776169743a207069642039393939393939206973206e6f742061206368696c64206f662074686973207368656c6c0a",
+        "returncode": 127
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "703a206c696e6520323a20776169743a207069642039393939393939206973206e6f742061206368696c64206f662074686973207368656c6c0a",
+        "returncode": 127
+      }
+    },
+    "106-list-non-number": {
+      "mode": [],
+      "sha256": "3791437ca99ad7696e38de5b0229dccc2901c2258b63c874d2e351da86d1f4de",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "703a206c696e6520353a20776169743a2060666f6f273a206e6f74206120706964206f722076616c6964206a6f6220737065630a",
+        "returncode": 26
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "703a206c696e6520353a20776169743a2060666f6f273a206e6f74206120706964206f722076616c6964206a6f6220737065630a",
+        "returncode": 26
+      }
+    },
+    "107-list-empty-operand": {
+      "mode": [],
+      "sha256": "cc04fcbd9b4eff7c4aad6643b5fbb4c7617fb3185bc93b00d1200287b6587c72",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "703a206c696e6520323a20776169743a2060273a206e6f74206120706964206f722076616c6964206a6f6220737065630a",
+        "returncode": 1
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "703a206c696e6520323a20776169743a2060273a206e6f74206120706964206f722076616c6964206a6f6220737065630a",
+        "returncode": 1
+      }
+    },
+    "108-list-mixed-spec": {
+      "mode": [],
+      "sha256": "bc62633f823293ee2a7beb154c20409a6672e86ad7dfa429c80e216a7d7d99a7",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 12
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 12
+      }
+    },
+    "109-list-signal-first": {
+      "mode": [],
+      "sha256": "61d0b780bc2c65856892936cdb9d407877f249ac558738f7c3d3abfdc2602063",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 29
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 29
+      }
+    },
+    "110-list-signal-last": {
+      "mode": [],
+      "sha256": "dff957e62bddf8681029d5533dbd201b829ed44db78a2719f1117795a883d24b",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 143
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 143
+      }
+    },
+    "111-list-select-then-list": {
+      "mode": [],
+      "sha256": "a356025c027b6583f0a7931566651b7b5223c5329292d4b54152ab4a6e9fc6a6",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "616e793d31320a",
+        "stderr_hex": "",
+        "returncode": 12
+      },
+      "bash": {
+        "stdout_hex": "616e793d31320a",
+        "stderr_hex": "",
+        "returncode": 12
+      }
+    },
+    "112-list-all-then-list": {
+      "mode": [],
+      "sha256": "5d5553c1077c27b1020754135adcb8cf9cffbb64562709f390cd3d85debdc25f",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 127
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 127
+      }
+    },
+    "113-list-pid-result": {
+      "mode": [],
+      "sha256": "fceae0be95675b3ff47ab133f9fa1b0dd0a98c6dea68bc55a246c1da61663d3f",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "7374617475733d32360a",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "7374617475733d32360a",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "114-list-pipeline": {
+      "mode": [],
+      "sha256": "92ee6ac51aa44621b10dcc6622f64f7d6f09769652a277e399b809947adf4d01",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 18
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 18
+      }
+    },
+    "115-list-forced": {
+      "mode": [],
+      "sha256": "0f15cca9c8d1947d5479d782fc30f6a6b5e2e1e36b7c3d0794353b4aa4d99a54",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 14
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 14
+      }
+    },
+    "116-list-disowned": {
+      "mode": [],
+      "sha256": "dd3c4e3b6c9c438a6405714766f4e9668efa574ced962b1115f77a6dd3673251",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "117-list-nohup": {
+      "mode": [],
+      "sha256": "3495b1519b4b932acc0277f9c634859df23350582fe9add2bd7a57028d89a789",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 12
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 12
+      }
+    },
+    "118-list-stopped-last": {
+      "mode": [],
+      "sha256": "1e0f175def82aaa05fb58959fd5c374f0bdc3fb8ea639bd91e821c1abb22f77e",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 148
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 148
+      }
+    },
+    "119-notice-foreground-eof": {
+      "mode": [
+        "-i"
+      ],
+      "sha256": "df40e2efe27e94dde09ddfbeee5ffbbee69e1bf62ba2c08ce94af56aed5f54e9",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "7469636b2073746f700a0a5b315d2b202053746f7070656420202020202020202020202020202020202020207469636b2073746f700a657869740a5468657265206172652073746f70706564206a6f62732e0a657869740a",
+        "returncode": 148
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "7469636b2073746f700a0a5b315d2b202053746f7070656420202020202020202020202020202020207469636b2073746f700a657869740a5468657265206172652073746f70706564206a6f62732e0a657869740a",
+        "returncode": 148
+      }
+    },
+    "120-notice-foreground-exit": {
+      "mode": [
+        "-i"
+      ],
+      "sha256": "e3e92644fa3d4bee7757bc59731c02a763743f397e1cbd7c23ba1d4eacaa84f2",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "7469636b2073746f702032330a0a5b315d2b202053746f7070656420202020202020202020202020202020202020207469636b2073746f702032330a657869740a657869740a5468657265206172652073746f70706564206a6f62732e0a657869740a657869740a",
+        "returncode": 1
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "7469636b2073746f702032330a0a5b315d2b202053746f7070656420202020202020202020202020202020207469636b2073746f702032330a657869740a657869740a5468657265206172652073746f70706564206a6f62732e0a657869740a657869740a",
+        "returncode": 1
+      }
+    },
+    "121-notice-foreground-resume": {
+      "mode": [
+        "-i"
+      ],
+      "sha256": "c93144dfbf7cb8c5a757c7995bb5683876710a02166cf1fbd35a2b26aaa047fb",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "73746f703d3134380a7469636b2073746f702031340a",
+        "stderr_hex": "7469636b2073746f702031340a0a5b315d2b202053746f7070656420202020202020202020202020202020202020207469636b2073746f702031340a6563686f2073746f703d243f0a666720252b0a657869740a",
+        "returncode": 14
+      },
+      "bash": {
+        "stdout_hex": "73746f703d3134380a7469636b2073746f702031340a",
+        "stderr_hex": "7469636b2073746f702031340a0a5b315d2b202053746f7070656420202020202020202020202020202020207469636b2073746f702031340a6563686f2073746f703d243f0a666720252b0a657869740a",
+        "returncode": 14
+      }
+    },
+    "122-notice-foreground-bg": {
+      "mode": [
+        "-i"
+      ],
+      "sha256": "97105f2891e4c7e868b2ed4ba205877225a52a20716e74ea627233d74c62d66f",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "5b315d2b207469636b2073746f7020313720260a",
+        "stderr_hex": "7469636b2073746f702031370a0a5b315d2b202053746f7070656420202020202020202020202020202020202020207469636b2073746f702031370a62672025250a776169740a657869740a",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "5b315d2b207469636b2073746f7020313720260a",
+        "stderr_hex": "7469636b2073746f702031370a0a5b315d2b202053746f7070656420202020202020202020202020202020207469636b2073746f702031370a62672025250a776169740a5b315d2b20204578697420313720202020202020202020202020202020207469636b2073746f702031370a657869740a",
+        "returncode": 0
+      }
+    },
+    "123-notice-sigstop": {
+      "mode": [
+        "-i"
+      ],
+      "sha256": "97bfd7334567f80bc3003013a99525d699cf77575494ba400ab2b24f302a5baa",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "7469636b20667265657a650a",
+        "stderr_hex": "7469636b20667265657a650a0a5b315d2b202053746f7070656420202020202020202020202020202020202020207469636b20667265657a650a66670a657869740a",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "7469636b20667265657a650a",
+        "stderr_hex": "7469636b20667265657a650a0a5b315d2b202053746f7070656420202020202020202020202020202020207469636b20667265657a650a66670a657869740a",
+        "returncode": 0
+      }
+    },
+    "124-notice-tty-input": {
+      "mode": [
+        "-i"
+      ],
+      "sha256": "d2afeab95e53e471f122501c1416b1685236322d69a2cde6cf648a7af8b4eb0c",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "7469636b20696e7075740a",
+        "stderr_hex": "7469636b20696e7075740a0a5b315d2b202053746f7070656420202020202020202020202020202020202020207469636b20696e7075740a66670a657869740a",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "7469636b20696e7075740a",
+        "stderr_hex": "7469636b20696e7075740a0a5b315d2b202053746f7070656420202020202020202020202020202020207469636b20696e7075740a66670a657869740a",
+        "returncode": 0
+      }
+    },
+    "125-notice-tty-output": {
+      "mode": [
+        "-i"
+      ],
+      "sha256": "e4bae78b4eace8aa7fa603c628b16c2bca28107e563351cbd7b47542348de3fa",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "7469636b206f75747075740a",
+        "stderr_hex": "7469636b206f75747075740a0a5b315d2b202053746f7070656420202020202020202020202020202020202020207469636b206f75747075740a66670a657869740a",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "7469636b206f75747075740a",
+        "stderr_hex": "7469636b206f75747075740a0a5b315d2b202053746f7070656420202020202020202020202020202020207469636b206f75747075740a66670a657869740a",
+        "returncode": 0
+      }
+    },
+    "126-notice-foreground-immediate": {
+      "mode": [
+        "-i"
+      ],
+      "sha256": "5625485d4bea4da805a15f988ec29612d9b50c2bdad15e6f5080ec15328b1920",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "7469636b2073746f700a",
+        "stderr_hex": "736574202d620a7469636b2073746f700a0a5b315d2b202053746f7070656420202020202020202020202020202020202020207469636b2073746f700a66670a657869740a",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "7469636b2073746f700a",
+        "stderr_hex": "736574202d620a7469636b2073746f700a0a5b315d2b202053746f7070656420202020202020202020202020202020207469636b2073746f700d0a66670a657869740a",
+        "returncode": 0
+      }
+    },
+    "127-notice-background-eof": {
+      "mode": [
+        "-i"
+      ],
+      "sha256": "d4b3d62dd73c2c27d3bbf7c07bd47ecacaf3dfdbc0836f6deada6ecca649f3f3",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "7b20736c65657020322026207d20323e2f6465762f6e756c6c0a736c656570202e30330a6b696c6c202d5453545020252b3b20736c656570202e30350a657869740a5468657265206172652073746f70706564206a6f62732e0a657869740a",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "7b20736c65657020322026207d20323e2f6465762f6e756c6c0a736c656570202e30330a6b696c6c202d5453545020252b3b20736c656570202e30350a0a5b315d2b202053746f707065642020202020202020202020202020202020736c65657020320a657869740a5468657265206172652073746f70706564206a6f62732e0a657869740a",
+        "returncode": 0
+      }
+    },
+    "128-notice-background-warning": {
+      "mode": [
+        "-i"
+      ],
+      "sha256": "0049f18f997403c26e631230af4a03d218da84dc81651ba59b196ae242456616",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "7b20736c65657020322026207d20323e2f6465762f6e756c6c0a736c656570202e30330a6b696c6c202d5453545020252b3b20736c656570202e30350a657869740a657869740a5468657265206172652073746f70706564206a6f62732e0a657869740a657869740a",
+        "returncode": 1
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "7b20736c65657020322026207d20323e2f6465762f6e756c6c0a736c656570202e30330a6b696c6c202d5453545020252b3b20736c656570202e30350a0a5b315d2b202053746f707065642020202020202020202020202020202020736c65657020320a657869740a657869740a5468657265206172652073746f70706564206a6f62732e0a657869740a657869740a",
+        "returncode": 1
+      }
+    },
+    "129-notice-background-resume": {
+      "mode": [
+        "-i"
+      ],
+      "sha256": "85925207222c49974bad8bb02e1f79ae52e215f4cbb7ea761c317f6534344073",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "5b315d2b20736c656570203220260a",
+        "stderr_hex": "7b20736c65657020322026207d20323e2f6465762f6e756c6c0a736c656570202e30330a6b696c6c202d5453545020252b3b20736c656570202e30350a626720252b0a657869740a",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "5b315d2b20736c656570203220260a",
+        "stderr_hex": "7b20736c65657020322026207d20323e2f6465762f6e756c6c0a736c656570202e30330a6b696c6c202d5453545020252b3b20736c656570202e30350a0a5b315d2b202053746f707065642020202020202020202020202020202020736c65657020320a626720252b0a657869740a",
+        "returncode": 0
+      }
+    },
+    "130-notice-background-changed": {
+      "mode": [
+        "-i"
+      ],
+      "sha256": "658bf0fc4805cdd0c570e6912b729193cf71ae678b80168101e7fb98f995a1c2",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "5b315d2b202053746f707065642020202020202020202020202020202020202020736c65657020320a",
+        "stderr_hex": "7b20736c65657020322026207d20323e2f6465762f6e756c6c0a736c656570202e30330a6b696c6c202d5453545020252b3b20736c656570202e30350a6a6f6273202d6e0a657869740a",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "7b20736c65657020322026207d20323e2f6465762f6e756c6c0a736c656570202e30330a6b696c6c202d5453545020252b3b20736c656570202e30350a0a5b315d2b202053746f707065642020202020202020202020202020202020736c65657020320a6a6f6273202d6e0a657869740a",
+        "returncode": 0
+      }
+    },
+    "131-notice-background-immediate": {
+      "mode": [
+        "-i"
+      ],
+      "sha256": "c601e775d1fb9c3a81377005e38fd05c6894daf55db6222f1b3886f058bf0655",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "5b315d2b20736c656570203220260a",
+        "stderr_hex": "736574202d620a7b20736c65657020322026207d20323e2f6465762f6e756c6c0a736c656570202e30330a6b696c6c202d5453545020252b3b20736c656570202e30350a62670a657869740a",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "5b315d2b20736c656570203220260a",
+        "stderr_hex": "736574202d620a7b20736c65657020322026207d20323e2f6465762f6e756c6c0a736c656570202e30330a6b696c6c202d5453545020252b3b20736c656570202e30350a0a5b315d2b202053746f707065642020202020202020202020202020202020736c65657020320d0a62670a657869740a",
+        "returncode": 0
+      }
+    },
+    "132-notice-background-continued": {
+      "mode": [
+        "-i"
+      ],
+      "sha256": "b898098c90fb91a80fef1df0bf9df560374796e75f44d6b7c85176a297b64a52",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "7b20736c65657020322026207d20323e2f6465762f6e756c6c0a736c656570202e30330a6b696c6c202d5453545020252b3b20736c656570202e30350a6b696c6c202d434f4e5420252b0a736c656570202e30350a6469736f776e0a657869740a",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "7b20736c65657020322026207d20323e2f6465762f6e756c6c0a736c656570202e30330a6b696c6c202d5453545020252b3b20736c656570202e30350a0a5b315d2b202053746f707065642020202020202020202020202020202020736c65657020320a6b696c6c202d434f4e5420252b0a736c656570202e30350a6469736f776e0a657869740a",
+        "returncode": 0
+      }
+    },
+    "133-notice-jobs-suppression": {
+      "mode": [
+        "-i"
+      ],
+      "sha256": "11a16d6a18ccc74dd23237f1dea6cc256d154699b48141f80ad9f813367598d1",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "5b315d2b202053746f707065642020202020202020202020202020202020202020736c65657020320a",
+        "stderr_hex": "7b20736c65657020322026207d20323e2f6465762f6e756c6c0a736c656570202e30330a6b696c6c202d545354502024213b20736c656570202e30353b206a6f6273202d730a657869740a",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "5b315d2b202053746f707065642020202020202020202020202020202020736c65657020320a",
+        "stderr_hex": "7b20736c65657020322026207d20323e2f6465762f6e756c6c0a736c656570202e30330a6b696c6c202d545354502024213b20736c656570202e30353b206a6f6273202d730a0a5b315d2b202053746f707065642020202020202020202020202020202020736c65657020320a657869740a",
+        "returncode": 0
+      }
+    },
+    "134-hup-script-plain": {
+      "mode": [],
+      "sha256": "1a5dae6b69965e21ce4ca040e9de822ab4a9b87d324bd3c953bd692fef50c5ce",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "4855500a",
+        "stderr_hex": "",
+        "returncode": 3
+      },
+      "bash": {
+        "stdout_hex": "4855500a",
+        "stderr_hex": "",
+        "returncode": 3
+      }
+    },
+    "135-hup-script-monitored": {
+      "mode": [],
+      "sha256": "5fcbed79b57e4598fb598cc7e4d849c1f83ba174a31b2d0c562088caa57349c0",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "636c6561720a",
+        "stderr_hex": "",
+        "returncode": 5
+      },
+      "bash": {
+        "stdout_hex": "636c6561720a",
+        "stderr_hex": "",
+        "returncode": 5
+      }
+    },
+    "136-hup-script-signal": {
+      "mode": [],
+      "sha256": "45d730fb51bacec3df68242b9615b5ab931a827a18798a2c8351fbdbbee98449",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "636c6561720a",
+        "stderr_hex": "",
+        "returncode": -1
+      },
+      "bash": {
+        "stdout_hex": "636c6561720a",
+        "stderr_hex": "",
+        "returncode": -1
+      }
+    },
+    "137-hup-script-job-signal": {
+      "mode": [],
+      "sha256": "e44e0d1a7ec3d80f92351537aa56920fe62e65d4a35417092e8ef20c78265f6e",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "4855500a",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "4855500a",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "138-hup-interactive-ordinary": {
+      "mode": [
+        "-i"
+      ],
+      "sha256": "1041c06b57f773dd52eeb4319ae08f7a339e436740797cfe56fb2d80479ee8cb",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "636c6561720a",
+        "stderr_hex": "7b207469636b2077617463682026207d20323e2f6465762f6e756c6c0a7469636b2072656164790a6578697420340a657869740a",
+        "returncode": 4
+      },
+      "bash": {
+        "stdout_hex": "636c6561720a",
+        "stderr_hex": "7b207469636b2077617463682026207d20323e2f6465762f6e756c6c0a7469636b2072656164790a6578697420340a657869740a",
+        "returncode": 4
+      }
+    },
+    "139-hup-interactive-option": {
+      "mode": [
+        "-i"
+      ],
+      "sha256": "b71d4ad57dd656360f9f4c91f66c662050305713a6b8170efc701ca15c389a4f",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "636c6561720a",
+        "stderr_hex": "73686f7074202d73206875706f6e657869740a7b207469636b2077617463682026207d20323e2f6465762f6e756c6c0a7469636b2072656164790a6578697420360a657869740a",
+        "returncode": 6
+      },
+      "bash": {
+        "stdout_hex": "636c6561720a",
+        "stderr_hex": "73686f7074202d73206875706f6e657869740a7b207469636b2077617463682026207d20323e2f6465762f6e756c6c0a7469636b2072656164790a6578697420360a657869740a",
+        "returncode": 6
+      }
+    },
+    "140-hup-interactive-hangup": {
+      "mode": [
+        "-i"
+      ],
+      "sha256": "cca1242542a3c6736f85f946956b5d06495451ab15ed72cb32a1761c1f843d02",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "4855500a",
+        "stderr_hex": "7b207469636b2077617463682026207d20323e2f6465762f6e756c6c0a7469636b2072656164790a6b696c6c202d4855502024240a",
+        "returncode": -1
+      },
+      "bash": {
+        "stdout_hex": "4855500a",
+        "stderr_hex": "7b207469636b2077617463682026207d20323e2f6465762f6e756c6c0a7469636b2072656164790a6b696c6c202d4855502024240a",
+        "returncode": -1
+      }
+    },
+    "141-hup-interactive-ignore": {
+      "mode": [
+        "-i"
+      ],
+      "sha256": "7c733704105c766767f384710dbd53ed4f9cb7f12ba584c89457087ae1ee4965",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "636c6561720a",
+        "stderr_hex": "7b207469636b2077617463682026207d20323e2f6465762f6e756c6c0a7469636b2072656164790a74726170202222204855500a6b696c6c202d4855502024240a6578697420380a657869740a",
+        "returncode": 8
+      },
+      "bash": {
+        "stdout_hex": "636c6561720a",
+        "stderr_hex": "7b207469636b2077617463682026207d20323e2f6465762f6e756c6c0a7469636b2072656164790a74726170202222204855500a6b696c6c202d4855502024240a6578697420380a657869740a",
+        "returncode": 8
+      }
+    },
+    "142-hup-interactive-mark": {
+      "mode": [
+        "-i"
+      ],
+      "sha256": "18bb9bd0e187a90ddfa5af21e2e4051942d2b1836a02b7af51a87006a07def63",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "636c6561720a",
+        "stderr_hex": "7b207469636b2077617463682026207d20323e2f6465762f6e756c6c0a7469636b2072656164790a6469736f776e202d680a6b696c6c202d4855502024240a",
+        "returncode": -1
+      },
+      "bash": {
+        "stdout_hex": "636c6561720a",
+        "stderr_hex": "7b207469636b2077617463682026207d20323e2f6465762f6e756c6c0a7469636b2072656164790a6469736f776e202d680a6b696c6c202d4855502024240a",
+        "returncode": -1
+      }
+    },
+    "143-hup-interactive-remove": {
+      "mode": [
+        "-i"
+      ],
+      "sha256": "f1d04f0fef00c5245071bb8b44103387b99bac6722c0c6ccc8c441a10fe07ebe",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "636c6561720a",
+        "stderr_hex": "7b207469636b2077617463682026207d20323e2f6465762f6e756c6c0a7469636b2072656164790a6469736f776e0a6b696c6c202d4855502024240a",
+        "returncode": -1
+      },
+      "bash": {
+        "stdout_hex": "636c6561720a",
+        "stderr_hex": "7b207469636b2077617463682026207d20323e2f6465762f6e756c6c0a7469636b2072656164790a6469736f776e0a6b696c6c202d4855502024240a",
+        "returncode": -1
+      }
+    },
+    "144-hup-interactive-remove-all": {
+      "mode": [
+        "-i"
+      ],
+      "sha256": "1f3ad5370167f98ce89d3fb8524a5109513dfdfe82c782b06fae59ffe4f1b2e1",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "636c6561720a",
+        "stderr_hex": "7b207469636b2077617463682026207d20323e2f6465762f6e756c6c0a7469636b2072656164790a6469736f776e202d610a6b696c6c202d4855502024240a",
+        "returncode": -1
+      },
+      "bash": {
+        "stdout_hex": "636c6561720a",
+        "stderr_hex": "7b207469636b2077617463682026207d20323e2f6465762f6e756c6c0a7469636b2072656164790a6469736f776e202d610a6b696c6c202d4855502024240a",
+        "returncode": -1
+      }
+    },
+    "145-hup-interactive-remove-running": {
+      "mode": [
+        "-i"
+      ],
+      "sha256": "f5feda92dad5e02e4204977770933cdfc94e4ffc99a1e3925b3087450148d7b1",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "636c6561720a",
+        "stderr_hex": "7b207469636b2077617463682026207d20323e2f6465762f6e756c6c0a7469636b2072656164790a6469736f776e202d720a6b696c6c202d4855502024240a",
+        "returncode": -1
+      },
+      "bash": {
+        "stdout_hex": "636c6561720a",
+        "stderr_hex": "7b207469636b2077617463682026207d20323e2f6465762f6e756c6c0a7469636b2072656164790a6469736f776e202d720a6b696c6c202d4855502024240a",
+        "returncode": -1
+      }
+    },
+    "146-hup-login-default": {
+      "mode": [
+        "-il"
+      ],
+      "sha256": "a926cca2f328511a6bc5378761eca888daf991916478d0966c61bcc8a8de9c70",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "636c6561720a",
+        "stderr_hex": "7b207469636b2077617463682026207d20323e2f6465762f6e756c6c0a7469636b2072656164790a6578697420370a6c6f676f75740a",
+        "returncode": 7
+      },
+      "bash": {
+        "stdout_hex": "636c6561720a",
+        "stderr_hex": "7b207469636b2077617463682026207d20323e2f6465762f6e756c6c0a7469636b2072656164790a6578697420370a6c6f676f75740a",
+        "returncode": 7
+      }
+    },
+    "147-hup-login-option": {
+      "mode": [
+        "-il"
+      ],
+      "sha256": "7e916a4b7a1a42a94702a3ff9c34cfdcbe05ac67a4445869c98f02912ddf9fc5",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "4855500a",
+        "stderr_hex": "73686f7074202d73206875706f6e657869740a7b207469636b2077617463682026207d20323e2f6465762f6e756c6c0a7469636b2072656164790a657869740a6c6f676f75740a",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "4855500a",
+        "stderr_hex": "73686f7074202d73206875706f6e657869740a7b207469636b2077617463682026207d20323e2f6465762f6e756c6c0a7469636b2072656164790a657869740a6c6f676f75740a",
+        "returncode": 0
+      }
+    },
+    "148-hup-login-logout": {
+      "mode": [
+        "-il"
+      ],
+      "sha256": "4afb34500a6f99eab2010b6cc1d1ca61615d08b9b09b1dd3a67411812e8244bd",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "4855500a",
+        "stderr_hex": "73686f7074202d73206875706f6e657869740a7b207469636b2077617463682026207d20323e2f6465762f6e756c6c0a7469636b2072656164790a6c6f676f75742031320a",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "4855500a",
+        "stderr_hex": "73686f7074202d73206875706f6e657869740a7b207469636b2077617463682026207d20323e2f6465762f6e756c6c0a7469636b2072656164790a6c6f676f75742031320a",
+        "returncode": 12
+      }
+    },
+    "149-hup-login-eof": {
+      "mode": [
+        "-il"
+      ],
+      "sha256": "4fcc4f9fb7ff2d338fb8a41564147b7fb163e9927df41c29aeb121b87173f01d",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "4855500a",
+        "stderr_hex": "73686f7074202d73206875706f6e657869740a7b207469636b2077617463682026207d20323e2f6465762f6e756c6c0a7469636b2072656164790a6c6f676f75740a",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "4855500a",
+        "stderr_hex": "73686f7074202d73206875706f6e657869740a7b207469636b2077617463682026207d20323e2f6465762f6e756c6c0a7469636b2072656164790a6c6f676f75740a",
+        "returncode": 0
+      }
+    },
+    "150-hup-login-clear-option": {
+      "mode": [
+        "-il"
+      ],
+      "sha256": "6f731af37f924c0ce117a8d0949baef014a35ef4ec35008a9bf02d4ed6411ece",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "636c6561720a",
+        "stderr_hex": "73686f7074202d73206875706f6e657869740a7b207469636b2077617463682026207d20323e2f6465762f6e756c6c0a7469636b2072656164790a73686f7074202d75206875706f6e657869740a657869740a6c6f676f75740a",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "636c6561720a",
+        "stderr_hex": "73686f7074202d73206875706f6e657869740a7b207469636b2077617463682026207d20323e2f6465762f6e756c6c0a7469636b2072656164790a73686f7074202d75206875706f6e657869740a657869740a6c6f676f75740a",
+        "returncode": 0
+      }
+    },
+    "151-hup-login-mark": {
+      "mode": [
+        "-il"
+      ],
+      "sha256": "0339371a060274f36f2b562e2f0b959f2377cc7e6f49956a5d2d6c6a39275f1b",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "636c6561720a",
+        "stderr_hex": "73686f7074202d73206875706f6e657869740a7b207469636b2077617463682026207d20323e2f6465762f6e756c6c0a7469636b2072656164790a6469736f776e202d6820252b0a657869740a6c6f676f75740a",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "636c6561720a",
+        "stderr_hex": "73686f7074202d73206875706f6e657869740a7b207469636b2077617463682026207d20323e2f6465762f6e756c6c0a7469636b2072656164790a6469736f776e202d6820252b0a657869740a6c6f676f75740a",
+        "returncode": 0
+      }
+    },
+    "152-hup-login-mark-by-pid": {
+      "mode": [
+        "-il"
+      ],
+      "sha256": "1225bc7375848b116e7b4798e6cdcf647dbd93b7dc14dd8408e11a2574433b1c",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "636c6561720a",
+        "stderr_hex": "73686f7074202d73206875706f6e657869740a7b207469636b2077617463682026207d20323e2f6465762f6e756c6c0a7469636b2072656164790a6469736f776e202d6820222421220a657869740a6c6f676f75740a",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "636c6561720a",
+        "stderr_hex": "73686f7074202d73206875706f6e657869740a7b207469636b2077617463682026207d20323e2f6465762f6e756c6c0a7469636b2072656164790a6469736f776e202d6820222421220a657869740a6c6f676f75740a",
+        "returncode": 0
+      }
+    },
+    "153-hup-login-mark-previous": {
+      "mode": [
+        "-il"
+      ],
+      "sha256": "ed4f52c79ffd68e06891f86abdbebb76cbebb037840fa9fc6f8b87213b314879",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "636c6561720a",
+        "stderr_hex": "73686f7074202d73206875706f6e657869740a7b207469636b2077617463682026207d20323e2f6465762f6e756c6c0a7469636b2072656164790a7b20736c65657020322026207d20323e2f6465762f6e756c6c0a6469736f776e202d6820252d0a657869740a6c6f676f75740a",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "4855500a",
+        "stderr_hex": "73686f7074202d73206875706f6e657869740a7b207469636b2077617463682026207d20323e2f6465762f6e756c6c0a7469636b2072656164790a7b20736c65657020322026207d20323e2f6465762f6e756c6c0a6469736f776e202d6820252d0a657869740a6c6f676f75740a",
+        "returncode": 0
+      }
+    },
+    "154-hup-login-other-marked": {
+      "mode": [
+        "-il"
+      ],
+      "sha256": "8d6a6d603954fabf2ed57b0338660f2842af8385c1ca6fbcc19284f2a9bfbb82",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "4855500a",
+        "stderr_hex": "73686f7074202d73206875706f6e657869740a7b207469636b2077617463682026207d20323e2f6465762f6e756c6c0a7469636b2072656164790a7b20736c65657020322026207d20323e2f6465762f6e756c6c0a6469736f776e202d6820252b0a657869740a6c6f676f75740a",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "4855500a",
+        "stderr_hex": "73686f7074202d73206875706f6e657869740a7b207469636b2077617463682026207d20323e2f6465762f6e756c6c0a7469636b2072656164790a7b20736c65657020322026207d20323e2f6465762f6e756c6c0a6469736f776e202d6820252b0a657869740a6c6f676f75740a",
+        "returncode": 0
+      }
+    },
+    "155-hup-login-mark-all": {
+      "mode": [
+        "-il"
+      ],
+      "sha256": "156fdacb156892091978cefa3c8887f1ad432b6f5484c7c971b7163b3a6309fb",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "636c6561720a",
+        "stderr_hex": "73686f7074202d73206875706f6e657869740a7b207469636b2077617463682026207d20323e2f6465762f6e756c6c0a7469636b2072656164790a7b20736c65657020322026207d20323e2f6465762f6e756c6c0a6469736f776e202d61680a657869740a6c6f676f75740a",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "636c6561720a",
+        "stderr_hex": "73686f7074202d73206875706f6e657869740a7b207469636b2077617463682026207d20323e2f6465762f6e756c6c0a7469636b2072656164790a7b20736c65657020322026207d20323e2f6465762f6e756c6c0a6469736f776e202d61680a657869740a6c6f676f75740a",
+        "returncode": 0
+      }
+    },
+    "156-hup-login-mark-running": {
+      "mode": [
+        "-il"
+      ],
+      "sha256": "ad8b0b3ca9d45a3303d34da4e4380b86b4550ccfcb4047eab9edade8fc995546",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "636c6561720a",
+        "stderr_hex": "73686f7074202d73206875706f6e657869740a7b207469636b2077617463682026207d20323e2f6465762f6e756c6c0a7469636b2072656164790a7b20736c65657020322026207d20323e2f6465762f6e756c6c0a6469736f776e202d72680a657869740a6c6f676f75740a",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "636c6561720a",
+        "stderr_hex": "73686f7074202d73206875706f6e657869740a7b207469636b2077617463682026207d20323e2f6465762f6e756c6c0a7469636b2072656164790a7b20736c65657020322026207d20323e2f6465762f6e756c6c0a6469736f776e202d72680a657869740a6c6f676f75740a",
+        "returncode": 0
+      }
+    },
+    "157-hup-login-remove-running": {
+      "mode": [
+        "-il"
+      ],
+      "sha256": "60ef3639d07d9e3e677e475c4578b80fab2031077a3b2e61edf52c3d0fd8c1b3",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "636c6561720a",
+        "stderr_hex": "73686f7074202d73206875706f6e657869740a7b207469636b2077617463682026207d20323e2f6465762f6e756c6c0a7469636b2072656164790a7b20736c65657020322026207d20323e2f6465762f6e756c6c0a6469736f776e202d720a657869740a6c6f676f75740a",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "636c6561720a",
+        "stderr_hex": "73686f7074202d73206875706f6e657869740a7b207469636b2077617463682026207d20323e2f6465762f6e756c6c0a7469636b2072656164790a7b20736c65657020322026207d20323e2f6465762f6e756c6c0a6469736f776e202d720a657869740a6c6f676f75740a",
+        "returncode": 0
+      }
+    },
+    "158-hup-login-remove-all": {
+      "mode": [
+        "-il"
+      ],
+      "sha256": "120194b830f77d85e1016f084818af9e1c3a8a11e3cafc595902617f0856d7a8",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "636c6561720a",
+        "stderr_hex": "73686f7074202d73206875706f6e657869740a7b207469636b2077617463682026207d20323e2f6465762f6e756c6c0a7469636b2072656164790a7b20736c65657020322026207d20323e2f6465762f6e756c6c0a6469736f776e202d610a657869740a6c6f676f75740a",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "636c6561720a",
+        "stderr_hex": "73686f7074202d73206875706f6e657869740a7b207469636b2077617463682026207d20323e2f6465762f6e756c6c0a7469636b2072656164790a7b20736c65657020322026207d20323e2f6465762f6e756c6c0a6469736f776e202d610a657869740a6c6f676f75740a",
+        "returncode": 0
+      }
+    },
+    "159-disown-empty": {
+      "mode": [],
+      "sha256": "921482ad9d40b32c15b7233a31399c4b0ae41a1b6ea401c716f23868c10636f2",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "703a206c696e6520323a206469736f776e3a2063757272656e743a206e6f2073756368206a6f620a",
+        "returncode": 1
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "703a206c696e6520323a206469736f776e3a2063757272656e743a206e6f2073756368206a6f620a",
+        "returncode": 1
+      }
+    },
+    "160-disown-empty-mark": {
+      "mode": [],
+      "sha256": "19415402854916a2d1a168c12be9f9e29c0038484a0be6d7c45ee150d0cda326",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "703a206c696e6520323a206469736f776e3a2063757272656e743a206e6f2073756368206a6f620a",
+        "returncode": 1
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "703a206c696e6520323a206469736f776e3a2063757272656e743a206e6f2073756368206a6f620a",
+        "returncode": 1
+      }
+    },
+    "161-disown-empty-all": {
+      "mode": [],
+      "sha256": "fd008aa3de93295c0012fc8c64913c67b02f39edb73ab5b62a11a35079f0d239",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "162-disown-empty-running": {
+      "mode": [],
+      "sha256": "f883761515b29cd9d6198c7566c63228b03c31ab7f74c1920b6b7a37d75e374f",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "163-disown-remove-current": {
+      "mode": [],
+      "sha256": "199ef02b85205ac002d68706d700b47f2ef8b2eebdbd5665c9b6636911b3a399",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "164-disown-remove-previous": {
+      "mode": [],
+      "sha256": "8bdded7526530effb1f0370777057ffbc0bdea9b36c929d3895a4d8f31934895",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "165-disown-remove-by-pid": {
+      "mode": [],
+      "sha256": "c59d5a6d5f9e8565ea4498a1d760f9b7134dd9ad617f603fe495aa965b8e34b0",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "310a",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "310a",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "166-disown-remove-multiple": {
+      "mode": [],
+      "sha256": "7e680ed3595cd8bd581a74f9b6d5287a597500ef2493a766df33a53a1f10c8a0",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "310a",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "310a",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "167-disown-remove-all": {
+      "mode": [],
+      "sha256": "7daf1ba98f126d4ec36ae111e750dcc0afc5be2f1085c243a9fc0d54c4ec1429",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "168-disown-remove-running": {
+      "mode": [],
+      "sha256": "af9f544781d2a7cbaf60ba7de455deca652b68b54b59284ef461814120c8bb42",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "300a310a",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "300a310a",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "169-disown-remove-running-all": {
+      "mode": [],
+      "sha256": "6aad874faf2ad3c9b1b46ef45b5feb41597ed9e50cca59dacfc2dbfbaf9167a8",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "300a310a",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "300a310a",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "170-disown-running-only-stopped": {
+      "mode": [],
+      "sha256": "6a355d4fde7983e6d4d362b9d8aeca9b510b8dd445362e529129dbe388f55f04",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "310a",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "310a",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "171-disown-running-with-explicit": {
+      "mode": [],
+      "sha256": "1ef3db703a5355b2d33500199d80f0e1a7035ded370dcc7b2d669bc526c6e6d2",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "310a300a",
+        "stderr_hex": "703a206c696e6520373a207761726e696e673a2064656c6574696e672073746f70706564206a6f62203120776974682070726f636573732067726f757020363138360a",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "310a300a",
+        "stderr_hex": "703a206c696e6520373a207761726e696e673a2064656c6574696e672073746f70706564206a6f62203120776974682070726f636573732067726f757020363139310a",
+        "returncode": 0
+      }
+    },
+    "172-disown-all-with-explicit": {
+      "mode": [],
+      "sha256": "59c76fa7481c1484e62c1b251eab758fea16bbb8f128cf0832a6b8dd7f1588ea",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "310a",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "310a",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "173-disown-mark-current": {
+      "mode": [],
+      "sha256": "73c189e51a208982f660c83f6ec6aa2b6c69576acebe2374b618c74d25c75fac",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "320a",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "320a",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "174-disown-mark-previous": {
+      "mode": [],
+      "sha256": "d58d94cec9ea33e9c01c638c8b48283e2e0ba63c93945ab302113a67ffd73169",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "175-disown-mark-all": {
+      "mode": [],
+      "sha256": "da4b8c745f8899cde5861d5f1e1748add7b3f13e486c1cf4b0837f5ba056851c",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "310a310a",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "310a310a",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "176-disown-mark-running": {
+      "mode": [],
+      "sha256": "70a9a6991b7130bd9797f38c255485c4b84fbbea72c141056dc4926ef38e5dff",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "310a310a",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "310a310a",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "177-disown-mark-twice": {
+      "mode": [],
+      "sha256": "d5034f6332f1d024de8123d4ccc36503395096a89365e71da9c27d701670a8ac",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 38
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 38
+      }
+    },
+    "178-disown-mark-remove": {
+      "mode": [],
+      "sha256": "336a93264a0d33402aea78e59942f0d1497740addc68bd41583ca041d1a3fdb0",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "310a",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "310a",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "179-disown-unknown-between": {
+      "mode": [],
+      "sha256": "c24a1ed8cfb5143e84c79e2d61b5cadc36ab5b5e0c07a9856b738be297cb1223",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "7374617475733d310a300a",
+        "stderr_hex": "703a206c696e6520343a206469736f776e3a2025393a206e6f2073756368206a6f620a",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "7374617475733d310a300a",
+        "stderr_hex": "703a206c696e6520343a206469736f776e3a2025393a206e6f2073756368206a6f620a",
+        "returncode": 0
+      }
+    },
+    "180-disown-removed-fg": {
+      "mode": [],
+      "sha256": "1fa3314f7c1d6f351d1ab7bd7950b1deda130c2c3928b65167f6418dd7f2b510",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "703a206c696e6520353a2066673a20252b3a206e6f2073756368206a6f620a",
+        "returncode": 1
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "703a206c696e6520353a2066673a20252b3a206e6f2073756368206a6f620a",
+        "returncode": 1
+      }
+    },
+    "181-disown-marked-fg": {
+      "mode": [],
+      "sha256": "76f1f9a812fe2463ccf44d3485f320aa67c15b739aceb1dc603b9fded478585f",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "7469636b203131302032310a",
+        "stderr_hex": "",
+        "returncode": 21
+      },
+      "bash": {
+        "stdout_hex": "7469636b203131302032310a",
+        "stderr_hex": "",
+        "returncode": 21
+      }
+    },
+    "182-disown-removed-bg": {
+      "mode": [],
+      "sha256": "481c06587843c025584d70921e62f643405bfb1ebbcff3b7f1be4fb4eae4eb55",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "703a206c696e6520363a207761726e696e673a2064656c6574696e672073746f70706564206a6f62203120776974682070726f636573732067726f757020363330350a703a206c696e6520373a2062673a20252b3a206e6f2073756368206a6f620a",
+        "returncode": 1
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "703a206c696e6520363a207761726e696e673a2064656c6574696e672073746f70706564206a6f62203120776974682070726f636573732067726f757020363330390a703a206c696e6520373a2062673a20252b3a206e6f2073756368206a6f620a",
+        "returncode": 1
+      }
+    },
+    "183-disown-marked-bg": {
+      "mode": [],
+      "sha256": "229d07afa5829284db3bcc322f0e856521c82bf86c1e8e3478691cdceb3e7b74",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "5b315d2b20736c656570203220260a",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "5b315d2b20736c656570203220260a",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "184-state-pid-stop": {
+      "mode": [],
+      "sha256": "ba054ab96012d8f30bda04d8f12305559039b8853a63d0f26951d77137a9f5a0",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "73746f707065640a300a310a",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "73746f707065640a300a310a",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "185-state-spec-stop": {
+      "mode": [],
+      "sha256": "c6bf92ac7633d3f11167755f3823f7d93087f65a3e1a874974450c9052c405bf",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "73746f707065640a300a310a",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "73746f707065640a300a310a",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "186-state-stop-display": {
+      "mode": [],
+      "sha256": "e52f7749a65a1c850ae35fc088081198ee5b2a3a490fd8475363ee4060d38429",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "5b315d2b202053746f707065642020202020202020202020202020202020202020736c65657020320a",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "5b315d2b202053746f707065642020202020202020202020202020202020736c65657020320a",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "187-state-continue-display": {
+      "mode": [],
+      "sha256": "c53f52336882f858447b310d2a543284f92284e124d359d709f1dff3f36d48a3",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "5b315d2b202052756e6e696e672020202020202020202020202020202020202020736c656570203220260a",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "5b315d2b202052756e6e696e672020202020202020202020202020202020736c656570203220260a",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "188-state-continue-counts": {
+      "mode": [],
+      "sha256": "010f03ca8e27c5df72fc9b8f0346494671fbc2dec32712df7b307fe7bc6490f2",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "6c6976650a310a300a",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "6c6976650a310a300a",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "189-state-spec-continue": {
+      "mode": [],
+      "sha256": "d0ae2f091394063c06f76aa1e66780171b79e3683f82261aa30a81f697396767",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "6c6976650a310a300a",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "6c6976650a310a300a",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "190-state-double-stop": {
+      "mode": [],
+      "sha256": "6268083d7b97a7bfc4ec8072f5ae674d4158b58a88e8509a6bd92627dcea5dd1",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "73746f707065640a",
+        "stderr_hex": "",
+        "returncode": 148
+      },
+      "bash": {
+        "stdout_hex": "73746f707065640a",
+        "stderr_hex": "",
+        "returncode": 148
+      }
+    },
+    "191-state-double-continue": {
+      "mode": [],
+      "sha256": "35d1240d0eddc7c10320eb614a4e07a7a5099c5124a68f18e941cf11dd928b85",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "6c6976650a310a300a",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "6c6976650a310a300a",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "192-state-restop": {
+      "mode": [],
+      "sha256": "42b15d4fa3ae4a8f4d7d501e94a27ca78bdc46562713d0f5f31ca4c362101ea1",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "73746f707065640a",
+        "stderr_hex": "",
+        "returncode": 148
+      },
+      "bash": {
+        "stdout_hex": "73746f707065640a",
+        "stderr_hex": "",
+        "returncode": 148
+      }
+    },
+    "193-state-wait-stop": {
+      "mode": [],
+      "sha256": "a5c0b14034b43fd082e1ffcc776007da09816f511a6e8184d234749e9948b886",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 148
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 148
+      }
+    },
+    "194-state-wait-resume": {
+      "mode": [],
+      "sha256": "bd739c50332150df9c6d08d7d51bc783bb2815dbc992870183a4fd2df71e21ac",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "73746f703d3134380a",
+        "stderr_hex": "",
+        "returncode": 53
+      },
+      "bash": {
+        "stdout_hex": "73746f703d3134380a",
+        "stderr_hex": "",
+        "returncode": 53
+      }
+    },
+    "195-state-consume-changes": {
+      "mode": [],
+      "sha256": "8445bca250eca7fa921f0bcbfc603106d9f570b6855dd729cdbdaa67a8d36bd6",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "5b315d2b202052756e6e696e672020202020202020202020202020202020736c656570203220260a",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "196-state-stop-promotes": {
+      "mode": [],
+      "sha256": "fbd474307ad403ea68fc93bbf2b7ed2c9d0e8f4bf783b2a99de9bfd1b6b55ab6",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "197-state-resume-markers": {
+      "mode": [],
+      "sha256": "b97ae75691103939e176a2c1240492b79ccf9307e4b6b270b07a2dc10e235c89",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 1
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 1
+      }
+    },
+    "198-state-stop-order": {
+      "mode": [],
+      "sha256": "1161c4861706aa0d4a914f4519c5a36bc665f5c83a9f782e7f8729d521328f29",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "199-state-resume-previous": {
+      "mode": [],
+      "sha256": "fa1d4310ffcccb7ded7fed2a26a85566d775394016ed7a054c84c9c53c677652",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "310a310a",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "310a310a",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "200-state-external-stop": {
+      "mode": [],
+      "sha256": "d2fb3f2de597f7aff04806c47bed5c13891345ac77253ffa440a6b2a65079789",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "73746f707065640a310a300a",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "73746f707065640a300a310a",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "201-state-external-resume": {
+      "mode": [],
+      "sha256": "4ebee8f3d3dd03e978017ac4e3c7c434a2c6f3fe9af387add6261b2080ddc722",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "6c6976650a300a310a",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "6c6976650a310a300a",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "202-state-self-stop": {
+      "mode": [],
+      "sha256": "02b792ecb91874f02c2015e5ae84071971f5d3fb1aa4bda19f21fa9cb6c0038e",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "73746f707065640a310a300a",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "73746f707065640a300a310a",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "203-state-external-round-trip": {
+      "mode": [],
+      "sha256": "d651c9742a9b663453b8faf52080a8400418eccce20b62731634df5df126412b",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout_hex": "73746f707065640a6c6976650a310a300a",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "73746f707065640a6c6976650a310a300a",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    }
+  },
+  "min": {
+    "016-fg-tty-handoff": {
+      "mode": [],
+      "sha256": "ced5180ab189afe599dadc109d9050640b9eb93bef497fae0281c79b4f15cae8",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "6261636b67726f756e640a7469636b207474790a",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "7469636b207474790a6261636b67726f756e640a",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "017-fg-consume-then-wait": {
+      "mode": [],
+      "sha256": "3746792c8c419ebb1be1c195dc9dabae45cb4fe5ac5feb80917c0f4ba6803a12",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "736c656570202e310a",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "736c656570202e310a",
+        "stderr_hex": "703a206c696e6520343a20776169743a20706964203131313132206973206e6f742061206368696c64206f662074686973207368656c6c0a",
+        "returncode": 127
+      }
+    },
+    "034-bg-saved-last-pid": {
+      "mode": [],
+      "sha256": "6e58961f59b9f960fe3f024d0636f22c5179ebafa58961696358671ab32840d2",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "5b315d2b20736c656570203120260a",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "5b315d2b20736c656570203120260a",
+        "stderr_hex": "",
+        "returncode": 1
+      }
+    },
+    "037-jobs-plain": {
+      "mode": [],
+      "sha256": "557e4ee1353e6632df73960383c0077455d6fd9e88a5d2166b925b69b9321d8a",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "5b315d2b202052756e6e696e672020202020202020202020202020202020202020736c656570203120260a",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "5b315d2b202052756e6e696e672020202020202020202020202020202020736c656570203120260a",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "038-jobs-markers": {
+      "mode": [],
+      "sha256": "557e4ee1353e6632df73960383c0077455d6fd9e88a5d2166b925b69b9321d8a",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "5b315d2b202052756e6e696e672020202020202020202020202020202020202020736c656570203120260a",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "5b315d2b202052756e6e696e672020202020202020202020202020202020736c656570203120260a",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "039-jobs-reverse-operands": {
+      "mode": [],
+      "sha256": "557e4ee1353e6632df73960383c0077455d6fd9e88a5d2166b925b69b9321d8a",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "5b315d2b202052756e6e696e672020202020202020202020202020202020202020736c656570203120260a",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "5b315d2b202052756e6e696e672020202020202020202020202020202020736c656570203120260a",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "040-jobs-repeated-spec": {
+      "mode": [],
+      "sha256": "557e4ee1353e6632df73960383c0077455d6fd9e88a5d2166b925b69b9321d8a",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "5b315d2b202052756e6e696e672020202020202020202020202020202020202020736c656570203120260a",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "5b315d2b202052756e6e696e672020202020202020202020202020202020736c656570203120260a",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "041-jobs-substring": {
+      "mode": [],
+      "sha256": "557e4ee1353e6632df73960383c0077455d6fd9e88a5d2166b925b69b9321d8a",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "5b315d2b202052756e6e696e672020202020202020202020202020202020202020736c656570203120260a",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "5b315d2b202052756e6e696e672020202020202020202020202020202020736c656570203120260a",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "043-jobs-missing-between": {
+      "mode": [],
+      "sha256": "557e4ee1353e6632df73960383c0077455d6fd9e88a5d2166b925b69b9321d8a",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "5b315d2b202052756e6e696e672020202020202020202020202020202020202020736c656570203120260a",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "5b315d2b202052756e6e696e672020202020202020202020202020202020736c656570203120260a",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "044-jobs-running": {
+      "mode": [],
+      "sha256": "557e4ee1353e6632df73960383c0077455d6fd9e88a5d2166b925b69b9321d8a",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "5b315d2b202052756e6e696e672020202020202020202020202020202020202020736c656570203120260a",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "5b315d2b202052756e6e696e672020202020202020202020202020202020736c656570203120260a",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "045-jobs-stopped": {
+      "mode": [],
+      "sha256": "0f622017c09640dd35ff75c9a872fd95b076cde8a43395dca2c7b83260807d41",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "5b315d2b202053746f707065642020202020202020202020202020202020202020736c65657020310a",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "5b315d2b202053746f707065642020202020202020202020202020202020736c65657020310a",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "046-jobs-both-filters": {
+      "mode": [],
+      "sha256": "a307f471a54bde3ff2e8d88740b4f7bbb144d5a8f621d87a06c7f65edc574d63",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "5b315d2b202053746f707065642020202020202020202020202020202020736c65657020310a",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "047-jobs-stopped-running": {
+      "mode": [],
+      "sha256": "7d0bf8ba47d074040c0a3ba72ed7a14fa20f71d72ff2a27b9a593ec6bd62de30",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "5b315d2b202052756e6e696e672020202020202020202020202020202020736c656570203120260a",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "048-jobs-new-twice": {
+      "mode": [],
+      "sha256": "557e4ee1353e6632df73960383c0077455d6fd9e88a5d2166b925b69b9321d8a",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "5b315d2b202052756e6e696e672020202020202020202020202020202020202020736c656570203120260a",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "5b315d2b202052756e6e696e672020202020202020202020202020202020736c656570203120260a",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "050-jobs-listed-then-stopped": {
+      "mode": [],
+      "sha256": "0f622017c09640dd35ff75c9a872fd95b076cde8a43395dca2c7b83260807d41",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "5b315d2b202053746f707065642020202020202020202020202020202020202020736c65657020310a",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "5b315d2b202053746f707065642020202020202020202020202020202020736c65657020310a",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "051-jobs-pipeline": {
+      "mode": [],
+      "sha256": "557e4ee1353e6632df73960383c0077455d6fd9e88a5d2166b925b69b9321d8a",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "5b315d2b202052756e6e696e672020202020202020202020202020202020202020736c656570203120260a",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "5b315d2b202052756e6e696e672020202020202020202020202020202020736c656570203120260a",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "052-jobs-compound": {
+      "mode": [],
+      "sha256": "557e4ee1353e6632df73960383c0077455d6fd9e88a5d2166b925b69b9321d8a",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "5b315d2b202052756e6e696e672020202020202020202020202020202020202020736c656570203120260a",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "5b315d2b202052756e6e696e672020202020202020202020202020202020736c656570203120260a",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "056-jobs-pid-pipeline": {
+      "mode": [],
+      "sha256": "1a8c9914246c5e37b6af854ca4b99db6e88d8ff3a1d92afc23816f5d910774f6",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 1
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "058-jobs-long-pipeline": {
+      "mode": [],
+      "sha256": "80c41483cb75fd3538e6cd6048682954cbbcf37b22f0d537b5d889dab0361e16",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "310a",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "320a",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "061-jobs-pid-long-order": {
+      "mode": [],
+      "sha256": "ae152c4a596ffb05896cce0ccedaffdf6ef780e8dcca6a1c77eed0a0019b62ba",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 1
+      }
+    },
+    "066-jobs-completed": {
+      "mode": [],
+      "sha256": "f99503b41c9d2be83c4886a6680093a538e13df22c07e0bff619ca53ca9b0255",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "5b315d2b202045786974203120202020202020202020202020202020202020202066616c73650a",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "5b315d2b202045786974203120202020202020202020202020202020202066616c73650a",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "083-next-consumed-pid": {
+      "mode": [],
+      "sha256": "69ccdf173b2ff695645cf95f7acf57d8edf5f0df3733f228c5f564ef66504751",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "703a206c696e6520333a20776169743a2031313232373a206e6f2073756368206a6f620a",
+        "returncode": 127
+      }
+    },
+    "086-next-invalid-only": {
+      "mode": [],
+      "sha256": "c0c474bfdbb9934dd0a6eb021b0a8fb370259d497ebc9bc59daa974b5fd5e43b",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "703a206c696e6520313a20776169743a206031273a206e6f74206120706964206f722076616c6964206a6f6220737065630a",
+        "returncode": 127
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "703a206c696e6520313a20776169743a20313a206e6f2073756368206a6f620a",
+        "returncode": 127
+      }
+    },
+    "087-next-invalid-mixed": {
+      "mode": [],
+      "sha256": "c0c474bfdbb9934dd0a6eb021b0a8fb370259d497ebc9bc59daa974b5fd5e43b",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "703a206c696e6520313a20776169743a206031273a206e6f74206120706964206f722076616c6964206a6f6220737065630a",
+        "returncode": 127
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "703a206c696e6520313a20776169743a20313a206e6f2073756368206a6f620a",
+        "returncode": 127
+      }
+    },
+    "119-notice-foreground-eof": {
+      "mode": [
+        "-i"
+      ],
+      "sha256": "df40e2efe27e94dde09ddfbeee5ffbbee69e1bf62ba2c08ce94af56aed5f54e9",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "7469636b2073746f700a0a5b315d2b202053746f7070656420202020202020202020202020202020202020207469636b2073746f700a657869740a5468657265206172652073746f70706564206a6f62732e0a657869740a",
+        "returncode": 148
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "7469636b2073746f700a0a5b315d2b202053746f7070656420202020202020202020202020202020207469636b2073746f700a657869740a5468657265206172652073746f70706564206a6f62732e0a657869740a",
+        "returncode": 148
+      }
+    },
+    "120-notice-foreground-exit": {
+      "mode": [
+        "-i"
+      ],
+      "sha256": "df40e2efe27e94dde09ddfbeee5ffbbee69e1bf62ba2c08ce94af56aed5f54e9",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "7469636b2073746f700a0a5b315d2b202053746f7070656420202020202020202020202020202020202020207469636b2073746f700a657869740a5468657265206172652073746f70706564206a6f62732e0a657869740a",
+        "returncode": 148
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "7469636b2073746f700a0a5b315d2b202053746f7070656420202020202020202020202020202020207469636b2073746f700a657869740a5468657265206172652073746f70706564206a6f62732e0a657869740a",
+        "returncode": 148
+      }
+    },
+    "121-notice-foreground-resume": {
+      "mode": [
+        "-i"
+      ],
+      "sha256": "df40e2efe27e94dde09ddfbeee5ffbbee69e1bf62ba2c08ce94af56aed5f54e9",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "7469636b2073746f700a0a5b315d2b202053746f7070656420202020202020202020202020202020202020207469636b2073746f700a657869740a5468657265206172652073746f70706564206a6f62732e0a657869740a",
+        "returncode": 148
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "7469636b2073746f700a0a5b315d2b202053746f7070656420202020202020202020202020202020207469636b2073746f700a657869740a5468657265206172652073746f70706564206a6f62732e0a657869740a",
+        "returncode": 148
+      }
+    },
+    "122-notice-foreground-bg": {
+      "mode": [
+        "-i"
+      ],
+      "sha256": "0592b869162f1d761e816cb554bb6e106473da85129701be67a8c22f3eb00606",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "5b315d2b207469636b2073746f70203120260a",
+        "stderr_hex": "7469636b2073746f7020310a0a5b315d2b202053746f7070656420202020202020202020202020202020202020207469636b2073746f7020310a62670a776169740a657869740a",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "5b315d2b207469636b2073746f70203120260a",
+        "stderr_hex": "7469636b2073746f7020310a0a5b315d2b202053746f7070656420202020202020202020202020202020207469636b2073746f7020310a62670a776169740a5b315d2b20204578697420312020202020202020202020202020202020207469636b2073746f7020310a657869740a",
+        "returncode": 0
+      }
+    },
+    "123-notice-sigstop": {
+      "mode": [
+        "-i"
+      ],
+      "sha256": "26a1ffc7fb15a958009bc40e0f070b360e78f278072181e0371e3eb0fc07781e",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "7469636b20667265657a650a0a5b315d2b202053746f7070656420202020202020202020202020202020202020207469636b20667265657a650a657869740a5468657265206172652073746f70706564206a6f62732e0a657869740a",
+        "returncode": 147
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "7469636b20667265657a650a0a5b315d2b202053746f7070656420202020202020202020202020202020207469636b20667265657a650a657869740a5468657265206172652073746f70706564206a6f62732e0a657869740a",
+        "returncode": 147
+      }
+    },
+    "124-notice-tty-input": {
+      "mode": [
+        "-i"
+      ],
+      "sha256": "7786978d98001d69e485b345ba3115534aeadae6f73b41800cd5211a694be484",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "7469636b20696e7075740a0a5b315d2b202053746f7070656420202020202020202020202020202020202020207469636b20696e7075740a657869740a5468657265206172652073746f70706564206a6f62732e0a657869740a",
+        "returncode": 149
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "7469636b20696e7075740a0a5b315d2b202053746f7070656420202020202020202020202020202020207469636b20696e7075740a657869740a5468657265206172652073746f70706564206a6f62732e0a657869740a",
+        "returncode": 149
+      }
+    },
+    "125-notice-tty-output": {
+      "mode": [
+        "-i"
+      ],
+      "sha256": "5003f4252e6dd1d1488981ff238c33f191379ef8027d2d9c417421e112c9801d",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "7469636b206f75747075740a0a5b315d2b202053746f7070656420202020202020202020202020202020202020207469636b206f75747075740a657869740a5468657265206172652073746f70706564206a6f62732e0a657869740a",
+        "returncode": 150
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "7469636b206f75747075740a0a5b315d2b202053746f7070656420202020202020202020202020202020207469636b206f75747075740a657869740a5468657265206172652073746f70706564206a6f62732e0a657869740a",
+        "returncode": 150
+      }
+    },
+    "126-notice-foreground-immediate": {
+      "mode": [
+        "-i"
+      ],
+      "sha256": "e61df517fd15900c5175f9ad9b9ade55adfe67d341f37ab4f7fbca2d7dddd85c",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "736574202d620a7469636b2073746f700a0a5b315d2b202053746f7070656420202020202020202020202020202020202020207469636b2073746f700a657869740a5468657265206172652073746f70706564206a6f62732e0a657869740a",
+        "returncode": 148
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "736574202d620a7469636b2073746f700a0a5b315d2b202053746f7070656420202020202020202020202020202020207469636b2073746f700d0a657869740a5468657265206172652073746f70706564206a6f62732e0a657869740a",
+        "returncode": 148
+      }
+    },
+    "127-notice-background-eof": {
+      "mode": [
+        "-i"
+      ],
+      "sha256": "cbf2c8c5258675ce54aa9c70b4ae7f0590cd1e1f7c69c463b8dccc19c1e31c76",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "7b20736c65657020312026207d20323e2f6465762f6e756c6c0a6b696c6c202d53544f502024213b20776169742024210a657869740a5468657265206172652073746f70706564206a6f62732e0a657869740a",
+        "returncode": 147
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "7b20736c65657020312026207d20323e2f6465762f6e756c6c0a6b696c6c202d53544f502024213b20776169742024210a0a5b315d2b202053746f707065642020202020202020202020202020202020736c65657020310a657869740a5468657265206172652073746f70706564206a6f62732e0a657869740a",
+        "returncode": 147
+      }
+    },
+    "128-notice-background-warning": {
+      "mode": [
+        "-i"
+      ],
+      "sha256": "cbf2c8c5258675ce54aa9c70b4ae7f0590cd1e1f7c69c463b8dccc19c1e31c76",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "7b20736c65657020312026207d20323e2f6465762f6e756c6c0a6b696c6c202d53544f502024213b20776169742024210a657869740a5468657265206172652073746f70706564206a6f62732e0a657869740a",
+        "returncode": 147
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "7b20736c65657020312026207d20323e2f6465762f6e756c6c0a6b696c6c202d53544f502024213b20776169742024210a0a5b315d2b202053746f707065642020202020202020202020202020202020736c65657020310a657869740a5468657265206172652073746f70706564206a6f62732e0a657869740a",
+        "returncode": 147
+      }
+    },
+    "129-notice-background-resume": {
+      "mode": [
+        "-i"
+      ],
+      "sha256": "cbf2c8c5258675ce54aa9c70b4ae7f0590cd1e1f7c69c463b8dccc19c1e31c76",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "7b20736c65657020312026207d20323e2f6465762f6e756c6c0a6b696c6c202d53544f502024213b20776169742024210a657869740a5468657265206172652073746f70706564206a6f62732e0a657869740a",
+        "returncode": 147
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "7b20736c65657020312026207d20323e2f6465762f6e756c6c0a6b696c6c202d53544f502024213b20776169742024210a0a5b315d2b202053746f707065642020202020202020202020202020202020736c65657020310a657869740a5468657265206172652073746f70706564206a6f62732e0a657869740a",
+        "returncode": 147
+      }
+    },
+    "130-notice-background-changed": {
+      "mode": [
+        "-i"
+      ],
+      "sha256": "749dac80249dc6aa3155b2440e7f7ccb6cf64eea8ef37d112fb14e3e90a3b984",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "5b315d2b202053746f707065642020202020202020202020202020202020202020736c65657020310a",
+        "stderr_hex": "7b20736c65657020312026207d20323e2f6465762f6e756c6c0a6b696c6c202d53544f502024213b20776169742024210a6a6f6273202d6e0a657869740a",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "7b20736c65657020312026207d20323e2f6465762f6e756c6c0a6b696c6c202d53544f502024213b20776169742024210a0a5b315d2b202053746f707065642020202020202020202020202020202020736c65657020310a6a6f6273202d6e0a657869740a",
+        "returncode": 0
+      }
+    },
+    "131-notice-background-immediate": {
+      "mode": [
+        "-i"
+      ],
+      "sha256": "8fe0e6c17f2a7823e05ec2c73fe0392838188ea745a7e3d1d29347d33f844642",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "736574202d620a7b20736c65657020312026207d20323e2f6465762f6e756c6c0a6b696c6c202d53544f502024213b20776169742024210a657869740a5468657265206172652073746f70706564206a6f62732e0a657869740a",
+        "returncode": 147
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "736574202d620a7b20736c65657020312026207d20323e2f6465762f6e756c6c0a6b696c6c202d53544f502024213b20776169742024210a0a5b315d2b202053746f707065642020202020202020202020202020202020736c65657020310d0a657869740a5468657265206172652073746f70706564206a6f62732e0a657869740a",
+        "returncode": 147
+      }
+    },
+    "132-notice-background-continued": {
+      "mode": [
+        "-i"
+      ],
+      "sha256": "cbf2c8c5258675ce54aa9c70b4ae7f0590cd1e1f7c69c463b8dccc19c1e31c76",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "7b20736c65657020312026207d20323e2f6465762f6e756c6c0a6b696c6c202d53544f502024213b20776169742024210a657869740a5468657265206172652073746f70706564206a6f62732e0a657869740a",
+        "returncode": 147
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "7b20736c65657020312026207d20323e2f6465762f6e756c6c0a6b696c6c202d53544f502024213b20776169742024210a0a5b315d2b202053746f707065642020202020202020202020202020202020736c65657020310a657869740a5468657265206172652073746f70706564206a6f62732e0a657869740a",
+        "returncode": 147
+      }
+    },
+    "133-notice-jobs-suppression": {
+      "mode": [
+        "-i"
+      ],
+      "sha256": "425146b5ccc79a7b6335e5e705eb81f3b57b00f66538c1eeeb0643dd4948d6bd",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "5b315d2b202053746f707065642020202020202020202020202020202020202020736c65657020310a",
+        "stderr_hex": "7b20736c65657020312026207d20323e2f6465762f6e756c6c0a6b696c6c202d53544f502024213b20776169742024213b206a6f62730a657869740a",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "5b315d2b202053746f707065642020202020202020202020202020202020736c65657020310a",
+        "stderr_hex": "7b20736c65657020312026207d20323e2f6465762f6e756c6c0a6b696c6c202d53544f502024213b20776169742024213b206a6f62730a0a5b315d2b202053746f707065642020202020202020202020202020202020736c65657020310a657869740a",
+        "returncode": 0
+      }
+    },
+    "148-hup-login-logout": {
+      "mode": [
+        "-il"
+      ],
+      "sha256": "73f47f180d4d3e5e7627ee0fbe1df08d19fb938ee10ed1560c47168a7e9d4871",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "6c6f676f757420310a",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "6c6f676f757420310a",
+        "returncode": 1
+      }
+    },
+    "153-hup-login-mark-previous": {
+      "mode": [
+        "-il"
+      ],
+      "sha256": "0ea50442c0596f35b2859544682a92af421b7e0a9e8ea93c37fd3e6c6ce6f4ef",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "636c6561720a",
+        "stderr_hex": "73686f7074202d73206875706f6e657869740a7b207469636b2077617463682026207d20323e2f6465762f6e756c6c0a7469636b2072656164790a7b20736c65657020312026207d20323e2f6465762f6e756c6c0a6469736f776e202d6820252d0a6c6f676f75740a",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "4855500a",
+        "stderr_hex": "73686f7074202d73206875706f6e657869740a7b207469636b2077617463682026207d20323e2f6465762f6e756c6c0a7469636b2072656164790a7b20736c65657020312026207d20323e2f6465762f6e756c6c0a6469736f776e202d6820252d0a6c6f676f75740a",
+        "returncode": 0
+      }
+    },
+    "171-disown-running-with-explicit": {
+      "mode": [],
+      "sha256": "a2a136f00fd678eeaa6de81bf4465c9b884c185dcdbe1bec0f36c317585534ca",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "703a206c696e6520353a207761726e696e673a2064656c6574696e672073746f70706564206a6f62203120776974682070726f636573732067726f75702031313332360a",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "703a206c696e6520353a207761726e696e673a2064656c6574696e672073746f70706564206a6f62203120776974682070726f636573732067726f75702031313332380a",
+        "returncode": 0
+      }
+    },
+    "182-disown-removed-bg": {
+      "mode": [],
+      "sha256": "a2a136f00fd678eeaa6de81bf4465c9b884c185dcdbe1bec0f36c317585534ca",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "703a206c696e6520353a207761726e696e673a2064656c6574696e672073746f70706564206a6f62203120776974682070726f636573732067726f75702031313333310a",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "703a206c696e6520353a207761726e696e673a2064656c6574696e672073746f70706564206a6f62203120776974682070726f636573732067726f75702031313333330a",
+        "returncode": 0
+      }
+    },
+    "186-state-stop-display": {
+      "mode": [],
+      "sha256": "0f622017c09640dd35ff75c9a872fd95b076cde8a43395dca2c7b83260807d41",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "5b315d2b202053746f707065642020202020202020202020202020202020202020736c65657020310a",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "5b315d2b202053746f707065642020202020202020202020202020202020736c65657020310a",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "187-state-continue-display": {
+      "mode": [],
+      "sha256": "557e4ee1353e6632df73960383c0077455d6fd9e88a5d2166b925b69b9321d8a",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "5b315d2b202052756e6e696e672020202020202020202020202020202020202020736c656570203120260a",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "5b315d2b202052756e6e696e672020202020202020202020202020202020736c656570203120260a",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "195-state-consume-changes": {
+      "mode": [],
+      "sha256": "f990a21d38632da9fd1536b411bf99b7cb33cdcb8951495420779df6d382fab4",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "5b315d2b202052756e6e696e672020202020202020202020202020202020736c656570203120260a",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "200-state-external-stop": {
+      "mode": [],
+      "sha256": "aec25afa15d0c23b0f374ccb1ed07a939e71496bc02957787dd838865ed9dd3b",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "5b315d2b202053746f707065642020202020202020202020202020202020736c65657020310a",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "201-state-external-resume": {
+      "mode": [],
+      "sha256": "b986a4ce2e628f9f8f8050d995062ee172916359d521ec49df5e839ca9d3deb9",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "5b315d2b202053746f707065642020202020202020202020202020202020202020736c65657020310a",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    },
+    "202-state-self-stop": {
+      "mode": [],
+      "sha256": "5fad79c982287c8686aeb6ec0ca7d200c1621d6df7b13fb8e066a58f1c1ddd9d",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "returncode": 0
+      },
+      "bash": {
+        "stdout_hex": "5b315d2b202053746f7070656420202020202020202020202020202020207469636b2073746f700a",
+        "stderr_hex": "",
+        "returncode": 0
+      }
+    }
+  },
+  "repeat": {
+    "probes_second_run_changes_from_first": {
+      "171-disown-running-with-explicit": {
+        "mode": [],
+        "sha256": "1ef3db703a5355b2d33500199d80f0e1a7035ded370dcc7b2d669bc526c6e6d2",
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout_hex": "310a300a",
+          "stderr_hex": "703a206c696e6520373a207761726e696e673a2064656c6574696e672073746f70706564206a6f62203120776974682070726f636573732067726f757020383537380a",
+          "returncode": 0
+        },
+        "bash": {
+          "stdout_hex": "310a300a",
+          "stderr_hex": "703a206c696e6520373a207761726e696e673a2064656c6574696e672073746f70706564206a6f62203120776974682070726f636573732067726f757020383538370a",
+          "returncode": 0
+        }
+      },
+      "182-disown-removed-bg": {
+        "mode": [],
+        "sha256": "481c06587843c025584d70921e62f643405bfb1ebbcff3b7f1be4fb4eae4eb55",
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout_hex": "",
+          "stderr_hex": "703a206c696e6520363a207761726e696e673a2064656c6574696e672073746f70706564206a6f62203120776974682070726f636573732067726f757020383639380a703a206c696e6520373a2062673a20252b3a206e6f2073756368206a6f620a",
+          "returncode": 1
+        },
+        "bash": {
+          "stdout_hex": "",
+          "stderr_hex": "703a206c696e6520363a207761726e696e673a2064656c6574696e672073746f70706564206a6f62203120776974682070726f636573732067726f757020383730320a703a206c696e6520373a2062673a20252b3a206e6f2073756368206a6f620a",
+          "returncode": 1
+        }
+      }
+    },
+    "min_first_run_changes_from_second": {
+      "017-fg-consume-then-wait": {
+        "mode": [],
+        "sha256": "3746792c8c419ebb1be1c195dc9dabae45cb4fe5ac5feb80917c0f4ba6803a12",
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout_hex": "736c656570202e310a",
+          "stderr_hex": "",
+          "returncode": 0
+        },
+        "bash": {
+          "stdout_hex": "736c656570202e310a",
+          "stderr_hex": "703a206c696e6520343a20776169743a20706964203130383333206973206e6f742061206368696c64206f662074686973207368656c6c0a",
+          "returncode": 127
+        }
+      },
+      "083-next-consumed-pid": {
+        "mode": [],
+        "sha256": "69ccdf173b2ff695645cf95f7acf57d8edf5f0df3733f228c5f564ef66504751",
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout_hex": "",
+          "stderr_hex": "",
+          "returncode": 0
+        },
+        "bash": {
+          "stdout_hex": "",
+          "stderr_hex": "703a206c696e6520333a20776169743a2031303934373a206e6f2073756368206a6f620a",
+          "returncode": 127
+        }
+      },
+      "131-notice-background-immediate": {
+        "mode": [
+          "-i"
+        ],
+        "sha256": "8fe0e6c17f2a7823e05ec2c73fe0392838188ea745a7e3d1d29347d33f844642",
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout_hex": "",
+          "stderr_hex": "736574202d620a7b20736c65657020312026207d20323e2f6465762f6e756c6c0a6b696c6c202d53544f502024213b20776169742024210a657869740a5468657265206172652073746f70706564206a6f62732e0a657869740a",
+          "returncode": 147
+        },
+        "bash": {
+          "stdout_hex": "",
+          "stderr_hex": "736574202d620a7b20736c65657020312026207d20323e2f6465762f6e756c6c0a6b696c6c202d53544f502024213b20776169742024210a0a5b315d2b202053746f707065642020202020202020202020202020202020736c65657020310d0a657869740a5468657265206172652073746f70706564206a6f62732e0a657869740a5b315d2b20205465726d696e617465642020202020202020202020202020736c65657020310d0a",
+          "returncode": 147
+        }
+      },
+      "153-hup-login-mark-previous": {
+        "mode": [
+          "-il"
+        ],
+        "sha256": "0ea50442c0596f35b2859544682a92af421b7e0a9e8ea93c37fd3e6c6ce6f4ef",
+        "verdict": "MATCH",
+        "rubash": {
+          "stdout_hex": "636c6561720a",
+          "stderr_hex": "73686f7074202d73206875706f6e657869740a7b207469636b2077617463682026207d20323e2f6465762f6e756c6c0a7469636b2072656164790a7b20736c65657020312026207d20323e2f6465762f6e756c6c0a6469736f776e202d6820252d0a6c6f676f75740a",
+          "returncode": 0
+        },
+        "bash": {
+          "stdout_hex": "636c6561720a",
+          "stderr_hex": "73686f7074202d73206875706f6e657869740a7b207469636b2077617463682026207d20323e2f6465762f6e756c6c0a7469636b2072656164790a7b20736c65657020312026207d20323e2f6465762f6e756c6c0a6469736f776e202d6820252d0a6c6f676f75740a",
+          "returncode": 0
+        }
+      },
+      "171-disown-running-with-explicit": {
+        "mode": [],
+        "sha256": "a2a136f00fd678eeaa6de81bf4465c9b884c185dcdbe1bec0f36c317585534ca",
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout_hex": "",
+          "stderr_hex": "703a206c696e6520353a207761726e696e673a2064656c6574696e672073746f70706564206a6f62203120776974682070726f636573732067726f75702031313034360a",
+          "returncode": 0
+        },
+        "bash": {
+          "stdout_hex": "",
+          "stderr_hex": "703a206c696e6520353a207761726e696e673a2064656c6574696e672073746f70706564206a6f62203120776974682070726f636573732067726f75702031313034380a",
+          "returncode": 0
+        }
+      },
+      "182-disown-removed-bg": {
+        "mode": [],
+        "sha256": "a2a136f00fd678eeaa6de81bf4465c9b884c185dcdbe1bec0f36c317585534ca",
+        "verdict": "DIFFERENCE",
+        "rubash": {
+          "stdout_hex": "",
+          "stderr_hex": "703a206c696e6520353a207761726e696e673a2064656c6574696e672073746f70706564206a6f62203120776974682070726f636573732067726f75702031313035310a",
+          "returncode": 0
+        },
+        "bash": {
+          "stdout_hex": "",
+          "stderr_hex": "703a206c696e6520353a207761726e696e673a2064656c6574696e672073746f70706564206a6f62203120776974682070726f636573732067726f75702031313035330a",
+          "returncode": 0
+        }
+      }
+    },
+    "min_153_separate_trials_in_order": [
+      "MATCH",
+      "MATCH",
+      "DIFFERENCE",
+      "DIFFERENCE",
+      "MATCH",
+      "DIFFERENCE",
+      "DIFFERENCE",
+      "MATCH",
+      "DIFFERENCE",
+      "DIFFERENCE",
+      "DIFFERENCE",
+      "DIFFERENCE",
+      "DIFFERENCE",
+      "DIFFERENCE",
+      "DIFFERENCE",
+      "DIFFERENCE",
+      "DIFFERENCE",
+      "MATCH",
+      "MATCH",
+      "DIFFERENCE"
+    ]
+  }
+}
