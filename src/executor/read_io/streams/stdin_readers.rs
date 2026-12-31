@@ -409,32 +409,18 @@ impl Executor {
         // redir.tests) would inherit an already-drained descriptor. Read the
         // raw OS handle byte-wise so only the consumed bytes move the offset.
         let stdin_handle = crate::fd::process_std_handle(0);
-        // read.def:570-590: a -n/-d read from a tty runs in one-char mode —
-        // a console in cooked line mode holds every keystroke until Enter —
-        // while a plain newline-terminated read stays canonical and -s only
-        // silences the echo (read.def:603-621).
-        //
-        // rubash#806: a deadline on a CONSOLE also takes the one-char path —
-        // see read_helpers::read_stdin_until for the cooked-ahead analysis
-        // (the first cooked ReadFile(1) swallowed the whole typed line into
-        // conhost's pending read state, the raw-queue gate then timed out
-        // with a one-byte record and the rest of the line orphaned into the
-        // next reader).
-        let onechar = if char_limit.is_some()
-            || delimiter != '\n'
-            || (self.read_deadline.is_some() && crate::fd::is_console_handle(stdin_handle))
-        {
-            crate::fd::enter_console_onechar_mode(stdin_handle)
-        } else if silent {
-            crate::fd::enter_console_noecho_mode(stdin_handle)
-        } else {
-            None
-        };
-        let manual_echo = onechar.is_some() && !silent;
+        let (tty_mode, manual_echo) = super::super::read_helpers::enter_stdin_read_mode(
+            stdin_handle,
+            char_limit,
+            delimiter,
+            self.read_delim_word_byte,
+            self.read_deadline.is_some(),
+            silent,
+        );
         // niubash#684: canonical-console VEOF translation state for the
         // byte loop below (see read_helpers::stdin_veof_armed).
         let veof_armed =
-            super::super::read_helpers::stdin_veof_armed(stdin_handle, onechar.is_some());
+            super::super::read_helpers::stdin_veof_armed(stdin_handle, tty_mode.is_some());
         let mut output = String::new();
         let mut decoder = StdinCharDecoder::new();
         let mut units = 0usize;
@@ -531,11 +517,11 @@ impl Executor {
             // `trim_read_input_literal`'s wave-2 pop still strips a record's
             // trailing CR afterwards (CRLF pipes are not byte-GNU end to
             // end) — see the trim layer's NOTE; cr-816 NIT-2.
-            if onechar.is_some() && delimiter == '\n' && matches!(unit, StdinUnit::Char('\r')) {
+            if tty_mode.is_some() && delimiter == '\n' && matches!(unit, StdinUnit::Char('\r')) {
                 unit = StdinUnit::Char('\n');
             }
             if manual_echo {
-                echo_stdin_unit(&onechar, &unit);
+                echo_stdin_unit(&tty_mode, &unit);
             }
             if !exact_char_limit
                 && !escaped

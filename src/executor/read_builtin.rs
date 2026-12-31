@@ -2431,7 +2431,8 @@ impl Executor {
             // nor the deferred -a failure is ever consulted. Only the
             // -u descriptor itself was validated during option parsing,
             // before this early return.
-            return self.read_timeout_zero_status(cmd, read_fd);
+            let onechar = char_limit.is_some() || delimiter != '\n';
+            return self.read_timeout_zero_status(cmd, read_fd, onechar);
         }
 
         if let Some(name) = array_name {

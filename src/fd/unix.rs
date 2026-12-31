@@ -324,6 +324,19 @@ impl Drop for ConsoleOnecharGuard {
 /// Silenced echo with canonical buffering kept — the read.def:603-621
 /// `ttfd_noecho` shape (`read -s` without -n/-d).
 pub fn enter_console_noecho_mode(h: HANDLE) -> Option<ConsoleOnecharGuard> {
+    enter_console_line_mode(h, None, true)
+}
+
+/// Bash 5.4-devel read.def: for a usable -d byte the tty can deliver
+/// the record at VEOL while retaining erase, kill and driver echo.
+pub(crate) fn enter_console_line_mode(
+    h: HANDLE,
+    eol: Option<u8>,
+    silent: bool,
+) -> Option<ConsoleOnecharGuard> {
+    if eol == Some(libc::_POSIX_VDISABLE) {
+        return None;
+    }
     if !is_console_handle(h) {
         return None;
     }
@@ -333,10 +346,15 @@ pub fn enter_console_noecho_mode(h: HANDLE) -> Option<ConsoleOnecharGuard> {
             return None;
         }
     }
-    let mut silenced = saved;
-    silenced.c_lflag &= !libc::ECHO;
+    let mut line = saved;
+    if let Some(eol) = eol {
+        line.c_cc[libc::VEOL] = eol;
+    }
+    if silent {
+        line.c_lflag &= !libc::ECHO;
+    }
     unsafe {
-        if libc::tcsetattr(h, libc::TCSADRAIN, &silenced) != 0 {
+        if libc::tcsetattr(h, libc::TCSADRAIN, &line) != 0 {
             return None;
         }
     }

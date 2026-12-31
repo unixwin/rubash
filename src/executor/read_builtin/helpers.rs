@@ -214,6 +214,7 @@ impl Executor {
         &mut self,
         cmd: &CommandNode,
         read_fd: Option<u32>,
+        onechar: bool,
     ) -> i32 {
         // GNU builtins/read.def:395-398 + lib/sh/input_avail.c: the
         // status is input_avail(fd) on the very descriptor the read
@@ -290,7 +291,7 @@ impl Executor {
         if self.read_redirect_is_regular_file(cmd, fd) {
             return 0;
         }
-        if let Some(status) = self.read_timeout_zero_poll(fd) {
+        if let Some(status) = self.read_timeout_zero_poll(fd, onechar) {
             return status;
         }
         // Command-attached redirects that never entered the fd table
@@ -315,7 +316,7 @@ impl Executor {
         if fd == 0 {
             // No table entry for fd 0: the descriptor is the process
             // stdin itself.
-            return read_timeout_zero_poll_handle(crate::fd::process_std_handle(0));
+            return read_timeout_zero_poll_handle(crate::fd::process_std_handle(0), onechar);
         }
         1
     }
@@ -323,12 +324,12 @@ impl Executor {
     /// The select()/poll() half of read_timeout_zero_status. Endpoints
     /// backed by a kernel object are polled for real: a live pipe with
     /// no data is NOT available even though the fd is open, and a
-    /// terminal reports ready only when the line discipline holds a
-    /// complete line, so pending typeahead is neither consumed nor
-    /// misjudged. Materialized text streams answer on their production
+    /// terminal reports readiness in the requested input mode.
+    /// Materialized text streams answer on their production
     /// schedule when one rides them (rubash#3945), else they are
     /// temp-file shapes — always ready.
-    pub(super) fn read_timeout_zero_poll(&self, fd: u32) -> Option<i32> {
+    fn read_timeout_zero_poll(&self, fd: u32, onechar: bool) -> Option<i32> {
+        let poll = |handle| Some(read_timeout_zero_poll_handle(handle, onechar));
         match self.fd_table.read_endpoint(fd) {
             // rubash#3945: a materialized text stream carrying a
             // production schedule stands for GNU's live pipe (rubash#1141)
@@ -343,13 +344,9 @@ impl Executor {
                         .unwrap_or(0),
                 )
             }
-            Some(FdReadEndpoint::File(file)) => Some(read_timeout_zero_poll_handle(file.handle)),
-            Some(FdReadEndpoint::CoprocStdout { fd, .. }) => {
-                Some(read_timeout_zero_poll_handle(fd.handle))
-            }
-            Some(FdReadEndpoint::InheritedProcessStdin) => Some(read_timeout_zero_poll_handle(
-                crate::fd::process_std_handle(0),
-            )),
+            Some(FdReadEndpoint::File(file)) => poll(file.handle),
+            Some(FdReadEndpoint::CoprocStdout { fd, .. }) => poll(fd.handle),
+            Some(FdReadEndpoint::InheritedProcessStdin) => poll(crate::fd::process_std_handle(0)),
             // rubash#1937: a directory endpoint's read fails at
             // once — it is as "ready" as a materialized source, and
             // the read itself reports EISDIR.
@@ -519,7 +516,14 @@ impl Executor {
 /// One zero-timeout readability poll, GNU input_avail's shape:
 /// Ready (data, EOF, HUP, or an error select() would also surface)
 /// is success; a genuinely unready descriptor is failure.
-pub(super) fn read_timeout_zero_poll_handle(handle: crate::fd::HANDLE) -> i32 {
+fn read_timeout_zero_poll_handle(handle: crate::fd::HANDLE, onechar: bool) -> i32 {
+    // Bash 5.4-devel read.def check_read_input: expose queued characters
+    // for -n/-N or -d, then restore the tty without consuming any input.
+    let _mode = if cfg!(unix) && onechar {
+        crate::fd::enter_console_onechar_mode(handle)
+    } else {
+        None
+    };
     match crate::fd::wait_readable(handle, std::time::Duration::ZERO) {
         crate::fd::ReadWait::Ready => 0,
         crate::fd::ReadWait::Timeout => 1,

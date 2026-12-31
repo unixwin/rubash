@@ -130,6 +130,23 @@ fn poll_respects_file_redirect_over_idle_tty() {
 }
 
 #[test]
+fn read_t0_character_poll_preserves_pending_input() {
+    let (rc, out) = run_pty_case(
+        r#"sleep .35; read -t 0; echo line=$?; read -t 0 -n 1; echo char=$?; read -n 1 v; echo "got=$v""#,
+        b"x",
+    );
+    assert_eq!(rc, 0);
+    assert_eq!(out, "line=1\nchar=0\ngot=x\n");
+}
+
+#[test]
+fn read_d_tty_keeps_canonical_erase() {
+    let (rc, out) = run_pty_case(r#"read -d : x && echo "$x""#, b"ab\x7fc:");
+    assert_eq!(rc, 0);
+    assert_eq!(out, "ac\n");
+}
+
+#[test]
 fn empty_editor_timeout_does_not_repaint() {
     let (rc, out, err) = capture_pty_case(
         "bind 'set enable-bracketed-paste off' 2>/dev/null; read -e -t 0.05 v; echo timeout=$?",

@@ -1213,6 +1213,42 @@ impl ConsoleLineDiscipline {
     }
 }
 
+/// Choose the same tty mode for both stdin transports. The second
+/// result requests manual echo only when the one-character guard
+/// turned off driver echo for a non-silent read.
+pub(in crate::executor) fn enter_stdin_read_mode(
+    handle: crate::fd::HANDLE,
+    char_limit: Option<usize>,
+    delimiter: char,
+    word_first_byte: Option<u8>,
+    timed: bool,
+    silent: bool,
+) -> (Option<crate::fd::ConsoleOnecharGuard>, bool) {
+    #[cfg(unix)]
+    if let (None, Some(byte)) = (char_limit, word_first_byte.filter(|&b| b != b'\n')) {
+        if let Some(guard) = crate::fd::enter_console_line_mode(handle, Some(byte), silent) {
+            return (Some(guard), false);
+        }
+    }
+    #[cfg(windows)]
+    let _ = word_first_byte;
+
+    // Counts and delimiters the tty cannot represent need one-byte
+    // reads. Keep the deadline path for ordinary console reads too:
+    // conhost's cooked read can hide the rest of the line from the
+    // next readiness check (rubash#806).
+    if char_limit.is_some() || delimiter != '\n' || (timed && crate::fd::is_console_handle(handle))
+    {
+        let guard = crate::fd::enter_console_onechar_mode(handle);
+        let manual_echo = guard.is_some() && !silent;
+        (guard, manual_echo)
+    } else if silent {
+        (crate::fd::enter_console_noecho_mode(handle), false)
+    } else {
+        (None, false)
+    }
+}
+
 // wide flat parameter list mirrors the upstream bash call shape
 #[allow(clippy::too_many_arguments)]
 pub(in crate::executor) fn read_stdin_until(
@@ -1238,46 +1274,17 @@ pub(in crate::executor) fn read_stdin_until(
     // descriptor already at EOF. Read the raw OS handle directly so the
     // shared file offset advances only by what was actually consumed.
     let stdin_handle = crate::fd::process_std_handle(0);
-    // read.def:570-590: a -n/-d read from a tty runs in one-char mode and
-    // restores the terminal when the builtin exits — a console in cooked
-    // line mode would hold every keystroke until Enter, breaking both the
-    // -n record shape and the -t deadline. The mode gate:
-    // read.def:570-590 switches the tty to one-char mode only for -n/-N
-    // counts or a non-newline delimiter; a plain newline-terminated read
-    // stays in canonical mode, and -s alone only silences the echo
-    // (read.def:603-621 ttfd_noecho).
-    //
-    // rubash#806: a deadline on a CONSOLE also takes the one-char path.
-    // The cooked line discipline and the raw input queue are two different
-    // buffers: the first cooked ReadFile(1) pulls the WHOLE typed line into
-    // conhost's pending read state (returning only its first byte), so the
-    // raw-queue readiness gate then sees an empty queue and burns the whole
-    // deadline (`read -t 3 a` + typed `hello` + Enter returned 142 with
-    // a=`h`, and the orphaned `ello\r` leaked into the NEXT read). One-char
-    // mode keeps every keystroke a raw record the gate can see, so the
-    // deadline cuts where GNU's select() would and the line stays atomic.
-    // GNU never buffers ahead here either: read.def:736 reads a -n/-d tty
-    // byte-wise through zread, and a deadline read gates per byte
-    // (read.def:659 check_read_timeout at the top of every iteration).
-    let onechar = if char_limit.is_some()
-        || delimiter != '\n'
-        || (deadline.is_some() && crate::fd::is_console_handle(stdin_handle))
-    {
-        crate::fd::enter_console_onechar_mode(stdin_handle)
-    } else if silent {
-        crate::fd::enter_console_noecho_mode(stdin_handle)
-    } else {
-        None
-    };
-    // niubash#684: canonical-console VEOF translation state for the byte
-    // loop below (see stdin_veof_armed).
-    let veof_armed = stdin_veof_armed(stdin_handle, onechar.is_some());
-    // Echo ownership follows the mode guard: on a console the onechar mode
-    // silenced the driver's echo, so a non-silent read re-emits each
-    // consumed unit itself (read.def ttfd_onechar keeps ECHO on).
-    let manual_echo = onechar.is_some() && !silent;
+    let (tty_mode, manual_echo) = enter_stdin_read_mode(
+        stdin_handle,
+        char_limit,
+        delimiter,
+        word_first_byte,
+        deadline.is_some(),
+        silent,
+    );
+    let veof_armed = stdin_veof_armed(stdin_handle, tty_mode.is_some());
     let echo_unit = |unit: &StdinUnit| {
-        if let Some(guard) = onechar.as_ref() {
+        if let Some(guard) = tty_mode.as_ref() {
             match unit {
                 StdinUnit::Char(ch) => {
                     let mut buf = [0u8; 4];
@@ -1400,7 +1407,7 @@ pub(in crate::executor) fn read_stdin_until(
         // record's trailing CR afterwards, so a CRLF pipe is NOT byte-GNU
         // end to end (`printf 'x\r\n' | read x; ${#x}` = 5 vs GNU 6) — see
         // the trim layer's NOTE below; pre-existing, cr-816 NIT-2.
-        if onechar.is_some() && delimiter == '\n' && matches!(unit, StdinUnit::Char('\r')) {
+        if tty_mode.is_some() && delimiter == '\n' && matches!(unit, StdinUnit::Char('\r')) {
             unit = StdinUnit::Char('\n');
         }
         if manual_echo {
