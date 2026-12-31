@@ -1,4 +1,5 @@
 use super::*;
+use crate::executor::redirection::redirect_path_error;
 
 /// Resolve a /dev/tcp|udp port word the way GNU netopen's getaddrinfo
 /// does: a numeric word is the port (an out-of-range numeric value is
@@ -935,7 +936,7 @@ impl Executor {
                     .push(path.clone());
                 return File::open(&path)
                     .map(crate::fd::RedirectFile::from)
-                    .map_err(|e| crate::posix_errors::path_error(target, e));
+                    .map_err(|e| redirect_path_error(target, e));
             }
         }
         // rubash#1820: a probe (consume == false) must not open a FIFO.
@@ -950,7 +951,7 @@ impl Executor {
         #[cfg(unix)]
         if !consume && redirect_path_is_fifo(&win_path) {
             if let Some(error) = redirect_fifo_access_error(&win_path, false) {
-                return Err(crate::posix_errors::path_error(target, error));
+                return Err(redirect_path_error(target, error));
             }
             return File::open("/dev/null")
                 .map(crate::fd::RedirectFile::from)
@@ -971,7 +972,7 @@ impl Executor {
                 crate::winuxcmd_fifo::fifo_wait_interrupted(&self.shell_state.env_vars)
             })
             .map(crate::fd::RedirectFile::from)
-            .map_err(|e| crate::posix_errors::path_error(target, e));
+            .map_err(|e| redirect_path_error(target, e));
         }
         // rubash#3268: the plain-filesystem fallthrough opens the
         // target IN THE SHELL PROCESS through the joined session-cwd
@@ -990,13 +991,13 @@ impl Executor {
                 if let Some(result) = self.open_input_redirect_via_anchor(&fs_operand, consume) {
                     return result
                         .map(crate::fd::RedirectFile::from)
-                        .map_err(|e| crate::posix_errors::path_error(target, e));
+                        .map_err(|e| redirect_path_error(target, e));
                 }
             }
         }
         open_redirect_input_file(&win_path)
             .map(crate::fd::RedirectFile::from)
-            .map_err(|e| crate::posix_errors::path_error(target, e))
+            .map_err(|e| redirect_path_error(target, e))
     }
 }
 

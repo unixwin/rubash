@@ -13,6 +13,7 @@ use heredoc::*;
 use super::*;
 use crate::executor::fd_table::FdEntry;
 use crate::executor::markers::STORAGE_WORD_PREFIX;
+use crate::executor::redirection::redirect_path_error;
 
 impl Executor {
     pub(crate) fn with_command_input_redirects<T: Default>(
@@ -1548,7 +1549,7 @@ impl Executor {
             // description (redir.c r_input_output), otherwise O_RDONLY.
             if redirect.kind == crate::parser::RedirectKind::ReadWrite {
                 self.set_fd_readwrite_file(fd, &target, true)
-                    .map_err(|e| crate::posix_errors::path_error(&target, e))?;
+                    .map_err(|e| redirect_path_error(&target, e))?;
             } else if crate::special_paths::is_zero_device(&target)
                 || crate::special_paths::is_full_device(&target)
             {
@@ -1626,12 +1627,12 @@ impl Executor {
                     let file = crate::winuxcmd_fifo::open_winuxcmd_fifo_read(&path, &|| {
                         crate::winuxcmd_fifo::fifo_wait_interrupted(&self.shell_state.env_vars)
                     })
-                    .map_err(|error| crate::posix_errors::path_error(&target, error))?;
+                    .map_err(|error| redirect_path_error(&target, error))?;
                     self.set_fd_input_file(fd, FileFd::from_file(file, path), true);
                     continue;
                 }
-                let file = FileFd::open_read(path)
-                    .map_err(|error| crate::posix_errors::path_error(&target, error))?;
+                let file =
+                    FileFd::open_read(path).map_err(|error| redirect_path_error(&target, error))?;
                 self.set_fd_input_file(fd, file, true);
             }
         }

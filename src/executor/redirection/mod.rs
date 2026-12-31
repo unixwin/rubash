@@ -23,6 +23,21 @@ use buffered_output::{
 
 use super::*;
 
+/// Format only the diagnostic. The raw operand still drives the open and
+/// platform-specific errno classification (redir.c redirection_error).
+pub(in crate::executor) fn redirect_path_error(target: &str, err: io::Error) -> io::Error {
+    match crate::builtins::quoting::quote_multiline(target) {
+        Some(name) => io::Error::new(
+            err.kind(),
+            format!(
+                "{name}: {}",
+                crate::posix_errors::path_strerror(target, &err)
+            ),
+        ),
+        None => crate::posix_errors::path_error(target, err),
+    }
+}
+
 /// How a redirect-list rejection classifies, decided by the walker and
 /// consumed by the dispatch sites (rubash#535).
 /// rubash#1930: mask the parts of a RAW redirect target the nounset
@@ -1572,10 +1587,16 @@ impl Executor {
             {
                 return false;
             }
-            let head = format!("{}: ", target.strip_prefix('&').unwrap_or(&target));
+            let target = target.strip_prefix('&').unwrap_or(&target);
+            let quoted = crate::builtins::quoting::quote_multiline(target);
             std::str::from_utf8(message).is_ok_and(|text| {
-                text.strip_prefix(prefix)
-                    .is_some_and(|rest| rest.starts_with(&head))
+                text.strip_prefix(prefix).is_some_and(|rest| {
+                    let matches_name = |name: &str| {
+                        rest.strip_prefix(name)
+                            .is_some_and(|tail| tail.starts_with(": "))
+                    };
+                    matches_name(target) || quoted.as_deref().is_some_and(matches_name)
+                })
             })
         });
         if by_target.is_some() {

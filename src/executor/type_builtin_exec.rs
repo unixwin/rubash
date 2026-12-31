@@ -151,6 +151,8 @@ impl Executor {
             if !found {
                 status = 1;
                 if mode == TypeDescribeMode::Verbose {
+                    let quoted = crate::builtins::quoting::quote_multiline(name);
+                    let name = quoted.as_deref().unwrap_or(name);
                     diag.free(format_args!("{name}: not found"));
                 }
             }

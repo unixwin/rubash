@@ -157,7 +157,7 @@ impl Executor {
                         crate::parser::RedirectKind::Append
                         | crate::parser::RedirectKind::CombinedAppend => {
                             self.open_append_target_for(Some(redirect), &target)
-                                .map_err(|e| crate::posix_errors::path_error(&target, e))?;
+                                .map_err(|e| redirect_path_error(&target, e))?;
                         }
                         crate::parser::RedirectKind::Output
                         | crate::parser::RedirectKind::ClobberOutput
@@ -198,7 +198,7 @@ impl Executor {
                         self.set_fd_input_bytes(fd, Vec::new(), true);
                     }
                     self.set_fd_readwrite_file(fd, &target, true)
-                        .map_err(|e| crate::posix_errors::path_error(&target, e))?;
+                        .map_err(|e| redirect_path_error(&target, e))?;
                     // An earlier `>&-` in this list no longer holds.
                     self.shell_state.env_vars.remove(&fd_closed_key(fd));
                 }
@@ -316,7 +316,7 @@ impl Executor {
                                 None => self.set_fd_output_file(1, path.to_string(), false, false),
                             }
                         }
-                        .map_err(|error| crate::posix_errors::path_error(path, error))?;
+                        .map_err(|error| redirect_path_error(path, error))?;
                         self.save_compound_output_fd(saved, 2)?;
                         self.share_fd_output_file(1, 2, path, false);
                     }
@@ -373,7 +373,7 @@ impl Executor {
                         }
                         None => self.set_fd_output_file(1, target.clone(), false, append),
                     }
-                    .map_err(|error| crate::posix_errors::path_error(&target, error))?;
+                    .map_err(|error| redirect_path_error(&target, error))?;
                     self.share_fd_output_file(1, 2, &target, false);
                 }
                 // Output | Append | ClobberOutput
@@ -552,7 +552,7 @@ impl Executor {
                         }
                         None => self.set_fd_output_file(fd, target.clone(), fd >= 10, append),
                     }
-                    .map_err(|error| crate::posix_errors::path_error(&target, error))?;
+                    .map_err(|error| redirect_path_error(&target, error))?;
                 }
             }
         }

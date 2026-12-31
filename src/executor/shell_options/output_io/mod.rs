@@ -2,6 +2,7 @@ mod append_and_write;
 mod stdio_and_endpoint;
 
 use super::*;
+use crate::executor::redirection::redirect_path_error;
 
 impl Executor {
     /// rubash#1312: measured GNU rule (glibc bash 5.3.20 oracle, script
@@ -350,7 +351,7 @@ impl Executor {
                 crate::winuxcmd_fifo::fifo_wait_interrupted(&self.shell_state.env_vars)
             })
             .map(crate::fd::RedirectFile::from)
-            .map_err(|e| crate::posix_errors::path_error(&target, e));
+            .map_err(|e| redirect_path_error(&target, e));
         }
         if crate::executor::execution_misc::is_dos_device_path(&path) {
             // niubash#519 family: GNU redir_open's single open() succeeds
@@ -364,7 +365,7 @@ impl Executor {
                 .write(true)
                 .open(path)
                 .map(crate::fd::RedirectFile::from)
-                .map_err(|e| crate::posix_errors::path_error(&target, e));
+                .map_err(|e| redirect_path_error(&target, e));
         }
         // rubash#3268/#3286: the plain create is a shell-process
         // redirect open — same anchor rule as the input face for a
@@ -389,13 +390,13 @@ impl Executor {
                 ) {
                     return result
                         .map(crate::fd::RedirectFile::from)
-                        .map_err(|e| crate::posix_errors::path_error(&target, e));
+                        .map_err(|e| redirect_path_error(&target, e));
                 }
             }
         }
         File::create(path)
             .map(crate::fd::RedirectFile::from)
-            .map_err(|e| crate::posix_errors::path_error(&target, e))
+            .map_err(|e| redirect_path_error(&target, e))
     }
 
     /// [`Self::create_redirect_output_prepared`] with the redirect
@@ -465,7 +466,7 @@ impl Executor {
             });
             if redirect_path_is_fifo(&path) {
                 if let Some(error) = redirect_fifo_access_error(&path, true) {
-                    return Err(crate::posix_errors::path_error(target, error));
+                    return Err(redirect_path_error(target, error));
                 }
                 return Ok(None);
             }
@@ -478,7 +479,7 @@ impl Executor {
         if let Some(verdict) = crate::executor::shell_options::output_fifo_validation_via_anchor(
             self, redirect, target,
         ) {
-            verdict.map_err(|e| crate::posix_errors::path_error(target, e))?;
+            verdict.map_err(|e| redirect_path_error(target, e))?;
             return Ok(None);
         }
         let file = self.create_redirect_output_for(redirect, target, clobber)?;

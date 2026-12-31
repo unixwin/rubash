@@ -433,7 +433,7 @@ impl Executor {
                         match crate::executor::shell_options::redirect_fifo_access_error(
                             &path, true,
                         ) {
-                            Some(error) => Err(crate::posix_errors::path_error(&target, error)),
+                            Some(error) => Err(redirect_path_error(&target, error)),
                             None => Ok(()),
                         },
                     )
@@ -500,7 +500,7 @@ impl Executor {
                         // real append does.
                         self.open_append_target_for(Some(redirect), &target)
                             .map(Some)
-                            .map_err(|e| crate::posix_errors::path_error(&target, e))
+                            .map_err(|e| redirect_path_error(&target, e))
                     }
                     None => self
                         .create_redirect_output_for(Some(redirect), &target, redirect.clobber)

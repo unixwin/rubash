@@ -1,6 +1,7 @@
 mod net_and_stdio;
 
 use super::*;
+use crate::executor::redirection::redirect_path_error;
 
 impl Executor {
     /// GNU redir.c do_redirection_internal, r_duplicating_input /
@@ -581,7 +582,7 @@ impl Executor {
                                     }
                                     Ok(())
                                 }
-                                Err(error) => Err(crate::posix_errors::path_error(&target, error)),
+                                Err(error) => Err(redirect_path_error(&target, error)),
                             }
                         }
                     }

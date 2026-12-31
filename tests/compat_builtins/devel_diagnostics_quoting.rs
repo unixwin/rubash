@@ -35,3 +35,36 @@ fn break_lists_select_outside_a_loop() {
 fn select_eof_newline_follows_the_menu() {
     check("select x in a; do :; done </dev/null", "", "1) a\n#? \n", 1);
 }
+
+#[test]
+fn multiline_type_and_redirect_errors() {
+    check(
+        r"type $'a\nb'; : < $'a\nb'",
+        "",
+        "p: line 1: type: $'a\\nb': not found\np: line 1: $'a\\nb': No such file or directory\n",
+        1,
+    );
+    check(
+        r"{ :; } 2>&1 < $'a\nb/missing'",
+        "p: line 1: $'a\\nb/missing': No such file or directory\n",
+        "",
+        1,
+    );
+    check(
+        r": 2>&1 > $'a\nb/missing'",
+        "p: line 1: $'a\\nb/missing': No such file or directory\n",
+        "",
+        1,
+    );
+}
+
+#[test]
+fn hash_quotes_only_nonprinting_targets() {
+    check(r"hash -p $'a\nb' z; hash -t z", "$'a\\nb'\n", "", 0);
+    check(
+        r"hash -p $'a\tb' z; hash -p 'a b' y; hash -t z y",
+        "z\t$'a\\tb'\ny\ta b\n",
+        "",
+        0,
+    );
+}

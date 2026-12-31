@@ -566,7 +566,7 @@ impl Executor {
             format!(
                 "{}{}",
                 self.compound_redirect_error_prefix(cmd),
-                crate::posix_errors::path_error(&target, error)
+                redirect_path_error(&target, error)
             )
         })
     }

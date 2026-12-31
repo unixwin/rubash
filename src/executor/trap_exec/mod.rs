@@ -3,6 +3,7 @@ mod eval;
 mod fd_walk;
 
 use super::*;
+use crate::executor::redirection::redirect_path_error;
 
 pub(super) enum ShellWriterKind<'a> {
     ProcessSubstitution,
@@ -945,7 +946,7 @@ impl Executor {
                     anchor_file = Some(
                         result
                             .map(|file| FileFd::from_file(file, path.clone()))
-                            .map_err(|e| crate::posix_errors::path_error(&target, e))?,
+                            .map_err(|e| redirect_path_error(&target, e))?,
                     );
                 }
             }
@@ -973,13 +974,13 @@ impl Executor {
                 })
                 .map(crate::fd::RedirectFile::from)
                 .map(|file| FileFd::from_redirect_file(file, path.clone()))
-                .map_err(|e| crate::posix_errors::path_error(&target, e))?,
+                .map_err(|e| redirect_path_error(&target, e))?,
             );
         }
         let file = match anchor_file {
             Some(file) => file,
             None => FileFd::open_write(path, append, false)
-                .map_err(|e| crate::posix_errors::path_error(&target, e))?,
+                .map_err(|e| redirect_path_error(&target, e))?,
         };
         self.fd_table
             .open_output(fd, FdWriteEndpoint::File(file), dynamic);

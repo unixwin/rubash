@@ -186,6 +186,11 @@ where
                         // .exe probe suffix — same display rule as the
                         // describe faces.
                         let target = crate::executor::path::drop_exe_probe_suffix(name, target);
+                        let target = if crate::executor::ansic_shouldquote(&target) {
+                            crate::executor::ansic_quote(&target)
+                        } else {
+                            target
+                        };
                         if reusable {
                             writeln!(stdout, "builtin hash -p {target} {name}")?;
                         } else {

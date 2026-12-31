@@ -1,4 +1,5 @@
 use super::*;
+use crate::executor::redirection::redirect_path_error;
 
 /// True when `path` names an existing FIFO. A FIFO open carries
 /// rendezvous semantics — a blocking open returns only when the peer
@@ -110,7 +111,7 @@ pub(in crate::executor) fn output_fifo_validation_via_anchor(
         }
         executor
             .output_fifo_probe_via_anchor(&fs_operand)
-            .map(|verdict| verdict.map_err(|e| crate::posix_errors::path_error(target, e)))
+            .map(|verdict| verdict.map_err(|e| redirect_path_error(target, e)))
     }
     #[cfg(not(unix))]
     {
@@ -210,7 +211,7 @@ pub(in crate::executor) fn probe_output_redirect_file(
             });
             if redirect_path_is_fifo(&path) {
                 if let Some(error) = redirect_fifo_access_error(&path, true) {
-                    return Err(crate::posix_errors::path_error(target, error));
+                    return Err(redirect_path_error(target, error));
                 }
                 return Ok(None);
             }
@@ -283,7 +284,7 @@ pub(in crate::executor) fn probe_output_redirect_append_file(
             });
             if redirect_path_is_fifo(&path) {
                 if let Some(error) = redirect_fifo_access_error(&path, true) {
-                    return Err(crate::posix_errors::path_error(target, error));
+                    return Err(redirect_path_error(target, error));
                 }
                 return Ok(None);
             }
@@ -304,7 +305,7 @@ pub(in crate::executor) fn probe_output_redirect_append_file(
     executor
         .open_append_target_for(redirect, target)
         .map(Some)
-        .map_err(|e| crate::posix_errors::path_error(target, e))
+        .map_err(|e| redirect_path_error(target, e))
 }
 
 /// Feed a spawned child's stdin pipe with the shell's virtual-stdin

@@ -952,11 +952,7 @@ impl Executor {
                     }
                 };
                 if let Err(error) = probe_verdict {
-                    // posix_errors::path_error already renders the
-                    // `{target}: {errno text}` shape — pass it through
-                    // like the Input probe below instead of prefixing the
-                    // target a second time (rubash#1237).
-                    let message = crate::posix_errors::path_error(&target, error);
+                    let message = redirect_path_error(&target, error);
                     let text = crate::posix_errors::message(&message);
                     return self
                         .reject_redirect_at(cmd, index, &text)
@@ -1033,10 +1029,7 @@ impl Executor {
                     );
                 }
                 if let Err(error) = probe_verdict {
-                    // posix_errors::path_error already renders the
-                    // `{target}: {errno text}` shape (same convention the
-                    // ReadWrite probe above consumes).
-                    let message = crate::posix_errors::path_error(&target, error);
+                    let message = redirect_path_error(&target, error);
                     let text = crate::posix_errors::message(&message);
                     return self
                         .reject_redirect_at(cmd, index, &text)
