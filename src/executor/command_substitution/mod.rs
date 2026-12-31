@@ -1719,7 +1719,7 @@ impl Executor {
             inside_assignment_rhs: Cell::new(false),
             background_children: HashMap::new(),
             subshell_process_saves: Vec::new(),
-            disowned_children: Vec::new(),
+            disowned_exits: Default::default(),
             procsub_feed_handles: Vec::new(),
             procsub_stream_children: HashMap::new(),
             forked_procsub_children: Default::default(),

@@ -1,4 +1,9 @@
 use super::*;
+#[cfg(unix)]
+use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::Ordering;
+#[cfg(unix)]
+use std::sync::Arc;
 
 impl Executor {
     pub(in crate::executor) fn execute_disown(
@@ -315,36 +320,27 @@ impl Executor {
         Ok(())
     }
 
-    /// Drop the runtime handle of a disowned child but remember its pid:
-    /// GNU delete_job (jobs.c:1486) frees only the job slot, and waitchld
-    /// (jobs.c:4057) keeps reaping the child because it waits for any pid.
+    /// Drop the runtime handle of a disowned child but keep reaping it: GNU
+    /// delete_job (jobs.c:1486) frees only the job slot, and the SIGCHLD
+    /// handler (jobs.c:4035) still collects the child whenever it exits, even
+    /// while the shell is blocked. A thread waiting for this one pid does the
+    /// same without interrupting the shell's own system calls.
     fn release_disowned_child(&mut self, pid: u32) {
-        if self.background_children.remove(&pid).is_some() && cfg!(unix) {
-            self.disowned_children.push(pid);
+        if self.background_children.remove(&pid).is_some() {
+            #[cfg(unix)]
+            reap_when_exited(pid, self.disowned_exits.clone());
         }
     }
 
-    /// Reap disowned children that have exited, so `kill -0` stops finding
-    /// them. No job or status is recorded (jobs.c:4170 find_process misses),
-    /// but the SIGCHLD trap still runs (jobs.c:4240-4271 children_exited).
-    pub(in crate::executor) fn reap_disowned_children(&mut self) -> Result<(), ExecuteError> {
-        #[cfg(unix)]
-        if !self.disowned_children.is_empty() {
-            let mut exited = 0;
-            self.disowned_children.retain(|&pid| {
-                let mut status = 0;
-                // SAFETY: a non-blocking waitpid on one direct child of this
-                // shell; the status word is a stack local.
-                let reaped =
-                    unsafe { libc::waitpid(pid as libc::pid_t, &mut status, libc::WNOHANG) };
-                exited += usize::from(reaped > 0);
-                let gone = reaped < 0
-                    && std::io::Error::last_os_error().raw_os_error() == Some(libc::ECHILD);
-                reaped <= 0 && !gone
-            });
-            for _ in 0..exited {
-                self.run_sigchld_trap_for_reaped_child()?;
-            }
+    /// Run the SIGCHLD trap for the disowned children reaped since the last
+    /// call. No job or status is recorded (jobs.c:4170 find_process misses),
+    /// but the trap still runs (jobs.c:4240-4271 children_exited).
+    pub(in crate::executor) fn run_disowned_exit_traps(&mut self) -> Result<(), ExecuteError> {
+        if self.disowned_exits.load(Ordering::Relaxed) == 0 {
+            return Ok(());
+        }
+        for _ in 0..self.disowned_exits.swap(0, Ordering::Relaxed) {
+            self.run_sigchld_trap_for_reaped_child()?;
         }
         Ok(())
     }
@@ -368,5 +364,31 @@ impl Executor {
                 .entry(p)
                 .or_insert(0);
         }
+    }
+}
+
+/// Wait for one direct child on a helper thread and count its exit. The
+/// thread starts with every signal blocked, so it never takes one that is
+/// meant for the shell. If no thread can be started the child stays unreaped
+/// until the shell exits.
+#[cfg(unix)]
+fn reap_when_exited(pid: u32, exits: Arc<AtomicUsize>) {
+    // SAFETY: both sets are initialized before use, and the caller's mask is
+    // restored right after the thread has inherited the full one.
+    unsafe {
+        let mut all: libc::sigset_t = std::mem::zeroed();
+        let mut saved: libc::sigset_t = std::mem::zeroed();
+        libc::sigfillset(&mut all);
+        libc::pthread_sigmask(libc::SIG_SETMASK, &all, &mut saved);
+        let _ = std::thread::Builder::new()
+            .name("disown-reaper".into())
+            .stack_size(64 * 1024)
+            .spawn(move || {
+                let mut status = 0;
+                if libc::waitpid(pid as libc::pid_t, &mut status, 0) > 0 {
+                    exits.fetch_add(1, Ordering::Relaxed);
+                }
+            });
+        libc::pthread_sigmask(libc::SIG_SETMASK, &saved, std::ptr::null_mut());
     }
 }

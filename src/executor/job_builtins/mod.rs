@@ -1655,7 +1655,7 @@ impl Executor {
         force_observe: bool,
         wait_gate: bool,
     ) -> Result<(), ExecuteError> {
-        self.reap_disowned_children()?;
+        self.run_disowned_exit_traps()?;
         // part_036 (jobs.c waitchld lag): a reap becomes VISIBLE in the
         // job table only at a GNU observation point — the shell blocked
         // in wait() for a foreground process (wait_for's waitchld,

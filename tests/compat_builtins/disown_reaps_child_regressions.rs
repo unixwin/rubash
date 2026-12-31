@@ -46,3 +46,66 @@ fn a_disowned_child_still_fires_the_chld_trap() {
         i=0; until [ -z \"$(trap -p CHLD)\" ] || [ $SECONDS -gt 8 ]; do i=$((i+1)); done; echo end";
     assert_eq!(stdout_of(script), "CHLD\nend\n");
 }
+
+/// Runs `script` (which prints the pid of its disowned job and then blocks
+/// for six seconds) and reports whether the job leaves the process table,
+/// with no zombie child left beside it, while the shell is still blocked.
+#[cfg(target_os = "linux")]
+fn is_reaped_while_blocked(script: &str) -> bool {
+    use std::io::{BufRead, BufReader};
+    use std::process::Stdio;
+    use std::time::{Duration, Instant};
+
+    let mut shell = Command::new(env!("CARGO_BIN_EXE_rubash"))
+        .args(["-c", script])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("run rubash");
+    let mut line = String::new();
+    BufReader::new(shell.stdout.take().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    let job: u32 = line.trim().parse().expect("a pid");
+    // /proc/PID/stat: pid (comm) state ppid ...
+    let zombie_child = |stat: String| {
+        let mut fields = stat.rsplit(") ").next().unwrap_or("").split(' ');
+        fields.next() == Some("Z") && fields.next() == Some(&shell.id().to_string())
+    };
+    let start = Instant::now();
+    let mut reaped = false;
+    while !reaped && start.elapsed() < Duration::from_secs(4) {
+        std::thread::sleep(Duration::from_millis(50));
+        reaped = !std::path::Path::new(&format!("/proc/{job}")).exists()
+            && !std::fs::read_dir("/proc")
+                .unwrap()
+                .flatten()
+                .filter_map(|entry| std::fs::read_to_string(entry.path().join("stat")).ok())
+                .any(zombie_child);
+    }
+    let _ = shell.kill();
+    let _ = shell.wait();
+    reaped
+}
+
+/// GNU reaps from its SIGCHLD handler (jobs.c:4035), not between commands.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_disowned_child_is_reaped_while_the_shell_is_blocked() {
+    std::thread::scope(|scope| {
+        for job in ["sleep 0.2 &", "sleep 0.1 | sleep 0.2 &"] {
+            for disown in ["disown", "disown -a", "disown %1"] {
+                for blocker in [
+                    "sleep 6; :",
+                    "sleep 6 & wait; :",
+                    "( sleep 6; : ); :",
+                    "x=$(sleep 6); :",
+                    "sleep 6 | cat; :",
+                ] {
+                    let script = format!("{job} {disown}; echo $!; {blocker}");
+                    scope.spawn(move || assert!(is_reaped_while_blocked(&script), "{script}"));
+                }
+            }
+        }
+    });
+}
