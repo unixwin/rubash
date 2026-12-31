@@ -514,7 +514,13 @@ impl Executor {
         // __RUBASH_TOP_LEVEL_NAME, which also gates the bashdb source-path
         // bridges in public_accessors.rs (bashdb-generated rebinds
         // BASH_ARGV0 to the debugged script, a legitimate assign).
-        if result && base == "BASH_ARGV0" {
+        // assign_in_env (variables.c:3536) creates a separate plain
+        // cell. Like a local or post-unset cell it has no assign hook.
+        if result
+            && base == "BASH_ARGV0"
+            && !self.dynamic_bind_targets_plain_cell(base)
+            && !is_marked_var(&self.shell_state.env_vars, UNSET_DYNAMIC_VARS, base)
+        {
             if let Some(value) = self.shell_state.env_vars.get("BASH_ARGV0").cloned() {
                 self.set_env("__RUBASH_ARGV0_AFTER_UNSET", &value);
             }

@@ -409,6 +409,7 @@ impl Clone for ShellState {
             array_splice_budget: self.array_splice_budget.clone(),
             invocation_interactive: self.invocation_interactive,
             invocation_login: self.invocation_login,
+            invocation_command: self.invocation_command,
             forced_interactive: self.forced_interactive,
             history_comment_char_armed: self.history_comment_char_armed,
             aliases: self.aliases.clone(),

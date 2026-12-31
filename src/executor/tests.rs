@@ -68,6 +68,27 @@ mod unit_tests {
     }
 
     #[test]
+    fn argv0_shadow_does_not_change_dollar_zero() {
+        let mut executor = Executor::new();
+        executor.set_argv0_identity("engine");
+        let assignments = vec![("BASH_ARGV0".into(), "temp".into())];
+        let (saved, failed) = executor.apply_temporary_assignments(&assignments, None, &[]);
+        assert!(!failed);
+        assert_eq!(executor.get_env("BASH_ARGV0"), Some("temp"));
+        assert_eq!(executor.script_name_value(), "engine");
+        executor.restore_temporary_assignments(saved);
+        assert_eq!(executor.script_name_value(), "engine");
+
+        executor
+            .execute_ast(&parse(&tokenize(
+                "BASH_ARGV0=real; unset BASH_ARGV0; BASH_ARGV0=plain",
+            )))
+            .unwrap();
+        assert_eq!(executor.get_env("BASH_ARGV0"), Some("plain"));
+        assert_eq!(executor.script_name_value(), "real");
+    }
+
+    #[test]
     fn assignment_trace_memo_is_empty_without_xtrace() {
         let mut executor = Executor::new();
         executor
@@ -989,9 +1010,17 @@ mod dollar_flags_tests {
 
     #[test]
     fn dollar_flags_c_mode_appends_c_only() {
-        // `bash -c` — BASH_EXECUTION_STRING present, no stdin marker: hBc.
         let mut executor = Executor::new();
-        executor.set_env("BASH_EXECUTION_STRING", "echo hi");
+        executor.set_env("BASH_EXECUTION_STRING", "inherited");
+        assert_eq!(executor.shell_option_flags(), "hB");
+        let invocation =
+            crate::invocation::ShellInvocation::parse(&["-c".into(), "echo hi".into()]).unwrap();
+        invocation
+            .apply_to_executor_before_startup(&mut executor)
+            .unwrap();
+        assert_eq!(executor.get_env("BASH_EXECUTION_STRING"), Some("echo hi"));
+        assert_eq!(executor.shell_option_flags(), "hBc");
+        executor.remove_env("BASH_EXECUTION_STRING");
         assert_eq!(executor.shell_option_flags(), "hBc");
     }
 
@@ -1002,7 +1031,7 @@ mod dollar_flags_tests {
         // tracked as a separate follow-up), c stays after the table.
         let mut executor = Executor::new();
         executor.set_env("__RUBASH_INTERACTIVE", "1");
-        executor.set_env("BASH_EXECUTION_STRING", "echo hi");
+        executor.set_env("__RUBASH_IS_C", "1");
         let flags = executor.shell_option_flags();
         assert_eq!(flags, "hiBc");
         assert!(flags.find('i').unwrap() < flags.find('B').unwrap());

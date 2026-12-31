@@ -1036,6 +1036,7 @@ impl Executor {
             "__RUBASH_LOGIN_SHELL" => {
                 self.shell_state.invocation_login = value == "1";
             }
+            "__RUBASH_IS_C" => self.shell_state.invocation_command = value == "1",
             _ => {}
         }
         if is_valid_process_env(name, &value) {
@@ -1205,6 +1206,7 @@ impl Executor {
                 self.shell_state.forced_interactive = false;
             }
             "__RUBASH_LOGIN_SHELL" => self.shell_state.invocation_login = false,
+            "__RUBASH_IS_C" => self.shell_state.invocation_command = false,
             "__RUBASH_SCRIPT_NAME" => self.shell_state.script_name_from_argv0 = false,
             _ => {}
         }
@@ -1664,6 +1666,7 @@ impl Executor {
         // change_flag state the old table carried is gone with the
         // table, exactly like the invocation bit itself).
         self.shell_state.forced_interactive = self.shell_state.invocation_interactive;
+        self.shell_state.invocation_command = self.get_env("__RUBASH_IS_C") == Some("1");
         self.shell_state.invocation_login = self
             .shell_state
             .env_vars

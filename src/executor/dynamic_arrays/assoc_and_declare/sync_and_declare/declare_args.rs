@@ -27,8 +27,14 @@ impl Executor {
         next_srandom_from_state(&self.shell_state.random_state)
     }
 
-    pub(in crate::executor) fn script_name_value(&self) -> String {
-        script_name_value_from_env(&self.shell_state.env_vars)
+    pub(crate) fn script_name_value(&self) -> String {
+        // variables.c:1520-1545: only the dynamic BASH_ARGV0 cell mirrors
+        // dollar_vars[0]. A local, temporary or post-unset variable with
+        // the same spelling has an independent value.
+        let vars = &self.shell_state.env_vars;
+        let dynamic = !is_marked_var(vars, UNSET_DYNAMIC_VARS, "BASH_ARGV0")
+            && !self.dynamic_name_shadowed("BASH_ARGV0");
+        script_name_value_from_env(vars, dynamic)
     }
 
     pub(in crate::executor) fn groups_words(&self) -> Vec<String> {

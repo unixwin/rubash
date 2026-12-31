@@ -61,7 +61,7 @@ impl ArithDynamicContext {
             "HISTCMD" => Some(self.histcmd.to_string()),
             // variables.c:1526 get_bash_argv0 returns dollar_vars[0]; the
             // script-name chain below is rubash's dollar_vars[0] model.
-            "BASH_ARGV0" => Some(script_name_value_from_env(env_vars)),
+            "BASH_ARGV0" => Some(script_name_value_from_env(env_vars, true)),
             // GNU FUNCNAME carries att_invisible and reads unset at
             // function depth 0 (variables.c:1812 make_funcname_visible);
             // the dynamic snapshot omitted it there — funcname_top is None.
@@ -165,9 +165,11 @@ impl ArithDynamicContext {
 /// context can resolve BASH_ARGV0 without an Executor handle.
 pub(in crate::executor) fn script_name_value_from_env<S: BuildHasher>(
     env_vars: &HashMap<String, String, S>,
+    argv0_is_dynamic: bool,
 ) -> String {
     env_vars
         .get("BASH_ARGV0")
+        .filter(|_| argv0_is_dynamic)
         .or_else(|| env_vars.get("__RUBASH_ARGV0_AFTER_UNSET"))
         .or_else(|| env_vars.get("__RUBASH_TOP_LEVEL_NAME"))
         .or_else(|| env_vars.get("__RUBASH_SCRIPT_NAME"))

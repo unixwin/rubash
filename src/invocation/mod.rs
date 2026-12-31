@@ -500,7 +500,14 @@ impl ShellInvocation {
         if self.posix {
             executor.set_shell_option("posix", true);
         }
-        if let Some(name) = &self.command_name {
+        if let Some(script) = &self.script {
+            // shell.c:717-726 temporarily exposes the file operand as
+            // $0 to startup files. There is no script main frame yet.
+            executor.set_env(
+                "BASH_ARGV0",
+                &crate::executor::substitution_metadata::entry_encode_value_text(script),
+            );
+        } else if let Some(name) = &self.command_name {
             // GNU shell.c:523-528: the operand after the -c command string
             // becomes dollar_vars[0]; BASH_ARGV0 mirrors it (variables.c).
             // Hosts like niu pre-seed BASH_ARGV0 with their own name, so the
@@ -543,8 +550,15 @@ impl ShellInvocation {
                 }
             }
         }
-        if self.command.is_some() {
+        if let Some(command) = &self.command {
+            // GNU variables.c:638-639 binds the actual command before
+            // shell.c:722 runs startup files. They may change or unset
+            // this variable without changing the pending command.
             executor.set_env("__RUBASH_IS_C", "1");
+            executor.set_env(
+                "BASH_EXECUTION_STRING",
+                &crate::executor::substitution_metadata::entry_encode_value_text(command),
+            );
         }
         if self.read_stdin {
             // rubash#591: flags.c:294-306 which_set_flags shows `s` in `$-`
@@ -589,8 +603,24 @@ impl ShellInvocation {
         Ok(())
     }
 
-    /// Activate invocation restrictions after the host finishes startup files.
+    /// Enter the script, if any, and activate restrictions after startup.
     pub fn finish_startup(&self, executor: &mut Executor) {
+        if let Some(script) = &self.script {
+            // shell.c:1613-1614 rebinds dollar_vars[0] on file entry
+            // only. An unset BASH_ARGV0 has lost its dynamic getter, so
+            // preserve any ordinary variable created in its place.
+            executor.set_env("__RUBASH_SCRIPT_NAME", script);
+            executor.remove_env("__RUBASH_ARGV0_AFTER_UNSET");
+            if !executor
+                .env_vars_table()
+                .is_marked(crate::executor::UNSET_DYNAMIC_VARS, "BASH_ARGV0")
+            {
+                executor.set_env(
+                    "BASH_ARGV0",
+                    &crate::executor::substitution_metadata::entry_encode_value_text(script),
+                );
+            }
+        }
         if self.restricted {
             executor.set_shell_option("restricted", true);
         }

@@ -731,13 +731,7 @@ impl Executor {
         }
         // flags.c:304-307 which_set_flags appends the invocation-only letters
         // after the option table, in this order.
-        // Bash exposes `c` in `$-` while executing a command string passed
-        // with `-c`; script-file and stdin execution do not set it.
-        if self
-            .shell_state
-            .env_vars
-            .contains_key("BASH_EXECUTION_STRING")
-        {
+        if self.shell_state.invocation_command {
             flags.push('c');
         }
         // `s` shows while the shell reads commands from stdin: explicit `-s`

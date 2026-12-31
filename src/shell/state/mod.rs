@@ -420,6 +420,9 @@ pub struct ShellState {
     /// parent's shape.
     pub(crate) invocation_interactive: bool,
     pub(crate) invocation_login: bool,
+    /// GNU shell.c:920 want_pending_command. Independent of the
+    /// user-mutable BASH_EXECUTION_STRING binding (flags.c:304).
+    pub(crate) invocation_command: bool,
     /// rubash#2961: GNU's `forced_interactive` (flags.c:174) — the
     /// state `which_set_flags` renders the `i` letter of `$-` from.
     /// Startup seeds it from the invocation shape (shell.c) exactly

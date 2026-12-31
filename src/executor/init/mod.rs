@@ -1269,6 +1269,7 @@ impl Executor {
                 // validated stamp IS this child's invocation shape.
                 invocation_interactive: false,
                 invocation_login: respawn_login_shell,
+                invocation_command: false,
                 // rubash#2961: forced_interactive is seeded by the
                 // same funnels that seed invocation_interactive
                 // (the host declares the shape after construction);
