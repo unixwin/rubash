@@ -37,12 +37,12 @@ def execute(shell, script, n):
     return elapsed, value[:-1].decode("ascii")
 
 
-def collect(n, reps):
+def collect(cases, n, reps):
     binaries = {key: info(path) for key, path in SHELLS.items()}
     label = "UNCALIBRATED " + binaries["bash"]["version"].splitlines()[0]
     print(label, file=sys.stderr)
     rows = {}
-    for case in CASES:
+    for case in cases:
         _, expected = execute("bash", case, 1)
         _, actual = execute("rubash", case, 1)
         if not expected or actual != expected:
@@ -53,7 +53,7 @@ def collect(n, reps):
     # Each pair is back-to-back. Change which shell goes first for each
     # workload each round, and shuffle the pair order between rounds.
     rng = random.Random(SEED)
-    pairs = list(enumerate(CASES))
+    pairs = list(enumerate(cases))
     for r in range(reps + 1):
         rng.shuffle(pairs)
         for index, case in pairs:
@@ -87,6 +87,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--iterations", type=int, default=20000)
     parser.add_argument("--reps", type=int, default=9)
+    parser.add_argument("--controls", action="store_true",
+                        help="run matched-output @P, @E and substring controls")
     files = parser.add_mutually_exclusive_group(required=True)
     files.add_argument("--save", type=Path, help="run both shells and save raw nanoseconds")
     files.add_argument("--read", type=Path, help="render a previous run without timing")
@@ -96,7 +98,16 @@ def main():
     else:
         if args.iterations < 1 or args.reps < 5 or not CASES:
             parser.error("need positive iterations, at least five repetitions and case files")
-        data = collect(args.iterations, args.reps)
+        cases = CASES
+        if args.controls:
+            cases = [HERE / "cases" / f"{name}.sh" for name in ("prompt", "escapes", "slice", "negative")]
+            cases += sorted((HERE / "controls").glob("*.sh"))
+        data = collect(cases, args.iterations, args.reps)
+        if args.controls:
+            for group in (("prompt", "prompt-literal"), ("escapes", "escapes-literal"),
+                          ("negative", "slice", "padded")):
+                if len({data["cases"][name]["value"] for name in group}) != 1:
+                    raise RuntimeError(f"{group}: control and active outputs differ")
         args.save.write_text(json.dumps(data, indent=2) + "\n")
     table(data)
 

@@ -1,0 +1,1177 @@
+Use clock sample percentages only. The collector's nominal seconds undercount CPU time.
+
+=== escapes-cpu ===
+<event kind="cwarn" id="216">SIGPROF</event>
+<event kind="cwarn" id="207">997 -> 0</event>
+1405 samples, first 0.00410 s, last 5.68832 s, exit 5.68934 s, median interval 4.000 ms
+Functions sorted by metric: Exclusive Total CPU Time
+
+Excl. Total   Incl. Total    Name
+CPU           CPU
+ sec.      %   sec.      %
+1.401 100.00  1.401 100.00   <Total>
+0.229  16.37  0.229  16.37   <static>@0x161e67 (<libc.so.6>)
+0.053   3.77  0.060   4.27   free
+0.049   3.49  0.049   3.49   malloc
+0.031   2.21  0.033   2.35   <hashbrown::map::HashMap<alloc::string::String, rubash::shell::var_table::VarAttrs, rustc_hash::FxBuildHasher>>::get::<str>
+0.031   2.21  0.292  20.85   <rubash::executor::Executor>::expand_assignment_value_inner
+0.028   1.99  0.046   3.27   realloc
+0.027   1.92  0.190  13.59   <rubash::executor::Executor>::expand_quoted_parameter_word_mut_routed_body
+0.027   1.92  0.027   1.92   rubash::parser::braced_word::parse_braced_word
+0.026   1.85  0.040   2.85   <hashbrown::map::HashMap<alloc::string::String, alloc::string::String, rustc_hash::FxBuildHasher>>::get::<str>
+0.025   1.78  0.025   1.78   <static>@0x9fc63 (<libc.so.6>)
+0.024   1.71  0.062   4.41   rubash::lexer::ansi::decode_ansi_c_quoted
+0.021   1.49  0.654  46.69   <rubash::executor::Executor>::execute_empty_words_command_inner
+0.021   1.49  0.101   7.19   <rubash::executor::Executor>::expand_typed_parts::<<rubash::executor::Executor>::expand_typed_quoted_body::{closure#0}, <rubash::executor::Executor>::expand_typed_quoted_body::{closure#1}>
+0.020   1.42  0.104   7.40   <rubash::executor::Executor>::bind_underscore
+0.020   1.42  0.028   1.99   rubash::executor::assignment_expansion::scan_helpers::regions_and_words::preserve_prompt_escapes
+0.019   1.35  0.070   4.98   <&str as core::str::pattern::Pattern>::is_contained_in
+0.019   1.35  0.032   2.28   <rubash::executor::Executor>::plain_scalar_value_ref
+0.019   1.35  0.019   1.35   rubash::executor::expand_word::skip_diag_dollar_brace
+0.018   1.28  1.000  71.39   <rubash::executor::Executor>::execute_ast_inner_body
+0.018   1.28  0.031   2.21   <rubash::shell::variables::VariableStore>::get_mut
+0.017   1.21  0.017   1.21   rubash::signals::dispositions::reconcile_kernel_trap_dispositions
+0.014   1.00  0.018   1.28   <hashbrown::map::HashMap<alloc::string::String, alloc::string::String, rustc_hash::FxBuildHasher>>::get_mut::<str>
+0.014   1.00  0.014   1.00   rubash::builtins::set::options::shell_option_bit
+0.013   0.93  0.999  71.32   <rubash::executor::Executor>::execute_command
+0.013   0.93  0.428  30.53   <rubash::executor::Executor>::expand_assignment_value_with_raw
+0.013   0.93  0.138   9.82   <rubash::executor::Executor>::expand_embedded_parameters_mut_inner
+0.013   0.93  0.088   6.26   rubash::executor::arithmetic::arith_parse_cache_exec_cached
+0.013   0.93  0.016   1.14   rubash::executor::arrays::plain_read::parse_array_read
+0.012   0.85  0.067   4.77   <alloc::raw_vec::RawVecInner>::finish_grow
+0.012   0.85  0.045   3.20   <rubash::executor::Executor>::eval_arithmetic_command_value_with_flags
+0.012   0.85  0.033   2.35   <rubash::executor::Executor>::run_pending_signal_traps
+0.012   0.85  0.012   0.85   <rubash::executor::expand_braced_ops::split::TopLevelOpIndex>::new
+0.012   0.85  0.018   1.28   <str>::replace::<[char; 2]>
+0.011   0.78  0.011   0.78   rubash::executor::parameter_core::substring::split_top_level_colon
+0.010   0.71  0.103   7.33   <rubash::executor::Executor>::expand_embedded_parameters_ordered_mut
+0.010   0.71  0.010   0.71   <rubash::executor::expand_braced_indices::SubXpassFrame>::new
+0.010   0.71  0.037   2.63   rubash::executor::arithmetic::sync_arith_writes_to_shell_state
+0.010   0.71  0.043   3.06   rubash::executor::expand_word::with_pending_diagnostic_word::<<rubash::executor::Executor>::expand_embedded_parameters_ordered_mut::BracedFragmentControl, <rubash::executor::Executor>::expand_embedded_parameters_ordered_mut::{closure#12}>
+0.010   0.71  0.019   1.35   rubash::executor::parameter_core::current_shell_command_substitution_span
+
+Current Sort Metric: Inclusive Total CPU Time ( i.%totalcpu )
+Functions sorted by metric: Inclusive Total CPU Time
+
+Excl. Total   Incl. Total    Name
+CPU           CPU
+ sec.      %   sec.      %
+1.401 100.00  1.401 100.00   <Total>
+0.005   0.36  1.019  72.74   <rubash::executor::Executor>::execute_for_command
+0.018   1.28  1.000  71.39   <rubash::executor::Executor>::execute_ast_inner_body
+0.      0.    0.999  71.32   <rubash::executor::Executor>::execute_ast
+0.009   0.64  0.999  71.32   <rubash::executor::Executor>::execute_ast_inner_walk
+0.013   0.93  0.999  71.32   <rubash::executor::Executor>::execute_command
+0.      0.    0.999  71.32   <static>@0x53086 (<libgp-collector.so>)
+0.      0.    0.999  71.32   <static>@0x9236e (<libc.so.6>)
+0.      0.    0.999  71.32   <std::sys::thread::unix::Thread>::new::thread_start
+0.      0.    0.999  71.32   <std::thread::lifecycle::spawn_unchecked<rubash::main::{closure#0}, i32>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0}
+0.      0.    0.999  71.32   rubash::main_startup::run_script_file_with_init
+0.      0.    0.999  71.32   rubash::run_args
+0.      0.    0.999  71.32   rubash::script_driver::run_source_impl
+0.      0.    0.999  71.32   rubash::script_driver::run_source_impl_inner_body
+0.      0.    0.999  71.32   std::sys::backtrace::__rust_begin_short_backtrace::<rubash::main::{closure#0}, i32>
+0.      0.    0.998  71.25   <rubash::executor::Executor>::execute_for_command_with_redirects
+0.      0.    0.998  71.25   <rubash::executor::Executor>::execute_for_command_with_redirects::{closure#0}
+0.      0.    0.998  71.25   <rubash::executor::Executor>::with_command_input_redirects_inner::<(), <rubash::executor::Executor>::with_command_input_redirects<(), <rubash::executor::Executor>::execute_for_command_with_redirects::{closure#0}::{closure#0}>::{closure#0}>
+0.      0.    0.945  67.47   <rubash::executor::Executor>::execute_loop_body_planned
+0.021   1.49  0.654  46.69   <rubash::executor::Executor>::execute_empty_words_command_inner
+0.      0.    0.430  30.68   rubash::executor::expand_word::with_pending_diagnostic_raw::<alloc::string::String, <rubash::executor::Executor>::expand_assignment_value_result_with_raw::{closure#0}>
+0.013   0.93  0.428  30.53   <rubash::executor::Executor>::expand_assignment_value_with_raw
+0.031   2.21  0.292  20.85   <rubash::executor::Executor>::expand_assignment_value_inner
+0.005   0.36  0.287  20.50   <rubash::executor::Executor>::expand_assignment_value
+0.229  16.37  0.229  16.37   <static>@0x161e67 (<libc.so.6>)
+0.007   0.50  0.192  13.74   <rubash::executor::Executor>::expand_braced_parameter_fragment_in_word
+0.027   1.92  0.190  13.59   <rubash::executor::Executor>::expand_quoted_parameter_word_mut_routed_body
+0.001   0.07  0.139   9.89   <rubash::executor::Executor>::expand_embedded_parameters_mut_with_context
+0.013   0.93  0.138   9.82   <rubash::executor::Executor>::expand_embedded_parameters_mut_inner
+0.008   0.57  0.109   7.76   <rubash::executor::Executor>::try_execute_fast_plain_scalar_assignments
+0.006   0.43  0.107   7.62   <rubash::executor::Executor>::expand_braced_pattern_or_transform_parameter
+0.020   1.42  0.104   7.40   <rubash::executor::Executor>::bind_underscore
+0.010   0.71  0.103   7.33   <rubash::executor::Executor>::expand_embedded_parameters_ordered_mut
+0.001   0.07  0.101   7.19   <rubash::executor::Executor>::expand_braced_transform_parameter
+0.021   1.49  0.101   7.19   <rubash::executor::Executor>::expand_typed_parts::<<rubash::executor::Executor>::expand_typed_quoted_body::{closure#0}, <rubash::executor::Executor>::expand_typed_quoted_body::{closure#1}>
+0.013   0.93  0.088   6.26   rubash::executor::arithmetic::arith_parse_cache_exec_cached
+0.009   0.64  0.073   5.20   <alloc::raw_vec::RawVecInner<_>>::reserve::do_reserve_and_handle::<alloc::alloc::Global>
+0.019   1.35  0.070   4.98   <&str as core::str::pattern::Pattern>::is_contained_in
+0.012   0.85  0.067   4.77   <alloc::raw_vec::RawVecInner>::finish_grow
+0.001   0.07  0.067   4.77   <rubash::executor::Executor>::indirect_parameter_transform::{closure#3}
+
+=== escapes-heap ===
+<event kind="cwarn" id="216">SIGPROF</event>
+<event kind="cwarn" id="207">0 -> 100000</event>
+Current metrics: i+heapalloccnt:i+heapallocbytes:name
+Current Sort Metric: Inclusive Allocations ( i+heapalloccnt )
+Functions sorted by metric: Inclusive Allocations
+
+Incl.        Incl.       Name
+Allocations  Bytes
+             Allocated
+36788        971049      <Total>
+31520        756434      malloc
+18065        363906      <rubash::executor::Executor>::execute_for_command
+14769        431244      std::sys::backtrace::__rust_begin_short_backtrace::<rubash::main::{closure#0}, i32>
+14752        429987      <static>@0x53086 (<libgp-collector.so>)
+14752        429987      <static>@0x9236e (<libc.so.6>)
+14749        429771      <std::sys::thread::unix::Thread>::new::thread_start
+14745        429544      <std::thread::lifecycle::spawn_unchecked<rubash::main::{closure#0}, i32>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0}
+14677        414402      rubash::run_args
+14671        414210      rubash::main_startup::run_script_file_with_init
+14621        411163      rubash::script_driver::run_source_impl
+14620        411003      rubash::script_driver::run_source_impl_inner_body
+14269        369725      <rubash::executor::Executor>::execute_ast
+14268        369724      <rubash::executor::Executor>::execute_ast_inner_body
+14268        369724      <rubash::executor::Executor>::execute_ast_inner_walk
+14227        362143      <rubash::executor::Executor>::execute_command
+14061        355898      <rubash::executor::Executor>::execute_for_command_with_redirects
+14061        355898      <rubash::executor::Executor>::execute_for_command_with_redirects::{closure#0}
+14061        355898      <rubash::executor::Executor>::with_command_input_redirects_inner::<(), <rubash::executor::Executor>::with_command_input_redirects<(), <rubash::executor::Executor>::execute_for_command_with_redirects::{closure#0}::{closure#0}>::{closure#0}>
+14046        351273      <rubash::executor::Executor>::execute_empty_words_command_inner
+14018        350523      <rubash::executor::Executor>::execute_loop_body_planned
+13027        254818      <rubash::executor::Executor>::expand_assignment_value_with_raw
+13027        254818      rubash::executor::expand_word::with_pending_diagnostic_raw::<alloc::string::String, <rubash::executor::Executor>::expand_assignment_value_result_with_raw::{closure#0}>
+10206        450067      <alloc::raw_vec::RawVecInner>::finish_grow
+ 9157        223627      <alloc::raw_vec::RawVecInner<_>>::reserve::do_reserve_and_handle::<alloc::alloc::Global>
+ 9023        132597      <rubash::executor::Executor>::expand_assignment_value
+ 8023        114954      <rubash::executor::Executor>::expand_assignment_value_inner
+ 6994        241469      rubash::executor::arithmetic::arith_parse_cache_exec_cached
+ 5994        238548      rubash::executor::arithmetic::bind_plain_scalar
+ 5230        212659      realloc
+ 5008         87162      <rubash::executor::Executor>::expand_braced_parameter_fragment_in_word
+ 5004         87010      <rubash::executor::Executor>::expand_quoted_parameter_word_mut_routed_body
+ 5000         87000      <rubash::executor::Executor>::expand_braced_pattern_or_transform_parameter
+ 5000         87000      <rubash::executor::Executor>::expand_braced_transform_parameter
+ 4007         42318      <rubash::executor::Executor>::expand_embedded_parameters_mut_inner
+ 4007         42318      <rubash::executor::Executor>::expand_embedded_parameters_ordered_mut
+ 4000         42000      <rubash::executor::Executor>::expand_embedded_parameters_mut_with_context
+ 4000         64000      <rubash::executor::Executor>::indirect_parameter_transform::{closure#3}
+ 4000         64000      rubash::lexer::ansi::decode_ansi_c_quoted
+ 3098        120624      <alloc::vec::Vec<char> as alloc::vec::spec_from_iter_nested::SpecFromIterNested<char, core::str::iter::Chars>>::from_iter
+ 2064        103624      <alloc::vec::Vec<char>>::extend_desugared::<core::str::iter::Chars>
+ 2005         26296      rubash::executor::expand_word::with_pending_diagnostic_word::<<rubash::executor::Executor>::expand_embedded_parameters_ordered_mut::BracedFragmentControl, <rubash::executor::Executor>::expand_embedded_parameters_ordered_mut::{closure#12}>
+ 2003          5892      rubash::executor::arithmetic::sync_arith_writes_to_shell_state
+ 2002         18022      rubash::executor::expand_word::bad_substitution_diagnostic_word_from_raw
+ 2000        193000      rubash::executor::arithmetic::record_arith_write
+ 2000         36000      rubash::executor::assignment_expansion::scan_helpers::regions_and_words::preserve_prompt_escapes
+ 1017          3049      <alloc::string::String as core::clone::Clone>::clone
+ 1008        193536      <alloc::raw_vec::RawVec<std::collections::hash::map::HashMap<alloc::string::String, core::option::Option<alloc::string::String>>>>::grow_one
+ 1004         18035      rubash::executor::markers::restore_bare_sentinels
+ 1003         32112      <rubash::executor::expand_word::PendingDiagnosticRawGuard>::new
+ 1002          8043      rubash::executor::expand_word::diagnostic_word_for_fragment
+ 1001         24032      <rubash::executor::expand_word::PendingDiagnosticWordGuard>::new
+ 1001          8008      rubash::executor::command_subst_helpers::collect_braced::collect_braced_parameter_body_into
+ 1000         39000      <i128 as alloc::string::SpecToString>::spec_to_string
+ 1000         96000      <rubash::executor::Executor>::expand_plain_quoted_concat
+ 1000         23000      <rubash::executor::Executor>::parameter_pattern_scalar_value
+ 1000         96000      <rubash::executor::Executor>::try_execute_fast_plain_scalar_assignments
+ 1000         18000      <str>::replace::<[char; 2]>
+ 1000          8000      rubash::executor::expand_word::extract_double_quoted_diagnostic_segment
+  570         86492      <rubash::executor::Executor>::new_inner
+
+=== keys-cpu ===
+<event kind="cwarn" id="216">SIGPROF</event>
+<event kind="cwarn" id="207">997 -> 0</event>
+2013 samples, first 0.00410 s, last 8.29258 s, exit 8.29612 s, median interval 4.000 ms
+Functions sorted by metric: Exclusive Total CPU Time
+
+Excl. Total   Incl. Total    Name
+CPU           CPU
+ sec.      %   sec.      %
+2.007 100.00  2.007 100.00   <Total>
+0.372  18.53  0.372  18.53   <static>@0x161e67 (<libc.so.6>)
+0.092   4.57  0.092   4.57   <static>@0x9fc63 (<libc.so.6>)
+0.074   3.68  0.112   5.56   free
+0.066   3.28  0.105   5.22   malloc
+0.055   2.73  0.099   4.92   rubash::executor::expand_braced_ops::split::split_once_outside_subscript_impl
+0.046   2.29  0.318  15.85   <rubash::executor::Executor>::parameter_expansion_error_in_word_context_with_raw_and_defer
+0.044   2.19  0.153   7.60   <&str as core::str::pattern::Pattern>::is_contained_in
+0.042   2.09  0.042   2.09   rubash::executor::support_names::is_shell_name
+0.040   1.99  0.040   1.99   rubash::executor::expand_word::skip_diag_dollar_brace
+0.037   1.84  0.332  16.54   <rubash::executor::Executor>::expand_assignment_value_inner
+0.036   1.79  0.046   2.29   <hashbrown::map::HashMap<alloc::string::String, alloc::string::String, rustc_hash::FxBuildHasher>>::get::<str>
+0.035   1.74  0.049   2.43   <hashbrown::map::HashMap<alloc::string::String, rubash::shell::var_table::VarAttrs, rustc_hash::FxBuildHasher>>::get::<str>
+0.031   1.54  0.031   1.54   rubash::executor::parameter_core::substring::split_top_level_colon
+0.026   1.29  0.333  16.59   <rubash::executor::Executor>::expand_quoted_parameter_word_mut_routed_body
+0.023   1.14  1.392  69.35   <rubash::executor::Executor>::execute_ast_inner_body
+0.023   1.14  0.023   1.14   rubash::parser::braced_word::parse_braced_word
+0.022   1.09  0.366  18.23   <rubash::executor::Executor>::parameter_expansion_error_scanned
+0.020   0.99  0.035   1.74   <rubash::executor::Executor>::run_pending_signal_traps
+0.019   0.94  0.019   0.94   <core::str::pattern::StrSearcher as core::str::pattern::Searcher>::next_match
+0.019   0.94  0.023   1.14   <core::str::pattern::StrSearcher>::new
+0.019   0.94  0.025   1.24   rubash::executor::assignment_expansion::scan_helpers::regions_and_words::preserve_prompt_escapes
+0.016   0.79  0.027   1.34   <hashbrown::map::HashMap<alloc::string::String, alloc::string::String, rustc_hash::FxBuildHasher>>::get_mut::<str>
+0.016   0.79  1.389  69.20   <rubash::executor::Executor>::execute_command
+0.015   0.75  0.095   4.72   <rubash::executor::Executor>::bind_underscore
+0.015   0.75  0.245  12.22   <rubash::executor::Executor>::expand_braced_special_or_indirect_parameter
+0.015   0.75  0.046   2.29   rubash::executor::arithmetic::sync_arith_writes_to_shell_state
+0.014   0.70  0.346  17.24   <rubash::executor::Executor>::expand_braced_parameter_fragment_in_word
+0.014   0.70  0.115   5.71   <rubash::executor::Executor>::expand_embedded_parameters_ordered_mut
+0.014   0.70  0.034   1.69   <rubash::executor::Executor>::expand_typed_parts::<<rubash::executor::Executor>::expand_typed_quoted_body::{closure#0}, <rubash::executor::Executor>::expand_typed_quoted_body::{closure#1}>
+0.014   0.70  0.018   0.89   rubash::executor::parameter_ops::matching_parameter_brace_in_context
+0.013   0.65  1.014  50.52   <rubash::executor::Executor>::execute_empty_words_command_inner
+0.013   0.65  0.016   0.79   <str>::replace::<[char; 2]>
+0.013   0.65  0.013   0.65   rubash::builtins::set::options::shell_option_bit
+0.013   0.65  0.079   3.92   rubash::executor::arrays::storage::array_indices
+0.013   0.65  0.013   0.65   rubash::signals::dispositions::reconcile_kernel_trap_dispositions
+0.012   0.60  0.465  23.15   <rubash::executor::Executor>::expand_assignment_value_with_raw
+0.012   0.60  0.021   1.04   <rubash::executor::Executor>::sync_dynamic_assoc_cells
+0.012   0.60  0.036   1.79   <rubash::shell::variables::VariableStore>::get_mut
+0.012   0.60  0.012   0.60   rubash::executor::arrays::storage::skip_matched_pair_end
+
+Current Sort Metric: Inclusive Total CPU Time ( i.%totalcpu )
+Functions sorted by metric: Inclusive Total CPU Time
+
+Excl. Total   Incl. Total    Name
+CPU           CPU
+ sec.      %   sec.      %
+2.007 100.00  2.007 100.00   <Total>
+0.011   0.55  1.420  70.74   <rubash::executor::Executor>::execute_for_command
+0.023   1.14  1.392  69.35   <rubash::executor::Executor>::execute_ast_inner_body
+0.      0.    1.389  69.20   <rubash::executor::Executor>::execute_ast
+0.005   0.25  1.389  69.20   <rubash::executor::Executor>::execute_ast_inner_walk
+0.016   0.79  1.389  69.20   <rubash::executor::Executor>::execute_command
+0.      0.    1.389  69.20   <rubash::executor::Executor>::execute_for_command_with_redirects
+0.      0.    1.389  69.20   <rubash::executor::Executor>::execute_for_command_with_redirects::{closure#0}
+0.      0.    1.389  69.20   <rubash::executor::Executor>::with_command_input_redirects_inner::<(), <rubash::executor::Executor>::with_command_input_redirects<(), <rubash::executor::Executor>::execute_for_command_with_redirects::{closure#0}::{closure#0}>::{closure#0}>
+0.      0.    1.389  69.20   <static>@0x53086 (<libgp-collector.so>)
+0.      0.    1.389  69.20   <static>@0x9236e (<libc.so.6>)
+0.      0.    1.389  69.20   <std::sys::thread::unix::Thread>::new::thread_start
+0.      0.    1.389  69.20   <std::thread::lifecycle::spawn_unchecked<rubash::main::{closure#0}, i32>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0}
+0.      0.    1.389  69.20   rubash::main_startup::run_script_file_with_init
+0.      0.    1.389  69.20   rubash::run_args
+0.      0.    1.389  69.20   rubash::script_driver::run_source_impl
+0.      0.    1.389  69.20   rubash::script_driver::run_source_impl_inner_body
+0.      0.    1.389  69.20   std::sys::backtrace::__rust_begin_short_backtrace::<rubash::main::{closure#0}, i32>
+0.002   0.10  1.317  65.62   <rubash::executor::Executor>::execute_loop_body_planned
+0.013   0.65  1.014  50.52   <rubash::executor::Executor>::execute_empty_words_command_inner
+0.      0.    0.471  23.45   rubash::executor::expand_word::with_pending_diagnostic_raw::<alloc::string::String, <rubash::executor::Executor>::expand_assignment_value_result_with_raw::{closure#0}>
+0.012   0.60  0.465  23.15   <rubash::executor::Executor>::expand_assignment_value_with_raw
+0.372  18.53  0.372  18.53   <static>@0x161e67 (<libc.so.6>)
+0.022   1.09  0.366  18.23   <rubash::executor::Executor>::parameter_expansion_error_scanned
+0.011   0.55  0.350  17.44   <rubash::executor::Executor>::expand_assignment_value
+0.014   0.70  0.346  17.24   <rubash::executor::Executor>::expand_braced_parameter_fragment_in_word
+0.026   1.29  0.333  16.59   <rubash::executor::Executor>::expand_quoted_parameter_word_mut_routed_body
+0.037   1.84  0.332  16.54   <rubash::executor::Executor>::expand_assignment_value_inner
+0.046   2.29  0.318  15.85   <rubash::executor::Executor>::parameter_expansion_error_in_word_context_with_raw_and_defer
+0.015   0.75  0.245  12.22   <rubash::executor::Executor>::expand_braced_special_or_indirect_parameter
+0.044   2.19  0.153   7.60   <&str as core::str::pattern::Pattern>::is_contained_in
+0.003   0.15  0.148   7.35   <rubash::executor::Executor>::expand_embedded_parameters_mut_with_context
+0.009   0.45  0.145   7.20   <rubash::executor::Executor>::expand_embedded_parameters_mut_inner
+0.      0.    0.129   6.41   <rubash::executor::Executor>::expand_braced_special_or_indirect_parameter::{closure#7}
+0.014   0.70  0.115   5.71   <rubash::executor::Executor>::expand_embedded_parameters_ordered_mut
+0.074   3.68  0.112   5.56   free
+0.066   3.28  0.105   5.22   malloc
+0.008   0.40  0.105   5.22   rubash::executor::expand_braced_ops::split::split_once_outside_subscript_str
+0.055   2.73  0.099   4.92   rubash::executor::expand_braced_ops::split::split_once_outside_subscript_impl
+0.007   0.35  0.098   4.87   <rubash::executor::Executor>::try_execute_fast_plain_scalar_assignments
+
+=== keys-heap ===
+<event kind="cwarn" id="216">SIGPROF</event>
+<event kind="cwarn" id="207">0 -> 100000</event>
+Current metrics: i+heapalloccnt:i+heapallocbytes:name
+Current Sort Metric: Inclusive Allocations ( i+heapalloccnt )
+Functions sorted by metric: Inclusive Allocations
+
+Incl.        Incl.       Name
+Allocations  Bytes
+             Allocated
+48126        1259758     <Total>
+44796        1078720     malloc
+18071         377271     <rubash::executor::Executor>::execute_for_command
+15049         460416     std::sys::backtrace::__rust_begin_short_backtrace::<rubash::main::{closure#0}, i32>
+15032         459162     <static>@0x53086 (<libgp-collector.so>)
+15032         459162     <static>@0x9236e (<libc.so.6>)
+15029         458946     <std::sys::thread::unix::Thread>::new::thread_start
+15025         458719     <std::thread::lifecycle::spawn_unchecked<rubash::main::{closure#0}, i32>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0}
+15008         329162     <rubash::executor::Executor>::expand_braced_parameter_fragment_in_word
+15004         329010     <rubash::executor::Executor>::expand_quoted_parameter_word_mut_routed_body
+15000         329000     <rubash::executor::Executor>::expand_braced_special_or_indirect_parameter
+14957         443580     rubash::run_args
+14951         443394     rubash::main_startup::run_script_file_with_init
+14901         440280     rubash::script_driver::run_source_impl
+14900         440056     rubash::script_driver::run_source_impl_inner_body
+14538         394581     <rubash::executor::Executor>::execute_ast
+14537         394580     <rubash::executor::Executor>::execute_ast_inner_body
+14537         394580     <rubash::executor::Executor>::execute_ast_inner_walk
+14496         387008     <rubash::executor::Executor>::execute_command
+14327         376178     <rubash::executor::Executor>::execute_empty_words_command_inner
+14067         369263     <rubash::executor::Executor>::execute_for_command_with_redirects
+14067         369263     <rubash::executor::Executor>::execute_for_command_with_redirects::{closure#0}
+14067         369263     <rubash::executor::Executor>::with_command_input_redirects_inner::<(), <rubash::executor::Executor>::with_command_input_redirects<(), <rubash::executor::Executor>::execute_for_command_with_redirects::{closure#0}::{closure#0}>::{closure#0}>
+14027         363984     <rubash::executor::Executor>::execute_loop_body_planned
+13126         275909     <rubash::executor::Executor>::expand_assignment_value_with_raw
+13013         267349     rubash::executor::expand_word::with_pending_diagnostic_raw::<alloc::string::String, <rubash::executor::Executor>::expand_assignment_value_result_with_raw::{closure#0}>
+10000         221000     <rubash::executor::Executor>::expand_braced_special_or_indirect_parameter::{closure#7}
+ 9126         150909     <rubash::executor::Executor>::expand_assignment_value
+ 9000         203000     rubash::executor::arrays::storage::array_indices
+ 8111         127423     <rubash::executor::Executor>::expand_assignment_value_inner
+ 6994         241469     rubash::executor::arithmetic::arith_parse_cache_exec_cached
+ 6342         400400     <alloc::raw_vec::RawVecInner>::finish_grow
+ 5994         238548     rubash::executor::arithmetic::bind_plain_scalar
+ 5290         173384     <alloc::raw_vec::RawVecInner<_>>::reserve::do_reserve_and_handle::<alloc::alloc::Global>
+ 4007          52318     <rubash::executor::Executor>::expand_embedded_parameters_mut_inner
+ 4007          52318     <rubash::executor::Executor>::expand_embedded_parameters_ordered_mut
+ 4000          52000     <rubash::executor::Executor>::expand_embedded_parameters_mut_with_context
+ 3291         179050     realloc
+ 3135         125032     <alloc::vec::Vec<char> as alloc::vec::spec_from_iter_nested::SpecFromIterNested<char, core::str::iter::Chars>>::from_iter
+ 3002          12002     <rubash::executor::Executor>::resolved_variable_name
+ 2089         107768     <alloc::vec::Vec<char>>::extend_desugared::<core::str::iter::Chars>
+ 2005          30296     rubash::executor::expand_word::with_pending_diagnostic_word::<<rubash::executor::Executor>::expand_embedded_parameters_ordered_mut::BracedFragmentControl, <rubash::executor::Executor>::expand_embedded_parameters_ordered_mut::{closure#12}>
+ 2003           5892     rubash::executor::arithmetic::sync_arith_writes_to_shell_state
+ 2002          24022     rubash::executor::expand_word::bad_substitution_diagnostic_word_from_raw
+ 2000         102000     <rubash::executor::Executor>::parameter_array_storage
+ 2000         193000     rubash::executor::arithmetic::record_arith_write
+ 2000          36000     rubash::executor::assignment_expansion::scan_helpers::regions_and_words::preserve_prompt_escapes
+ 1029          18192     rubash::executor::markers::restore_bare_sentinels
+ 1018           3141     <alloc::string::String as core::clone::Clone>::clone
+ 1015          18121     <str>::replace::<[char; 2]>
+ 1012          18515     alloc::str::join_generic_copy::<str, u8, alloc::string::String>
+ 1009         193728     <alloc::raw_vec::RawVec<std::collections::hash::map::HashMap<alloc::string::String, core::option::Option<alloc::string::String>>>>::grow_one
+ 1008          39312     <i128 as alloc::string::SpecToString>::spec_to_string
+ 1002          32064     <rubash::executor::expand_word::PendingDiagnosticRawGuard>::new
+ 1002          11043     rubash::executor::expand_word::diagnostic_word_for_fragment
+ 1001          32032     <rubash::executor::expand_word::PendingDiagnosticWordGuard>::new
+ 1001           8008     rubash::executor::command_subst_helpers::collect_braced::collect_braced_parameter_body_into
+ 1000          96000     <rubash::executor::Executor>::expand_plain_quoted_concat
+ 1000           1000     <rubash::executor::Executor>::ifs_first_char_separator
+ 1000           4000     <rubash::executor::Executor>::parameter_is_array_variable
+
+=== negative-cpu ===
+<event kind="cwarn" id="216">SIGPROF</event>
+<event kind="cwarn" id="207">997 -> 0</event>
+1627 samples, first 0.00391 s, last 6.65650 s, exit 6.67020 s, median interval 4.000 ms
+Functions sorted by metric: Exclusive Total CPU Time
+
+Excl. Total   Incl. Total    Name
+CPU           CPU
+ sec.      %   sec.      %
+1.622 100.00  1.622 100.00   <Total>
+0.269  16.59  0.269  16.59   <static>@0x161e67 (<libc.so.6>)
+0.073   4.49  0.078   4.79   free
+0.068   4.18  0.068   4.18   malloc
+0.056   3.44  0.061   3.75   <hashbrown::map::HashMap<alloc::string::String, rubash::shell::var_table::VarAttrs, rustc_hash::FxBuildHasher>>::get::<str>
+0.046   2.83  0.052   3.20   <hashbrown::map::HashMap<alloc::string::String, alloc::string::String, rustc_hash::FxBuildHasher>>::get::<str>
+0.040   2.46  0.320  19.73   <rubash::executor::Executor>::expand_assignment_value_inner
+0.028   1.72  0.281  17.33   <rubash::executor::Executor>::expand_quoted_parameter_word_mut_routed_body
+0.027   1.66  0.027   1.66   rubash::executor::expand_word::skip_diag_dollar_brace
+0.024   1.48  0.024   1.48   rubash::signals::dispositions::reconcile_kernel_trap_dispositions
+0.023   1.41  0.049   3.01   <rubash::executor::Executor>::run_pending_signal_traps
+0.022   1.35  0.028   1.72   realloc
+0.020   1.23  0.052   3.20   <rubash::executor::Executor>::shell_variable_value
+0.019   1.17  0.489  30.12   <rubash::executor::Executor>::expand_assignment_value_with_raw
+0.018   1.11  0.051   3.13   rubash::executor::arithmetic::sync_arith_writes_to_shell_state
+0.017   1.04  0.084   5.16   <rubash::executor::Executor>::eval_arithmetic_command_value_with_flags
+0.017   1.04  0.717  44.19   <rubash::executor::Executor>::execute_empty_words_command_inner
+0.017   1.04  0.021   1.29   rubash::executor::arrays::plain_read::parse_array_read
+0.017   1.04  0.025   1.54   rubash::parser::braced_word::parse_braced_word
+0.016   0.98  0.050   3.07   <rubash::executor::Executor>::parameter_expansion_error_scanned
+0.016   0.98  0.016   0.98   rubash::executor::assignment_expansion::cooked_is_source_text
+0.015   0.92  0.094   5.78   <rubash::executor::Executor>::bind_underscore
+0.015   0.92  1.121  69.08   <rubash::executor::Executor>::execute_ast_inner_body
+0.015   0.92  0.015   0.92   core::slice::memchr::memrchr_aligned
+0.015   0.92  0.015   0.92   rubash::executor::support_names::is_shell_name
+0.014   0.86  0.098   6.02   <&str as core::str::pattern::Pattern>::is_contained_in
+0.014   0.86  0.024   1.48   rubash::executor::command_subst_helpers::collect_braced::collect_braced_parameter_body_into
+0.013   0.80  1.120  69.02   <rubash::executor::Executor>::execute_command
+0.013   0.80  0.335  20.65   <rubash::executor::Executor>::expand_assignment_value
+0.013   0.80  0.017   1.04   <rubash::executor::Executor>::expand_plain_quoted_concat
+0.013   0.80  0.035   2.15   <rubash::executor::Executor>::expand_typed_parts::<<rubash::executor::Executor>::expand_typed_quoted_body::{closure#0}, <rubash::executor::Executor>::expand_typed_quoted_body::{closure#1}>
+0.013   0.80  0.017   1.04   rubash::executor::parameter_ops::substring_and_replace::parameter_substring
+0.012   0.74  0.149   9.16   <rubash::executor::Executor>::expand_embedded_parameters_mut_inner
+0.012   0.74  0.107   6.58   <rubash::executor::Executor>::expand_embedded_parameters_ordered_mut
+0.012   0.74  0.012   0.74   <rubash::executor::expand_braced_ops::split::TopLevelOpIndex>::new
+0.012   0.74  0.031   1.91   <rubash::shell::variables::VariableStore>::get_mut
+0.012   0.74  0.012   0.74   rubash::executor::parameter_ops::matching_parameter_brace_in_context
+0.011   0.68  0.011   0.68   <hashbrown::map::HashMap<alloc::string::String, alloc::string::String, rustc_hash::FxBuildHasher>>::remove::<str>
+0.011   0.68  0.015   0.92   <rubash::executor::Executor>::ifs_first_char_separator
+0.011   0.68  0.012   0.74   <static>@0x9fc63 (<libc.so.6>)
+
+Current Sort Metric: Inclusive Total CPU Time ( i.%totalcpu )
+Functions sorted by metric: Inclusive Total CPU Time
+
+Excl. Total   Incl. Total    Name
+CPU           CPU
+ sec.      %   sec.      %
+1.622 100.00  1.622 100.00   <Total>
+0.003   0.18  1.133  69.82   <rubash::executor::Executor>::execute_for_command
+0.015   0.92  1.121  69.08   <rubash::executor::Executor>::execute_ast_inner_body
+0.      0.    1.120  69.02   <rubash::executor::Executor>::execute_ast
+0.008   0.49  1.120  69.02   <rubash::executor::Executor>::execute_ast_inner_walk
+0.013   0.80  1.120  69.02   <rubash::executor::Executor>::execute_command
+0.      0.    1.120  69.02   <static>@0x53086 (<libgp-collector.so>)
+0.      0.    1.120  69.02   <static>@0x9236e (<libc.so.6>)
+0.      0.    1.120  69.02   <std::sys::thread::unix::Thread>::new::thread_start
+0.      0.    1.120  69.02   <std::thread::lifecycle::spawn_unchecked<rubash::main::{closure#0}, i32>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0}
+0.      0.    1.120  69.02   rubash::main_startup::run_script_file_with_init
+0.      0.    1.120  69.02   rubash::run_args
+0.      0.    1.120  69.02   rubash::script_driver::run_source_impl
+0.      0.    1.120  69.02   rubash::script_driver::run_source_impl_inner_body
+0.      0.    1.120  69.02   std::sys::backtrace::__rust_begin_short_backtrace::<rubash::main::{closure#0}, i32>
+0.      0.    1.117  68.84   <rubash::executor::Executor>::execute_for_command_with_redirects
+0.      0.    1.117  68.84   <rubash::executor::Executor>::execute_for_command_with_redirects::{closure#0}
+0.      0.    1.116  68.78   <rubash::executor::Executor>::with_command_input_redirects_inner::<(), <rubash::executor::Executor>::with_command_input_redirects<(), <rubash::executor::Executor>::execute_for_command_with_redirects::{closure#0}::{closure#0}>::{closure#0}>
+0.002   0.12  1.019  62.81   <rubash::executor::Executor>::execute_loop_body_planned
+0.017   1.04  0.717  44.19   <rubash::executor::Executor>::execute_empty_words_command_inner
+0.001   0.06  0.490  30.18   rubash::executor::expand_word::with_pending_diagnostic_raw::<alloc::string::String, <rubash::executor::Executor>::expand_assignment_value_result_with_raw::{closure#0}>
+0.019   1.17  0.489  30.12   <rubash::executor::Executor>::expand_assignment_value_with_raw
+0.013   0.80  0.335  20.65   <rubash::executor::Executor>::expand_assignment_value
+0.040   2.46  0.320  19.73   <rubash::executor::Executor>::expand_assignment_value_inner
+0.028   1.72  0.281  17.33   <rubash::executor::Executor>::expand_quoted_parameter_word_mut_routed_body
+0.005   0.31  0.274  16.90   <rubash::executor::Executor>::expand_braced_parameter_fragment_in_word
+0.269  16.59  0.269  16.59   <static>@0x161e67 (<libc.so.6>)
+0.002   0.12  0.151   9.28   <rubash::executor::Executor>::expand_embedded_parameters_mut_with_context
+0.007   0.43  0.150   9.22   <rubash::executor::Executor>::parse_parameter_substring_mut
+0.012   0.74  0.149   9.16   <rubash::executor::Executor>::expand_embedded_parameters_mut_inner
+0.012   0.74  0.107   6.58   <rubash::executor::Executor>::expand_embedded_parameters_ordered_mut
+0.014   0.86  0.098   6.02   <&str as core::str::pattern::Pattern>::is_contained_in
+0.007   0.43  0.097   5.96   <rubash::executor::Executor>::parameter_operator_value
+0.015   0.92  0.094   5.78   <rubash::executor::Executor>::bind_underscore
+0.009   0.55  0.091   5.59   <rubash::executor::Executor>::try_execute_fast_plain_scalar_assignments
+0.009   0.55  0.088   5.41   rubash::executor::arithmetic::arith_parse_cache_exec_cached
+0.017   1.04  0.084   5.16   <rubash::executor::Executor>::eval_arithmetic_command_value_with_flags
+0.073   4.49  0.078   4.79   free
+0.068   4.18  0.068   4.18   malloc
+0.002   0.12  0.062   3.81   <rubash::executor::Executor>::quoted_parameter_slice
+
+=== negative-heap ===
+<event kind="cwarn" id="216">SIGPROF</event>
+<event kind="cwarn" id="207">0 -> 100000</event>
+Current metrics: i+heapalloccnt:i+heapallocbytes:name
+Current Sort Metric: Inclusive Allocations ( i+heapalloccnt )
+Functions sorted by metric: Inclusive Allocations
+
+Incl.        Incl.       Name
+Allocations  Bytes
+             Allocated
+38783        1066165     <Total>
+35515         874759     malloc
+18065         354927     <rubash::executor::Executor>::execute_for_command
+14764         426331     std::sys::backtrace::__rust_begin_short_backtrace::<rubash::main::{closure#0}, i32>
+14747         425073     <static>@0x53086 (<libgp-collector.so>)
+14747         425073     <static>@0x9236e (<libc.so.6>)
+14744         424857     <std::sys::thread::unix::Thread>::new::thread_start
+14740         424630     <std::thread::lifecycle::spawn_unchecked<rubash::main::{closure#0}, i32>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0}
+14672         409487     rubash::run_args
+14666         409293     rubash::main_startup::run_script_file_with_init
+14616         406157     rubash::script_driver::run_source_impl
+14615         405957     rubash::script_driver::run_source_impl_inner_body
+14258         361086     <rubash::executor::Executor>::execute_ast
+14257         361085     <rubash::executor::Executor>::execute_ast_inner_body
+14257         361085     <rubash::executor::Executor>::execute_ast_inner_walk
+14216         353501     <rubash::executor::Executor>::execute_command
+14061         346919     <rubash::executor::Executor>::execute_for_command_with_redirects
+14061         346919     <rubash::executor::Executor>::execute_for_command_with_redirects::{closure#0}
+14061         346919     <rubash::executor::Executor>::with_command_input_redirects_inner::<(), <rubash::executor::Executor>::with_command_input_redirects<(), <rubash::executor::Executor>::execute_for_command_with_redirects::{closure#0}::{closure#0}>::{closure#0}>
+14046         342807     <rubash::executor::Executor>::execute_empty_words_command_inner
+14018         341544     <rubash::executor::Executor>::execute_loop_body_planned
+13027         246312     <rubash::executor::Executor>::expand_assignment_value_with_raw
+13027         246312     rubash::executor::expand_word::with_pending_diagnostic_raw::<alloc::string::String, <rubash::executor::Executor>::expand_assignment_value_result_with_raw::{closure#0}>
+ 9023          90837     <rubash::executor::Executor>::expand_assignment_value
+ 8023          83164     <rubash::executor::Executor>::expand_assignment_value_inner
+ 6994         241469     rubash::executor::arithmetic::arith_parse_cache_exec_cached
+ 6206         400836     <alloc::raw_vec::RawVecInner>::finish_grow
+ 6008         173162     <rubash::executor::Executor>::expand_braced_parameter_fragment_in_word
+ 6004         173010     <rubash::executor::Executor>::expand_quoted_parameter_word_mut_routed_body
+ 5994         238548     rubash::executor::arithmetic::bind_plain_scalar
+ 5157         174396     <alloc::raw_vec::RawVecInner<_>>::reserve::do_reserve_and_handle::<alloc::alloc::Global>
+ 4007          50318     <rubash::executor::Executor>::expand_embedded_parameters_mut_inner
+ 4007          50318     <rubash::executor::Executor>::expand_embedded_parameters_ordered_mut
+ 4001         112001     <rubash::executor::Executor>::parameter_operator_value
+ 4000          50000     <rubash::executor::Executor>::expand_embedded_parameters_mut_with_context
+ 4000         112000     <rubash::executor::Executor>::parse_parameter_substring_mut
+ 3230         189450     realloc
+ 3096         150756     <alloc::vec::Vec<char> as alloc::vec::spec_from_iter_nested::SpecFromIterNested<char, core::str::iter::Chars>>::from_iter
+ 3017         109041     <alloc::string::String as core::clone::Clone>::clone
+ 2065         129872     <alloc::vec::Vec<char>>::extend_desugared::<core::str::iter::Chars>
+ 2005          24296     rubash::executor::expand_word::with_pending_diagnostic_word::<<rubash::executor::Executor>::expand_embedded_parameters_ordered_mut::BracedFragmentControl, <rubash::executor::Executor>::expand_embedded_parameters_ordered_mut::{closure#12}>
+ 2003           5892     rubash::executor::arithmetic::sync_arith_writes_to_shell_state
+ 2002           6002     <rubash::executor::Executor>::dynamic_stack_array_scalar
+ 2002           6002     <rubash::executor::Executor>::resolved_variable_name
+ 2002          28022     rubash::executor::expand_word::bad_substitution_diagnostic_word_from_raw
+ 2001          24008     rubash::executor::command_subst_helpers::collect_braced::collect_braced_parameter_body_into
+ 2000          61000     <rubash::executor::Executor>::expand_parameter_slice
+ 2000          61000     <rubash::executor::Executor>::quoted_parameter_slice
+ 2000          56000     <rubash::executor::Executor>::substring_offset_bound
+ 2000          56000     <rubash::executor::Executor>::substring_offset_out_of_range
+ 2000         193000     rubash::executor::arithmetic::record_arith_write
+ 2000          16000     rubash::executor::assignment_expansion::scan_helpers::regions_and_words::preserve_prompt_escapes
+ 1008         193536     <alloc::raw_vec::RawVec<std::collections::hash::map::HashMap<alloc::string::String, core::option::Option<alloc::string::String>>>>::grow_one
+ 1004           8065     rubash::executor::markers::restore_bare_sentinels
+ 1003          32136     <rubash::executor::expand_word::PendingDiagnosticRawGuard>::new
+ 1002          13043     rubash::executor::expand_word::diagnostic_word_for_fragment
+ 1001          32032     <rubash::executor::expand_word::PendingDiagnosticWordGuard>::new
+ 1000          39000     <i128 as alloc::string::SpecToString>::spec_to_string
+ 1000           8000     <rubash::executor::Executor>::expand_parameter_slice::{closure#2}
+ 1000          96000     <rubash::executor::Executor>::expand_plain_quoted_concat
+
+=== pairs-quoted-cpu ===
+<event kind="cwarn" id="216">SIGPROF</event>
+<event kind="cwarn" id="207">997 -> 0</event>
+2229 samples, first 0.00512 s, last 9.08989 s, exit 9.09306 s, median interval 4.000 ms
+Functions sorted by metric: Exclusive Total CPU Time
+
+Excl. Total   Incl. Total    Name
+CPU           CPU
+ sec.      %   sec.      %
+2.222 100.00  2.222 100.00   <Total>
+0.375  16.87  0.375  16.87   <static>@0x161e67 (<libc.so.6>)
+0.129   5.79  0.169   7.63   malloc
+0.120   5.38  0.150   6.73   free
+0.088   3.95  0.089   3.99   <static>@0x9fc63 (<libc.so.6>)
+0.063   2.83  0.128   5.74   rubash::executor::expand_braced_ops::split::split_once_outside_subscript_impl
+0.053   2.38  0.064   2.87   rubash::executor::assignment_expansion::scan_helpers::regions_and_words::preserve_prompt_escapes
+0.041   1.84  0.145   6.51   <&str as core::str::pattern::Pattern>::is_contained_in
+0.036   1.62  0.288  12.97   <rubash::executor::Executor>::parameter_expansion_error_in_word_context_with_raw_and_defer
+0.034   1.53  0.034   1.53   rubash::executor::expand_word::skip_diag_dollar_brace
+0.032   1.44  0.406  18.26   <rubash::executor::Executor>::expand_assignment_value_inner
+0.031   1.39  0.031   1.39   rubash::parser::braced_word::parse_braced_word
+0.029   1.30  0.042   1.88   <hashbrown::map::HashMap<alloc::string::String, alloc::string::String, rustc_hash::FxBuildHasher>>::get::<str>
+0.028   1.26  0.031   1.39   <str>::replace::<[char; 2]>
+0.026   1.17  0.180   8.12   <rubash::executor::Executor>::expand_embedded_parameters_mut_inner
+0.025   1.12  1.416  63.71   <rubash::executor::Executor>::execute_ast_inner_body
+0.024   1.08  1.047  47.11   <rubash::executor::Executor>::execute_empty_words_command_inner
+0.024   1.08  0.424  19.07   <rubash::executor::Executor>::expand_assignment_value
+0.024   1.08  0.439  19.74   <rubash::executor::Executor>::parameter_key_value_transform
+0.024   1.08  0.041   1.84   rubash::executor::arrays::storage::quote_array_value
+0.024   1.08  0.024   1.08   rubash::signals::dispositions::reconcile_kernel_trap_dispositions
+0.023   1.03  0.135   6.06   alloc::fmt::format::format_inner
+0.021   0.94  0.541  24.36   <rubash::executor::Executor>::expand_quoted_parameter_word_mut_routed_body
+0.021   0.94  0.112   5.02   core::fmt::write
+0.021   0.94  0.039   1.75   realloc
+0.020   0.90  0.020   0.90   rubash::executor::support_names::is_shell_name
+0.019   0.85  0.023   1.03   <hashbrown::map::HashMap<alloc::string::String, rubash::shell::var_table::VarAttrs, rustc_hash::FxBuildHasher>>::get::<str>
+0.018   0.81  0.035   1.57   <rubash::shell::variables::VariableStore>::get_mut
+0.017   0.76  1.414  63.62   <rubash::executor::Executor>::execute_command
+0.017   0.76  0.526  23.69   <rubash::executor::Executor>::expand_assignment_value_with_raw
+0.017   0.76  0.042   1.88   <rubash::executor::Executor>::run_pending_signal_traps
+0.017   0.76  0.058   2.60   rubash::executor::arithmetic::sync_arith_writes_to_shell_state
+0.017   0.76  0.019   0.85   rubash::executor::expand_word::braced_name_gate::valid_brace_gate_word
+0.017   0.76  0.017   0.76   rubash::executor::parameter_core::substring::split_top_level_colon
+0.016   0.72  0.017   0.76   <rubash::executor::expand_braced_ops::split::TopLevelOpIndex>::new
+0.015   0.67  0.091   4.08   <rubash::executor::Executor>::bind_underscore
+0.015   0.67  0.346  15.57   <rubash::executor::Executor>::parameter_expansion_error_scanned
+0.014   0.63  0.023   1.03   <hashbrown::map::HashMap<alloc::string::String, alloc::string::String, rustc_hash::FxBuildHasher>>::get_mut::<str>
+0.013   0.58  0.076   3.41   <alloc::string::String as core::fmt::Write>::write_str
+0.013   0.58  0.013   0.58   <core::str::pattern::StrSearcher as core::str::pattern::Searcher>::next_match
+
+Current Sort Metric: Inclusive Total CPU Time ( i.%totalcpu )
+Functions sorted by metric: Inclusive Total CPU Time
+
+Excl. Total   Incl. Total    Name
+CPU           CPU
+ sec.      %   sec.      %
+2.222 100.00  2.222 100.00   <Total>
+0.005   0.22  1.439  64.74   <rubash::executor::Executor>::execute_for_command
+0.025   1.12  1.416  63.71   <rubash::executor::Executor>::execute_ast_inner_body
+0.      0.    1.414  63.62   <rubash::executor::Executor>::execute_ast
+0.002   0.09  1.414  63.62   <rubash::executor::Executor>::execute_ast_inner_walk
+0.017   0.76  1.414  63.62   <rubash::executor::Executor>::execute_command
+0.      0.    1.414  63.62   <static>@0x53086 (<libgp-collector.so>)
+0.      0.    1.414  63.62   <static>@0x9236e (<libc.so.6>)
+0.      0.    1.414  63.62   <std::sys::thread::unix::Thread>::new::thread_start
+0.      0.    1.414  63.62   <std::thread::lifecycle::spawn_unchecked<rubash::main::{closure#0}, i32>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0}
+0.      0.    1.414  63.62   rubash::main_startup::run_script_file_with_init
+0.      0.    1.414  63.62   rubash::run_args
+0.      0.    1.414  63.62   rubash::script_driver::run_source_impl
+0.      0.    1.414  63.62   rubash::script_driver::run_source_impl_inner_body
+0.      0.    1.414  63.62   std::sys::backtrace::__rust_begin_short_backtrace::<rubash::main::{closure#0}, i32>
+0.      0.    1.413  63.57   <rubash::executor::Executor>::execute_for_command_with_redirects
+0.      0.    1.413  63.57   <rubash::executor::Executor>::execute_for_command_with_redirects::{closure#0}
+0.      0.    1.413  63.57   <rubash::executor::Executor>::with_command_input_redirects_inner::<(), <rubash::executor::Executor>::with_command_input_redirects<(), <rubash::executor::Executor>::execute_for_command_with_redirects::{closure#0}::{closure#0}>::{closure#0}>
+0.002   0.09  1.335  60.07   <rubash::executor::Executor>::execute_loop_body_planned
+0.024   1.08  1.047  47.11   <rubash::executor::Executor>::execute_empty_words_command_inner
+0.012   0.54  0.550  24.76   <rubash::executor::Executor>::expand_braced_parameter_fragment_in_word
+0.021   0.94  0.541  24.36   <rubash::executor::Executor>::expand_quoted_parameter_word_mut_routed_body
+0.002   0.09  0.534  24.05   rubash::executor::expand_word::with_pending_diagnostic_raw::<alloc::string::String, <rubash::executor::Executor>::expand_assignment_value_result_with_raw::{closure#0}>
+0.017   0.76  0.526  23.69   <rubash::executor::Executor>::expand_assignment_value_with_raw
+0.005   0.22  0.448  20.14   <rubash::executor::Executor>::expand_braced_pattern_or_transform_parameter
+0.002   0.09  0.444  19.96   <rubash::executor::Executor>::expand_braced_transform_parameter
+0.024   1.08  0.439  19.74   <rubash::executor::Executor>::parameter_key_value_transform
+0.024   1.08  0.424  19.07   <rubash::executor::Executor>::expand_assignment_value
+0.032   1.44  0.406  18.26   <rubash::executor::Executor>::expand_assignment_value_inner
+0.375  16.87  0.375  16.87   <static>@0x161e67 (<libc.so.6>)
+0.015   0.67  0.346  15.57   <rubash::executor::Executor>::parameter_expansion_error_scanned
+0.036   1.62  0.288  12.97   <rubash::executor::Executor>::parameter_expansion_error_in_word_context_with_raw_and_defer
+0.013   0.58  0.252  11.35   rubash::executor::parameter_replace::transform_and_quote::format_key_value_transform_part
+0.001   0.04  0.181   8.17   <rubash::executor::Executor>::expand_embedded_parameters_mut_with_context
+0.026   1.17  0.180   8.12   <rubash::executor::Executor>::expand_embedded_parameters_mut_inner
+0.129   5.79  0.169   7.63   malloc
+0.120   5.38  0.150   6.73   free
+0.041   1.84  0.145   6.51   <&str as core::str::pattern::Pattern>::is_contained_in
+0.023   1.03  0.135   6.06   alloc::fmt::format::format_inner
+0.010   0.45  0.129   5.79   <rubash::executor::Executor>::expand_embedded_parameters_ordered_mut
+
+=== pairs-quoted-heap ===
+<event kind="cwarn" id="216">SIGPROF</event>
+<event kind="cwarn" id="207">0 -> 100000</event>
+Current metrics: i+heapalloccnt:i+heapallocbytes:name
+Current Sort Metric: Inclusive Allocations ( i+heapalloccnt )
+Functions sorted by metric: Inclusive Allocations
+
+Incl.        Incl.       Name
+Allocations  Bytes
+             Allocated
+82130        2237043     <Total>
+72799        1878546     malloc
+49008         899162     <rubash::executor::Executor>::expand_braced_parameter_fragment_in_word
+49004         899010     <rubash::executor::Executor>::expand_quoted_parameter_word_mut_routed_body
+49000         899000     <rubash::executor::Executor>::expand_braced_pattern_or_transform_parameter
+49000         899000     <rubash::executor::Executor>::expand_braced_transform_parameter
+49000         899000     <rubash::executor::Executor>::parameter_key_value_transform
+29000         208000     rubash::executor::parameter_replace::transform_and_quote::format_key_value_transform_part
+19071         786406     <rubash::executor::Executor>::execute_for_command
+16053         870661     std::sys::backtrace::__rust_begin_short_backtrace::<rubash::main::{closure#0}, i32>
+16036         869399     <static>@0x53086 (<libgp-collector.so>)
+16036         869399     <static>@0x9236e (<libc.so.6>)
+16033         869183     <std::sys::thread::unix::Thread>::new::thread_start
+16029         868956     <std::thread::lifecycle::spawn_unchecked<rubash::main::{closure#0}, i32>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0}
+15961         853809     rubash::run_args
+15955         853607     rubash::main_startup::run_script_file_with_init
+15905         850339     rubash::script_driver::run_source_impl
+15904         850115     rubash::script_driver::run_source_impl_inner_body
+15542         804447     <rubash::executor::Executor>::execute_ast
+15541         804446     <rubash::executor::Executor>::execute_ast_inner_body
+15541         804446     <rubash::executor::Executor>::execute_ast_inner_walk
+15500         796850     <rubash::executor::Executor>::execute_command
+15327         785310     <rubash::executor::Executor>::execute_empty_words_command_inner
+15067         778398     <rubash::executor::Executor>::execute_for_command_with_redirects
+15067         778398     <rubash::executor::Executor>::execute_for_command_with_redirects::{closure#0}
+15067         778398     <rubash::executor::Executor>::with_command_input_redirects_inner::<(), <rubash::executor::Executor>::with_command_input_redirects<(), <rubash::executor::Executor>::execute_for_command_with_redirects::{closure#0}::{closure#0}>::{closure#0}>
+15027         773119     <rubash::executor::Executor>::execute_loop_body_planned
+14126         684909     <rubash::executor::Executor>::expand_assignment_value_with_raw
+14013         676349     rubash::executor::expand_word::with_pending_diagnostic_raw::<alloc::string::String, <rubash::executor::Executor>::expand_assignment_value_result_with_raw::{closure#0}>
+13257         150215     alloc::fmt::format::format_inner
+13164         147987     <alloc::raw_vec::RawVecInner>::finish_grow
+13163         147975     <alloc::raw_vec::RawVecInner<_>>::reserve::do_reserve_and_handle::<alloc::alloc::Global>
+13163         147975     <alloc::string::String as core::fmt::Write>::write_str
+13163         147975     core::fmt::write
+10126         530909     <rubash::executor::Executor>::expand_assignment_value
+ 9292         356509     realloc
+ 9111         446423     <rubash::executor::Executor>::expand_assignment_value_inner
+ 9000         405000     <alloc::collections::btree::map::BTreeMap<_, _, _> as core::clone::Clone>::clone::clone_subtree::<usize, alloc::string::String, alloc::alloc::Global>
+ 8000          53000     rubash::executor::arrays::storage::quote_array_value
+ 7343         558867     <alloc::raw_vec::RawVecInner>::finish_grow
+ 6994         241469     rubash::executor::arithmetic::arith_parse_cache_exec_cached
+ 6291         331851     <alloc::raw_vec::RawVecInner<_>>::reserve::do_reserve_and_handle::<alloc::alloc::Global>
+ 5994         238548     rubash::executor::arithmetic::bind_plain_scalar
+ 5007         127318     <rubash::executor::Executor>::expand_embedded_parameters_mut_inner
+ 5007         127318     <rubash::executor::Executor>::expand_embedded_parameters_ordered_mut
+ 5000         127000     <rubash::executor::Executor>::expand_embedded_parameters_mut_with_context
+ 3139         153240     <alloc::vec::Vec<char> as alloc::vec::spec_from_iter_nested::SpecFromIterNested<char, core::str::iter::Chars>>::from_iter
+ 3005         103296     rubash::executor::expand_word::with_pending_diagnostic_word::<<rubash::executor::Executor>::expand_embedded_parameters_ordered_mut::BracedFragmentControl, <rubash::executor::Executor>::expand_embedded_parameters_ordered_mut::{closure#12}>
+ 2091         131928     <alloc::vec::Vec<char>>::extend_desugared::<core::str::iter::Chars>
+ 2003           5892     rubash::executor::arithmetic::sync_arith_writes_to_shell_state
+ 2002          26022     rubash::executor::expand_word::bad_substitution_diagnostic_word_from_raw
+ 2001          24008     rubash::executor::command_subst_helpers::collect_braced::collect_braced_parameter_body_into
+ 2000         193000     rubash::executor::arithmetic::record_arith_write
+ 2000         158000     rubash::executor::assignment_expansion::scan_helpers::regions_and_words::preserve_prompt_escapes
+ 1029          79192     rubash::executor::markers::restore_bare_sentinels
+ 1018           3218     <alloc::string::String as core::clone::Clone>::clone
+ 1015          79121     <str>::replace::<[char; 2]>
+ 1012          79517     alloc::str::join_generic_copy::<str, u8, alloc::string::String>
+ 1009         193728     <alloc::raw_vec::RawVec<std::collections::hash::map::HashMap<alloc::string::String, core::option::Option<alloc::string::String>>>>::grow_one
+ 1008          39312     <i128 as alloc::string::SpecToString>::spec_to_string
+
+=== pairs-split-cpu ===
+<event kind="cwarn" id="216">SIGPROF</event>
+<event kind="cwarn" id="207">997 -> 0</event>
+2289 samples, first 0.00480 s, last 9.44120 s, exit 9.44162 s, median interval 4.000 ms
+Functions sorted by metric: Exclusive Total CPU Time
+
+Excl. Total   Incl. Total    Name
+CPU           CPU
+ sec.      %   sec.      %
+2.282 100.00  2.282 100.00   <Total>
+0.345  15.12  0.345  15.12   <static>@0x161e67 (<libc.so.6>)
+0.108   4.72  0.108   4.72   <static>@0x9fc63 (<libc.so.6>)
+0.104   4.54  0.137   5.99   malloc
+0.103   4.50  0.141   6.16   free
+0.068   2.97  0.116   5.07   rubash::executor::expand_braced_ops::split::split_once_outside_subscript_impl
+0.059   2.58  0.442  19.35   <rubash::executor::Executor>::expand_assignment_value_inner
+0.048   2.10  0.064   2.80   rubash::executor::assignment_expansion::scan_helpers::regions_and_words::preserve_prompt_escapes
+0.042   1.83  0.299  13.11   <rubash::executor::Executor>::parameter_expansion_error_in_word_context_with_raw_and_defer
+0.042   1.83  0.359  15.73   <rubash::executor::Executor>::parameter_key_value_transform
+0.041   1.79  0.052   2.27   <hashbrown::map::HashMap<alloc::string::String, alloc::string::String, rustc_hash::FxBuildHasher>>::get::<str>
+0.038   1.66  0.038   1.66   rubash::executor::expand_word::skip_diag_dollar_brace
+0.036   1.57  0.138   6.03   <&str as core::str::pattern::Pattern>::is_contained_in
+0.035   1.53  0.479  20.97   <rubash::executor::Executor>::expand_quoted_parameter_word_mut_routed_body
+0.030   1.31  0.035   1.53   <hashbrown::map::HashMap<alloc::string::String, rubash::shell::var_table::VarAttrs, rustc_hash::FxBuildHasher>>::get::<str>
+0.030   1.31  0.120   5.24   alloc::fmt::format::format_inner
+0.028   1.22  0.028   1.22   rubash::parser::braced_word::parse_braced_word
+0.024   1.05  0.030   1.31   <str>::replace::<[char; 2]>
+0.023   1.00  0.090   3.93   core::fmt::write
+0.022   0.96  1.148  50.28   <rubash::executor::Executor>::execute_empty_words_command_inner
+0.022   0.96  0.028   1.22   <rubash::executor::Executor>::expand_plain_quoted_concat
+0.022   0.96  0.059   2.58   realloc
+0.022   0.96  0.022   0.96   rubash::signals::dispositions::reconcile_kernel_trap_dispositions
+0.021   0.92  1.509  66.14   <rubash::executor::Executor>::execute_command
+0.021   0.92  0.021   0.92   rubash::executor::support_names::is_shell_name
+0.020   0.87  0.022   0.96   rubash::executor::parameter_ops::matching_parameter_brace_in_context
+0.019   0.83  1.510  66.19   <rubash::executor::Executor>::execute_ast_inner_body
+0.019   0.83  0.590  25.86   <rubash::executor::Executor>::expand_assignment_value_with_raw
+0.019   0.83  0.173   7.60   <rubash::executor::Executor>::expand_embedded_parameters_mut_inner
+0.019   0.83  0.019   0.83   rubash::executor::parameter_core::substring::split_top_level_colon
+0.018   0.79  0.083   3.63   <rubash::executor::Executor>::bind_underscore
+0.017   0.74  0.142   6.20   <rubash::executor::Executor>::expand_embedded_parameters_ordered_mut
+0.017   0.74  0.036   1.57   <rubash::shell::variables::VariableStore>::get_mut
+0.017   0.74  0.017   0.74   rubash::builtins::set::options::shell_option_bit
+0.017   0.74  0.027   1.18   rubash::executor::arrays::plain_read::parse_array_read
+0.016   0.70  0.023   1.00   <hashbrown::map::HashMap<alloc::string::String, alloc::string::String, rustc_hash::FxBuildHasher>>::get_mut::<str>
+0.015   0.66  0.015   0.66   <core::str::pattern::StrSearcher as core::str::pattern::Searcher>::next_match
+0.015   0.66  0.040   1.75   <rubash::executor::Executor>::run_pending_signal_traps
+0.014   0.61  0.054   2.36   <alloc::string::String as core::fmt::Write>::write_str
+0.014   0.61  0.025   1.09   <rubash::executor::Executor>::sync_dynamic_assoc_cells
+
+Current Sort Metric: Inclusive Total CPU Time ( i.%totalcpu )
+Functions sorted by metric: Inclusive Total CPU Time
+
+Excl. Total   Incl. Total    Name
+CPU           CPU
+ sec.      %   sec.      %
+2.282 100.00  2.282 100.00   <Total>
+0.006   0.26  1.540  67.50   <rubash::executor::Executor>::execute_for_command
+0.019   0.83  1.510  66.19   <rubash::executor::Executor>::execute_ast_inner_body
+0.      0.    1.510  66.19   <static>@0x53086 (<libgp-collector.so>)
+0.      0.    1.510  66.19   <static>@0x9236e (<libc.so.6>)
+0.      0.    1.510  66.19   <std::sys::thread::unix::Thread>::new::thread_start
+0.      0.    1.510  66.19   <std::thread::lifecycle::spawn_unchecked<rubash::main::{closure#0}, i32>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0}
+0.      0.    1.510  66.19   rubash::main_startup::run_script_file_with_init
+0.      0.    1.510  66.19   rubash::run_args
+0.      0.    1.510  66.19   rubash::script_driver::run_source_impl
+0.      0.    1.510  66.19   rubash::script_driver::run_source_impl_inner_body
+0.      0.    1.510  66.19   std::sys::backtrace::__rust_begin_short_backtrace::<rubash::main::{closure#0}, i32>
+0.      0.    1.509  66.14   <rubash::executor::Executor>::execute_ast
+0.002   0.09  1.509  66.14   <rubash::executor::Executor>::execute_ast_inner_walk
+0.021   0.92  1.509  66.14   <rubash::executor::Executor>::execute_command
+0.      0.    1.509  66.14   <rubash::executor::Executor>::execute_for_command_with_redirects
+0.      0.    1.509  66.14   <rubash::executor::Executor>::execute_for_command_with_redirects::{closure#0}
+0.      0.    1.509  66.14   <rubash::executor::Executor>::with_command_input_redirects_inner::<(), <rubash::executor::Executor>::with_command_input_redirects<(), <rubash::executor::Executor>::execute_for_command_with_redirects::{closure#0}::{closure#0}>::{closure#0}>
+0.001   0.04  1.429  62.60   <rubash::executor::Executor>::execute_loop_body_planned
+0.022   0.96  1.148  50.28   <rubash::executor::Executor>::execute_empty_words_command_inner
+0.005   0.22  0.603  26.43   rubash::executor::expand_word::with_pending_diagnostic_raw::<alloc::string::String, <rubash::executor::Executor>::expand_assignment_value_result_with_raw::{closure#0}>
+0.019   0.83  0.590  25.86   <rubash::executor::Executor>::expand_assignment_value_with_raw
+0.013   0.57  0.487  21.32   <rubash::executor::Executor>::expand_braced_parameter_fragment_in_word
+0.035   1.53  0.479  20.97   <rubash::executor::Executor>::expand_quoted_parameter_word_mut_routed_body
+0.010   0.44  0.448  19.62   <rubash::executor::Executor>::expand_assignment_value
+0.059   2.58  0.442  19.35   <rubash::executor::Executor>::expand_assignment_value_inner
+0.007   0.31  0.370  16.21   <rubash::executor::Executor>::expand_braced_pattern_or_transform_parameter
+0.013   0.57  0.367  16.08   <rubash::executor::Executor>::parameter_expansion_error_scanned
+0.003   0.13  0.365  15.99   <rubash::executor::Executor>::expand_braced_transform_parameter
+0.042   1.83  0.359  15.73   <rubash::executor::Executor>::parameter_key_value_transform
+0.345  15.12  0.345  15.12   <static>@0x161e67 (<libc.so.6>)
+0.042   1.83  0.299  13.11   <rubash::executor::Executor>::parameter_expansion_error_in_word_context_with_raw_and_defer
+0.003   0.13  0.176   7.73   <rubash::executor::Executor>::expand_embedded_parameters_mut_with_context
+0.019   0.83  0.173   7.60   <rubash::executor::Executor>::expand_embedded_parameters_mut_inner
+0.017   0.74  0.142   6.20   <rubash::executor::Executor>::expand_embedded_parameters_ordered_mut
+0.103   4.50  0.141   6.16   free
+0.036   1.57  0.138   6.03   <&str as core::str::pattern::Pattern>::is_contained_in
+0.104   4.54  0.137   5.99   malloc
+0.006   0.26  0.126   5.50   rubash::executor::parameter_replace::transform_and_quote::format_key_value_transform_part
+0.030   1.31  0.120   5.24   alloc::fmt::format::format_inner
+
+=== pairs-split-heap ===
+<event kind="cwarn" id="216">SIGPROF</event>
+<event kind="cwarn" id="207">0 -> 100000</event>
+Current metrics: i+heapalloccnt:i+heapallocbytes:name
+Current Sort Metric: Inclusive Allocations ( i+heapalloccnt )
+Functions sorted by metric: Inclusive Allocations
+
+Incl.        Incl.       Name
+Allocations  Bytes
+             Allocated
+62126        1996724     <Total>
+56796        1718295     malloc
+29008         755162     <rubash::executor::Executor>::expand_braced_parameter_fragment_in_word
+29004         755010     <rubash::executor::Executor>::expand_quoted_parameter_word_mut_routed_body
+29000         755000     <rubash::executor::Executor>::expand_braced_pattern_or_transform_parameter
+29000         755000     <rubash::executor::Executor>::expand_braced_transform_parameter
+29000         755000     <rubash::executor::Executor>::parameter_key_value_transform
+19071         690374     <rubash::executor::Executor>::execute_for_command
+16049         774347     std::sys::backtrace::__rust_begin_short_backtrace::<rubash::main::{closure#0}, i32>
+16032         773086     <static>@0x53086 (<libgp-collector.so>)
+16032         773086     <static>@0x9236e (<libc.so.6>)
+16029         772870     <std::sys::thread::unix::Thread>::new::thread_start
+16025         772643     <std::thread::lifecycle::spawn_unchecked<rubash::main::{closure#0}, i32>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0}
+15957         757497     rubash::run_args
+15951         757297     rubash::main_startup::run_script_file_with_init
+15901         754048     rubash::script_driver::run_source_impl
+15900         753824     rubash::script_driver::run_source_impl_inner_body
+15538         708156     <rubash::executor::Executor>::execute_ast
+15537         708155     <rubash::executor::Executor>::execute_ast_inner_body
+15537         708155     <rubash::executor::Executor>::execute_ast_inner_walk
+15496         700562     <rubash::executor::Executor>::execute_command
+15327         689278     <rubash::executor::Executor>::execute_empty_words_command_inner
+15067         682366     <rubash::executor::Executor>::execute_for_command_with_redirects
+15067         682366     <rubash::executor::Executor>::execute_for_command_with_redirects::{closure#0}
+15067         682366     <rubash::executor::Executor>::with_command_input_redirects_inner::<(), <rubash::executor::Executor>::with_command_input_redirects<(), <rubash::executor::Executor>::execute_for_command_with_redirects::{closure#0}::{closure#0}>::{closure#0}>
+15027         677087     <rubash::executor::Executor>::execute_loop_body_planned
+14126         588909     <rubash::executor::Executor>::expand_assignment_value_with_raw
+14013         580349     rubash::executor::expand_word::with_pending_diagnostic_raw::<alloc::string::String, <rubash::executor::Executor>::expand_assignment_value_result_with_raw::{closure#0}>
+10126         434909     <rubash::executor::Executor>::expand_assignment_value
+ 9257          86215     alloc::fmt::format::format_inner
+ 9164          83987     <alloc::raw_vec::RawVecInner>::finish_grow
+ 9163          83975     <alloc::raw_vec::RawVecInner<_>>::reserve::do_reserve_and_handle::<alloc::alloc::Global>
+ 9163          83975     <alloc::string::String as core::fmt::Write>::write_str
+ 9163          83975     core::fmt::write
+ 9111         366423     <rubash::executor::Executor>::expand_assignment_value_inner
+ 9000         405000     <alloc::collections::btree::map::BTreeMap<_, _, _> as core::clone::Clone>::clone::clone_subtree::<usize, alloc::string::String, alloc::alloc::Global>
+ 9000          80000     rubash::executor::parameter_replace::transform_and_quote::format_key_value_transform_part
+ 7342         526798     <alloc::raw_vec::RawVecInner>::finish_grow
+ 6994         241469     rubash::executor::arithmetic::arith_parse_cache_exec_cached
+ 6290         299782     <alloc::raw_vec::RawVecInner<_>>::reserve::do_reserve_and_handle::<alloc::alloc::Global>
+ 5994         238548     rubash::executor::arithmetic::bind_plain_scalar
+ 5291         276441     realloc
+ 5007         111318     <rubash::executor::Executor>::expand_embedded_parameters_mut_inner
+ 5007         111318     <rubash::executor::Executor>::expand_embedded_parameters_ordered_mut
+ 5000         111000     <rubash::executor::Executor>::expand_embedded_parameters_mut_with_context
+ 3135         153144     <alloc::vec::Vec<char> as alloc::vec::spec_from_iter_nested::SpecFromIterNested<char, core::str::iter::Chars>>::from_iter
+ 3005          87296     rubash::executor::expand_word::with_pending_diagnostic_word::<<rubash::executor::Executor>::expand_embedded_parameters_ordered_mut::BracedFragmentControl, <rubash::executor::Executor>::expand_embedded_parameters_ordered_mut::{closure#12}>
+ 2089         131864     <alloc::vec::Vec<char>>::extend_desugared::<core::str::iter::Chars>
+ 2003           5892     rubash::executor::arithmetic::sync_arith_writes_to_shell_state
+ 2002          26022     rubash::executor::expand_word::bad_substitution_diagnostic_word_from_raw
+ 2001          24008     rubash::executor::command_subst_helpers::collect_braced::collect_braced_parameter_body_into
+ 2000         193000     rubash::executor::arithmetic::record_arith_write
+ 2000         126000     rubash::executor::assignment_expansion::scan_helpers::regions_and_words::preserve_prompt_escapes
+ 1029          63192     rubash::executor::markers::restore_bare_sentinels
+ 1018           3200     <alloc::string::String as core::clone::Clone>::clone
+ 1015          63121     <str>::replace::<[char; 2]>
+ 1012          63517     alloc::str::join_generic_copy::<str, u8, alloc::string::String>
+ 1009         193728     <alloc::raw_vec::RawVec<std::collections::hash::map::HashMap<alloc::string::String, core::option::Option<alloc::string::String>>>>::grow_one
+ 1008          39312     <i128 as alloc::string::SpecToString>::spec_to_string
+ 1002           4002     <rubash::executor::Executor>::resolved_variable_name
+
+=== plain-cpu ===
+<event kind="cwarn" id="216">SIGPROF</event>
+<event kind="cwarn" id="207">997 -> 0</event>
+626 samples, first 0.00427 s, last 2.62040 s, exit 2.62277 s, median interval 4.000 ms
+Functions sorted by metric: Exclusive Total CPU Time
+
+Excl. Total   Incl. Total    Name
+CPU           CPU
+ sec.      %   sec.      %
+0.624 100.00  0.624 100.00   <Total>
+0.165  26.36  0.165  26.36   <static>@0x161e67 (<libc.so.6>)
+0.028   4.47  0.028   4.47   free
+0.027   4.31  0.035   5.59   <hashbrown::map::HashMap<alloc::string::String, alloc::string::String, rustc_hash::FxBuildHasher>>::get::<str>
+0.021   3.35  0.476  76.20   <rubash::executor::Executor>::execute_ast_inner_body
+0.020   3.19  0.024   3.83   <hashbrown::map::HashMap<alloc::string::String, rubash::shell::var_table::VarAttrs, rustc_hash::FxBuildHasher>>::get::<str>
+0.019   3.04  0.032   5.11   <rubash::shell::variables::VariableStore>::get_mut
+0.017   2.72  0.033   5.27   <rubash::executor::Executor>::run_pending_signal_traps
+0.016   2.56  0.473  75.72   <rubash::executor::Executor>::execute_command
+0.016   2.56  0.016   2.56   malloc
+0.015   2.40  0.017   2.72   <rubash::executor::Executor>::sync_dynamic_assoc_cells
+0.015   2.40  0.015   2.40   rubash::signals::dispositions::reconcile_kernel_trap_dispositions
+0.012   1.92  0.055   8.79   <rubash::executor::Executor>::expand_typed_parts::<<rubash::executor::Executor>::expand_typed_quoted_body::{closure#0}, <rubash::executor::Executor>::expand_typed_quoted_body::{closure#1}>
+0.011   1.76  0.096  15.34   <rubash::executor::Executor>::bind_underscore
+0.011   1.76  0.014   2.24   rubash::executor::arrays::plain_read::parse_array_read
+0.010   1.60  0.027   4.31   <rubash::executor::Executor>::typed_parameter
+0.010   1.60  0.011   1.76   <rubash::shell::var_table::VarTable>::note_mirror_write
+0.008   1.28  0.011   1.76   <hashbrown::map::HashMap<alloc::string::String, alloc::string::String, rustc_hash::FxBuildHasher>>::get_mut::<str>
+0.008   1.28  0.010   1.60   <rubash::executor::Executor>::set_pipestatus::<[i32; 1]>
+0.008   1.28  0.008   1.28   core::str::converts::from_utf8
+0.007   1.12  0.056   8.95   <rubash::executor::Executor>::eval_arithmetic_command_value_with_flags
+0.007   1.12  0.073  11.66   rubash::executor::arithmetic::arith_parse_cache_exec_cached
+0.006   0.96  0.006   0.96   rubash::builtins::set::options::shell_option_bit
+0.006   0.96  0.034   5.43   rubash::executor::arithmetic::bind_plain_scalar
+0.006   0.96  0.046   7.35   rubash::executor::arithmetic::sync_arith_writes_to_shell_state
+0.005   0.80  0.009   1.44   <hashbrown::map::HashMap<alloc::string::String, alloc::string::String, rustc_hash::FxBuildHasher>>::get::<alloc::string::String>
+0.005   0.80  0.005   0.80   <hashbrown::map::HashMap<alloc::string::String, alloc::string::String, rustc_hash::FxBuildHasher>>::remove::<str>
+0.005   0.80  0.139  22.20   <rubash::executor::Executor>::execute_empty_words_command_inner
+0.005   0.80  0.017   2.72   <rubash::executor::Executor>::plain_scalar_value_ref
+0.005   0.80  0.035   5.59   <rubash::executor::Executor>::pure_arith_value
+0.004   0.64  0.004   0.64   <rubash::executor::Executor>::command_parse_diagnostics
+0.004   0.64  0.491  78.59   <rubash::executor::Executor>::execute_for_command
+0.004   0.64  0.037   5.91   <rubash::executor::Executor>::expand_typed_parts::<<rubash::executor::Executor>::expand_typed_quoted_body::{closure#0}, <rubash::executor::Executor>::expand_typed_quoted_body::{closure#1}>::{closure#0}
+0.004   0.64  0.004   0.64   <rubash::executor::Executor>::is_non_plain_scalar_name
+0.004   0.64  0.129  20.61   <rubash::executor::Executor>::try_execute_fast_plain_scalar_assignments
+0.004   0.64  0.004   0.64   rubash::executor::arithmetic::arithmetic_preexpansion_is_identity
+0.004   0.64  0.004   0.64   rubash::executor::arithmetic::pure::canonical
+0.004   0.64  0.019   3.04   rubash::executor::assignment_expansion::classify_fast_plain_scalar_rhs
+0.004   0.64  0.004   0.64   rubash::parser::braced_word::parse_braced_word
+0.003   0.48  0.004   0.64   <rubash::executor::Executor>::apply_pending_subscript_writes
+
+Current Sort Metric: Inclusive Total CPU Time ( i.%totalcpu )
+Functions sorted by metric: Inclusive Total CPU Time
+
+Excl. Total   Incl. Total    Name
+CPU           CPU
+ sec.      %   sec.      %
+0.624 100.00  0.624 100.00   <Total>
+0.004   0.64  0.491  78.59   <rubash::executor::Executor>::execute_for_command
+0.021   3.35  0.476  76.20   <rubash::executor::Executor>::execute_ast_inner_body
+0.      0.    0.473  75.72   <rubash::executor::Executor>::execute_ast
+0.003   0.48  0.473  75.72   <rubash::executor::Executor>::execute_ast_inner_walk
+0.016   2.56  0.473  75.72   <rubash::executor::Executor>::execute_command
+0.      0.    0.473  75.72   <rubash::executor::Executor>::execute_for_command_with_redirects
+0.      0.    0.473  75.72   <rubash::executor::Executor>::execute_for_command_with_redirects::{closure#0}
+0.      0.    0.473  75.72   <static>@0x53086 (<libgp-collector.so>)
+0.      0.    0.473  75.72   <static>@0x9236e (<libc.so.6>)
+0.      0.    0.473  75.72   <std::sys::thread::unix::Thread>::new::thread_start
+0.      0.    0.473  75.72   <std::thread::lifecycle::spawn_unchecked<rubash::main::{closure#0}, i32>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0}
+0.      0.    0.473  75.72   rubash::main_startup::run_script_file_with_init
+0.      0.    0.473  75.72   rubash::run_args
+0.      0.    0.473  75.72   rubash::script_driver::run_source_impl
+0.      0.    0.473  75.72   rubash::script_driver::run_source_impl_inner_body
+0.      0.    0.473  75.72   std::sys::backtrace::__rust_begin_short_backtrace::<rubash::main::{closure#0}, i32>
+0.      0.    0.472  75.56   <rubash::executor::Executor>::with_command_input_redirects_inner::<(), <rubash::executor::Executor>::with_command_input_redirects<(), <rubash::executor::Executor>::execute_for_command_with_redirects::{closure#0}::{closure#0}>::{closure#0}>
+0.002   0.32  0.407  65.18   <rubash::executor::Executor>::execute_loop_body_planned
+0.165  26.36  0.165  26.36   <static>@0x161e67 (<libc.so.6>)
+0.005   0.80  0.139  22.20   <rubash::executor::Executor>::execute_empty_words_command_inner
+0.004   0.64  0.129  20.61   <rubash::executor::Executor>::try_execute_fast_plain_scalar_assignments
+0.011   1.76  0.096  15.34   <rubash::executor::Executor>::bind_underscore
+0.007   1.12  0.073  11.66   rubash::executor::arithmetic::arith_parse_cache_exec_cached
+0.007   1.12  0.056   8.95   <rubash::executor::Executor>::eval_arithmetic_command_value_with_flags
+0.012   1.92  0.055   8.79   <rubash::executor::Executor>::expand_typed_parts::<<rubash::executor::Executor>::expand_typed_quoted_body::{closure#0}, <rubash::executor::Executor>::expand_typed_quoted_body::{closure#1}>
+0.006   0.96  0.046   7.35   rubash::executor::arithmetic::sync_arith_writes_to_shell_state
+0.004   0.64  0.037   5.91   <rubash::executor::Executor>::expand_typed_parts::<<rubash::executor::Executor>::expand_typed_quoted_body::{closure#0}, <rubash::executor::Executor>::expand_typed_quoted_body::{closure#1}>::{closure#0}
+0.027   4.31  0.035   5.59   <hashbrown::map::HashMap<alloc::string::String, alloc::string::String, rustc_hash::FxBuildHasher>>::get::<str>
+0.005   0.80  0.035   5.59   <rubash::executor::Executor>::pure_arith_value
+0.003   0.48  0.034   5.43   <rubash::executor::Executor>::bind_marks_free_scalar
+0.006   0.96  0.034   5.43   rubash::executor::arithmetic::bind_plain_scalar
+0.001   0.16  0.033   5.27   <rubash::executor::Executor>::expand_typed_word
+0.017   2.72  0.033   5.27   <rubash::executor::Executor>::run_pending_signal_traps
+0.019   3.04  0.032   5.11   <rubash::shell::variables::VariableStore>::get_mut
+0.002   0.32  0.031   4.95   <rubash::executor::Executor>::set_current_line
+0.028   4.47  0.028   4.47   free
+0.010   1.60  0.027   4.31   <rubash::executor::Executor>::typed_parameter
+0.002   0.32  0.026   4.15   <rubash::executor::arithmetic::parser::compiled::ArithTemplate>::node
+0.020   3.19  0.024   3.83   <hashbrown::map::HashMap<alloc::string::String, rubash::shell::var_table::VarAttrs, rustc_hash::FxBuildHasher>>::get::<str>
+
+=== plain-heap ===
+<event kind="cwarn" id="216">SIGPROF</event>
+<event kind="cwarn" id="207">0 -> 100000</event>
+Current metrics: i+heapalloccnt:i+heapallocbytes:name
+Current Sort Metric: Inclusive Allocations ( i+heapalloccnt )
+Functions sorted by metric: Inclusive Allocations
+
+Incl.        Incl.       Name
+Allocations  Bytes
+             Allocated
+15775        524096      <Total>
+15515        469671      malloc
+ 6994        241469      rubash::executor::arithmetic::arith_parse_cache_exec_cached
+ 5994        238548      rubash::executor::arithmetic::bind_plain_scalar
+ 5064         66908      <rubash::executor::Executor>::execute_for_command
+ 2003          5892      rubash::executor::arithmetic::sync_arith_writes_to_shell_state
+ 2000        193000      rubash::executor::arithmetic::record_arith_write
+ 1756        137277      std::sys::backtrace::__rust_begin_short_backtrace::<rubash::main::{closure#0}, i32>
+ 1739        136022      <static>@0x53086 (<libgp-collector.so>)
+ 1739        136022      <static>@0x9236e (<libc.so.6>)
+ 1736        135806      <std::sys::thread::unix::Thread>::new::thread_start
+ 1732        135579      <std::thread::lifecycle::spawn_unchecked<rubash::main::{closure#0}, i32>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0}
+ 1664        120439      rubash::run_args
+ 1658        120251      rubash::main_startup::run_script_file_with_init
+ 1608        117186      rubash::script_driver::run_source_impl
+ 1607        116994      rubash::script_driver::run_source_impl_inner_body
+ 1259         73495      <rubash::executor::Executor>::execute_ast
+ 1258         73494      <rubash::executor::Executor>::execute_ast_inner_body
+ 1258         73494      <rubash::executor::Executor>::execute_ast_inner_walk
+ 1217         65919      <rubash::executor::Executor>::execute_command
+ 1198        247841      <alloc::raw_vec::RawVecInner>::finish_grow
+ 1060         58900      <rubash::executor::Executor>::execute_for_command_with_redirects
+ 1060         58900      <rubash::executor::Executor>::execute_for_command_with_redirects::{closure#0}
+ 1060         58900      <rubash::executor::Executor>::with_command_input_redirects_inner::<(), <rubash::executor::Executor>::with_command_input_redirects<(), <rubash::executor::Executor>::execute_for_command_with_redirects::{closure#0}::{closure#0}>::{closure#0}>
+ 1046         54897      <rubash::executor::Executor>::execute_empty_words_command_inner
+ 1017          3080      <alloc::string::String as core::clone::Clone>::clone
+ 1017         53525      <rubash::executor::Executor>::execute_loop_body_planned
+ 1008        193536      <alloc::raw_vec::RawVec<std::collections::hash::map::HashMap<alloc::string::String, core::option::Option<alloc::string::String>>>>::grow_one
+ 1006         53219      <rubash::executor::Executor>::try_execute_fast_plain_scalar_assignments
+ 1000         39000      <i128 as alloc::string::SpecToString>::spec_to_string
+ 1000         53000      <rubash::executor::Executor>::expand_typed_parts::<<rubash::executor::Executor>::expand_typed_quoted_body::{closure#0}, <rubash::executor::Executor>::expand_typed_quoted_body::{closure#1}>
+ 1000         53000      <rubash::executor::Executor>::expand_typed_parts::<<rubash::executor::Executor>::expand_typed_quoted_body::{closure#0}, <rubash::executor::Executor>::expand_typed_quoted_body::{closure#1}>::{closure#0}
+ 1000         53000      <rubash::executor::Executor>::expand_typed_word
+  570         86486      <rubash::executor::Executor>::new_inner
+  241          5495      alloc::fmt::format::format_inner
+  222         52469      realloc
+  206         28091      <rubash::executor::Executor>::initialize_fresh_shell_env_vars
+  183         20063      <std::sys::sync::once::futex::Once>::call
+  162         13318      <rubash::shell::variables::VariableStore>::from_var_table
+  158          3323      <alloc::raw_vec::RawVecInner>::finish_grow
+  157          3311      <alloc::raw_vec::RawVecInner<_>>::reserve::do_reserve_and_handle::<alloc::alloc::Global>
+  157          3311      <alloc::string::String as core::fmt::Write>::write_str
+  157          3311      core::fmt::write
+  155         20716      <rubash::lexer::group_feeder::GroupScanFeeder>::push_line_counted
+  155         20716      rubash::lexer::tokenize_comsub_body_with_origin_marked
+  150          7006      <core::iter::adapters::map::Map<core::iter::adapters::filter::Filter<std::collections::hash::map::Iter<alloc::string::String, alloc::string::String>, <rubash::shell::variables::VariableStore>::from_var_table::{closure#0}>, <rubash::shell::variables::VariableStore>::from_var_table::{closure#1}> as core::iter::traits::iterator::Iterator>::next
+  150          5393      rubash::builtins::trap::state::orig_ignores::seed_startup_traps
+  149         21401      <alloc::raw_vec::RawVecInner<_>>::reserve::do_reserve_and_handle::<alloc::alloc::Global>
+  146          9465      <std::sync::once::Once>::call_once_force::<<std::sync::once_lock::OnceLock<alloc::vec::Vec<(i32, alloc::string::String, alloc::string::String)>>>::initialize<<std::sync::once_lock::OnceLock<alloc::vec::Vec<(i32, alloc::string::String, alloc::string::String)>>>::get_or_init<rubash::signals::dispositions::managed_trap_keys::{closure#0}>::{closure#0}, !>::{closure#0}>::{closure#0}
+  137          9559      rubash::signals::dispositions::reconcile_kernel_trap_dispositions
+  132          8567      <std::sync::once_lock::OnceLock<alloc::vec::Vec<(i32, alloc::string::String, alloc::string::String)>>>::initialize::<<std::sync::once_lock::OnceLock<alloc::vec::Vec<(i32, alloc::string::String, alloc::string::String)>>>::get_or_init<rubash::signals::dispositions::managed_trap_keys::{closure#0}>::{closure#0}, !>
+  132          8567      rubash::signals::dispositions::trap_entry_is_armed::<rustc_hash::FxBuildHasher>
+  119         14286      rubash::parser::parse_loop::parse_with_options
+  116         14070      rubash::parser::parse_loop::run_command_loop_walk
+  108          9950      rubash::lexer::tokenize_plain
+  108          9950      rubash::lexer::tokenize_with_boundary
+   97          3248      <rubash::lexer::scanner::Lexer as core::iter::traits::iterator::Iterator>::next
+   96          3190      <rubash::lexer::scanner::Lexer>::next_token
+   96          6836      std::env::vars_os
+   90          9868      <alloc::vec::Vec<char> as alloc::vec::spec_from_iter_nested::SpecFromIterNested<char, core::str::iter::Chars>>::from_iter
+
+=== prompt-cpu ===
+<event kind="cwarn" id="216">SIGPROF</event>
+<event kind="cwarn" id="207">997 -> 0</event>
+1644 samples, first 0.00211 s, last 6.60637 s, exit 6.60776 s, median interval 4.000 ms
+Functions sorted by metric: Exclusive Total CPU Time
+
+Excl. Total   Incl. Total    Name
+CPU           CPU
+ sec.      %   sec.      %
+1.639 100.00  1.639 100.00   <Total>
+0.269  16.42  0.269  16.42   <static>@0x161e67 (<libc.so.6>)
+0.080   4.87  0.106   6.45   free
+0.077   4.68  0.102   6.20   malloc
+0.065   3.95  0.073   4.44   <static>@0x9fc63 (<libc.so.6>)
+0.037   2.25  0.045   2.74   <hashbrown::map::HashMap<alloc::string::String, alloc::string::String, rustc_hash::FxBuildHasher>>::get::<str>
+0.033   2.01  0.255  15.57   <rubash::executor::Executor>::expand_assignment_value_inner
+0.032   1.95  0.032   1.95   rubash::parser::braced_word::parse_braced_word
+0.031   1.89  0.033   2.01   <hashbrown::map::HashMap<alloc::string::String, rubash::shell::var_table::VarAttrs, rustc_hash::FxBuildHasher>>::get::<str>
+0.028   1.70  0.063   3.83   rubash::executor::expand_braced_ops::split::split_once_outside_subscript_impl
+0.026   1.58  0.205  12.53   <rubash::executor::Executor>::expand_quoted_parameter_word_mut_routed_body
+0.023   1.40  0.640  39.05   <rubash::executor::Executor>::execute_empty_words_command_inner
+0.023   1.40  0.023   1.40   rubash::signals::dispositions::reconcile_kernel_trap_dispositions
+0.022   1.34  0.124   7.54   <rubash::executor::Executor>::expand_embedded_parameters_mut_inner
+0.021   1.28  0.021   1.28   rubash::executor::parameter_ops::matching_parameter_brace_in_context
+0.020   1.22  0.986  60.16   <rubash::executor::Executor>::execute_ast_inner_body
+0.018   1.09  0.071   4.32   <&str as core::str::pattern::Pattern>::is_contained_in
+0.018   1.09  0.070   4.26   <rubash::executor::Executor>::decode_prompt_string
+0.017   1.03  0.077   4.68   <rubash::executor::Executor>::bind_underscore
+0.017   1.03  0.155   9.43   <rubash::executor::Executor>::expand_braced_pattern_or_transform_parameter
+0.016   0.97  0.084   5.11   <rubash::executor::Executor>::expand_typed_parts::<<rubash::executor::Executor>::expand_typed_quoted_body::{closure#0}, <rubash::executor::Executor>::expand_typed_quoted_body::{closure#1}>
+0.015   0.91  0.020   1.22   <rubash::executor::Executor>::plain_scalar_value_ref
+0.015   0.91  0.033   2.01   <rubash::shell::variables::VariableStore>::get_mut
+0.015   0.91  0.015   0.91   core::slice::memchr::memrchr_aligned
+0.015   0.91  0.015   0.91   rubash::executor::expand_word::skip_diag_dollar_brace
+0.014   0.85  0.016   0.97   <hashbrown::map::HashMap<alloc::string::String, alloc::string::String, rustc_hash::FxBuildHasher>>::get_mut::<str>
+0.014   0.85  0.054   3.28   rubash::executor::arithmetic::sync_arith_writes_to_shell_state
+0.013   0.79  0.062   3.77   <rubash::executor::Executor>::eval_arithmetic_command_value_with_flags
+0.013   0.79  0.226  13.81   <rubash::executor::Executor>::expand_embedded_parameters_inner
+0.013   0.79  0.023   1.40   <rubash::executor::Executor>::sync_dynamic_assoc_cells
+0.013   0.79  0.035   2.13   realloc
+0.012   0.73  0.078   4.74   rubash::executor::arithmetic::arith_parse_cache_exec_cached
+0.012   0.73  0.016   0.97   rubash::executor::arrays::plain_read::parse_array_read
+0.011   0.67  0.221  13.50   <rubash::executor::Executor>::expand_braced_parameter_fragment_in_word
+0.011   0.67  0.047   2.86   <rubash::executor::Executor>::set_current_line
+0.011   0.67  0.012   0.73   <rubash::shell::var_table::VarTable>::note_mirror_write
+0.010   0.61  0.986  60.16   <rubash::executor::Executor>::execute_command
+0.010   0.61  0.421  25.67   <rubash::executor::Executor>::expand_assignment_value_with_raw
+0.010   0.61  0.034   2.07   <rubash::executor::Executor>::run_pending_signal_traps
+0.010   0.61  0.023   1.40   <rubash::executor::Executor>::shell_variable_value
+
+Current Sort Metric: Inclusive Total CPU Time ( i.%totalcpu )
+Functions sorted by metric: Inclusive Total CPU Time
+
+Excl. Total   Incl. Total    Name
+CPU           CPU
+ sec.      %   sec.      %
+1.639 100.00  1.639 100.00   <Total>
+0.006   0.36  1.014  61.86   <rubash::executor::Executor>::execute_for_command
+0.      0.    0.986  60.16   <rubash::executor::Executor>::execute_ast
+0.020   1.22  0.986  60.16   <rubash::executor::Executor>::execute_ast_inner_body
+0.009   0.55  0.986  60.16   <rubash::executor::Executor>::execute_ast_inner_walk
+0.010   0.61  0.986  60.16   <rubash::executor::Executor>::execute_command
+0.      0.    0.986  60.16   <rubash::executor::Executor>::execute_for_command_with_redirects
+0.      0.    0.986  60.16   <rubash::executor::Executor>::execute_for_command_with_redirects::{closure#0}
+0.      0.    0.986  60.16   <rubash::executor::Executor>::with_command_input_redirects_inner::<(), <rubash::executor::Executor>::with_command_input_redirects<(), <rubash::executor::Executor>::execute_for_command_with_redirects::{closure#0}::{closure#0}>::{closure#0}>
+0.      0.    0.986  60.16   <static>@0x53086 (<libgp-collector.so>)
+0.      0.    0.986  60.16   <static>@0x9236e (<libc.so.6>)
+0.      0.    0.986  60.16   <std::sys::thread::unix::Thread>::new::thread_start
+0.      0.    0.986  60.16   <std::thread::lifecycle::spawn_unchecked<rubash::main::{closure#0}, i32>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0}
+0.      0.    0.986  60.16   rubash::main_startup::run_script_file_with_init
+0.      0.    0.986  60.16   rubash::run_args
+0.      0.    0.986  60.16   rubash::script_driver::run_source_impl
+0.      0.    0.986  60.16   rubash::script_driver::run_source_impl_inner_body
+0.      0.    0.986  60.16   std::sys::backtrace::__rust_begin_short_backtrace::<rubash::main::{closure#0}, i32>
+0.002   0.12  0.918  56.02   <rubash::executor::Executor>::execute_loop_body_planned
+0.023   1.40  0.640  39.05   <rubash::executor::Executor>::execute_empty_words_command_inner
+0.      0.    0.426  25.97   rubash::executor::expand_word::with_pending_diagnostic_raw::<alloc::string::String, <rubash::executor::Executor>::expand_assignment_value_result_with_raw::{closure#0}>
+0.010   0.61  0.421  25.67   <rubash::executor::Executor>::expand_assignment_value_with_raw
+0.269  16.42  0.269  16.42   <static>@0x161e67 (<libc.so.6>)
+0.008   0.49  0.263  16.06   <rubash::executor::Executor>::expand_assignment_value
+0.033   2.01  0.255  15.57   <rubash::executor::Executor>::expand_assignment_value_inner
+0.013   0.79  0.226  13.81   <rubash::executor::Executor>::expand_embedded_parameters_inner
+0.002   0.12  0.225  13.75   <rubash::executor::Executor>::expand_embedded_parameters_double_quoted
+0.011   0.67  0.221  13.50   <rubash::executor::Executor>::expand_braced_parameter_fragment_in_word
+0.026   1.58  0.205  12.53   <rubash::executor::Executor>::expand_quoted_parameter_word_mut_routed_body
+0.017   1.03  0.155   9.43   <rubash::executor::Executor>::expand_braced_pattern_or_transform_parameter
+0.004   0.24  0.134   8.15   <rubash::executor::Executor>::expand_braced_transform_parameter
+0.002   0.12  0.126   7.66   <rubash::executor::Executor>::expand_embedded_parameters_mut_with_context
+0.022   1.34  0.124   7.54   <rubash::executor::Executor>::expand_embedded_parameters_mut_inner
+0.080   4.87  0.106   6.45   free
+0.077   4.68  0.102   6.20   malloc
+0.001   0.06  0.097   5.90   <rubash::executor::Executor>::indirect_parameter_transform::{closure#3}
+0.      0.    0.096   5.84   <rubash::executor::Executor>::apply_parameter_transform_value
+0.009   0.55  0.095   5.78   <rubash::executor::Executor>::try_execute_fast_plain_scalar_assignments
+0.003   0.18  0.094   5.72   <rubash::executor::Executor>::expand_quoted_parameter_word
+0.007   0.43  0.089   5.41   <rubash::executor::Executor>::expand_embedded_parameters_ordered_mut
+
+=== prompt-heap ===
+<event kind="cwarn" id="216">SIGPROF</event>
+<event kind="cwarn" id="207">0 -> 100000</event>
+Current metrics: i+heapalloccnt:i+heapallocbytes:name
+Current Sort Metric: Inclusive Allocations ( i+heapalloccnt )
+Functions sorted by metric: Inclusive Allocations
+
+Incl.        Incl.       Name
+Allocations  Bytes
+             Allocated
+43828        960195      <Total>
+40557        786317      malloc
+17065        295886      <rubash::executor::Executor>::execute_for_command
+13802        373335      std::sys::backtrace::__rust_begin_short_backtrace::<rubash::main::{closure#0}, i32>
+13785        372079      <static>@0x53086 (<libgp-collector.so>)
+13785        372079      <static>@0x9236e (<libc.so.6>)
+13782        371863      <std::sys::thread::unix::Thread>::new::thread_start
+13778        371636      <std::thread::lifecycle::spawn_unchecked<rubash::main::{closure#0}, i32>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0}
+13710        356495      rubash::run_args
+13704        356305      rubash::main_startup::run_script_file_with_init
+13654        353283      rubash::script_driver::run_source_impl
+13653        353123      rubash::script_driver::run_source_impl_inner_body
+13288        301730      <rubash::executor::Executor>::execute_ast
+13287        301729      <rubash::executor::Executor>::execute_ast_inner_body
+13287        301729      <rubash::executor::Executor>::execute_ast_inner_walk
+13238        294030      <rubash::executor::Executor>::execute_command
+13061        287878      <rubash::executor::Executor>::execute_for_command_with_redirects
+13061        287878      <rubash::executor::Executor>::execute_for_command_with_redirects::{closure#0}
+13061        287878      <rubash::executor::Executor>::with_command_input_redirects_inner::<(), <rubash::executor::Executor>::with_command_input_redirects<(), <rubash::executor::Executor>::execute_for_command_with_redirects::{closure#0}::{closure#0}>::{closure#0}>
+13052        283195      <rubash::executor::Executor>::execute_empty_words_command_inner
+13018        282503      <rubash::executor::Executor>::execute_loop_body_planned
+12027        186663      <rubash::executor::Executor>::expand_assignment_value_with_raw
+12027        186663      rubash::executor::expand_word::with_pending_diagnostic_raw::<alloc::string::String, <rubash::executor::Executor>::expand_assignment_value_result_with_raw::{closure#0}>
+ 9213        408092      <alloc::raw_vec::RawVecInner>::finish_grow
+ 8161        171668      <alloc::raw_vec::RawVecInner<_>>::reserve::do_reserve_and_handle::<alloc::alloc::Global>
+ 8023         64509      <rubash::executor::Executor>::expand_assignment_value
+ 7023         56877      <rubash::executor::Executor>::expand_assignment_value_inner
+ 7000         44000      <rubash::executor::Executor>::expand_embedded_parameters_double_quoted
+ 7000         44000      <rubash::executor::Executor>::expand_embedded_parameters_inner
+ 6994        241469      rubash::executor::arithmetic::arith_parse_cache_exec_cached
+ 5994        238548      rubash::executor::arithmetic::bind_plain_scalar
+ 5008         58162      <rubash::executor::Executor>::expand_braced_parameter_fragment_in_word
+ 5004         58010      <rubash::executor::Executor>::expand_quoted_parameter_word_mut_routed_body
+ 5000         58000      <rubash::executor::Executor>::expand_braced_pattern_or_transform_parameter
+ 5000         58000      <rubash::executor::Executor>::expand_braced_transform_parameter
+ 4000         46000      <rubash::executor::Executor>::apply_parameter_transform_value
+ 4000         46000      <rubash::executor::Executor>::decode_prompt_string
+ 4000         46000      <rubash::executor::Executor>::indirect_parameter_transform::{closure#3}
+ 3233        171922      realloc
+ 3105        120640      <alloc::vec::Vec<char> as alloc::vec::spec_from_iter_nested::SpecFromIterNested<char, core::str::iter::Chars>>::from_iter
+ 3007         24318      <rubash::executor::Executor>::expand_embedded_parameters_mut_inner
+ 3007         24318      <rubash::executor::Executor>::expand_embedded_parameters_ordered_mut
+ 3000         24000      <rubash::executor::Executor>::expand_embedded_parameters_mut_with_context
+ 2068        103624      <alloc::vec::Vec<char>>::extend_desugared::<core::str::iter::Chars>
+ 2017          6037      <alloc::string::String as core::clone::Clone>::clone
+ 2003          5892      rubash::executor::arithmetic::sync_arith_writes_to_shell_state
+ 2002         18022      rubash::executor::expand_word::bad_substitution_diagnostic_word_from_raw
+ 2001         56032      <rubash::executor::expand_word::PendingDiagnosticWordGuard>::new
+ 2000          6000      <rubash::executor::Executor>::expand_braced_parameter_word
+ 2000          6000      <rubash::executor::Executor>::expand_braced_parameter_word::{closure#1}
+ 2000          6000      <rubash::executor::Executor>::expand_word
+ 2000        193000      rubash::executor::arithmetic::record_arith_write
+ 2000         16000      rubash::executor::assignment_expansion::scan_helpers::regions_and_words::preserve_prompt_escapes
+ 1009        193728      <alloc::raw_vec::RawVec<std::collections::hash::map::HashMap<alloc::string::String, core::option::Option<alloc::string::String>>>>::grow_one
+ 1006         96119      <rubash::executor::Executor>::try_execute_fast_plain_scalar_assignments
+ 1005          8296      rubash::executor::expand_word::with_pending_diagnostic_word::<<rubash::executor::Executor>::expand_embedded_parameters_ordered_mut::BracedFragmentControl, <rubash::executor::Executor>::expand_embedded_parameters_ordered_mut::{closure#12}>
+ 1004          8024      rubash::executor::markers::restore_bare_sentinels
+ 1003         32096      <rubash::executor::expand_word::PendingDiagnosticRawGuard>::new
+ 1002          8043      rubash::executor::expand_word::diagnostic_word_for_fragment
+ 1001          8008      rubash::executor::command_subst_helpers::collect_braced::collect_braced_parameter_body_into

@@ -1,0 +1,210 @@
+{
+  "comparison": "UNCALIBRATED GNU bash, version 5.2.37(1)-release (x86_64-pc-linux-gnu)",
+  "binaries": {
+    "rubash": {
+      "path": "/workspace/rubash/target/release/rubash",
+      "version": "GNU bash, version 5.3.20(1)-release (x86_64-pc-linux-gnu)\nCopyright (C) 2025 Free Software Foundation, Inc.\nLicense GPLv3+: GNU GPL version 3 or later <http://gnu.org/licenses/gpl.html>\n\nThis is free software; you are free to change and redistribute it.\nThere is NO WARRANTY, to the extent permitted by law.\nbuild: 305f14c0d (release)",
+      "sha256": "f33dd1816df8a8a3f56643f090a873710f7717eb389ee4bf38556c9ab7e15023"
+    },
+    "bash": {
+      "path": "/usr/bin/bash",
+      "version": "GNU bash, version 5.2.37(1)-release (x86_64-pc-linux-gnu)\nCopyright (C) 2022 Free Software Foundation, Inc.\nLicense GPLv3+: GNU GPL version 3 or later <http://gnu.org/licenses/gpl.html>\n\nThis is free software; you are free to change and redistribute it.\nThere is NO WARRANTY, to the extent permitted by law.",
+      "sha256": "223fe8564b60636bc738b6178d3ba9a50ef7d791266b0efae6363bb716e4c47f"
+    }
+  },
+  "environment": {
+    "LC_ALL": "C",
+    "PATH": "/usr/bin:/bin"
+  },
+  "cpus": [
+    3
+  ],
+  "iterations": 60000,
+  "repetitions": 9,
+  "seed": 32,
+  "unit": "ns",
+  "cases": {
+    "prompt": {
+      "expr": "${var@P}",
+      "value": "[\ndev]> ",
+      "rubash": [
+        398571973,
+        416034126,
+        525398922,
+        556022200,
+        635168881,
+        466402333,
+        437576925,
+        418428484,
+        503454174
+      ],
+      "bash": [
+        187111728,
+        319586007,
+        277514692,
+        264117709,
+        298856058,
+        275480356,
+        296633931,
+        209294729,
+        307631047
+      ]
+    },
+    "escapes": {
+      "expr": "${var@E}",
+      "value": "left\tcenter\nright!",
+      "rubash": [
+        297033699,
+        353520005,
+        455642995,
+        499519883,
+        623158899,
+        463510317,
+        359990705,
+        579847317,
+        401834949
+      ],
+      "bash": [
+        252424708,
+        181464329,
+        282039517,
+        251363923,
+        416526428,
+        235689416,
+        214617318,
+        339714141,
+        211072501
+      ]
+    },
+    "slice": {
+      "expr": "${var:40:8}",
+      "value": "0-tU:end",
+      "rubash": [
+        130290289,
+        139834019,
+        211914899,
+        239363542,
+        187187388,
+        221890383,
+        266747607,
+        255529916,
+        231730352
+      ],
+      "bash": [
+        193835446,
+        219913838,
+        291396501,
+        279410963,
+        322637123,
+        247030319,
+        235970068,
+        251055722,
+        291925998
+      ]
+    },
+    "negative": {
+      "expr": "${var: -13:8}",
+      "value": "0-tU:end",
+      "rubash": [
+        342080599,
+        355671731,
+        394029749,
+        587248505,
+        485588093,
+        829007276,
+        434270075,
+        480340698,
+        552501159
+      ],
+      "bash": [
+        202864596,
+        215030106,
+        227698142,
+        288836625,
+        282791845,
+        366206084,
+        216307761,
+        224906116,
+        237047487
+      ]
+    },
+    "escapes-literal": {
+      "expr": "${var@E}",
+      "value": "left\tcenter\nright!",
+      "rubash": [
+        167048658,
+        284562442,
+        218290173,
+        243498452,
+        265791518,
+        252085784,
+        217035604,
+        165677774,
+        323798377
+      ],
+      "bash": [
+        168520528,
+        174056672,
+        241942210,
+        283764956,
+        352540183,
+        261131842,
+        201192973,
+        218429736,
+        415884765
+      ]
+    },
+    "padded": {
+      "expr": "${var: 40:8}",
+      "value": "0-tU:end",
+      "rubash": [
+        360595767,
+        329396158,
+        450152658,
+        408425782,
+        626999580,
+        445243792,
+        401810682,
+        512193998,
+        398532704
+      ],
+      "bash": [
+        193214294,
+        210850561,
+        290200052,
+        267645886,
+        304277651,
+        244817769,
+        211303378,
+        225503454,
+        222343923
+      ]
+    },
+    "prompt-literal": {
+      "expr": "${var@P}",
+      "value": "[\ndev]> ",
+      "rubash": [
+        181801868,
+        158774730,
+        311012533,
+        240094904,
+        220979845,
+        268692369,
+        182116868,
+        214797653,
+        197877322
+      ],
+      "bash": [
+        189043746,
+        187697375,
+        250213530,
+        238997006,
+        247526268,
+        252265979,
+        191557528,
+        178000054,
+        185397927
+      ]
+    }
+  }
+}
