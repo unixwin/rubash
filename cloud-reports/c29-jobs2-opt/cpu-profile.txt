@@ -1,0 +1,158 @@
+GNU gprofng 2.44, rubash only, release build 305f14c0d
+Each profile covers 128 jobs, 30000 iterations and the surrounding script.
+Selected rows from -functions followed by -callers-callees blocks.
+
+=== reject ===
+Functions sorted by metric: Exclusive Total CPU Time
+
+Excl. Total   Incl. Total    Name
+CPU           CPU
+ sec.      %   sec.      %
+0.847 100.00  0.847 100.00   <Total>
+0.024   2.82  0.677  79.88   <rubash::executor::Executor>::refresh_background_jobs_impl
+0.020   2.35  0.066   7.76   <rubash::executor::Executor>::render_background_jobs
+0.003   0.35  0.111  13.06   <rubash::executor::Executor>::background_jobs_output
+0.002   0.24  0.002   0.24   <rubash_jobs::table::JobTable>::cleanup_dead_jobs_impl
+0.001   0.12  0.002   0.24   <rubash::executor::Executor>::reap_dead_jobs_after_loop_body
+0.      0.    0.315  37.18   <rubash::executor::Executor>::execute_jobs
+0.      0.    0.653  77.06   wait4
+
+Attr. Total    Name
+CPU
+ sec.      %
+0.472  69.66   <rubash::executor::Executor>::execute_ast_inner_body
+0.204  30.19   <rubash::executor::Executor>::execute_jobs
+0.001   0.15   <rubash::executor::Executor>::execute_wait_inner
+0.024   3.53  *<rubash::executor::Executor>::refresh_background_jobs_impl
+0.653  96.47   wait4
+
+Attr. Total    Name
+CPU
+ sec.      %
+0.066 100.00   <rubash::executor::Executor>::background_jobs_output
+0.020  30.30  *<rubash::executor::Executor>::render_background_jobs
+0.031  46.97   free
+0.010  15.15   <std::hash::random::RandomState as core::hash::BuildHasher>::hash_one::<&rubash::debugger::breakpoints::BreakpointId>
+0.005   7.58   malloc
+
+Attr. Total    Name
+CPU
+ sec.      %
+0.111 100.00   <rubash::executor::Executor>::execute_jobs
+0.003   2.70  *<rubash::executor::Executor>::background_jobs_output
+0.066  59.46   <rubash::executor::Executor>::render_background_jobs
+0.028  25.23   malloc
+0.010   9.01   <alloc::raw_vec::RawVecInner<_>>::reserve::do_reserve_and_handle::<alloc::alloc::Global>
+0.003   2.70   <static>@0x161e67 (<libc.so.6>)
+0.001   0.90   <rubash_jobs::table::JobTable>::cleanup_dead_jobs_impl
+
+=== slot ===
+Functions sorted by metric: Exclusive Total CPU Time
+
+Excl. Total   Incl. Total    Name
+CPU           CPU
+ sec.      %   sec.      %
+0.849 100.00  0.849 100.00   <Total>
+0.044   5.16  0.765  90.02   <rubash::executor::Executor>::refresh_background_jobs_impl
+0.004   0.47  0.008   0.94   <rubash::executor::Executor>::reap_dead_jobs_after_loop_body
+0.003   0.35  0.003   0.35   <rubash_jobs::table::JobTable>::cleanup_dead_jobs_impl
+0.001   0.12  0.002   0.23   <rubash::executor::Executor>::render_background_jobs
+0.001   0.12  0.007   0.82   <rubash::executor::Executor>::write_buffered_builtin_output
+0.001   0.12  0.722  84.98   wait4
+0.      0.    0.005   0.59   <rubash::executor::Executor>::background_jobs_output
+0.      0.    0.272  32.04   <rubash::executor::Executor>::execute_jobs
+0.      0.    0.001   0.12   alloc::fmt::format::format_inner
+
+Attr. Total    Name
+CPU
+ sec.      %
+0.505  66.10   <rubash::executor::Executor>::execute_ast_inner_body
+0.258  33.77   <rubash::executor::Executor>::execute_jobs
+0.001   0.13   <rubash::executor::Executor>::execute_wait_inner
+0.044   5.74  *<rubash::executor::Executor>::refresh_background_jobs_impl
+0.721  94.26   wait4
+
+Attr. Total    Name
+CPU
+ sec.      %
+0.002 100.00   <rubash::executor::Executor>::background_jobs_output
+0.001  50.00  *<rubash::executor::Executor>::render_background_jobs
+0.001  50.00   free
+
+Attr. Total    Name
+CPU
+ sec.      %
+0.005 100.00   <rubash::executor::Executor>::execute_jobs
+0.      0.    *<rubash::executor::Executor>::background_jobs_output
+0.002  40.00   <rubash::executor::Executor>::render_background_jobs
+0.002  40.00   <std::hash::random::RandomState as core::hash::BuildHasher>::hash_one::<&rubash::debugger::breakpoints::BreakpointId>
+0.001  20.00   <rubash::executor::Executor>::emit_signal_notices_with_link
+
+=== long ===
+Functions sorted by metric: Exclusive Total CPU Time
+
+Excl. Total   Incl. Total    Name
+CPU           CPU
+ sec.      %   sec.      %
+1.328 100.00  1.328 100.00   <Total>
+0.080   6.01  0.452  34.01   <rubash::executor::Executor>::render_background_jobs
+0.044   3.30  0.278  20.95   alloc::fmt::format::format_inner
+0.034   2.55  0.712  53.60   <rubash::executor::Executor>::refresh_background_jobs_impl
+0.006   0.45  0.010   0.75   <rubash::executor::Executor>::reap_dead_jobs_after_loop_body
+0.006   0.45  0.006   0.45   <rubash_jobs::table::JobTable>::cleanup_dead_jobs_impl
+0.005   0.38  0.497  37.39   <rubash::executor::Executor>::background_jobs_output
+0.002   0.15  0.678  51.05   wait4
+0.001   0.08  0.769  57.88   <rubash::executor::Executor>::execute_jobs
+0.      0.    0.022   1.65   <rubash::executor::Executor>::write_buffered_builtin_output
+
+Attr. Total    Name
+CPU
+ sec.      %
+0.452 100.00   <rubash::executor::Executor>::background_jobs_output
+0.080  17.66  *<rubash::executor::Executor>::render_background_jobs
+0.278  61.59   alloc::fmt::format::format_inner
+0.047  10.38   free
+0.030   6.62   <std::hash::random::RandomState as core::hash::BuildHasher>::hash_one::<&rubash::debugger::breakpoints::BreakpointId>
+0.013   2.87   <alloc::raw_vec::RawVecInner<_>>::reserve::do_reserve_and_handle::<alloc::alloc::Global>
+0.004   0.88   <static>@0x161e67 (<libc.so.6>)
+
+Attr. Total    Name
+CPU
+ sec.      %
+0.465  65.27   <rubash::executor::Executor>::execute_ast_inner_body
+0.247  34.73   <rubash::executor::Executor>::execute_jobs
+0.034   4.76  *<rubash::executor::Executor>::refresh_background_jobs_impl
+0.678  95.24   wait4
+
+Attr. Total    Name
+CPU
+ sec.      %
+0.497 100.00   <rubash::executor::Executor>::execute_jobs
+0.005   1.00  *<rubash::executor::Executor>::background_jobs_output
+0.452  90.96   <rubash::executor::Executor>::render_background_jobs
+0.031   6.22   malloc
+0.006   1.20   <alloc::raw_vec::RawVecInner<_>>::reserve::do_reserve_and_handle::<alloc::alloc::Global>
+0.002   0.40   <rubash_jobs::table::JobTable>::cleanup_dead_jobs_impl
+0.001   0.20   <static>@0x161e67 (<libc.so.6>)
+
+=== control ===
+Functions sorted by metric: Exclusive Total CPU Time
+
+Excl. Total   Incl. Total    Name
+CPU           CPU
+ sec.      %   sec.      %
+0.436 100.00  0.436 100.00   <Total>
+0.015   3.43  0.399  91.53   <rubash::executor::Executor>::refresh_background_jobs_impl
+0.002   0.46  0.002   0.46   <rubash_jobs::table::JobTable>::cleanup_dead_jobs_impl
+0.002   0.46  0.383  87.87   wait4
+0.001   0.23  0.003   0.69   <rubash::executor::Executor>::reap_dead_jobs_after_loop_body
+0.      0.    0.001   0.23   alloc::fmt::format::format_inner
+
+Attr. Total    Name
+CPU
+ sec.      %
+0.397  99.50   <rubash::executor::Executor>::execute_ast_inner_body
+0.002   0.50   <rubash::executor::Executor>::execute_wait_inner
+0.015   3.75  *<rubash::executor::Executor>::refresh_background_jobs_impl
+0.383  96.00   wait4
+0.001   0.25   <rubash::executor::Executor>::apply_job_completion
