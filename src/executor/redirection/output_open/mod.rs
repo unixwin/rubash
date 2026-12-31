@@ -374,7 +374,25 @@ impl Executor {
                 }
                 crate::parser::RedirectKind::ReadWrite => {
                     let fd = redirect_fd_or_default(redirect, 0);
-                    let bound = self.readwrite_list_bound(redirect);
+                    let bound = match self.readwrite_list_bound(Some(index), redirect) {
+                        Ok(bound) => bound,
+                        Err((target, error)) => {
+                            let error = crate::posix_errors::path_error(&target, error);
+                            if state.open_failure_via_error {
+                                let mut slot = state.first_open_error.borrow_mut();
+                                if slot.is_none() {
+                                    *slot = Some((error.kind(), error.to_string()));
+                                }
+                            } else {
+                                let mut stderr = Vec::new();
+                                writeln!(&mut stderr, "{}{error}", self.error_prefix())?;
+                                state.write_to_fd(self, 2, &stderr)?;
+                            }
+                            self.exit_code = 1;
+                            state.redirect_failed = true;
+                            return Ok(true);
+                        }
+                    };
                     // `1<>f` / `2<>f` put the command's output on the
                     // O_RDWR description, at offset 0 without O_TRUNC
                     // (make_cmd.c:682 r_input_output; command.h

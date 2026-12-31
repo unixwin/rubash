@@ -423,11 +423,11 @@ impl Executor {
         &self,
         redirect: &Redirect,
     ) -> io::Result<Option<crate::fd::RedirectFile>> {
-        match self.readwrite_list_bound(redirect) {
-            ListBound::Target(OutputTarget::SharedFile(file)) => {
+        match self.readwrite_list_bound(None, redirect) {
+            Ok(ListBound::Target(OutputTarget::SharedFile(file))) => {
                 file.duplicate_redirect_file().map(Some)
             }
-            ListBound::Target(OutputTarget::Null) => {
+            Ok(ListBound::Target(OutputTarget::Null)) => {
                 let target = self.expand_redirect_target(redirect);
                 self.create_redirect_output_for(Some(redirect), &target, true)
                     .map(Some)
@@ -453,19 +453,23 @@ impl Executor {
     /// process-substitution spans, synthetic paths, devices) keeps
     /// the write-less model — the dup still succeeds, only its
     /// write arm is unmodeled.
-    pub(super) fn readwrite_list_bound(&self, redirect: &Redirect) -> ListBound {
+    pub(super) fn readwrite_list_bound(
+        &self,
+        index: Option<usize>,
+        redirect: &Redirect,
+    ) -> Result<ListBound, (String, std::io::Error)> {
         let target = self.expand_redirect_target(redirect);
         if is_closed_redirect_target(&target) {
-            return ListBound::Closed;
+            return Ok(ListBound::Closed);
         }
         if is_null_device(&target)
             || crate::special_paths::is_zero_device(&target)
             || crate::special_paths::is_random_device(&target)
         {
-            return ListBound::Target(OutputTarget::Null);
+            return Ok(ListBound::Target(OutputTarget::Null));
         }
         if crate::special_paths::is_full_device(&target) {
-            return ListBound::Target(OutputTarget::FullDevice);
+            return Ok(ListBound::Target(OutputTarget::FullDevice));
         }
         if crate::executor::execution_misc::dev_stdio_redirect_fd(&target).is_none()
             && !crate::special_paths::is_net_redirect_target(&target)
@@ -476,6 +480,18 @@ impl Executor {
             && !crate::special_paths::is_full_device(&target)
             && !crate::special_paths::is_random_device(&target)
         {
+            if let Some((_, file_fd, _)) = index.and_then(|pos| {
+                self.pending_preopened_redirects
+                    .borrow()
+                    .get(&pos)
+                    .filter(|(recorded, _, _)| recorded == &target)
+                    .cloned()
+            }) {
+                return Ok(ListBound::Target(OutputTarget::SharedFile(file_fd)));
+            }
+            if let Some(Err(error)) = self.anchored_redirect_probe(&target, true) {
+                return Err((target, error));
+            }
             // Anchor like the gate's probe (rubash#2240): the
             // session cwd, never the process cwd.
             let path = if target.is_empty() {
@@ -486,12 +502,12 @@ impl Executor {
                     &self.shell_state.env_vars,
                 ))
             };
-            if let Ok((_, write)) = FileFd::open_readwrite_pair(path) {
-                return ListBound::Target(OutputTarget::SharedFile(write));
-            }
-            return ListBound::Closed;
+            return match FileFd::open_readwrite_pair(path) {
+                Ok((_, write)) => Ok(ListBound::Target(OutputTarget::SharedFile(write))),
+                Err(error) => Err((target, error)),
+            };
         }
-        ListBound::ReadOnly
+        Ok(ListBound::ReadOnly)
     }
 
     /// rubash#2562: the positional model of a dup's source at the

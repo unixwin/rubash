@@ -136,3 +136,35 @@ fn restrictive_umask_readwrite_opens_once_in_compound() {
     assert_eq!(err, "");
     assert_eq!(files, vec!["fresh".to_string()]);
 }
+
+#[test]
+fn failing_readwrite_stops_before_later_output_and_input() {
+    let (out, err, files) = run(
+        "rw_fail_preserves_valuable",
+        "printf keep >valuable\nif :; then :; fi 1<>nodir/x >valuable <missing; echo $?; cat valuable; echo\n",
+    );
+    assert_eq!(out, "1\nkeep\n");
+    assert!(
+        err.contains("nodir/x"),
+        "expected nodir/x diagnostic, got: {err:?}"
+    );
+    assert!(
+        !err.contains("missing"),
+        "later input must not be reported after earlier <> open fails, got: {err:?}"
+    );
+    assert_eq!(files, vec!["valuable".to_string()]);
+}
+
+#[test]
+fn failing_readwrite_stops_before_later_output() {
+    let (out, err, files) = run(
+        "rw_fail_before_output",
+        "printf keep >valuable\nif :; then :; fi 1<>nodir/x >valuable; echo $?; cat valuable; echo\n",
+    );
+    assert_eq!(out, "1\nkeep\n");
+    assert!(
+        err.contains("nodir/x"),
+        "expected nodir/x diagnostic, got: {err:?}"
+    );
+    assert_eq!(files, vec!["valuable".to_string()]);
+}
