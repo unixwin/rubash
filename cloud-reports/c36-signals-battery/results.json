@@ -1,0 +1,2460 @@
+{
+  "comparison": "UNCALIBRATED",
+  "bash": {
+    "path": "/usr/bin/bash",
+    "version": "GNU bash, version 5.2.37(1)-release (x86_64-pc-linux-gnu)",
+    "build": null,
+    "sha256": "223fe8564b60636bc738b6178d3ba9a50ef7d791266b0efae6363bb716e4c47f"
+  },
+  "rubash": {
+    "path": "target/debug/rubash",
+    "version": "GNU bash, version 5.3.20(1)-release (x86_64-pc-linux-gnu)",
+    "build": "build: 305f14c0d (debug)",
+    "sha256": "41aa6cede8e5f1223aa1a0d9d9c79a5080039105efb7c1921d3c9622ea2a2cfe"
+  },
+  "kernel": "6.18.64",
+  "machine": "x86_64",
+  "repeats": 10,
+  "streams": "hex",
+  "status": "subprocess.returncode",
+  "probes": {
+    "001-nested-cross-delivery.sh": {
+      "sha256": "76785cbc24467702bfe5b82da4c5388adaa80b5a789d04d71a57f924494e5713",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "656e7465720a6c656176650a726573756d65640a696e6e65720a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "656e7465720a696e6e65720a6c656176650a726573756d65640a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "002-nested-three-level.sh": {
+      "sha256": "a98a11085e6c5460319a7d7a856d905f205d331ca2c778838a609ce2e2f381da",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "416157772e0a75",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "41577577612e0a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "003-nested-self-once.sh": {
+      "sha256": "b875061cb02c079722fe7763b58f8630f86ac3bb71fa4c023ddf6f4ee56f55b6",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "75702d300a646f776e2d310a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "75702d300a75702d310a646f776e2d320a646f776e2d320a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "004-nested-replace-self.sh": {
+      "sha256": "7b913866a1fa852f1eec9813d2486cfc1d03b7facb943d09e459afe56c925c93",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "696e697469616c0a7461696c0a7265706c6163656d656e740a7265706c6163656d656e740a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "696e697469616c0a7265706c6163656d656e740a7461696c0a7265706c6163656d656e740a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "005-nested-muted-self.sh": {
+      "sha256": "786c3b9e6c690f16880977152e8832c5f183de2f7d55246d19865002b2c28708",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "736869656c6465640a74726170202d2d20272720534947555352320a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "736869656c6465640a74726170202d2d20272720534947555352320a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "006-nested-install-peer.sh": {
+      "sha256": "98e6353e748318596fbccab6a5d28a5af46d790e5d47a4a0c94879ff78fdf870",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "7365740a686f740a686f740a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "686f740a7365740a686f740a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "007-nested-drop-peer.sh": {
+      "sha256": "b94d9483022fc42d71dfecfd28b8852f1523a163006dad21865d39ba6fc6270f",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "72657365740a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "72657365740a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "008-nested-inner-disarms-outer.sh": {
+      "sha256": "82c2edb238ba734cae8adfa07ed2b9b1beda160b41044fcbbbacbab6b948d01d",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "74726170202d2d20276b696c6c202d555352322024243b2074726170202d7020555352312720534947555352310a74726170202d2d20276b696c6c202d555352322024243b2074726170202d7020555352312720534947555352310a74726170202d2d202774726170202d20555352313b206563686f2072656d6f7665642720534947555352320a72656d6f7665640a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "72656d6f7665640a74726170202d2d202774726170202d20555352313b206563686f2072656d6f7665642720534947555352320a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "009-nested-pair-backedge.sh": {
+      "sha256": "5a8f3ae526cf4c0778f8109d4fc0d7e56b8581b6a8b87c93be09941a1631db5f",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "666f72776172640a72657475726e0a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "666f72776172640a6261636b0a72657475726e0a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "010-nested-inner-exits.sh": {
+      "sha256": "0b9d4df4ce34d25b3567ec9d363641125f7651582df7058a9619a9a3dd9b7809",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "706173740a6f7574736964650a66696e616c2d32330a",
+        "stderr": "",
+        "status": 23
+      },
+      "bash": {
+        "stdout": "66696e616c2d32330a",
+        "stderr": "",
+        "status": 23
+      }
+    },
+    "011-nested-nested-status.sh": {
+      "sha256": "cc6096c48b013ea15946eafb76219287f865ccdb82ecf5538566c91f85985bd7",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "66697273742d300a61667465722d300a7365636f6e642d300a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "7365636f6e642d300a66697273742d300a61667465722d300a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "012-nested-dynamic-local.sh": {
+      "sha256": "15029ee18064a026850609eeabbe24566b516cd71f781107a40e52a3b45c02f4",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "6c6f63616c2d7265640a676c6f62616c2d677265790a7361772d677265790a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "7361772d7265640a6c6f63616c2d7465616c0a676c6f62616c2d677265790a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "013-nested-nested-arguments.sh": {
+      "sha256": "9ccfec603e05bc7bafc12573603dfa6f59c461f4c8566297b39d620db5b75d6f",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "6261636b2d696e736964650a656e642d696e736964650a706565722d696e736964650a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "706565722d696e736964650a6261636b2d6d6f6469666965640a656e642d6d6f6469666965640a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "014-nested-two-peers.sh": {
+      "sha256": "dba7175d42767b33daffb4d693b6e1dcb2a14fcb0a834616107705474b374115",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "2e656e640a3132",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "322e31656e640a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "015-nested-inner-rebind.sh": {
+      "sha256": "68dfe8f7c9f12c75114736a1a853f39c4be754cbd1bdc8a58f963355089df97d",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "6e6f770a6e6578740a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "6e6f770a6e6578740a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "016-during-exit-sends.sh": {
+      "sha256": "127b47a2a5e1c642f4216fed795a944e217634c4470b763c0710a75861ca1446",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "6f70656e696e672d31320a6361756768742d300a636c6f73696e670a",
+        "stderr": "",
+        "status": 12
+      },
+      "bash": {
+        "stdout": "6f70656e696e672d31320a6361756768742d300a636c6f73696e670a",
+        "stderr": "",
+        "status": 12
+      }
+    },
+    "017-during-exit-arms.sh": {
+      "sha256": "3e40a2daa40fa0a8291ffac3f7ad5d40173f5bbfc66aa294788d15fd3273cb48",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "696e736964650a646f6e650a",
+        "stderr": "",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "696e736964650a646f6e650a",
+        "stderr": "",
+        "status": 1
+      }
+    },
+    "018-during-signal-rewrites-exit.sh": {
+      "sha256": "7327c4efa89cb8907507de4eb4d5ddef41c60020a4c7c2d980efc3d8d5f7532d",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "726576697365640a",
+        "stderr": "",
+        "status": 31
+      },
+      "bash": {
+        "stdout": "726576697365640a",
+        "stderr": "",
+        "status": 31
+      }
+    },
+    "019-during-exit-replaces-self.sh": {
+      "sha256": "4ad2f2b3bb812fb7b3250a246e5efd90f209c1c77301d6b9ab74a8ac51f5eda6",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "66697273740a",
+        "stderr": "",
+        "status": 8
+      },
+      "bash": {
+        "stdout": "66697273740a",
+        "stderr": "",
+        "status": 8
+      }
+    },
+    "020-during-signal-fails.sh": {
+      "sha256": "6d2d9d2ca1f442a8033a317a334c692933a9736af73edac732b3d6472f3d5ad6",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "686561640a6661696c2d310a7461696c0a73757276697665640a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "686561640a6661696c2d310a7461696c0a73757276697665640a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "021-during-err-sends.sh": {
+      "sha256": "a71a314279f3200ed12bfb7c06b21e46b4739005a24fe8e70d66cb8d3c722d90",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "6572722d310a7369670a66696e6973680a7374617475732d310a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "6572722d310a7369670a66696e6973680a7374617475732d310a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "022-during-err-fails.sh": {
+      "sha256": "064ffe601d48a0b9d60a76f8916c8afe79218c11fb545ce3fe89e5f1239f63cc",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "6265666f72652d370a61667465722d310a6f7574736964652d370a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "6265666f72652d370a61667465722d310a6f7574736964652d370a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "023-during-exit-fails.sh": {
+      "sha256": "f894f838dac73724ebc0a9c00d4b8d749d9ec7f754d96f3828859079001af26a",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "646570617274696e670a6572722d310a7265636f76657265640a",
+        "stderr": "",
+        "status": 14
+      },
+      "bash": {
+        "stdout": "646570617274696e670a6572722d310a7265636f76657265640a",
+        "stderr": "",
+        "status": 14
+      }
+    },
+    "024-during-debug-sends.sh": {
+      "sha256": "9ef7a044d90f73fbb324fdb84bde49821eb37120ba5de27e9ef488b9b7a6b324",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "6265666f72650a726573697a650a61667465720a636f6d6d616e640a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "6265666f72650a726573697a650a61667465720a636f6d6d616e640a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "025-during-signal-starts-debug.sh": {
+      "sha256": "42150afd1b3dddd5d8824c885f81135ee5fd194f93cb2ce51b17ccc4be3827bc",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "74726163650a68616e646c65720a74726163650a757365720a74726163650a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "74726163650a68616e646c65720a74726163650a757365720a74726163650a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "026-during-debug-in-exit.sh": {
+      "sha256": "cc387492a6dd717f1a911db8e0c82fee6b5eed3f227e57584c388f8503f96815",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "440a440a6279650a440a",
+        "stderr": "",
+        "status": 4
+      },
+      "bash": {
+        "stdout": "440a440a6279650a440a",
+        "stderr": "",
+        "status": 4
+      }
+    },
+    "027-during-exit-in-err.sh": {
+      "sha256": "63874b7578f5374253d78528c4e0415484ab18480e48a6287af8f6fb9ede1021",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "6572722d310a657869742d31360a",
+        "stderr": "",
+        "status": 16
+      },
+      "bash": {
+        "stdout": "6572722d310a657869742d31360a",
+        "stderr": "",
+        "status": 16
+      }
+    },
+    "028-during-return-sends.sh": {
+      "sha256": "95536e75e66d3257ca9ce802befb7d600212017ef275e46b0492dd17e1253515",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "72657475726e696e670a757267656e740a72657475726e65640a7374617475732d330a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "72657475726e696e670a757267656e740a72657475726e65640a7374617475732d330a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "029-during-trapped-return.sh": {
+      "sha256": "9f7176246528a5423405ba695c2f31fa8b6955e9a67e66d27c1dd4dd1bd48b0b",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "726573746f7265642d300a726573756c742d350a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "726573746f7265642d300a726573756c742d350a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "030-during-child-in-exit.sh": {
+      "sha256": "843993fb8e706e9f54454255fcf91946767ef452b7cc8662a4b383fbb85ffe50",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "7265617065640a73687574646f776e0a",
+        "stderr": "",
+        "status": 7
+      },
+      "bash": {
+        "stdout": "7265617065640a73687574646f776e0a",
+        "stderr": "",
+        "status": 7
+      }
+    },
+    "031-chld-foreground.sh": {
+      "sha256": "d70c18c13eeea4cc525c141ec1b23b398bbfd3f6fff29ce6efe2405766e7c093",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "7265617065642d300a636865636b706f696e740a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "7265617065642d300a636865636b706f696e740a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "032-chld-failing-child.sh": {
+      "sha256": "8b16f23ff4359b54195e2eeb15c0e1b21d0e05e583b9a9d5e415c2ad5e154f6b",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "6368696c642d310a6b6570742d310a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "6368696c642d310a6b6570742d310a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "033-chld-count.sh": {
+      "sha256": "17084a1de81b06c2803f1bb7be048248e02481f8e6279953655aec4b91cb63a0",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "746f74616c2d330a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "746f74616c2d330a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "034-chld-builtin-only.sh": {
+      "sha256": "09db8dea49d19971ea345043ec2a5c15e8a6cab620c28bcc8eee7fddb3100be8",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "737461626c650a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "737461626c650a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "035-chld-group.sh": {
+      "sha256": "e3841acfa151adc8dd4c73cde62259503cc83dac816b5ed8dd5288657425ecb5",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "6f757465722d390a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "67726f75702d390a6f757465722d390a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "036-chld-substitution.sh": {
+      "sha256": "efa1a356402419f7bbafe72e95b4a2dc354609663d1ea777f564860479c73bd7",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "63617074757265642d636172676f0a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "72656365697665640a63617074757265642d636172676f0a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "037-chld-pipeline.sh": {
+      "sha256": "dddc54f0984e556e276cacb8819308bab63f5d43b6e5fc622e96e44d8756e9b6",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "330a6368616e6765732d300a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "330a6368616e6765732d320a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "038-chld-wait-pid.sh": {
+      "sha256": "4bdeae91767c6193aa2226713e67eb85cba204c609df0ff4da32b624c18e724f",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "636f6d706c657465640a7761697465642d31370a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "636f6d706c657465640a7761697465642d31370a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "039-chld-wait-all.sh": {
+      "sha256": "3c14c41fac5ea9da32de313ad9c013504c467e1390102661e514c666e6883835",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "6a6f620a647261696e65642d300a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "6a6f620a647261696e65642d300a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "040-chld-ignore-wait.sh": {
+      "sha256": "d81ec8890e63a9fa0a8e0d757dfb5c9756d5ce7b38ec0f4f1f6209c16578b907",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "636f6c6c65637465642d310a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "636f6c6c65637465642d310a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "041-chld-disarm.sh": {
+      "sha256": "3c543c6623c85a5a0aba77dc3427c0d1316d2e01f01b20bceb1a4ef84d4ec15e",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "6f6e63650a656e640a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "6f6e63650a656e640a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "042-chld-replace.sh": {
+      "sha256": "12a46a9195786204faa449e47b6918014239221fc2414c253d7969c3e81f6d7e",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "6f6e650a74776f0a646f6e650a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "6f6e650a74776f0a646f6e650a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "043-chld-manual.sh": {
+      "sha256": "15a2b1d7372b7dc7ab6c37866528edd58fe3d0aebd7ce4b4b40aef0eb4409a58",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "7374617475732d300a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "7374617475732d300a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "044-chld-sends-usr.sh": {
+      "sha256": "2222c04a111afe723599df81f183b9ea187863440b6abe33dba5a10f3adaaeb2",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "626567696e0a73746f700a6e6f746963650a6d61696e0a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "626567696e0a6e6f746963650a73746f700a6d61696e0a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "045-chld-err-order.sh": {
+      "sha256": "be6102aea0b2fd2a0e59f9f69edea6183299a774142302aa5861be0d4cf3bef6",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "726561702d310a6572726f722d310a706f73742d310a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "726561702d310a6572726f722d310a706f73742d310a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "046-winch-default.sh": {
+      "sha256": "4ba9169ed5d176d63bf70519b5a42f55541296e003a33ed10b114f2a0110272b",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "64656661756c743d300a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "64656661756c743d300a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "047-winch-resize.sh": {
+      "sha256": "92f371bd5c7f0a097b9f1e780654a31bc2037cad101c4cacbbee04f3b77144d0",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "3c726573697a653e72657475726e65642d300a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "3c726573697a653e72657475726e65642d300a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "048-winch-numeric.sh": {
+      "sha256": "e14661fb72f774437dd9e0b359a4b5411ec66a9ec5287423fd213ba4740d5713",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "73697a653d38300a73697a653d3133320a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "73697a653d38300a73697a653d3133320a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "049-winch-external.sh": {
+      "sha256": "6ea21607ef6c572b90b29eb806eecc200cb51d97c1fcea9d76475956588a90c7",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "726573697a650a73757276697665642d300a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "726573697a650a73757276697665642d300a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "050-winch-ignore-then-catch.sh": {
+      "sha256": "7c6ba1925c438903e75050e5d556e3451807ce68cae9bb7268421b25fcffd215",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "656e61626c65640a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "656e61626c65640a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "051-winch-restore-default.sh": {
+      "sha256": "777a68e9facccaf5c1f68f374eecd27fcca58bf868ab31ed260fe464e5ed4b17",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "6265666f72650a61667465720a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "6265666f72650a61667465720a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "052-winch-inside-loop.sh": {
+      "sha256": "65640fb66a1a5fbcd8f44edffb0806268adc8bdeeabd20613c534b23fde322a2",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "612d310a6c61700a622d320a6c61700a632d330a6c61700a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "612d310a6c61700a622d320a6c61700a632d330a6c61700a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "053-winch-function-scope.sh": {
+      "sha256": "1c35e7059903f9cc98f428df3276bfdeb37e952fc1e0d6fb7fbdcdfa9c2046fb",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "696e736964652d3130310a6f7574736964652d37320a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "696e736964652d3130310a6f7574736964652d37320a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "054-winch-child-local.sh": {
+      "sha256": "1f8e5b756c030ce519eaf06d28af9f9c7b4379417c1dde13de380d2f2033fd45",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "67726f75700a706172656e740a706172656e740a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "6368696c640a67726f75700a706172656e740a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "055-winch-substitution-target.sh": {
+      "sha256": "4e54bd4f30d22aa92ec52b1db1594e331786ef93b64e8b22d85e0614377ee3fa",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "6f757465720a63617074757265642d7061796c6f61640a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "6f757465720a63617074757265642d7061796c6f61640a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "056-winch-conditional.sh": {
+      "sha256": "f4d517959e0768889734d8aeb0db81631ab2ed33fbbf25b5c9c193e24f6eef1c",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "6f6b2d7965730a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "6f6b2d7965730a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "057-winch-rearm.sh": {
+      "sha256": "5313260ba366bd696d5f8378cd157e16d8901626ce96788bccd7fe5e1b93faed",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "66697273740a6c617465720a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "66697273740a6c617465720a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "058-winch-redirection.sh": {
+      "sha256": "1dbd540c332f22415e7f684e476927b5fb7177f095f49afadbbfaca57543937a",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "73657061726174650a",
+        "stderr": "6d61726b65720a627261636b65740a",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "73657061726174650a",
+        "stderr": "6d61726b65720a627261636b65740a",
+        "status": 0
+      }
+    },
+    "059-winch-exit-code.sh": {
+      "sha256": "b94beda295bd60e1ee8d939f13b18024f00f8ecde237647e0e3f0705c9b641cf",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "",
+        "stderr": "",
+        "status": 27
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": "",
+        "status": 27
+      }
+    },
+    "060-winch-erase-in-function.sh": {
+      "sha256": "a23637d32d0f99c1e7055106570adb5b6c7412819b19c665879d27e3a039f858",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "636c65617265640a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "636c65617265640a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "061-urg-default.sh": {
+      "sha256": "c061e3eb960bca617c2fe6ba7cefe0fe5ba5131b80d34f6402b6702a532b4dfa",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "6c6976652d300a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "6c6976652d300a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "062-urg-install-numeric.sh": {
+      "sha256": "6bfbe2e72af38bcb7eb47856bfadb30265edf228d633b64fee7b435daefb8909",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "6f6f620a706f73740a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "6f6f620a706f73740a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "063-urg-external.sh": {
+      "sha256": "a433e9a0b9a9ee560bd1d08e5fa7adccfaa462265e6d5ec429107f07591eeaa2",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "6e6f7469666965642d300a706f73742d300a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "6e6f7469666965642d300a706f73742d300a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "064-urg-mix-aliases.sh": {
+      "sha256": "f55b870b62d20805d6af043bd16ada4fcc1dd808fec9f9eb3a595209d89dfbde",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "6e756d62657265640a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "6e756d62657265640a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "065-urg-ignore-subgroup.sh": {
+      "sha256": "2a1e1af031dff4915e4de8f765252b7a0f32fa4d9c8adcca98619816b77d3d40",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "73757276697665730a74726170202d2d202727205349475552470a74726170202d2d202727205349475552470a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "73757276697665730a74726170202d2d202727205349475552470a74726170202d2d202727205349475552470a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "066-urg-remove-once.sh": {
+      "sha256": "2566702a1d08e5a0afc9937d08b131bc8fb22caf2e9def10e8f76255e5a07cc3",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "73696e676c650a726573756d65640a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "73696e676c650a726573756d65640a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "067-urg-while-gate.sh": {
+      "sha256": "9d5d00db2d4f29b8bcd1208913d551ccb1ed7a4f8390faed5af678467cdf6ed7",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "676174652d300a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "676174652d300a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "068-urg-replace-from-handler.sh": {
+      "sha256": "9e3fad81440dc618fd473245f9c00d2d29ead3b830bcf464aaa3e530a1d71d8b",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "3132656e640a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "3132656e640a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "069-urg-command-list.sh": {
+      "sha256": "f7af0ccae4f6a2b493cdf79bf397930e605be1816c85c9bca125378878c396c9",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "41422e0a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "41422e0a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "070-urg-child-install.sh": {
+      "sha256": "1e88093fe169d135ccc17bc91349fab183832fe827e87a93f0244f9be023e234",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "696e736964650a6f7574736964650a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "6c6f63616c0a696e736964650a6f7574736964650a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "071-urg-function-args.sh": {
+      "sha256": "e61bb85c1c4d200cde9c8f087b797a32b16e8a699f8267cc19d96e57af89ef88",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "6576656e742d6672616d650a6576656e742d726f6f740a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "6576656e742d6672616d650a6576656e742d726f6f740a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "072-urg-ignores-in-child.sh": {
+      "sha256": "1f074ced9526e1c403fe7b5251fcb6f6d5251dd461b1fd842c0fe4e66881107d",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "69676e6f7265640a6d61696e0a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "69676e6f7265640a6d61696e0a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "073-urg-switch-signals.sh": {
+      "sha256": "cd4ccc134fca982812ef8d373bb6dfc6431ae683399a852ddc968f1ed4711184",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "636f6d6d6f6e0a74726170202d2d20276563686f20636f6d6d6f6e27205349475552470a74726170202d2d2027272053494757494e43480a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "636f6d6d6f6e0a74726170202d2d20276563686f20636f6d6d6f6e27205349475552470a74726170202d2d2027272053494757494e43480a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "074-urg-command-substitution.sh": {
+      "sha256": "dd3056658332fa7759636e0e40be30af23a7bcab775eb1997714d84ae62c05fe",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "5b656e645d0a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "5b7061796c6f61640a656e645d0a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "075-urg-status-restored.sh": {
+      "sha256": "b93bde1a06d69248c88b8d147e3781ca082f29756d13a2e68e1848215f050dcb",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "300a",
+        "stderr": "6869740a",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "300a",
+        "stderr": "6869740a",
+        "status": 0
+      }
+    },
+    "076-listing-empty-filter.sh": {
+      "sha256": "3b8a8a9b768156c66285efd93f381843a0ab8c487b6881095a8348002a7c74ee",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "656d7074792d300a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "656d7074792d300a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "077-listing-mixed-order.sh": {
+      "sha256": "dddfb892366ee0efe28f3b68b58e48c75d55a94cf6c35e5b53c6560ec002fbc6",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "74726170202d2d20273a2720455849540a74726170202d2d20272720534947494e540a74726170202d2d20276563686f2065646765272053494743484c440a74726170202d2d20276563686f206564676527205349475552470a74726170202d2d20276563686f2065646765272053494757494e43480a74726170202d2d20273a27204552520a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "74726170202d2d20273a2720455849540a74726170202d2d20272720534947494e540a74726170202d2d20276563686f2065646765272053494743484c440a74726170202d2d20276563686f206564676527205349475552470a74726170202d2d20276563686f2065646765272053494757494e43480a74726170202d2d20273a27204552520a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "078-listing-repeat-operands.sh": {
+      "sha256": "71245e1d5f108d73f0b5510ac2c0c4794e8180cbff8af885e132a4a5c228a589",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "74726170202d2d20276563686f206c6973746564272053494757494e43480a74726170202d2d20276563686f206c697374656427205349475552470a74726170202d2d20276563686f206c697374656427205349475552470a74726170202d2d20276563686f206c6973746564272053494757494e43480a74726170202d2d20276563686f206c6973746564272053494757494e43480a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "74726170202d2d20276563686f206c6973746564272053494757494e43480a74726170202d2d20276563686f206c697374656427205349475552470a74726170202d2d20276563686f206c697374656427205349475552470a74726170202d2d20276563686f206c6973746564272053494757494e43480a74726170202d2d20276563686f206c6973746564272053494757494e43480a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "079-listing-aliases.sh": {
+      "sha256": "85d79aef0b0bac34a25c8a1da1163d41c1935c351bd063ca9e9e4e13b64ecf1f",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "74726170202d2d20273a2720455849540a74726170202d2d20273a272053494743484c440a74726170202d2d20273a2720455849540a74726170202d2d20273a272053494743484c440a",
+        "stderr": "702e73683a206c696e6520323a20747261703a20434c443a20696e76616c6964207369676e616c2073706563696669636174696f6e0a",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "74726170202d2d20273a2720455849540a74726170202d2d20273a272053494743484c440a74726170202d2d20273a2720455849540a74726170202d2d20273a272053494743484c440a",
+        "stderr": "702e73683a206c696e6520323a20747261703a20434c443a20696e76616c6964207369676e616c2073706563696669636174696f6e0a",
+        "status": 1
+      }
+    },
+    "080-listing-action-apostrophe.sh": {
+      "sha256": "4520adb80f26bddd3293fde80922aa42798636d988a472dd2904e3945a75b49f",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "74726170202d2d20277072696e746620275c27272573275c272720275c272774776f20776f726473275c2727272053494757494e43480a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "74726170202d2d20277072696e746620275c27272573275c272720275c272774776f20776f726473275c2727272053494757494e43480a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "081-listing-multiline.sh": {
+      "sha256": "5108ff954e408cd302e3f532b42b41c76ed3275334b2af8cb115fd3a6e4adb14",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "74726170202d2d20276563686f206c696e652d6f6e650a6563686f20226c696e652074776f220a3a27205349475552470a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "74726170202d2d20276563686f206c696e652d6f6e650a6563686f20226c696e652074776f220a3a27205349475552470a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "082-listing-erase-single.sh": {
+      "sha256": "e9dd3ba912c7e083d654a5186cfc5f86be2d72af264ce93efcdedba289ebbd99",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "74726170202d2d202727205349474855500a74726170202d2d20272720534947515549540a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "74726170202d2d202727205349474855500a74726170202d2d20272720534947515549540a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "083-listing-ignore-pseudo.sh": {
+      "sha256": "2bd61c409fc4ce5c32feeec36a20f71a9d0603549d92e9549529fb352acd54cc",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "74726170202d2d2027272052455455524e0a74726170202d2d2027272044454255470a74726170202d2d202727204552520a74726170202d2d20272720455849540a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "74726170202d2d2027272052455455524e0a74726170202d2d2027272044454255470a74726170202d2d202727204552520a74726170202d2d20272720455849540a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "084-listing-invalid-among-valid.sh": {
+      "sha256": "dbf15e5c3be2ed770df0aafa2bc8fbd772ba677658130e06935456da2b0e33aa",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "74726170202d2d20273a272053494757494e43480a74726170202d2d20273a27205349475552470a6c697374696e672d310a",
+        "stderr": "702e73683a206c696e6520323a20747261703a204e4f5f535543485f5349474e414c3a20696e76616c6964207369676e616c2073706563696669636174696f6e0a",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "74726170202d2d20273a272053494757494e43480a74726170202d2d20273a27205349475552470a6c697374696e672d310a",
+        "stderr": "702e73683a206c696e6520323a20747261703a204e4f5f535543485f5349474e414c3a20696e76616c6964207369676e616c2073706563696669636174696f6e0a",
+        "status": 0
+      }
+    },
+    "085-listing-end-options.sh": {
+      "sha256": "e11b6f27651c98f541e086221ba58c7cafa431d454bdb9010df64f9472c4fc01",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "74726170202d2d20276563686f202d2d27205349475445524d0a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "74726170202d2d20276563686f202d2d27205349475445524d0a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "086-listing-roundtrip.sh": {
+      "sha256": "5f48bb53409b9471a15a94fac52a8018e74f8e77b1250df8b24022d71ed1f28b",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "676f742070617263656c0a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "676f742070617263656c0a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "087-listing-subshell-first.sh": {
+      "sha256": "69e9ab72d9025e8c34bad290d615623c47a55d4094d5ab727883ff6c2739da84",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "74726170202d2d20276563686f206c697665272053494757494e43480a706172656e740a74726170202d2d20276563686f206c697665272053494757494e43480a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "74726170202d2d20276563686f206c697665272053494757494e43480a706172656e740a74726170202d2d20276563686f206c697665272053494757494e43480a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "088-listing-subshell-after-mutation.sh": {
+      "sha256": "f78a305d34646e8d4258ec49d54eddda2ea6ebe37a5af928afe087961f733bce",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "74726170202d2d20276563686f206f6e6527205349475552470a74726170202d2d20276563686f2074776f272053494757494e43480a706172656e740a74726170202d2d20276563686f206f6e6527205349475552470a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "74726170202d2d20276563686f2074776f272053494757494e43480a706172656e740a74726170202d2d20276563686f206f6e6527205349475552470a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "089-listing-command-substitution.sh": {
+      "sha256": "f4d46caf195b67745616d16b99927e0653b85bea188f3cf0977e87f58b578bb6",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "3c74726170202d2d20276563686f20736c6f7727205349474855503e0a3c74726170202d2d20276563686f20736c6f7727205349474855503e0a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "3c74726170202d2d20276563686f20736c6f7727205349474855503e0a3c74726170202d2d20276563686f20736c6f7727205349474855503e0a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "090-listing-special-all.sh": {
+      "sha256": "fb918707d1db9e0ab0539159b629eaeeb64e2eeb26a840776be60903f8ba56f2",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "74726170202d2d20273a2720455849540a74726170202d2d20276563686f207465726d27205349475445524d0a74726170202d2d20273a272044454255470a74726170202d2d20273a27204552520a74726170202d2d20273a272052455455524e0a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "74726170202d2d20273a2720455849540a74726170202d2d20276563686f207465726d27205349475445524d0a74726170202d2d20273a272044454255470a74726170202d2d20273a27204552520a74726170202d2d20273a272052455455524e0a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "091-exit-group.sh": {
+      "sha256": "a8ba1b6c831a1c4b92d32608f0cbff48ffada61fc0585a1d5266e896bdce3807",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "6e65737465640a726573756c742d360a726f6f742d300a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "6e65737465640a726573756c742d360a726f6f742d300a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "092-exit-set-in-group.sh": {
+      "sha256": "0200919171ac7c99632ef8855d0ba6ba8e061828db4b265b690609bcd243423e",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "6368696c642d370a726573756d65642d370a706172656e742d300a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "6368696c642d370a726573756d65642d370a706172656e742d300a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "093-exit-implicit-group.sh": {
+      "sha256": "787b4f59da5471e2ac90cd8e8f31d3816039964392b37ea6c26f74575f19a8e0",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "636c65616e75702d310a7365656e2d310a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "636c65616e75702d310a7365656e2d310a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "094-exit-clear-in-group.sh": {
+      "sha256": "6384d7570cc1eedfa540983aeafc724ae0c92f40914fb262d35f2f2bd0fab4c9",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "6368696c640a706172656e740a",
+        "stderr": "",
+        "status": 9
+      },
+      "bash": {
+        "stdout": "6368696c640a706172656e740a",
+        "stderr": "",
+        "status": 9
+      }
+    },
+    "095-exit-substitution.sh": {
+      "sha256": "58a38bb67b26c2b916d918f6dacae7c88d32405f0300af850fb6040365b118a3",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "7374617475732d31312d626f64790a7368656c6c2d300a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "7374617475732d31312d626f64790a7368656c6c2d300a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "096-exit-substitution-local.sh": {
+      "sha256": "84c37d4c41ceb68d79e356960bf94da24f748f2be686fc3ee47424ebecd94c3f",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "31203c6265666f72650a63617074757265642d313e0a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "31203c6265666f72650a63617074757265642d313e0a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "097-exit-set-in-function.sh": {
+      "sha256": "acd6f4e00437b0e1072214437ca418efd7ebf4aad93343c4ba86a6e5b833780c",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "726573756c742d390a6f75742d7363726970742d320a",
+        "stderr": "",
+        "status": 2
+      },
+      "bash": {
+        "stdout": "726573756c742d390a6f75742d7363726970742d320a",
+        "stderr": "",
+        "status": 2
+      }
+    },
+    "098-exit-function-exits.sh": {
+      "sha256": "d384c3484cdfc14a98b446f80f2eea7d6df9c555eb8a1b095d771fcc96d991a1",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "636c65616e75702d6672616d652d31320a",
+        "stderr": "",
+        "status": 12
+      },
+      "bash": {
+        "stdout": "636c65616e75702d6672616d652d31320a",
+        "stderr": "",
+        "status": 12
+      }
+    },
+    "099-exit-function-clears.sh": {
+      "sha256": "791f271fe86e7970f1110182f30eca76ace19f1e9a95956ef9e660f88f8b79e3",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "",
+        "stderr": "",
+        "status": 13
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": "",
+        "status": 13
+      }
+    },
+    "100-exit-group-function.sh": {
+      "sha256": "1f4a6e66e912c50968f057d5d2442fa5d322c235d147bb56e29fa34cc928dff7",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "72657475726e65642d350a706172656e740a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "72657475726e2d350a72657475726e65642d350a706172656e740a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "101-exit-nested-functions.sh": {
+      "sha256": "b8382cbd8ae6795ab97095309ca97497c351da2fca9276b53bb48a1d63a6c779",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "672d31350a",
+        "stderr": "",
+        "status": 15
+      },
+      "bash": {
+        "stdout": "672d31350a",
+        "stderr": "",
+        "status": 15
+      }
+    },
+    "102-exit-pipeline.sh": {
+      "sha256": "b6432150b370f324f1ff659772328b95f3426407b1292fdbf42a552dd9ec615d",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "746f6b656e0a7365676d656e742d340a706970656c696e652d340a7368656c6c2d300a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "746f6b656e0a7365676d656e742d340a706970656c696e652d340a7368656c6c2d300a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "103-exit-async.sh": {
+      "sha256": "f83a46dad10db39a264988011298e3112c1fa77acb4c8e653e20d9397d069878",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "62672d32320a776169742d32320a6d61696e2d300a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "62672d32320a776169742d32320a6d61696e2d300a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "104-exit-inherited-errtrace.sh": {
+      "sha256": "82e03254b4ae4233844a11344ebfde5ade98fbeea1b742f3039da99804cedede",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "6261636b2d310a6279652d300a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "6261636b2d310a6279652d300a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "105-exit-failed-errexit.sh": {
+      "sha256": "acdf24fde74f666bdf977734e7a1e2cc8f383fd72ebd463cae48155e75b5aa24",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "657869742d31390a",
+        "stderr": "",
+        "status": 19
+      },
+      "bash": {
+        "stdout": "657869742d31390a",
+        "stderr": "",
+        "status": 19
+      }
+    },
+    "106-err-function-default.sh": {
+      "sha256": "8ec675a0a731551a87656ae4a0069bacb2f3aee89f148a67a20f0a6ba24fbe13",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "636f6e74696e7565730a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "636f6e74696e7565730a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "107-err-function-traced.sh": {
+      "sha256": "9d517a818fca8620e680c4b2a74c883721ec4e1e2037d16424a091b7e3c554b1",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "6661756c742d310a636f6e74696e7565730a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "6661756c742d310a636f6e74696e7565730a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "108-err-function-final.sh": {
+      "sha256": "9df3b41f1948a0e87eab86ec45afee6d928a5572e4982ee2a1c38973d5c6b1b9",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "6361756768742d312d66616c73650a6361756768742d312d66616c73650a6d61696e2d310a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "6361756768742d312d66616c73650a6361756768742d312d66616c73650a6d61696e2d310a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "109-err-nested-off.sh": {
+      "sha256": "8ae14c9484ee6f6a1efe6507d1f918b0253ed5c15fceee943c754f16cc9a2926",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "696e6e65720a6572722d310a6f757465720a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "696e6e65720a6572722d310a6f757465720a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "110-err-condition-suppression.sh": {
+      "sha256": "3ce8dd6ffec843abd1c94caa27a8170347b4ca96b9ae4f99eeda30085e93dd10",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "6d6964646c650a6e6f2d380a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "6d6964646c650a6e6f2d380a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "111-err-group-default.sh": {
+      "sha256": "a502020372c3109f0fab5350ffb21d4ccdad0678f2c8d37748be14b99c51b397",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "6368696c640a61626f76652d350a706172656e742d350a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "6368696c640a61626f76652d350a706172656e742d350a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "112-err-group-traced.sh": {
+      "sha256": "53da3d8235d3a9be4acc63f2a3794c9fa2865bdc8ee031e494183cedf36e7f00",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "64657074682d312d310a64657074682d302d310a706172656e742d310a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "64657074682d312d310a64657074682d302d310a706172656e742d310a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "113-err-substitution-default.sh": {
+      "sha256": "eb0b29e0f1747877b1238bb1ec25099382eb207a5355d6ab85762d7cd2b83065",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "726573756c742d73757276697665640a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "726573756c742d73757276697665640a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "114-err-substitution-traced.sh": {
+      "sha256": "467f4e0b71c512f19a7d891377f18654d73c5e9b2f04e5e0475d6042bc5c6262",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "6572726f722d310a63616c6c65723d312076616c75653d3c7072656669780a6572726f722d313e0a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "6572726f722d310a63616c6c65723d312076616c75653d3c7072656669780a6572726f722d313e0a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "115-err-async.sh": {
+      "sha256": "5f9fa53e297e976b0a84b1f5998518de1f6ba74db739fd24e45df92de3602112",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "747261702d312d310a747261702d362d300a6f757465722d360a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "747261702d312d310a747261702d362d300a6f757465722d360a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "116-err-pipeline.sh": {
+      "sha256": "3c8940fc6d2fae085b10d9d35af842a5ba35498b857f9e4f0ee1ac593bb36560",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "706970652d312d310a706970652d342d300a7374617475732d340a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "706970652d312d310a706970652d342d300a7374617475732d340a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "117-err-local-override.sh": {
+      "sha256": "88b299c87a9312225c28654944540ac5ecec518a7df292c24b69e0667d23ff37",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "696e6e65720a696e6e65720a",
+        "stderr": "",
+        "status": 1
+      },
+      "bash": {
+        "stdout": "696e6e65720a696e6e65720a",
+        "stderr": "",
+        "status": 1
+      }
+    },
+    "118-err-return-from-trap.sh": {
+      "sha256": "e0ac5724d3c1be3f5019b9f270916807fa74be643b10e1ecaa008a7ddc9ae080",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "726f6f742d32390a",
+        "stderr": "702e73683a206c696e6520353a2072657475726e3a2063616e206f6e6c79206072657475726e272066726f6d20612066756e6374696f6e206f7220736f7572636564207363726970740a",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "726f6f742d32390a",
+        "stderr": "702e73683a206c696e6520353a2072657475726e3a2063616e206f6e6c79206072657475726e272066726f6d20612066756e6374696f6e206f7220736f7572636564207363726970740a",
+        "status": 0
+      }
+    },
+    "119-err-inherited-listing.sh": {
+      "sha256": "d819e8c5c02d5db223c75126739730363aa6f09ffbd7feca555a4a4b058418d5",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "74726163650a74726170202d2d20276563686f20706172656e7427204552520a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "74726163650a74726170202d2d20276563686f20706172656e7427204552520a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "120-err-erase-in-child.sh": {
+      "sha256": "3071cff4c23fb81d2bdc01af8f1c2848a5a91aa40350d23dcabb8436a33756d9",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "696e686572697465642d310a63616c6c65722d310a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "696e686572697465642d310a63616c6c65722d310a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "121-debug-function-default.sh": {
+      "sha256": "1a0a5800cba9fe48438f8b8d116dc8673a7b3b773297fb9093dce56bde88d04b",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "64696e6e657264656e640a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "64696e6e657264656e640a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "122-debug-function-traced.sh": {
+      "sha256": "8df9e759ebacd6cbe65ca7319c6d1bd1f0ac7fd24ab3165b327fecfd3ac365d9",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "646464696e6e65726464656e640a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "646464696e6e65726464656e640a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "123-debug-attribute.sh": {
+      "sha256": "a6a396e80ccd5bb96e1a71cd4fd79df6e75d34d35e3f8eeebaf9fb612832a70a",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "737465700a706c61696e0a737465700a737465700a737465700a7461676765640a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "737465700a706c61696e0a737465700a737465700a737465700a7461676765640a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "124-debug-nested-functions.sh": {
+      "sha256": "d77edb814c796134033a08e8abf4065b417387395f201460a61ce46189e65ed9",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "63616c6c65642d660a63616c6c65642d660a63616c6c65642d670a63616c6c65642d670a63616c6c65642d3a0a63616c6c65642d3a0a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "63616c6c65642d660a63616c6c65642d660a63616c6c65642d670a63616c6c65642d670a63616c6c65642d3a0a63616c6c65642d3a0a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "125-debug-group-default.sh": {
+      "sha256": "a041f5ed73d9c9d0fe506261da661701bbd539892a772261f7bc1f0e3496fbf2",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "6368696c640a64656275670a706172656e740a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "6368696c640a64656275670a706172656e740a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "126-debug-group-traced.sh": {
+      "sha256": "769a0d61221f60bd8a8ef1dedc18a63dae14d9f233ad1b25b4976be1bdfadb62",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "64657074682d310a6368696c640a64657074682d310a64657074682d300a706172656e740a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "64657074682d310a6368696c640a64657074682d310a64657074682d300a706172656e740a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "127-debug-substitution-default.sh": {
+      "sha256": "a573b5dec5362dc269aef2608a489bd682f474c985388553932fb5c345f11dab",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "64656275670a64656275670a7b6f75747d0a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "64656275670a64656275670a7b6f75747d0a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "128-debug-substitution-traced.sh": {
+      "sha256": "af3df58be640a1022c901535341cb8ce1f7bd523fc42f4100463fc7f30c3e908",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "64656275670a64656275670a7b64656275670a6f75747d0a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "64656275670a64656275670a7b64656275670a6f75747d0a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "129-debug-async.sh": {
+      "sha256": "cdd005b4c71722edc2e7455b9db18331f77acce707455af8e05a1260d343a22f",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "74726163652d300a74726163652d300a74726163652d310a6a6f620a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "74726163652d300a74726163652d300a74726163652d310a6a6f620a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "130-debug-inside-install.sh": {
+      "sha256": "cd5b58b587aa39eee0d77a196bf70bb3145851a34d0eefee554b07327082963d",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "6f6c640a6e65770a626f64790a6e65770a746f700a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "6f6c640a6e65770a626f64790a6e65770a746f700a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "131-debug-disable-tracing.sh": {
+      "sha256": "0fe8ddedeadd2c3d502474a9ca303a9774decb05a459ce135ec9ecd9912adaf6",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "44444444670a44660a44646f6e650a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "44444444670a44660a44646f6e650a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "132-debug-recursive.sh": {
+      "sha256": "8ba69420f54549686db57cf0bb47ea9602017e35ad06b5aec295c2ae36740bb2",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "78787878787878782e0a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "78787878787878782e0a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "133-debug-traced-return.sh": {
+      "sha256": "4af639fcddf49569c6536ce8e9b460c7ca7cc57c1117ed7433182688ca1fef76",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "7469636b2d300a7469636b2d300a7469636b2d300a7469636b2d300a72657475726e65642d300a7469636b2d330a6d61696e2d330a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "7469636b2d300a7469636b2d300a7469636b2d300a7469636b2d300a72657475726e65642d300a7469636b2d330a6d61696e2d330a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "134-debug-extdebug-skip.sh": {
+      "sha256": "1a5ee1e2651fd770ee338fc23ba72793d8f1a0acbe4387f8001356b1275ecd14",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "616c6c6f7765640a646f6e650a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "616c6c6f7765640a646f6e650a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "135-debug-remove-in-group.sh": {
+      "sha256": "dff4a056af28713ac8294dd73fcad5ef5bf14ffb0497cc27fc277635c8991009",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "7365656e0a6368696c640a7365656e0a706172656e740a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "7365656e0a6368696c640a7365656e0a706172656e740a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "136-bg-exec-mask.sh": {
+      "sha256": "23c94c052a5d4b84a00277853273649eeeaa40f3498491f632d27cbab7b41371",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "7374617475732d300a",
+        "stderr": "494e542020202020202020282032293a2049474e4f52450a5155495420202020202020282033293a2049474e4f52450a",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "7374617475732d300a",
+        "stderr": "494e542020202020202020282032293a2049474e4f52450a5155495420202020202020282033293a2049474e4f52450a",
+        "status": 0
+      }
+    },
+    "137-bg-caught-int-quit.sh": {
+      "sha256": "575e3ab8f294b3a10342be2e6d65158f7eb8a8c84ac14c98791e58db97495279",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "74726170202d2d20276563686f20706172656e742720534947494e540a74726170202d2d20276563686f20706172656e742720534947515549540a",
+        "stderr": "494e542020202020202020282032293a2049474e4f52450a5155495420202020202020282033293a2049474e4f52450a",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "74726170202d2d20276563686f20706172656e742720534947494e540a74726170202d2d20276563686f20706172656e742720534947515549540a",
+        "stderr": "494e542020202020202020282032293a2049474e4f52450a5155495420202020202020282033293a2049474e4f52450a",
+        "status": 0
+      }
+    },
+    "138-bg-ignored-hup.sh": {
+      "sha256": "cc9dcbca87a5a7a433982638b02bb37050f979cfc30dc39a967d3f0da2774ab0",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "",
+        "stderr": "4855502020202020202020282031293a2049474e4f52450a494e542020202020202020282032293a2049474e4f52450a5155495420202020202020282033293a2049474e4f52450a",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": "4855502020202020202020282031293a2049474e4f52450a494e542020202020202020282032293a2049474e4f52450a5155495420202020202020282033293a2049474e4f52450a",
+        "status": 0
+      }
+    },
+    "139-bg-catch-vs-ignore.sh": {
+      "sha256": "12f2c884238931fde9158cb201f8f8d85fcc808fb671a42fbf7ffb5653461a6f",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "",
+        "stderr": "494e542020202020202020282032293a2049474e4f52450a5155495420202020202020282033293a2049474e4f52450a5553523120202020202020283130293a2049474e4f52450a",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": "494e542020202020202020282032293a2049474e4f52450a5155495420202020202020282033293a2049474e4f52450a5553523120202020202020283130293a2049474e4f52450a",
+        "status": 0
+      }
+    },
+    "140-bg-reset-ignore.sh": {
+      "sha256": "2f2f2a9474c9ef9b358e960a4a2d55f6bd83122c472ce26510f10e4035145cc3",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "64656661756c740a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "64656661756c740a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "141-bg-self-int.sh": {
+      "sha256": "43554432a17119f1a5ba23b68f76ded565807577d019114f1c853e2a6c7f875e",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "7061737365640a7374617475732d300a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "7061737365640a7374617475732d300a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "142-bg-self-quit.sh": {
+      "sha256": "5cd03ca89ed4fecf98c4fba0a0db1a14267a0d4a8f61702bee892ca48b974c52",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "7061737365640a7374617475732d300a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "7061737365640a7374617475732d300a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "143-bg-child-trap-int.sh": {
+      "sha256": "58fa41251cd058fe97fbff629fda345c1d1f12be847ae3dbc581dd467bb9e06c",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "747261707065640a6c6976650a6a6f622d300a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "747261707065640a6c6976650a6a6f622d300a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "144-bg-child-trap-quit.sh": {
+      "sha256": "9ddbf156a39548162fd691ca8512722e7e1ee82f01fd2cdb9c754d9f8be52d9b",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "747261707065640a6c6976650a6a6f622d300a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "747261707065640a6c6976650a6a6f622d300a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "145-bg-ignored-term.sh": {
+      "sha256": "5c45cb08813219acec70c78c4e73c7b1c0bed11ac929e5b203e181893087f09b",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "73757276697665640a726573756c742d300a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "73757276697665640a726573756c742d300a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "146-bg-function-exec.sh": {
+      "sha256": "311ae10e32d6ef4fd59897c4904e0c5f9e45dbd58db7b1c8a6d9dc3134c23bdc",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "",
+        "stderr": "494e542020202020202020282032293a2049474e4f52450a5155495420202020202020282033293a2049474e4f52450a",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "147-bg-group-reset.sh": {
+      "sha256": "b8804a8bf03324db5c10343dd3ee91f1fbf309aec69ffcf5993ef7d7ae0f6b6a",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "49474e4f52450a74726170202d2d20272720534947555352310a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "64656661756c740a74726170202d2d20272720534947555352310a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "148-bg-monitor.sh": {
+      "sha256": "f445fe5b334694b6ccf8d5391f0e9489af19fc9fc621b898460d7365593f1161",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "7761697465642d300a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "7761697465642d300a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "149-bg-pipeline.sh": {
+      "sha256": "ae0d750635a5e3dce6d414c9c3d803fff9c3dfa73dd1d110ff61aac5dd923c7c",
+      "verdict": "MATCH",
+      "rubash": {
+        "stdout": "78726573756c742d300a",
+        "stderr": "494e542020202020202020282032293a2049474e4f52450a5155495420202020202020282033293a2049474e4f52450a",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "78726573756c742d300a",
+        "stderr": "494e542020202020202020282032293a2049474e4f52450a5155495420202020202020282033293a2049474e4f52450a",
+        "status": 0
+      }
+    },
+    "150-bg-parent-after-wait.sh": {
+      "sha256": "7e9c58b94910afdbcf40227f1ee7b4391aff51e6752ea74f44b87f2dba1a1dd7",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "74726170202d2d20276563686f20706172656e742d696e742720534947494e540a646f6e650a706172656e742d696e740a726573756d65640a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "74726170202d2d20272720534947494e540a646f6e650a706172656e742d696e740a726573756d65640a",
+        "stderr": "",
+        "status": 0
+      }
+    }
+  },
+  "minimized": {
+    "001-nested-cross-delivery.sh": {
+      "sha256": "f3a0a207c921f78279b6ac1aabc1170e181ecc0127f09ca3b1dd4e0db375f4bf",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "780a0a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "0a780a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "002-nested-three-level.sh": {
+      "sha256": "bc3d24a0debe4d8efabd27c9f90c50e6010445b01e73ded7af738b936295aa2c",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "780a0a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "0a780a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "003-nested-self-once.sh": {
+      "sha256": "b457dc84047f5cc61f89026e1fd6686e859a917795c66e8f7db887e8bf74d1e3",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "0a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "0a0a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "004-nested-replace-self.sh": {
+      "sha256": "07635501b2973770dc73875f5674b03f4eab2d76c82d29eb99f47f32326653d9",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "780a0a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "0a780a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "006-nested-install-peer.sh": {
+      "sha256": "44b515bad7b14b54b8faade95bb14fccdbc3083daab4bde54b6171a4b0693169",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "780a0a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "0a780a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "008-nested-inner-disarms-outer.sh": {
+      "sha256": "3e11b412b1d8b02a9dd59827111f0843ecb8b5e419c06f6afd484e7138dbbc48",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "74726170202d2d20276b696c6c202d31322024243b747261702720534947555352310a74726170202d2d2027747261702031302720534947555352320a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "74726170202d2d2027747261702031302720534947555352320a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "009-nested-pair-backedge.sh": {
+      "sha256": "bb62828143cdd74188d92e6366615a82ae0b471a7f4493ab5542d23121182cf7",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "0a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "010-nested-inner-exits.sh": {
+      "sha256": "47615c5b2ef0caa0f201b52ca614d66ca48c4b156354247dd9d5067a709ad370",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "0a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "011-nested-nested-status.sh": {
+      "sha256": "1090348d2b53c9045fb245a58b0ff9dcedfd6d36c96bab149222be393942be3f",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "0a300a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "300a0a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "012-nested-dynamic-local.sh": {
+      "sha256": "90fac846efe398b9edd5d7abc03914ec3dc227f7332528158e36385472ed621c",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "0a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "610a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "013-nested-nested-arguments.sh": {
+      "sha256": "d9406d07e174eee88f9ced4fb407e1cb8d157e3ffda17507795a3ec68a9dfb55",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "0a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "780a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "014-nested-two-peers.sh": {
+      "sha256": "103a3782f40d589ed0ec152c5921f8e15e3c595d83cd993fe0bade711a5c49a4",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "0a780a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "780a0a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "035-chld-group.sh": {
+      "sha256": "d942c314ab02aa414fa6c5676e4b6bdee33bde6b68f451d11b1db5b665571d87",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "0a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "036-chld-substitution.sh": {
+      "sha256": "dd91ae23ac9fa7962d4cc0fa8a7241d4125c84a24ff4d044106c69c84f5d454a",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "0a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "037-chld-pipeline.sh": {
+      "sha256": "534af15100d3565d73e05abf5647aa20ef8c3a207282ce63383a028a6cbb0594",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "0a0a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "044-chld-sends-usr.sh": {
+      "sha256": "4f02d1a4571697f6d82c91448b57457bca2dbf97cce2d5ca6a8d54a70fff103a",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "780a0a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "0a780a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "054-winch-child-local.sh": {
+      "sha256": "8c190e4c9ecdbcf557585d74c7275963c47ca57617c2b9793efd8dced3ebbe7c",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "0a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "070-urg-child-install.sh": {
+      "sha256": "bb6729288dec33ab59b6bd3add2e7641941d5a658f05a09d6a771c8d3421dda6",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "0a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "074-urg-command-substitution.sh": {
+      "sha256": "08b58abcf5666b5eb5785968e53c56f0f5f4ba44b0f41cd112a90f11d1c3be28",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "0a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "780a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "088-listing-subshell-after-mutation.sh": {
+      "sha256": "32b9eeb06dcc8466ee4d76f28d7042c84a9fdaf3f768945f030260f818e1e4b8",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "74726170202d2d20273a27205349475552470a",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "100-exit-group-function.sh": {
+      "sha256": "b719a5dc5bf36dd6f04368d97b508b1f2f77dd961b7e9ff420e471d8cef5c9fa",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "0a",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "146-bg-function-exec.sh": {
+      "sha256": "7888424095b4751cef479882b3191e74845ebb561c3d9d53a01e2e913c044f1e",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "",
+        "stderr": "494e542020202020202020282032293a2049474e4f52450a5155495420202020202020282033293a2049474e4f52450a",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "147-bg-group-reset.sh": {
+      "sha256": "a7c9061c0283e160ee5437045c2356958fc1ff7b7d062a5fb05b6e88f0684148",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "49474e4f5245",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "",
+        "stderr": "",
+        "status": 0
+      }
+    },
+    "150-bg-parent-after-wait.sh": {
+      "sha256": "96297e1bc88336dcc71df09c33d4ddc3f91b2ea766df45d5a19d4896ff6d8f57",
+      "verdict": "DIFFERENCE",
+      "rubash": {
+        "stdout": "",
+        "stderr": "",
+        "status": 0
+      },
+      "bash": {
+        "stdout": "74726170202d2d20272720534947494e540a",
+        "stderr": "",
+        "status": 0
+      }
+    }
+  }
+}
