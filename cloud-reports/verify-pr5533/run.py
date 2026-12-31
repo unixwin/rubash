@@ -2,6 +2,7 @@
 
 import argparse
 import collections
+import ctypes
 import os
 from pathlib import Path
 import signal
@@ -24,11 +25,22 @@ def capture(args):
         except subprocess.TimeoutExpired:
             os.killpg(child.pid, signal.SIGKILL)
             out, err = child.communicate()
+            # Collect any grandchildren adopted when libtest died.
+            while True:
+                try:
+                    os.waitpid(-child.pid, 0)
+                except ChildProcessError:
+                    break
             return out, err, "TIMEOUT"
         return out, err, child.returncode
 
 
 def run_tests(binary):
+    # PID 1 in some containers does not reap orphaned processes. Have
+    # Linux reparent this runner's orphaned descendants to us on timeout.
+    PR_SET_CHILD_SUBREAPER = 36
+    if ctypes.CDLL(None).prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) != 0:
+        raise SystemExit("Could not enable child reaping")
     listed = subprocess.check_output(
         [binary, "--list", "--format", "terse"], env=ENV, text=True, timeout=5
     )
