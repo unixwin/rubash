@@ -1,0 +1,14 @@
+@setup@
+begin=$EPOCHREALTIME
+@command@
+end=$EPOCHREALTIME rc=$?
+printf '%s %s %s %s\n' "$begin" "$end" "$rc" "${#a[@]}"
+if [[ ${#a[@]} == 0 ]]; then
+    exit "$rc"
+fi
+if [[ $1 == full ]]; then
+    printf '%s\0' "${a[@]}"
+else
+    printf '%s\0' "${a[0]}" "${a[@last@]}"
+fi
+exit "$rc"
