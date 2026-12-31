@@ -315,8 +315,7 @@ impl Executor {
                                 ),
                                 None => self.set_fd_output_file(1, path.to_string(), false, false),
                             }
-                        }
-                        .map_err(|error| crate::posix_errors::path_error(path, error))?;
+                        }?;
                         self.save_compound_output_fd(saved, 2)?;
                         self.share_fd_output_file(1, 2, path, false);
                     }
@@ -372,8 +371,7 @@ impl Executor {
                             self.set_fd_output_file_from_file(1, target.clone(), false, file)
                         }
                         None => self.set_fd_output_file(1, target.clone(), false, append),
-                    }
-                    .map_err(|error| crate::posix_errors::path_error(&target, error))?;
+                    }?;
                     self.share_fd_output_file(1, 2, &target, false);
                 }
                 // Output | Append | ClobberOutput
@@ -551,8 +549,7 @@ impl Executor {
                             self.set_fd_output_file_from_file(fd, target.clone(), fd >= 10, file)
                         }
                         None => self.set_fd_output_file(fd, target.clone(), fd >= 10, append),
-                    }
-                    .map_err(|error| crate::posix_errors::path_error(&target, error))?;
+                    }?;
                 }
             }
         }

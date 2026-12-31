@@ -849,7 +849,9 @@ impl Executor {
         // rubash#1026: `N>/dev/tcp/host/port` binds the connected
         // socket, not a filesystem path (redir.c netopen).
         if crate::special_paths::is_net_redirect_target(&target) {
-            let file = self.open_net_redirect(&target)?;
+            let file = self
+                .open_net_redirect(&target)
+                .map_err(|e| crate::posix_errors::path_error(&target, e))?;
             let file_fd = FileFd::from_redirect_file(file, target.clone().into());
             self.fd_table
                 .open_output(fd, FdWriteEndpoint::File(file_fd), dynamic);
@@ -4273,16 +4275,19 @@ impl Executor {
         target: &str,
         retain: bool,
     ) -> Result<(), ExecuteError> {
+        // `>&word` opens `word`, not `&word` (GNU redir.c:832-838): the
+        // binder owns that open.
+        if redirect.kind == crate::parser::RedirectKind::DuplicateOutput && target.starts_with('&')
+        {
+            return Ok(());
+        }
         let opened = self.create_redirect_output_prepared_open_for(
             Some(redirect),
             target,
             redirect.clobber,
         )?;
-        // Devices keep their own open in the binder, and so does a
-        // `>&word` target: the binder opens the word, not "&word", and a
-        // File it never takes would hold a descriptor across the body.
+        // Devices keep their own open in the binder.
         let retain = retain
-            && !target.starts_with('&')
             && matches!(
                 crate::special_paths::classify_special_path(target),
                 crate::special_paths::SpecialPathClass::Filesystem
