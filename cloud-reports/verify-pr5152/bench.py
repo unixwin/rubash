@@ -44,7 +44,7 @@ def source(case):
     return script.encode()
 
 
-def run(root, work, case, build, counter):
+def run(root, work, case, build, counter, profile="release"):
     cwd = work / case
     n, _, out = CASES[case]
     for name in ("log", "sink"):
@@ -52,7 +52,7 @@ def run(root, work, case, build, counter):
     env = {"LC_ALL": "C", "PATH": "/usr/bin:/bin", "HOME": str(cwd)}
     if counter:
         env["LD_PRELOAD"] = str(counter)
-    argv = [root / build / "target/release/rubash", "--noprofile", "--norc", "case.sh"]
+    argv = [root / build / "target" / profile / "rubash", "--noprofile", "--norc", "case.sh"]
     start = time.perf_counter_ns()
     p = subprocess.run(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
                        capture_output=True, timeout=15)
