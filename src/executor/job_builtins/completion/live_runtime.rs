@@ -76,12 +76,12 @@ impl Executor {
         reply
     }
 
-    /// pcomplete.c:1140 gen_command_matches: the -C command string runs
+    /// pcomplete.c:1156 gen_command_matches: the -C command string runs
     /// with $0 = the command itself and $1/$2/$3 = command name, word being
     /// completed, previous word (all sh_single_quoted and appended), under
     /// command substitution with the COMP_* variables exported
     /// (bind_compfunc_variables' exported=1 arm); the output splits at
-    /// newlines with backslash-newline continuation (pcomplete.c:1226-1234).
+    /// unescaped newlines (pcomplete.c:1212-1230).
     pub(super) fn run_compgen_completion_command(
         &mut self,
         command: &str,
@@ -129,25 +129,19 @@ impl Executor {
                 crate::executor::substitution_metadata::SubstitutionQuoteContext::Unquoted,
             )
             .assignment_text();
-        // pcomplete.c:1156 gen_command_matches skips an escaped newline
-        // while scanning for a separator, then copies the original slice
-        // (including both bytes). Consecutive separators count as one.
+        // gen_command_matches scans past a backslash-newline but copies
+        // the entire substring, including both bytes. A run of unescaped
+        // newlines separates candidates just once.
         let mut words = Vec::new();
-        let mut start = 0;
-        let bytes = output.as_bytes();
-        while start < bytes.len() {
-            let mut end = start;
-            while end < bytes.len() && bytes[end] != b'\n' {
-                if bytes[end] == b'\\' && bytes.get(end + 1) == Some(&b'\n') {
-                    end += 1;
-                }
-                end += 1;
-            }
-            words.push(output[start..end].to_string());
-            start = end;
-            while bytes.get(start) == Some(&b'\n') {
-                start += 1;
-            }
+        let mut rest = output.as_str();
+        while !rest.is_empty() {
+            let end = rest
+                .match_indices('\n')
+                .find(|&(i, _)| !rest[..i].ends_with('\\'))
+                .map_or(rest.len(), |(i, _)| i);
+            let (word, tail) = rest.split_at(end);
+            words.push(word.to_owned());
+            rest = tail.trim_start_matches('\n');
         }
         words
     }

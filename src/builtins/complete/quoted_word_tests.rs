@@ -143,7 +143,7 @@ mod quoted_word_cases {
                 "compgen",
                 Some(dynamic),
                 &underlay,
-                CompgenOutput::Stream(&mut out),
+                &mut out,
                 &mut err,
             )
             .unwrap();
@@ -193,7 +193,7 @@ mod quoted_word_cases {
                 "compgen",
                 Some(dynamic),
                 &underlay,
-                CompgenOutput::Stream(&mut out),
+                &mut out,
                 &mut err,
             )
             .unwrap();
@@ -248,7 +248,7 @@ mod quoted_word_cases {
                 "compgen",
                 None,
                 &underlay,
-                CompgenOutput::Stream(&mut out),
+                &mut out,
                 &mut err,
             )
             .unwrap();

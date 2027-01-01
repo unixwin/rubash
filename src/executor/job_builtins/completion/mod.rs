@@ -351,6 +351,7 @@ impl Executor {
         // compgen (GNU gen_wordlist_matches jumps out of the generation);
         // recorded here and honored just before the execute call.
         let mut wordlist_error: Option<String> = None;
+        let mut assignment = None;
         // rubash#1798: the fd table saved while the compgen command's
         // own stdio redirects are bound as the resolution frame (see
         // the will_run branch below); restored after the final output.
@@ -479,6 +480,7 @@ impl Executor {
                             Err(error) => wordlist_error = Some(error),
                         }
                     }
+                    assignment = parsed.varname.map(|name| (name, Vec::new()));
                     dynamic = Some(resolved);
                 }
             }
@@ -489,7 +491,6 @@ impl Executor {
             // builtin fails, like the aborted GNU generation.
             let _ = writeln!(stderr, "{diagnostic_prefix}compgen: {error}");
         }
-        let mut array_result = None;
         let status = match if wordlist_error.is_some() {
             Ok(1)
         } else if matches!(
@@ -498,15 +499,8 @@ impl Executor {
         ) {
             // rubash#1569: compgen -e/-v/-A candidates adjudicate
             // names bound by this command's own tempenv frame.
-            use crate::builtins::complete::{compgen_varname, CompgenOutput};
             let underlay = self.tempenv_listing_underlay();
-            let output = if let Some(name) = compgen_varname(&cmd.words[1..]) {
-                let (_, values) = array_result.insert((name, Vec::new()));
-                CompgenOutput::Array(values)
-            } else {
-                CompgenOutput::Stream(&mut stdout)
-            };
-            crate::builtins::complete::execute_compgen_with_dynamic(
+            crate::builtins::complete::execute_compgen(
                 &cmd.words[1..],
                 &self.shell_state.env_vars,
                 &self.shell_state.aliases,
@@ -515,7 +509,14 @@ impl Executor {
                 &diagnostic_prefix,
                 dynamic,
                 &underlay,
-                output,
+                |value| {
+                    if let Some((_, values)) = &mut assignment {
+                        values.push(value);
+                        Ok(())
+                    } else {
+                        writeln!(stdout, "{value}")
+                    }
+                },
                 &mut stderr,
             )
         } else {
@@ -541,8 +542,10 @@ impl Executor {
                 return Err(error.into());
             }
         };
-        if let (0, Some((name, values))) = (status, array_result) {
-            store_indexed_array_state(&mut self.shell_state, &name, values);
+        if let Some((varname, values)) = assignment {
+            if status == 0 {
+                store_indexed_array_state(&mut self.shell_state, &varname, values);
+            }
         }
         if let Some(saved) = framed_fd_table.take() {
             // rubash#1798: framed mode — the matches (and any residue)

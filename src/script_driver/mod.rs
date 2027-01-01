@@ -4599,13 +4599,14 @@ pub fn run_interactive_stdin(executor: &mut Executor) -> i32 {
                                     frame.push_str(&display);
                                     frame.push_str(eol);
                                     frame.push_str(&prompt_tail);
-                                    let (buffer, cursor) = tty_display_line(&st);
-                                    frame.push_str(&buffer);
+                                    frame.push_str(&crate::console_readline::display_text(
+                                        &st.buffer, false,
+                                    ));
                                     frame.push_str(&crate::console_readline::back_over(
-                                        &buffer[cursor..],
+                                        &st.buffer[st.cursor..],
                                     ));
                                     guard.write_bytes(&frame);
-                                    prev_frame = Some((buffer, cursor));
+                                    prev_frame = Some((st.buffer.clone(), st.cursor));
                                 } else {
                                     tty_redraw(&guard, &prompt_tail, &st, &mut prev_frame);
                                 }
@@ -5942,26 +5943,6 @@ fn insert_quoted_completion(
     true
 }
 
-/// The display form of one match (display.c's fnprint): control
-/// characters print in caret notation (^G, ^J, ^?) instead of
-/// reaching the terminal raw, where they would ring bells, move
-/// the cursor, or inject line breaks into the repainted prompt.
-fn readline_display_form(text: &str) -> String {
-    if !text.chars().any(char::is_control) {
-        return text.to_string();
-    }
-    let mut out = String::with_capacity(text.len() + 4);
-    for c in text.chars() {
-        if c.is_control() {
-            out.push('^');
-            out.push(char::from_u32((c as u32) ^ 0x40).unwrap_or('?'));
-        } else {
-            out.push(c);
-        }
-    }
-    out
-}
-
 /// The line terminator the match-list display is joined and wrapped
 /// with: the bytes GNU readline puts on the wire. Every listed line
 /// ends in `rl_crlf()` (lib/readline/complete.c:1594
@@ -6035,7 +6016,7 @@ fn format_completion_display(
             if is_dir && !rendered.ends_with('/') {
                 rendered.push('/');
             }
-            readline_display_form(&rendered)
+            crate::console_readline::display_text(&rendered, true).into_owned()
         })
         .collect();
     let width = match display_width {
@@ -6799,19 +6780,6 @@ impl Drop for UnixTtyEditGuard {
     }
 }
 
-/// display.c:1182 rl_redisplay: in a single-line display, controls
-/// occupy two columns. Keep the edit buffer and its byte cursor intact.
-#[cfg(unix)]
-fn tty_display_line(st: &EditState) -> (String, usize) {
-    let buffer = readline_display_form(&st.buffer);
-    let cursor = if st.cursor == st.buffer.len() {
-        buffer.len()
-    } else {
-        readline_display_form(&st.buffer[..st.cursor]).len()
-    };
-    (buffer, cursor)
-}
-
 /// rubash#1722: one repaint of the Unix tty edit line, readline's
 /// rl_redisplay shape (lib/readline/display.c): back up for leftward
 /// motion and reprint the affected suffix for insertion. An unchanged
@@ -6825,30 +6793,32 @@ fn tty_redraw(
     st: &EditState,
     prev: &mut Option<(String, usize)>,
 ) {
-    let (buffer, cursor) = tty_display_line(st);
     let frame = match prev.as_ref() {
-        Some((prev_buffer, prev_cursor)) if *prev_buffer == buffer && cursor <= *prev_cursor => {
-            crate::console_readline::back_over(&buffer[cursor..*prev_cursor])
+        Some((prev_buffer, prev_cursor))
+            if *prev_buffer == st.buffer && st.cursor <= *prev_cursor =>
+        {
+            crate::console_readline::back_over(&st.buffer[st.cursor..*prev_cursor])
         }
         Some((prev_buffer, prev_cursor)) => {
             let pc = *prev_cursor;
-            let append_at_point = cursor > pc
-                && pc <= buffer.len()
-                && buffer.is_char_boundary(pc)
-                && buffer.is_char_boundary(cursor)
-                && buffer[..pc] == prev_buffer[..pc]
-                && buffer[cursor..] == prev_buffer[pc..];
+            let append_at_point = st.cursor > pc
+                && pc <= st.buffer.len()
+                && st.buffer.is_char_boundary(pc)
+                && st.buffer.is_char_boundary(st.cursor)
+                && st.buffer[..pc] == prev_buffer[..pc]
+                && st.buffer[st.cursor..] == prev_buffer[pc..];
             if append_at_point {
-                let mut frame = buffer[pc..].to_string();
-                frame.push_str(&crate::console_readline::back_over(&buffer[cursor..]));
+                let mut frame =
+                    crate::console_readline::display_text(&st.buffer[pc..], false).into_owned();
+                frame.push_str(&crate::console_readline::back_over(&st.buffer[st.cursor..]));
                 frame
             } else {
-                crate::console_readline::redraw_line(prompt_tail, &buffer, cursor)
+                crate::console_readline::redraw_line(prompt_tail, &st.buffer, st.cursor)
             }
         }
-        None => crate::console_readline::redraw_line(prompt_tail, &buffer, cursor),
+        None => crate::console_readline::redraw_line(prompt_tail, &st.buffer, st.cursor),
     };
-    *prev = Some((buffer, cursor));
+    *prev = Some((st.buffer.clone(), st.cursor));
     if !frame.is_empty() {
         guard.write_bytes(&frame);
     }

@@ -24,8 +24,8 @@ mod word_split;
 
 use self::tables::*;
 
+pub(crate) use candidates::auto_this_sh_spelling;
 use candidates::*;
-pub(crate) use candidates::{auto_this_sh_spelling, compgen_varname};
 pub(crate) use compspec_resolve::{resolve_compspec, resolve_compspec_with_rebuild};
 use options_parse::*;
 pub(crate) use options_parse::{
@@ -109,30 +109,46 @@ where
             diagnostic_prefix,
             None,
             &crate::shell::var_table::TempenvListingUnderlay::new(),
-            CompgenOutput::Stream(stdout),
+            stdout,
             stderr,
         ),
         CompletionBuiltin::Compopt => execute_compopt(args, diagnostic_prefix, stderr),
     }
 }
 
-/// GNU builtins/complete.def:761-777 passes the list directly to
-/// array_from_argv for -V. Only printed matches have line delimiters.
-pub(crate) enum CompgenOutput<'a> {
-    Stream(&'a mut dyn Write),
-    Array(&'a mut Vec<String>),
-}
-
-impl CompgenOutput<'_> {
-    fn emit(&mut self, value: std::fmt::Arguments<'_>) -> io::Result<()> {
-        match self {
-            Self::Stream(stdout) => writeln!(stdout, "{value}"),
-            Self::Array(values) => {
-                values.push(value.to_string());
-                Ok(())
-            }
-        }
-    }
+/// Printing compgen entry: identical to execute_with_io's Compgen arm
+/// but carries the pre-resolved dynamic candidates (-F function COMPREPLY,
+/// -C command output, -W expanded wordlist) that only the shell engine can
+/// produce (pcomplete.c:1251 gen_compspec_completions).
+// wide flat parameter list mirrors the upstream bash call shape
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn execute_compgen_with_dynamic<E>(
+    args: &[String],
+    env_vars: &crate::shell::var_table::VarTable,
+    aliases: &HashMap<String, Alias>,
+    function_names: &[String],
+    job_names: &[JobCandidate],
+    diagnostic_prefix: &str,
+    dynamic: Option<CompgenDynamic>,
+    underlay: &crate::shell::var_table::TempenvListingUnderlay,
+    stdout: &mut E,
+    stderr: &mut E,
+) -> io::Result<i32>
+where
+    E: Write,
+{
+    execute_compgen(
+        args,
+        env_vars,
+        aliases,
+        function_names,
+        job_names,
+        diagnostic_prefix,
+        dynamic,
+        underlay,
+        |value| writeln!(stdout, "{value}"),
+        stderr,
+    )
 }
 
 /// Dynamic compgen inputs the executor pre-resolves because they need the
@@ -233,7 +249,6 @@ fn pattern_uses_extglob(pattern: &str) -> bool {
     false
 }
 
-/// compgen_builtin (complete.def:669): with no arguments, success and no
 /// Generate candidates for the action bitmask `actions` (the compgen
 /// `-a`/`-b`/`-c`/`-d`/`-f`/... flags packed into a `u64`). Shared by
 /// `execute_compgen` and the host `complete_line` hook so both behave
@@ -928,9 +943,6 @@ fn bash_default_candidates(
     Vec::new()
 }
 
-/// output; otherwise generate candidates from every set action (plus the -G
-/// globpat and -W wordlist), filter by the word prefix and the -X filter
-/// pattern, then print them or store them in the -V array.
 /// Quote removal for the compgen word being completed: GNU's generators
 /// compare candidates against the DEQUOTED word (pcomplete.c
 /// gen_compspec_completions — the word arrives with shell quotes stripped,
@@ -1151,7 +1163,7 @@ fn pcomp_filename_word(word: &str, context: &CompletionQuoteContext) -> String {
 
 // wide flat parameter list mirrors the upstream bash call shape
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn execute_compgen_with_dynamic<E>(
+pub(crate) fn execute_compgen<E>(
     args: &[String],
     env_vars: &crate::shell::var_table::VarTable,
     aliases: &HashMap<String, Alias>,
@@ -1160,7 +1172,7 @@ pub(crate) fn execute_compgen_with_dynamic<E>(
     diagnostic_prefix: &str,
     dynamic: Option<CompgenDynamic>,
     underlay: &crate::shell::var_table::TempenvListingUnderlay,
-    mut output: CompgenOutput<'_>,
+    mut emit: impl FnMut(String) -> io::Result<()>,
     stderr: &mut E,
 ) -> io::Result<i32>
 where
@@ -1330,7 +1342,7 @@ where
     // with a non-zero word index — GNU's compgen context completes no
     // command names there (`compgen -o bashdefault -- gi` is empty).
     // The fallback sets print bare: GNU writes them without the
-    // -P/-S wrapping write_compgen_matches applies to the generated
+    // -P/-S wrapping applied to the generated
     // set (probed: `-o default -P PRE:` prints the bare names).
     if selected.is_empty() && parsed.options & (COPT_BASHDEFAULT | COPT_DEFAULT) != 0 {
         let mut fallback: Vec<Candidate> = Vec::new();
@@ -1355,12 +1367,27 @@ where
             );
         }
         if !fallback.is_empty() {
-            for candidate in &fallback {
-                output.emit(format_args!("{}", candidate.text))?;
+            for candidate in fallback {
+                emit(candidate.text)?;
             }
             return Ok(EXECUTION_SUCCESS);
         }
     }
 
-    write_compgen_matches(selected.iter().map(|c| c.text.as_str()), &parsed, output)
+    if selected.is_empty() {
+        return Ok(EXECUTION_FAILURE);
+    }
+    // complete.def:670 compgen_builtin passes whole matches to either
+    // array_from_argv or strlist_print. A newline can be part of a match.
+    let prefix = parsed.prefix.as_deref().unwrap_or_default();
+    let suffix = parsed.suffix.as_deref().unwrap_or_default();
+    for candidate in selected {
+        let text = candidate.text;
+        if prefix.is_empty() && suffix.is_empty() {
+            emit(text)?;
+        } else {
+            emit(format!("{prefix}{text}{suffix}"))?;
+        }
+    }
+    Ok(EXECUTION_SUCCESS)
 }

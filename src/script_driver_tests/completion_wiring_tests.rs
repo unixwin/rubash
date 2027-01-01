@@ -37,6 +37,67 @@ fn tab_unique_match_appends_space() {
     assert_eq!(st.cursor, 8);
 }
 
+/// pcomplete.c:1156 gen_command_matches keeps the backslash and the
+/// newline in the same candidate. The list renders it in caret notation.
+#[test]
+fn command_completion_preserves_escaped_newlines() {
+    let mut executor = executor_with(
+        r#"emit() { printf '%s\n' 'line\' 'two' 'long'; }
+           complete -C emit f
+           bind 'set completion-display-width 0'"#,
+    );
+    let mut st = state("f l");
+    apply_edit_char(&mut executor, &mut st, '\t');
+    apply_edit_char(&mut executor, &mut st, '\t');
+    assert_eq!(st.buffer, "f l");
+    assert_eq!(
+        st.completion_display.unwrap(),
+        format!("line\\^Jtwo{}long", gnu_match_list_eol())
+    );
+
+    let mut executor = executor_with(
+        r#"emit() { printf '%s\n' 'line\' 'two'; }
+           complete -C emit f"#,
+    );
+    let mut st = state("f line");
+    apply_edit_char(&mut executor, &mut st, '\t');
+    assert_eq!(st.buffer, "f line\\\ntwo ");
+    assert_eq!(st.cursor, st.buffer.len());
+}
+
+/// complete.def:767 array_from_argv receives matches, including their
+/// prefix and suffix, without another split at the embedded newline.
+#[test]
+fn compgen_array_preserves_candidate_boundaries() {
+    let executor = executor_with(
+        r#"emit() { printf '%s\n' 'line\' 'two' '' 'long'; }
+           compgen -V matches -P '<' -S '>' -C emit l 2>/dev/null
+           count=${#matches[@]}
+           first=${matches[0]}
+           second=${matches[1]}"#,
+    );
+    assert_eq!(executor.get_env("count"), Some("2"));
+    assert_eq!(executor.get_env("first"), Some("<line\\\ntwo>"));
+    assert_eq!(executor.get_env("second"), Some("<long>"));
+}
+
+#[test]
+fn function_completion_renders_newline_without_changing_the_edit_buffer() {
+    let mut executor = executor_with(r#"_f() { COMPREPLY=($'ab\ncd'); }; complete -F _f f"#);
+    let mut st = state("f ab");
+    apply_edit_char(&mut executor, &mut st, '\t');
+    assert_eq!(st.buffer, "f ab\ncd ");
+    assert_eq!(
+        crate::console_readline::redraw_line("$ ", &st.buffer, st.cursor),
+        "\r$ f ab^Jcd \x1b[K\r\x1b[11C"
+    );
+    #[cfg(unix)]
+    assert_eq!(
+        crate::console_readline::back_over("\ncd "),
+        "\x08".repeat(5)
+    );
+}
+
 /// The second consecutive TAB stages the match list (one per
 /// line at this width) without touching the buffer.
 #[test]
