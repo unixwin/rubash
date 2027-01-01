@@ -296,3 +296,53 @@ echo rc=$?
 "##,
     );
 }
+
+#[test]
+fn g_fundef_uses_callee_positional_params() {
+    check(
+        "g_fundef_uses_callee_positional_params",
+        r##"set -- seed
+f() { :; } <<<${1?missing}
+set --
+f ok
+echo after:$?
+"##,
+        0,
+        r##"after:0
+"##,
+        r##""##,
+    );
+}
+
+#[test]
+fn g_fundef_missing_callee_positional_param_aborts() {
+    check(
+        "g_fundef_missing_callee_positional_param_aborts",
+        r##"set -- seed
+f() { :; } <<<${1?missing}
+set --
+f
+echo after:$?
+"##,
+        1,
+        r##""##,
+        r##"s.sh: line 2: 1: missing
+"##,
+    );
+}
+
+#[test]
+fn g_fundef_error_honors_call_site_stderr_redirect() {
+    check(
+        "g_fundef_error_honors_call_site_stderr_redirect",
+        r##"u=seed
+f() { :; } <<<${u?m}
+unset u
+f 2>/dev/null
+echo after:$?
+"##,
+        1,
+        r##""##,
+        r##""##,
+    );
+}

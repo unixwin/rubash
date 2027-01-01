@@ -71,15 +71,6 @@ impl Executor {
             .function_definition_redirects
             .get(name)
             .cloned();
-        if let Some(definition) = &definition_redirects {
-            // line_number is the body-open line there (execute_cmd.c:5351).
-            let line = self
-                .shell_state
-                .function_definition_locations
-                .get(name)
-                .and_then(|location| location.body_open_line.or(Some(location.line)));
-            self.main_shell_stdin_body_error(definition, line)?;
-        }
         let body_needs_redirects = definition_redirects
             .as_ref()
             .is_some_and(function_redirects_affect_body)
@@ -706,12 +697,22 @@ impl Executor {
                                 executor.execute_ast_inner(&body_ast.commands)
                             })
                         };
-                        match &definition_body_redirects {
-                            Some(definition) => {
-                                executor.park_function_redirects(definition_opened);
-                                executor.with_numbered_fd_bindings(definition, body_run)
+                        match (&definition_redirects, &definition_body_redirects) {
+                            (Some(raw_definition), Some(definition)) => {
+                                // Check definition-attached stdin bodies after
+                                // installing the callee's positional parameters
+                                // and inside the call-site redirect scope
+                                // (GNU execute_cmd.c:5351).
+                                let line = body_open_line.or(definition_line);
+                                match executor.main_shell_stdin_body_error(raw_definition, line) {
+                                    Ok(()) => {
+                                        executor.park_function_redirects(definition_opened);
+                                        executor.with_numbered_fd_bindings(definition, body_run)
+                                    }
+                                    Err(err) => Err(err),
+                                }
                             }
-                            None => body_run(executor),
+                            _ => body_run(executor),
                         }
                     };
                     if !close_snapshots.is_empty() {
