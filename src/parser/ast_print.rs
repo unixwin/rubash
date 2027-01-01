@@ -33,6 +33,7 @@ pub(crate) use ast_print_helpers::{
     heredoc_body_text, heredoc_header, heredoc_redirect_info, print_redirection_text,
 };
 pub use ast_print_helpers::{pretty_print_input, PrettyPrintOutcome};
+pub(crate) use ast_print_redirects::with_implicit_cond_n;
 
 const INDENTATION_AMOUNT: i32 = 4;
 

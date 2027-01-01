@@ -47,12 +47,15 @@ impl Executor {
         // execute_cmd.c:3191-3199 (eval_arith_for_expr): a non-zero DEBUG
         // status under debugging_mode makes the expression evaluate as 0
         // with *okp = 1 — the evaluation is skipped, not failed.
-        let init_skipped = if self.debug_trap_in_scope() && !arithmetic.init.trim().is_empty() {
+        let init_skipped = if self.debug_trap_in_scope() {
             restore_for_line(self);
             // An Err here unwinds past the loop: balance the ENTRY
             // increment before returning (single-exit invariant,
             // execute_cmd.c:3296; see the body match below, #1911).
-            match self.run_debug_trap(crate::debugger::SeamKind::ArithForInit, &arithmetic.init) {
+            match self.run_debug_trap(
+                crate::debugger::SeamKind::ArithForInit,
+                &arith_for_command_text(&arithmetic.init),
+            ) {
                 Ok(outcome) => outcome.is_some(),
                 Err(error) => {
                     self.shell_state.loop_depth -= 1;
@@ -126,14 +129,14 @@ impl Executor {
                 "__RUBASH_TRAP_DEBUG",
             );
             let mut test_skipped = false;
-            if !test_empty
-                && ((debug_may_fire && self.debug_trap_in_scope()) || self.debugger_session_here())
-            {
+            if (debug_may_fire && self.debug_trap_in_scope()) || self.debugger_session_here() {
                 restore_for_line(self);
                 // Balance the ENTRY increment on an unwinding Err
                 // (single-exit invariant, execute_cmd.c:3296; #1911).
-                match self.run_debug_trap(crate::debugger::SeamKind::ArithForTest, &arithmetic.test)
-                {
+                match self.run_debug_trap(
+                    crate::debugger::SeamKind::ArithForTest,
+                    &arith_for_command_text(&arithmetic.test),
+                ) {
                     Ok(outcome) => test_skipped = outcome.is_some(),
                     Err(error) => {
                         self.shell_state.loop_depth -= 1;
@@ -288,25 +291,24 @@ impl Executor {
                 "DEBUG",
                 "__RUBASH_TRAP_DEBUG",
             );
-            let update_skipped = if !update_empty
-                && ((debug_may_fire && self.debug_trap_in_scope()) || self.debugger_session_here())
-            {
-                restore_for_line(self);
-                // Balance the ENTRY increment on an unwinding Err
-                // (single-exit invariant, execute_cmd.c:3296; #1911).
-                match self.run_debug_trap(
-                    crate::debugger::SeamKind::ArithForUpdate,
-                    &arithmetic.update,
-                ) {
-                    Ok(outcome) => outcome.is_some(),
-                    Err(error) => {
-                        self.shell_state.loop_depth -= 1;
-                        return Err(error);
+            let update_skipped =
+                if (debug_may_fire && self.debug_trap_in_scope()) || self.debugger_session_here() {
+                    restore_for_line(self);
+                    // Balance the ENTRY increment on an unwinding Err
+                    // (single-exit invariant, execute_cmd.c:3296; #1911).
+                    match self.run_debug_trap(
+                        crate::debugger::SeamKind::ArithForUpdate,
+                        &arith_for_command_text(&arithmetic.update),
+                    ) {
+                        Ok(outcome) => outcome.is_some(),
+                        Err(error) => {
+                            self.shell_state.loop_depth -= 1;
+                            return Err(error);
+                        }
                     }
-                }
-            } else {
-                false
-            };
+                } else {
+                    false
+                };
             if !update_skipped && update_empty {
                 // GNU calls eval_arith_for_expr for the empty step word too;
                 // execute_cmd.c:3204 reinstalls the label there even though
@@ -839,5 +841,16 @@ impl Executor {
         // for ((i=5;i<3;i++)); do :; done; echo $?` prints 0).
         self.exit_code = 0;
         Ok(())
+    }
+}
+
+/// GNU execute_cmd.c:3163 eval_arith_for_expr prints the expression with
+/// print_arith_command before the DEBUG trap; make_cmd.c
+/// make_arith_for_command has replaced an empty expression with `1`.
+fn arith_for_command_text(expression: &str) -> String {
+    if expression.trim().is_empty() {
+        "((1))".to_string()
+    } else {
+        format!("(({expression}))")
     }
 }
