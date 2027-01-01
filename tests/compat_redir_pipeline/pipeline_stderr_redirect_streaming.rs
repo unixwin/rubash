@@ -254,3 +254,22 @@ fn producer_with_null_input_redirect_stops_when_head_exits() {
     assert_eq!(rc, 0, "stderr: {err}");
     assert_eq!(out, "y\ny\ny\n");
 }
+
+/// A single parsed node in a brace group can itself be a whole list.
+/// bash-completion pipes this shape through a filter to parse help on fd 2.
+#[test]
+fn redirected_group_runs_structured_body_before_filtering() {
+    let s = Scratch::new("group-list");
+    let (out, err, rc) = run(
+        &s,
+        r#"
+{ echo first >&2 || echo skipped; } 2>&1 | command cat
+{ false || echo fallback >&2; } 2>&1 | command cat
+{ true && echo second; } 2>&1 | command cat
+{ echo nested | cat; } 2>&1 | command cat
+"#,
+    );
+    assert_eq!(rc, 0, "stderr: {err}");
+    assert_eq!(err, "");
+    assert_eq!(out, "first\nfallback\nsecond\nnested\n");
+}

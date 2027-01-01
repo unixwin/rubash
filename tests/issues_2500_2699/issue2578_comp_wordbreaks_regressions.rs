@@ -82,3 +82,26 @@ fn issue_2578_value_after_equals_completes() {
         vec!["bar".to_string(), "baz".to_string()]
     );
 }
+
+#[test]
+fn hostcomplete_updates_wordbreaks_and_completion_arguments() {
+    let mut executor = Executor::new();
+    run_script(
+        &mut executor,
+        r#"shopt -u hostcomplete
+           _f() { COMPREPLY=("$2|${COMP_CWORD}|${COMP_WORDS[COMP_CWORD]}"); }
+           complete -F _f foo"#,
+    );
+    assert_eq!(executor.complete_line("foo @a", 6), ["@a|1|@a"]);
+
+    run_script(
+        &mut executor,
+        r#"COMP_WORDBREAKS='@a@@b'
+           shopt -u hostcomplete
+           before=$COMP_WORDBREAKS
+           shopt -s hostcomplete
+           after=$COMP_WORDBREAKS"#,
+    );
+    assert_eq!(executor.get_env("before"), Some("ab"));
+    assert_eq!(executor.get_env("after"), Some("@ab"));
+}

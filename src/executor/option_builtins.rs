@@ -188,10 +188,19 @@ impl Executor {
     /// direct assignment would shadow it on expansion (verified:
     /// `BASH_COMPAT=99; shopt -s compat44; echo $BASH_COMPAT` printed 99
     /// while `declare -p` showed 44). Re-sync the rebound name after every
-    /// shopt invocation. The hostcomplete hook similarly updates
-    /// COMP_WORDBREAKS (bashline.c:378 enable_hostname_completion).
+    /// shopt invocation (the unset_arrays dual-store precedent); a missing
+    /// typed cell needs nothing (expansion falls back to the mirror).
+    /// COMP_WORDBREAKS is likewise rebound by the hostcomplete setter.
     pub(in crate::executor) fn sync_shopt_rebound_var(&mut self) {
         for name in ["BASH_COMPAT", "COMP_WORDBREAKS"] {
+            if name == "COMP_WORDBREAKS"
+                && !matches!(
+                    self.shell_state.variables.get(name).map(|v| &v.value),
+                    Some(crate::shell::ShellValue::Scalar(_))
+                )
+            {
+                continue;
+            }
             if let Some(variable) = self.shell_state.variables.get_mut(name) {
                 if let Some(value) = self.shell_state.env_vars.get(name) {
                     variable.value = crate::shell::ShellValue::Scalar(value.clone());
@@ -243,7 +252,7 @@ impl Executor {
 }
 
 /// Standard shopt options that need no executor-side special hooks
-/// (excludes `login_shell`, `extdebug`, `restricted_shell`, and `compatNN`).
+/// (excludes `login_shell`, `extdebug`, `hostcomplete`, `restricted_shell`, and `compatNN`).
 fn is_fast_shopt_option(name: &str) -> bool {
     matches!(
         name,

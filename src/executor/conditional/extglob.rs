@@ -158,8 +158,9 @@ pub(in crate::executor) fn extglob_matches_at_with_case(
             let rest = end + 1;
             return match op {
                 '@' => {
-                    // Exactly one occurrence
-                    extglob_try_inner_lengths_with_case(inner, word, w, 1, nocase, |len| {
+                    // sm_loop.c:875 EXTMATCH starts at s, not s+1. One
+                    // alternative can match zero characters, as in @(x|).
+                    extglob_try_inner_lengths_with_case(inner, word, w, 0, nocase, |len| {
                         extglob_matches_at_with_case(pattern, rest, word, w + len, nocase)
                     })
                 }
@@ -175,8 +176,9 @@ pub(in crate::executor) fn extglob_matches_at_with_case(
                     extglob_match_star_at_with_case(inner, pattern, rest, word, w, nocase)
                 }
                 '+' => {
-                    // One or more
-                    extglob_try_inner_lengths_with_case(inner, word, w, 1, nocase, |len| {
+                    // EXTMATCH:839-852 also allows an empty first match
+                    // for +(). The star helper requires progress on repeats.
+                    extglob_try_inner_lengths_with_case(inner, word, w, 0, nocase, |len| {
                         extglob_match_star_at_with_case(inner, pattern, rest, word, w + len, nocase)
                     })
                 }

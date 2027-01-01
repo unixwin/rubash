@@ -129,24 +129,26 @@ impl Executor {
                 crate::executor::substitution_metadata::SubstitutionQuoteContext::Unquoted,
             )
             .assignment_text();
-        if output.is_empty() {
-            return Vec::new();
-        }
+        // pcomplete.c:1156 gen_command_matches skips an escaped newline
+        // while scanning for a separator, then copies the original slice
+        // (including both bytes). Consecutive separators count as one.
         let mut words = Vec::new();
-        let mut current = String::new();
-        let mut chars = output.chars().peekable();
-        while let Some(ch) = chars.next() {
-            if ch == '\\' && chars.peek() == Some(&'\n') {
-                chars.next();
-                continue;
+        let mut start = 0;
+        let bytes = output.as_bytes();
+        while start < bytes.len() {
+            let mut end = start;
+            while end < bytes.len() && bytes[end] != b'\n' {
+                if bytes[end] == b'\\' && bytes.get(end + 1) == Some(&b'\n') {
+                    end += 1;
+                }
+                end += 1;
             }
-            if ch == '\n' {
-                words.push(std::mem::take(&mut current));
-            } else {
-                current.push(ch);
+            words.push(output[start..end].to_string());
+            start = end;
+            while bytes.get(start) == Some(&b'\n') {
+                start += 1;
             }
         }
-        words.push(current);
         words
     }
 

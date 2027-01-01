@@ -100,7 +100,7 @@ where
         // -p print and -r remove need Executor state); this entry point only
         // serves compgen/compopt.
         CompletionBuiltin::Complete => Ok(EXECUTION_SUCCESS),
-        CompletionBuiltin::Compgen => execute_compgen(
+        CompletionBuiltin::Compgen => execute_compgen_with_dynamic(
             args,
             env_vars,
             aliases,
@@ -109,46 +109,30 @@ where
             diagnostic_prefix,
             None,
             &crate::shell::var_table::TempenvListingUnderlay::new(),
-            stdout,
+            CompgenOutput::Stream(stdout),
             stderr,
         ),
         CompletionBuiltin::Compopt => execute_compopt(args, diagnostic_prefix, stderr),
     }
 }
 
-/// Executor-driven compgen entry: identical to execute_with_io's Compgen arm
-/// but carries the pre-resolved dynamic candidates (-F function COMPREPLY,
-/// -C command output, -W expanded wordlist) that only the shell engine can
-/// produce (pcomplete.c:1251 gen_compspec_completions).
-// wide flat parameter list mirrors the upstream bash call shape
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn execute_compgen_with_dynamic<E>(
-    args: &[String],
-    env_vars: &crate::shell::var_table::VarTable,
-    aliases: &HashMap<String, Alias>,
-    function_names: &[String],
-    job_names: &[JobCandidate],
-    diagnostic_prefix: &str,
-    dynamic: Option<CompgenDynamic>,
-    underlay: &crate::shell::var_table::TempenvListingUnderlay,
-    stdout: &mut E,
-    stderr: &mut E,
-) -> io::Result<i32>
-where
-    E: Write,
-{
-    execute_compgen(
-        args,
-        env_vars,
-        aliases,
-        function_names,
-        job_names,
-        diagnostic_prefix,
-        dynamic,
-        underlay,
-        stdout,
-        stderr,
-    )
+/// GNU builtins/complete.def:761-777 passes the list directly to
+/// array_from_argv for -V. Only printed matches have line delimiters.
+pub(crate) enum CompgenOutput<'a> {
+    Stream(&'a mut dyn Write),
+    Array(&'a mut Vec<String>),
+}
+
+impl CompgenOutput<'_> {
+    fn emit(&mut self, value: std::fmt::Arguments<'_>) -> io::Result<()> {
+        match self {
+            Self::Stream(stdout) => writeln!(stdout, "{value}"),
+            Self::Array(values) => {
+                values.push(value.to_string());
+                Ok(())
+            }
+        }
+    }
 }
 
 /// Dynamic compgen inputs the executor pre-resolves because they need the
@@ -837,27 +821,6 @@ pub(crate) fn complete_line_candidates_with_dynamic_detailed(
                 filename_sourced = true;
             }
         }
-        // GNU rl_filename_completion_desired (pcomplete.c:1461-1462 for
-        // -o filenames; bashline.c:1801+ for the filename fallback):
-        // filename-semantics candidates mark directories with a trailing
-        // `/` so the host's insert layer keeps the path open instead of
-        // appending a space. The compgen write path stays bare — the mark
-        // is an insert-layer semantic, not part of the name.
-        if effective_options & COPT_FILENAMES != 0 || filename_sourced {
-            let cwd = crate::executor::glob::env_cwd_path(env_vars);
-            for candidate in &mut candidates {
-                // The trailing `/` is a TEXT mark (the insert
-                // layer's directory signal), not a classification:
-                // a dynamic candidate that gains one here keeps
-                // kind None (GAP-11 Q-D).
-                if !candidate.text.ends_with('/')
-                    && !candidate.text.starts_with('-')
-                    && cwd.join(candidate.text.as_str()).is_dir()
-                {
-                    candidate.text.push('/');
-                }
-            }
-        }
     }
     // niubash#863 GAP-11 (Q-D rider): the filenames-intent bit is
     // a spec-intent fact about the attempt's generation — the
@@ -887,6 +850,24 @@ pub(crate) fn complete_line_candidates_with_dynamic_detailed(
         // never shows the same match twice from one attempt).
         let mut seen = std::collections::HashSet::new();
         candidates.retain(|candidate| seen.insert(candidate.text.clone()));
+    }
+    // Readline sorts the original matches (complete.c:1314
+    // remove_duplicate_matches) before print_filename adds a directory
+    // mark. Sorting marked text would put "box-d/" ahead of "box/".
+    if policy.filename_completion_desired || filename_sourced {
+        let cwd = crate::executor::glob::env_cwd_path(env_vars);
+        for candidate in &mut candidates {
+            // The trailing `/` is a TEXT mark (the insert
+            // layer's directory signal), not a classification:
+            // a dynamic candidate that gains one here keeps
+            // kind None (GAP-11 Q-D).
+            if !candidate.text.ends_with('/')
+                && !candidate.text.starts_with('-')
+                && cwd.join(candidate.text.as_str()).is_dir()
+            {
+                candidate.text.push('/');
+            }
+        }
     }
     (candidates, policy)
 }
@@ -949,8 +930,7 @@ fn bash_default_candidates(
 
 /// output; otherwise generate candidates from every set action (plus the -G
 /// globpat and -W wordlist), filter by the word prefix and the -X filter
-/// pattern, then print them (or store them into the -V array at the executor
-/// level, which reads them from the stdout buffer).
+/// pattern, then print them or store them in the -V array.
 /// Quote removal for the compgen word being completed: GNU's generators
 /// compare candidates against the DEQUOTED word (pcomplete.c
 /// gen_compspec_completions — the word arrives with shell quotes stripped,
@@ -1171,7 +1151,7 @@ fn pcomp_filename_word(word: &str, context: &CompletionQuoteContext) -> String {
 
 // wide flat parameter list mirrors the upstream bash call shape
 #[allow(clippy::too_many_arguments)]
-fn execute_compgen<E>(
+pub(crate) fn execute_compgen_with_dynamic<E>(
     args: &[String],
     env_vars: &crate::shell::var_table::VarTable,
     aliases: &HashMap<String, Alias>,
@@ -1180,7 +1160,7 @@ fn execute_compgen<E>(
     diagnostic_prefix: &str,
     dynamic: Option<CompgenDynamic>,
     underlay: &crate::shell::var_table::TempenvListingUnderlay,
-    stdout: &mut E,
+    mut output: CompgenOutput<'_>,
     stderr: &mut E,
 ) -> io::Result<i32>
 where
@@ -1376,11 +1356,11 @@ where
         }
         if !fallback.is_empty() {
             for candidate in &fallback {
-                writeln!(stdout, "{}", candidate.text)?;
+                output.emit(format_args!("{}", candidate.text))?;
             }
             return Ok(EXECUTION_SUCCESS);
         }
     }
 
-    write_compgen_matches(selected.iter().map(|c| c.text.as_str()), &parsed, stdout)
+    write_compgen_matches(selected.iter().map(|c| c.text.as_str()), &parsed, output)
 }

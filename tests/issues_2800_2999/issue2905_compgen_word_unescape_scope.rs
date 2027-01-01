@@ -47,3 +47,31 @@ fn issue2905_compgen_file_word_still_unescaped() {
     assert_eq!(stdout, "a b/i\nrc=0\n");
     assert_eq!(code, Some(0));
 }
+
+#[test]
+fn issue2905_compgen_filters_empty_alternatives_before_wrapping() {
+    let (stdout, code) = rubash(
+        r#"shopt -s extglob
+compgen -P user@ -S : -W "'' box !skip" -X '@(\!*|)'
+compgen -P test: -W "'' x y xy z" -X '@(|x)y'
+compgen -P test: -W "'' x y xy z" -X '+(x|)'"#,
+        None,
+    );
+    assert_eq!(code, Some(0));
+    assert_eq!(
+        stdout,
+        "user@box:\ntest:\ntest:x\ntest:z\ntest:y\ntest:xy\ntest:z\n"
+    );
+}
+
+#[test]
+fn issue2905_compgen_command_preserves_escaped_newline_inside_match() {
+    let (stdout, code) = rubash(
+        r#"suggest() { printf 'line\\\ntwo\n\nlong\n'; }
+compgen -V reply -C suggest -- l 2>/dev/null
+printf 'match=<%s>\n' "${reply[@]}""#,
+        None,
+    );
+    assert_eq!(code, Some(0));
+    assert_eq!(stdout, "match=<line\\\ntwo>\nmatch=<long>\n");
+}

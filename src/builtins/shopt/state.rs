@@ -72,16 +72,16 @@ fn set_option_inner(
         }
     }
     match name {
-        // bashline.c:378 enable_hostname_completion edits the live
-        // delimiter list, including any user customizations.
+        // builtins/shopt.def:647 shopt_enable_hostname_completion calls
+        // bashline.c:378 enable_hostname_completion. Preserve custom breaks
+        // and apply the setter even when the option was already in this state.
         "hostcomplete" => {
-            if let Some(mut breaks) = env_vars.get("COMP_WORDBREAKS").cloned() {
-                if enabled && !breaks.contains('@') {
+            if let Some(breaks) = env_vars.get_mut("COMP_WORDBREAKS") {
+                if !enabled {
+                    breaks.retain(|c| c != '@');
+                } else if !breaks.contains('@') {
                     breaks.insert(0, '@');
-                } else if !enabled {
-                    breaks.retain(|ch| ch != '@');
                 }
-                env_vars.insert("COMP_WORDBREAKS".into(), breaks);
             }
         }
         "xpg_echo" => XPG_ECHO.store(enabled, Ordering::Relaxed),
