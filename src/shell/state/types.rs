@@ -119,19 +119,19 @@ pub(crate) struct CwdAnchor {
 /// access builds the whole map once.
 #[derive(Debug, Clone)]
 pub(crate) struct FunctionTable<V>(
-    Rc<Entries<V>>,
+    pub(super) Rc<Entries<V>>,
     /// The stamp.
     u64,
 );
 
 #[derive(Debug, Clone)]
-enum Entries<V> {
+pub(super) enum Entries<V> {
     Map(HashMap<String, V>),
     Lazy(LazyEntries<V>),
 }
 
 #[derive(Clone)]
-struct LazyEntries<V> {
+pub(super) struct LazyEntries<V> {
     index: HashMap<String, usize>,
     cells: Vec<OnceCell<V>>,
     make: Rc<dyn Fn(usize) -> V>,
