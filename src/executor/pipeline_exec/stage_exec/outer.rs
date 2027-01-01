@@ -335,6 +335,11 @@ impl Executor {
                     .env_vars
                     .insert(FUNCTION_STDIN_OFFSET.to_string(), "0".to_string());
             }
+            // GNU forks the pipeline element before word expansion
+            // (execute_cmd.c:4468 execute_simple_command), so its <(...)
+            // read ends never enter the parent. Scope the in-process
+            // stage's bindings to the same lifetime, preserving outer fds.
+            let procsub_fd_base = self.command_scoped_procsub_input_fds.len();
             let materialized = self.command_with_process_substitution_files(command);
             restore_optional_env_var(&mut self.shell_state.env_vars, FUNCTION_STDIN, old_stdin);
             restore_optional_env_var(
@@ -342,7 +347,7 @@ impl Executor {
                 FUNCTION_STDIN_OFFSET,
                 old_stdin_offset,
             );
-            match materialized {
+            let result = match materialized {
                 Ok((materialized, process_substitutions)) => {
                     // rubash#2184: materialization rewrites a redirect-
                     // position `>(...)` target into an empty carrier
@@ -413,7 +418,9 @@ impl Executor {
                     }
                 }
                 Err(error) => Err(error),
-            }
+            };
+            self.close_command_scoped_procsub_input_fds_from(procsub_fd_base);
+            result
         } else {
             self.execute_pipeline_stage_inner(
                 command,

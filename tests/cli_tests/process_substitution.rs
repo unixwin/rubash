@@ -1,4 +1,19 @@
 #[test]
+fn pipeline_stage_releases_input_process_substitution_fds() {
+    // execute_cmd.c:4468 execute_simple_command forks before expanding
+    // the stage's words. The next command can reuse the highest slot.
+    let output = crate::rubash_command()
+        .arg("-c")
+        .arg("for i in 1 2 3; do cat <(echo a) | cat; echo <(:); done")
+        .output()
+        .expect("run rubash");
+
+    assert!(output.status.success());
+    assert_eq!(output.stdout, b"a\n/dev/fd/63\n".repeat(3));
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
 fn c_command_exec_persistent_output_process_substitution_receives_later_writes() {
     let output = crate::rubash_command()
         .arg("-c")
