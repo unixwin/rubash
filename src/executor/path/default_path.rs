@@ -1,7 +1,6 @@
 //! Platform standard `PATH` and compatible-shell discovery helpers.
 
 use super::shell_root_map::configured_shell_root;
-#[cfg(unix)]
 use super::windows_argv::find_standard_unix_shell;
 use super::*;
 
@@ -108,7 +107,7 @@ pub fn find_shell<S: BuildHasher>(env_vars: &HashMap<String, String, S>) -> Opti
         .or_else(find_standard_unix_shell)
 }
 
-fn configured_compatible_shell<S: BuildHasher>(
+pub(super) fn configured_compatible_shell<S: BuildHasher>(
     env_vars: &HashMap<String, String, S>,
 ) -> Option<PathBuf> {
     let value = env_vars

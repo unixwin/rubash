@@ -33,6 +33,8 @@ mod default_path;
 use shell_root_map::configured_shell_root;
 mod dir_listing;
 mod windows_argv;
+#[cfg(windows)]
+use self::default_path::configured_compatible_shell;
 pub use self::default_path::{find_shell, standard_path};
 #[cfg(not(unix))]
 use self::dir_listing::find_in_path_via_listings;
