@@ -27,6 +27,9 @@ mod help_pattern_scan_regressions;
 #[path = "compat_builtins/pr2822_compgen_directory_symlinks_regressions.rs"]
 mod pr2822_compgen_directory_symlinks_regressions;
 
+#[path = "compat_builtins/printf_nameref_scope.rs"]
+mod printf_nameref_scope;
+
 #[path = "compat_builtins/readonly_mark_alloc_regressions.rs"]
 mod readonly_mark_alloc_regressions;
 

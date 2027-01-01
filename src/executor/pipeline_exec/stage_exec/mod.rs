@@ -719,6 +719,7 @@ impl Executor {
                     &mut log.stdout_writer(),
                     &mut log.stderr_writer(),
                     Some(&mut pass_boundary),
+                    Default::default(),
                 )?;
                 // rubash#4445: the reader-less-pipe verdict for a payload
                 // past the pipe capacity (see inline_slot_dead_pipe_verdict).

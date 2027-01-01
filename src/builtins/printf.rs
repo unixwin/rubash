@@ -7,7 +7,8 @@ use std::collections::HashMap;
 use std::hash::BuildHasher;
 use std::io::{self, Write};
 
-use crate::shell::VariableStore;
+use crate::shell::var_table::{VarAttrs, VarTable};
+use crate::shell::{ShellState, ShellValue, Variable, VariableStore};
 
 mod escape;
 mod float;
@@ -159,7 +160,15 @@ where
     W: Write,
     E: Write,
 {
-    execute_with_io_and_store(args, env_vars, None, stdout, stderr, None)
+    execute_with_io_and_store(
+        args,
+        env_vars,
+        None,
+        stdout,
+        stderr,
+        None,
+        Default::default(),
+    )
 }
 
 /// Returns `false` when `format`, `value_args`, and `output_var` are provably
@@ -245,6 +254,37 @@ fn printf_needs_locale_guard(
     false
 }
 
+/// A local's saved value, attributes and typed cell are restored together
+/// when the shadowing function returns.
+#[derive(Default)]
+pub(crate) struct PrintfScopes<'a> {
+    values: &'a mut [HashMap<String, Option<String>>],
+    attrs: &'a mut [HashMap<String, VarAttrs>],
+    typed: &'a mut [HashMap<String, Option<Variable>>],
+}
+
+pub(crate) fn execute_with_shell(
+    words: &[String],
+    state: &mut ShellState,
+    stdout: &mut impl Write,
+    stderr: &mut impl Write,
+    pass_boundary: Option<&mut dyn Write>,
+) -> io::Result<i32> {
+    execute_with_io_and_store(
+        words.iter().map(String::as_str),
+        &mut state.env_vars,
+        Some(&mut state.variables),
+        stdout,
+        stderr,
+        pass_boundary,
+        PrintfScopes {
+            values: &mut state.local_var_scopes,
+            attrs: &mut state.local_attr_scopes,
+            typed: &mut state.local_typed_scopes,
+        },
+    )
+}
+
 pub(crate) fn execute_with_io_and_store<'a, I, W, E>(
     args: I,
     env_vars: &mut crate::shell::var_table::VarTable,
@@ -252,6 +292,7 @@ pub(crate) fn execute_with_io_and_store<'a, I, W, E>(
     stdout: &mut W,
     stderr: &mut E,
     pass_boundary: Option<&mut dyn Write>,
+    scopes: PrintfScopes<'_>,
 ) -> io::Result<i32>
 where
     I: IntoIterator<Item = &'a str>,
@@ -394,7 +435,7 @@ where
         }
         let status = rendered.status;
         let assign_status =
-            assign_printf_output(env_vars, name, rendered.var_text, variables, stderr)?;
+            assign_printf_output(env_vars, name, rendered.var_text, variables, stderr, scopes)?;
         return Ok(assign_status.unwrap_or(status));
     }
 
@@ -489,36 +530,97 @@ pub(crate) fn valid_printf_array_target(
     parse_printf_array_target(name).is_some()
 }
 
-/// GNU builtins/common.c:949 builtin_bind_variable -> bind_variable:
-/// a `-v` operand that is a nameref assigns through the resolved target
-/// (variables.c find_variable_nameref_for_assignment). An empty nameref
-/// cell assigns the cell itself (the nameref value), matching
-/// `declare -n er; printf -v er z` -> `declare -n er="z"`.
+/// GNU variables.c:3225 bind_variable, :2133 find_variable_nameref_context.
+/// Each local nameref continues lookup from its own frame. A global
+/// operand instead uses ordinary visible lookup (:2305 find_global_variable).
 fn resolve_printf_bind_name<'a>(
-    env_vars: &crate::shell::var_table::VarTable,
+    env: &VarTable,
+    scopes: &PrintfScopes<'_>,
     name: &'a str,
-) -> std::borrow::Cow<'a, str> {
-    if !valid_identifier(name) || !is_marked(env_vars, "__RUBASH_NAMEREF_VARS", name) {
-        return std::borrow::Cow::Borrowed(name);
+) -> (std::borrow::Cow<'a, str>, Option<usize>) {
+    use std::borrow::Cow;
+    if !env.attr_of(name).nameref {
+        return (Cow::Borrowed(name), None);
     }
-    let mut current = name.to_string();
-    let mut seen = std::collections::HashSet::new();
+    let frames = &scopes.values;
+    let mut limit = frames
+        .iter()
+        .rposition(|f| f.contains_key(name))
+        .map(|i| i + 1);
+    let mut current = name;
+    let mut saved: Option<usize> = None;
     for _ in 0..8 {
-        if !seen.insert(current.clone()) {
-            return std::borrow::Cow::Borrowed(name);
+        let cell = match saved {
+            Some(i) => frames[i][current].as_deref(),
+            None => env.get(current).map(String::as_str),
+        };
+        let Some(target) = cell.filter(|s| !s.is_empty()) else {
+            return (Cow::Owned(current.to_owned()), saved);
+        };
+        if !valid_identifier(target) {
+            // A cell naming an element goes through assign_array_element.
+            return (Cow::Owned(target.to_owned()), None);
         }
-        let cell = env_vars.get(&current).cloned().unwrap_or_default();
-        if cell.is_empty() {
-            return std::borrow::Cow::Owned(current);
+        // The first younger frame to localize the target saved exactly
+        // what was visible at the limit. Without a shadow the cell is live.
+        if let Some(end) = limit {
+            saved = (end..frames.len()).find(|&i| frames[i].contains_key(target));
         }
-        if !valid_identifier(cell.as_str())
-            || !is_marked(env_vars, "__RUBASH_NAMEREF_VARS", cell.as_str())
-        {
-            return std::borrow::Cow::Owned(cell);
+        let attrs = match saved {
+            Some(i) => scopes.attrs[i].get(target).copied().unwrap_or_default(),
+            None => env.attr_of(target),
+        };
+        if !attrs.nameref {
+            return (Cow::Owned(target.to_owned()), saved);
         }
-        current = cell;
+        if let Some(end) = limit {
+            limit = Some(
+                frames[..end]
+                    .iter()
+                    .rposition(|f| f.contains_key(target))
+                    .map_or(0, |i| i + 1),
+            );
+        }
+        current = target;
     }
-    std::borrow::Cow::Borrowed(name)
+    (Cow::Borrowed(name), None)
+}
+
+impl PrintfScopes<'_> {
+    // Keep both saved representations in sync for restore_function_locals.
+    // A scalar bind to an array replaces only element zero.
+    fn store_saved(&mut self, i: usize, name: &str, attrs: VarAttrs, output: String) {
+        let value = self.values[i]
+            .get_mut(name)
+            .expect("resolved saved binding");
+        let typed = self.typed[i]
+            .entry(name.to_owned())
+            .or_default()
+            .get_or_insert_with(|| Variable::scalar(String::new()));
+        let old = value.as_deref().unwrap_or_default();
+        typed.value = if attrs.assoc {
+            let entries = updated_assoc_entries(parse_assoc_words(old), "0", output);
+            *value = Some(format_assoc_storage(entries.clone()));
+            ShellValue::AssociativeArray(entries.into_iter().collect())
+        } else if attrs.array {
+            let mut entries = indexed_array_entries(old);
+            entries.insert(0, output);
+            *value = Some(format_indexed_array_storage(entries.clone()));
+            ShellValue::IndexedArray(
+                entries
+                    .into_iter()
+                    .map(|(k, v)| (i64::try_from(k).unwrap_or(i64::MAX), v))
+                    .collect(),
+            )
+        } else {
+            *value = Some(output.clone());
+            ShellValue::Scalar(output)
+        };
+        self.attrs[i]
+            .entry(name.to_owned())
+            .or_default()
+            .declared_unset = false;
+    }
 }
 
 /// GNU builtin_bind_variable (builtins/common.c:949) -> bind_variable ->
@@ -530,19 +632,20 @@ fn resolve_printf_bind_name<'a>(
 /// and nameref alike).
 fn printf_attribute_value(
     env_vars: &crate::shell::var_table::VarTable,
-    name: &str,
+    attrs: VarAttrs,
+    capcase: bool,
     output: String,
 ) -> String {
-    if is_marked(env_vars, "__RUBASH_INTEGER_VARS", name) {
+    if attrs.integer {
         return crate::executor::arithmetic::eval_conditional_arith_value(&output, env_vars)
             .unwrap_or(0)
             .to_string();
     }
-    if is_marked(env_vars, "__RUBASH_UPPERCASE_VARS", name) {
+    if attrs.uppercase {
         crate::locale::simple_uppercase(&output)
-    } else if is_marked(env_vars, "__RUBASH_LOWERCASE_VARS", name) {
+    } else if attrs.lowercase {
         crate::locale::simple_lowercase(&output)
-    } else if is_marked(env_vars, "__RUBASH_CAPCASE_VARS", name) {
+    } else if capcase {
         // GNU sh_modcase CASE_CAPITALIZE: first character
         // simple-uppercased, the rest simple-lowercased (rubash#3790).
         let mut chars = output.chars();
@@ -620,6 +723,7 @@ pub(crate) fn assign_printf_output(
     output: String,
     mut variables: Option<&mut VariableStore>,
     stderr: &mut dyn Write,
+    mut scopes: PrintfScopes<'_>,
 ) -> io::Result<Option<i32>> {
     // The -v operand as written; GNU's special-variable hack keys on
     // it (see note_printf_locale_bind), not on the resolved name.
@@ -669,20 +773,32 @@ pub(crate) fn assign_printf_output(
         note_printf_locale_bind(env_vars, operand, stderr)?;
         return Ok(None);
     }
-    let resolved = resolve_printf_bind_name(env_vars, name);
+    // GNU builtins/common.c:949 builtin_bind_variable: an explicit
+    // element uses find_variable (arrayfunc.c:334 assign_array_element),
+    // so its base follows visible namerefs without a frame limit.
+    let explicit = parse_printf_array_target(name);
+    let (resolved, saved) = match explicit {
+        Some((base, _)) => resolve_printf_bind_name(env_vars, &PrintfScopes::default(), base),
+        None => resolve_printf_bind_name(env_vars, &scopes, name),
+    };
     let name = resolved.as_ref();
+    let element = explicit
+        .map(|(_, sub)| (name, sub))
+        .or_else(|| parse_printf_array_target(name));
     // GNU printf.def:114 `v == 0 || ASSIGN_DISALLOWED(v, 0)` ->
     // EXECUTION_FAILURE; bind_variable prints the readonly diagnostic
     // naming the resolved variable (variables.c assign_readonly).
-    let readonly_name = parse_printf_array_target(name)
-        .map(|(base, _)| base)
-        .unwrap_or(name);
-    if is_marked(env_vars, "__RUBASH_READONLY_VARS", readonly_name) {
+    let readonly_name = element.map(|(base, _)| base).unwrap_or(name);
+    let attrs = match saved {
+        Some(i) => scopes.attrs[i].get(name).copied().unwrap_or_default(),
+        None => env_vars.attr_of(readonly_name),
+    };
+    if attrs.readonly {
         writeln!(
             stderr,
             "{}{}: readonly variable",
             readonly_error_prefix(env_vars),
-            readonly_name
+            explicit.map_or(readonly_name, |(base, _)| base)
         )?;
         return Ok(Some(1));
     }
@@ -697,7 +813,12 @@ pub(crate) fn assign_printf_output(
     {
         return Ok(Some(1));
     }
-    if let Some((base, subscript)) = parse_printf_array_target(name) {
+    // make_variable_value uses the destination's attributes, but
+    // evaluates integer expressions against the live calling environment.
+    let capcase = saved.is_none() && is_marked(env_vars, "__RUBASH_CAPCASE_VARS", readonly_name);
+    let convert =
+        |output| printf_output_to_storage(printf_attribute_value(env_vars, attrs, capcase, output));
+    if let Some((base, subscript)) = element {
         if is_marked(env_vars, "__RUBASH_ASSOC_VARS", base) {
             // The executor pre-resolved the operand under ExpandedOnce rules
             // and marker-encoded the resulting key; plain argv text stays
@@ -707,7 +828,7 @@ pub(crate) fn assign_printf_output(
             // rubash#3921: the transport round-trip (see
             // printf_output_to_storage) applies after the attribute
             // transform, at the last step before storage.
-            let output = printf_output_to_storage(printf_attribute_value(env_vars, base, output));
+            let output = convert(output);
             if let Some(store) = variables.as_deref_mut() {
                 let _ = store.set_associative_element(base, &key, output.clone());
             }
@@ -716,7 +837,7 @@ pub(crate) fn assign_printf_output(
             // rubash#3921: the transport round-trip (see
             // printf_output_to_storage) applies after the attribute
             // transform, at the last step before storage.
-            let output = printf_output_to_storage(printf_attribute_value(env_vars, base, output));
+            let output = convert(output);
             assign_printf_indexed_element(env_vars, base, index, output);
             // rubash#616 (plan Phase 1a): rebuild the structured cell from
             // the mirror this element write just produced. A direct typed
@@ -734,6 +855,7 @@ pub(crate) fn assign_printf_output(
             // `@`/`*` (and any subscript the index expansion rejects) reports
             // `name[sub]: bad array subscript` (builtin_error) and fails the
             // assignment with status 1.
+            let name = if explicit.is_some() { operand } else { name };
             writeln!(
                 stderr,
                 "{}{name}: bad array subscript",
@@ -751,7 +873,12 @@ pub(crate) fn assign_printf_output(
     // rubash#3921: the transport round-trip (see
     // printf_output_to_storage) applies after the attribute transform,
     // at the last step before storage.
-    let output = printf_output_to_storage(printf_attribute_value(env_vars, name, output));
+    let output = convert(output);
+    if let Some(i) = saved {
+        scopes.store_saved(i, name, attrs, output);
+        note_printf_locale_bind(env_vars, operand, stderr)?;
+        return Ok(None);
+    }
     // GNU bind_variable on an array writes element 0 and keeps the others.
     // The typed cell follows the mirror, or `${name[0]}` reads the old array.
     if is_marked(env_vars, "__RUBASH_ASSOC_VARS", name) {
@@ -875,10 +1002,20 @@ fn assign_printf_assoc_element(
     key: &str,
     output: String,
 ) {
-    let mut entries = env_vars
+    let entries = env_vars
         .get(name)
         .map(|value| parse_assoc_words(value))
         .unwrap_or_default();
+    let entries = updated_assoc_entries(entries, key, output);
+    env_vars.insert(name.to_string(), format_assoc_storage(entries));
+    env_vars.unmark_name(crate::executor::types::DECLARED_UNSET_VARS, name);
+}
+
+fn updated_assoc_entries(
+    mut entries: Vec<(String, String)>,
+    key: &str,
+    output: String,
+) -> Vec<(String, String)> {
     if let Some((_, value)) = entries
         .iter_mut()
         .rev()
@@ -888,8 +1025,7 @@ fn assign_printf_assoc_element(
     } else {
         entries.push((key.to_string(), output));
     }
-    env_vars.insert(name.to_string(), format_assoc_storage(entries));
-    env_vars.unmark_name(crate::executor::types::DECLARED_UNSET_VARS, name);
+    entries
 }
 
 fn is_marked(env_vars: &crate::shell::var_table::VarTable, marker: &str, name: &str) -> bool {
@@ -1366,6 +1502,7 @@ mod printf_fastpath_tests {
                 &mut out_fast,
                 &mut err_fast,
                 None,
+                Default::default(),
             )
             .unwrap();
 
@@ -1385,6 +1522,7 @@ mod printf_fastpath_tests {
                     &mut out_ref,
                     &mut err_ref,
                     None,
+                    Default::default(),
                 )
                 .unwrap()
             };

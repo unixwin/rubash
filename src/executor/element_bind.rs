@@ -322,6 +322,7 @@ impl Executor {
                 raw,
                 Some(&mut shell_state.variables),
                 stderr,
+                Default::default(),
             )?;
             Ok(Some(assign_status.unwrap_or(status)))
         };

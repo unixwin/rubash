@@ -1,6 +1,34 @@
 use super::*;
 
 impl Executor {
+    // GNU arrayfunc.c:334 assign_array_element uses the visible array's
+    // type. Keep the operand spelling for validation and diagnostics.
+    fn rewrite_printf_element(
+        &mut self,
+        operand: &str,
+        oneword: Option<bool>,
+    ) -> Result<String, ()> {
+        let base = crate::builtins::arrayref::take_arrayref_flag(operand)
+            .1
+            .split_once('[')
+            .map(|(base, _)| base);
+        if let Some(target) = base.and_then(|base| self.nameref_target_name(base)) {
+            let env = &self.shell_state.env_vars;
+            return self.rewrite_operand_subscript_typed(
+                operand,
+                OperandSubscriptMode::ExpandedOnce,
+                Some(env.attr_of(&target).assoc),
+                crate::builtins::shopt::option_enabled(env, "array_expand_once"),
+                oneword.unwrap_or(false),
+                true,
+            );
+        }
+        match oneword {
+            Some(flag) => self.rewrite_operand_array_subscript_flags(operand, flag),
+            None => self.rewrite_operand_array_subscript(operand),
+        }
+    }
+
     pub(in crate::executor) fn execute_printf(
         &mut self,
         cmd: &CommandNode,
@@ -39,10 +67,7 @@ impl Executor {
                         }
                         if operand.contains('[') {
                             let oneword = self.word_is_arrayref(cmd, scan + 2);
-                            let operand_owned = operand.clone();
-                            match self
-                                .rewrite_operand_array_subscript_flags(&operand_owned, oneword)
-                            {
+                            match self.rewrite_printf_element(operand, Some(oneword)) {
                                 Ok(rewritten) => {
                                     let mut words = slice.to_vec();
                                     words[scan + 1] = rewritten;
@@ -62,8 +87,7 @@ impl Executor {
                             sync_posix = true;
                         }
                         if fused.contains('[') {
-                            let fused_owned = fused.to_string();
-                            match self.rewrite_operand_array_subscript(&fused_owned) {
+                            match self.rewrite_printf_element(fused, None) {
                                 Ok(rewritten) => {
                                     let mut words = slice.to_vec();
                                     words[scan] = format!("-v{rewritten}");
@@ -129,10 +153,9 @@ impl Executor {
             let mut stderr = Vec::new();
             let status = match self.try_printf_element(words, &mut stderr)? {
                 Some(status) => status,
-                None => crate::builtins::printf::execute_with_io_and_store(
-                    words.iter().map(String::as_str),
-                    &mut self.shell_state.env_vars,
-                    Some(&mut self.shell_state.variables),
+                None => crate::builtins::printf::execute_with_shell(
+                    words,
+                    &mut self.shell_state,
                     &mut std::io::sink(),
                     &mut stderr,
                     None,
@@ -167,10 +190,9 @@ impl Executor {
         // the chunk route drops the passes GNU's printf.def:819
         // ferror abort never renders once an fd-1 write fails.
         let mut pass_boundary = log.pass_boundary_writer();
-        let status = crate::builtins::printf::execute_with_io_and_store(
-            words.iter().map(String::as_str),
-            &mut self.shell_state.env_vars,
-            Some(&mut self.shell_state.variables),
+        let status = crate::builtins::printf::execute_with_shell(
+            words,
+            &mut self.shell_state,
             &mut log.stdout_writer(),
             &mut log.stderr_writer(),
             Some(&mut pass_boundary),
