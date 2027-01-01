@@ -80,22 +80,15 @@ impl Executor {
                     Some('n')
                 }
             };
-            // rubash#1902: a File endpoint whose stored path is the
-            // `<(source)` carrier spelling is a process-substitution
-            // pipe reader by construction —
-            // spawn_input_process_substitution_child is the spelling's
-            // only producer and its handle is the spawned body's pipe
-            // (the same judgment initial_pipeline_input documents for
-            // its stage-0 alias fold). The spelling is transport, not
-            // a filesystem path: it must never become the fd target
-            // (the evaluator would re-enter on it as a path and every
-            // predicate would fail). The handle check is the ground
-            // truth that the endpoint really is that pipe; a real path
-            // (a named fifo included) keeps the target treatment.
+            // rubash#1902: the carrier spelling on either live end
+            // of a substitution is diagnostic text. Exposing it as a
+            // path would make test -p stat that literal filename (GNU
+            // test.c:610 unary_test, subst.c:6381-6394 process_substitute).
+            // A quoted lookalike backed by a regular file remains a path.
             let procsub_pipe = |path: &std::path::Path, handle: crate::fd::HANDLE| -> bool {
                 let spelling = path.to_string_lossy();
                 crate::fd::is_pipe_handle(handle)
-                    && spelling.starts_with("<(")
+                    && (spelling.starts_with("<(") || spelling.starts_with(">("))
                     && spelling.ends_with(')')
             };
             match &entry.read {

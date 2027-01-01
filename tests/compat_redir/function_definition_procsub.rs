@@ -156,3 +156,16 @@ echo rc=$r wait=$? >&2
         b"rc=1 wait=7\n",
     );
 }
+
+#[test]
+fn p40_definition_stdout_tests_as_a_pipe() {
+    check(
+        "pipe",
+        r#"
+f() { [ -p /dev/stdout ] && echo pipe; } > >(cat)
+f
+"#,
+        b"pipe\n",
+        b"",
+    );
+}
