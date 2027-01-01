@@ -219,7 +219,7 @@ struct PtySession {
 
 #[cfg(unix)]
 impl PtySession {
-    fn spawn() -> PtySession {
+    fn spawn(mut command: Command) -> PtySession {
         use std::os::unix::io::{AsRawFd, FromRawFd};
         unsafe {
             let mut master = -1;
@@ -242,7 +242,7 @@ impl PtySession {
             let stdin_f = std::fs::File::from_raw_fd(libc::dup(slave));
             let stdout_f = std::fs::File::from_raw_fd(libc::dup(slave));
             let stderr_f = std::fs::File::from_raw_fd(slave);
-            let child = rubash_command()
+            let child = command
                 .stdin(Stdio::from(stdin_f))
                 .stdout(Stdio::from(stdout_f))
                 .stderr(Stdio::from(stderr_f))
@@ -304,7 +304,7 @@ impl PtySession {
     }
 
     fn with_completions(completions: &str) -> Self {
-        let mut session = PtySession::spawn();
+        let mut session = PtySession::spawn(rubash_command());
         assert!(session.expect(b"/@", 1), "no prompt: {:?}", session.out);
         session.send(SETUP.as_bytes());
         assert!(
@@ -446,6 +446,79 @@ fn issue4690_pty_completion_at_end_accepts_marker_after_listing() {
         assert!(
             contains(&session.out, format!("{redraw}XYZ\r\n").as_bytes()),
             "interrupted marker echo: {:?}",
+            session.out
+        );
+    }
+}
+
+/// bash-completion #526. Readline paints a quoted Tab up to the next
+/// tab stop, but filename lookup and the accepted argument need the byte.
+#[cfg(unix)]
+#[test]
+fn issue2905_pty_quoted_tab_completes_a_directory() {
+    let dir = std::env::temp_dir().join(format!("rubash-quoted-tab-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::create_dir(dir.join("alpha\tbeta")).unwrap();
+    let mut command = rubash_command();
+    command.current_dir(&dir).env_remove("PWD");
+    let mut session = PtySession::spawn(command);
+    assert!(session.expect(b"/@", 1));
+    // As in bash-completion, the first Tab installs the command's
+    // handler. Its compopt must take effect without a second keystroke.
+    session.send(
+        b"_load() { COMPREPLY=(stale); complete -F _finish \"$1\"; return 124; }; \
+          _finish() { compopt -o default; }; complete -D -F _load\r",
+    );
+    assert!(session.expect(b"/@", 2));
+    session.out.clear();
+    session.send(b"echo alpha\\\x16\tb\t\r");
+    let finished = session.expect(b"/@", 1);
+    std::fs::remove_dir(dir.join("alpha\tbeta")).unwrap();
+    std::fs::remove_dir(dir).unwrap();
+    assert!(finished, "no prompt after completion: {:?}", session.out);
+    assert_eq!(session.out, b"echo alpha\\   beta/\r\nalpha\tbeta/\r\n/@");
+}
+
+/// Moving back over a literal Tab must undo every displayed column.
+#[cfg(unix)]
+#[test]
+fn issue2905_pty_quoted_tab_cursor_motion() {
+    let mut session = PtySession::with_completions("foo");
+    session.send(b"echo alpha\\\x16\tb\x02\x02\r");
+    assert!(session.expect(b"/@", 1));
+    assert_eq!(
+        session.out,
+        b"echo alpha\\   b\x08\x08\x08\x08\r\nalpha\tb\r\n/@"
+    );
+}
+
+/// pcomplete.c:1504,1652. Stop immediately on the same registration.
+/// A function replacing itself creates a new spec even with identical
+/// options. Bound that chain to the initial call and 32 retries.
+#[cfg(unix)]
+#[test]
+fn issue2905_pty_completion_retry_is_bounded() {
+    for (replacement, expected) in [("", 1), ("complete -F _retry echo;", 33)] {
+        let mut session = PtySession::spawn(rubash_command());
+        assert!(session.expect(b"/@", 1));
+        let setup = format!(
+            "n=0; _retry() {{ ((++n)); COMPREPLY=(stale); {replacement} return 124; }}; \
+             complete -F _retry -W unlikely_match echo\r"
+        );
+        session.send(setup.as_bytes());
+        assert!(session.expect(b"/@", 2));
+        session.out.clear();
+        session.send(b"echo unlikely_\t\r");
+        assert!(session.expect(b"\r\n/@", 1), "no prompt: {:?}", session.out);
+        assert!(
+            contains(&session.out, b"\r\nunlikely_\r\n/@"),
+            "{:?}",
+            session.out
+        );
+        session.send(b"echo count=$n\r");
+        assert!(
+            session.expect(format!("\r\ncount={expected}\r\n/@").as_bytes(), 1),
+            "retry count: {:?}",
             session.out
         );
     }

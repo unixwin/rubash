@@ -26,7 +26,9 @@ use self::tables::*;
 
 pub(crate) use candidates::auto_this_sh_spelling;
 use candidates::*;
-pub(crate) use compspec_resolve::{resolve_compspec, resolve_compspec_with_rebuild};
+pub(crate) use compspec_resolve::{
+    resolve_compspec, resolve_compspec_with_rebuild, RebuiltCommandLine,
+};
 use options_parse::*;
 pub(crate) use options_parse::{
     parse_completion_options, parse_compopt_options, print_compopts_line, print_compspec_line,
@@ -39,6 +41,7 @@ pub(crate) use word_split::DEFAULT_COMP_WORDBREAKS;
 pub(crate) use word_split::{
     comp_wordbreaks, completion_generators_word, completion_open_quote, completion_quote_context,
     completion_word_span, dequote_filename, split_for_completion, CompletionQuoteContext,
+    CompletionSplit,
 };
 
 pub(super) const EXECUTION_SUCCESS: i32 = 0;
@@ -159,6 +162,9 @@ where
 /// expand_words_shellexp).
 #[derive(Default)]
 pub(crate) struct CompgenDynamic {
+    /// No replacement was found on retry. Ignore the old spec's static
+    /// generators too, leaving readline's default completion available.
+    pub(crate) skip_spec: bool,
     /// COMPREPLY elements captured after the -F function ran.
     pub(crate) function_candidates: Vec<String>,
     /// Command-substitution output words after the -C command ran.
@@ -617,7 +623,7 @@ pub(crate) fn complete_line_candidates_with_dynamic_detailed(
     // attempted only when prog_completion_enabled (the progcomp
     // shopt); `shopt -u progcomp` leaves plain command/file completion.
     let progcomp_on = crate::builtins::shopt::option_enabled(env_vars, "progcomp");
-    let resolved = if progcomp_on {
+    let resolved = if progcomp_on && !dynamic.as_ref().is_some_and(|d| d.skip_spec) {
         resolve_compspec(
             specs,
             &words,

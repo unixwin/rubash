@@ -1,5 +1,32 @@
 # Issue Suite DIFF Analysis
 
+## C157 — quoted Tab in bash-completion 2.18.0
+
+`TestUnitQuoteCompgen::test_github_issue_526_1` timed out in
+`assert_complete` while waiting for the rendered command. On a 24×240
+PTY with prompt `/@`, Ctrl-V Tab after `echo alpha\` should advance from
+column 13 to 16. Main sent a raw Tab. The shell was already waiting
+for input and responded to Ctrl-C.
+
+Two completion issues were hidden by that timeout. On the first Tab
+the default loader registered a handler and returned 124. The live
+completion path dropped that status instead of looking up the new
+registration. On a repeat attempt, the filename lookup treated the
+backslash before Tab as a path separator and tried to open `alpha`.
+The fix retries the replacement handler within the original attempt,
+dequotes shell escapes for lookup and expands tabs only in the display
+copy. Enter passes a single argument containing a literal Tab.
+
+On Linux at `305f14c0d`, two paired runs of unmodified upstream `test/t`
+(`b80d38cce5645fb98acd4eba857843fdf66be570`) each gained ten passes
+and lost none. The repository's JUnit reducer counts XPASS as a pass
+and merges failures and errors by case. With the upstream Python test
+requirements in an isolated environment the pass/fail counts went from
+1,716/48 to 1,726/38. With the Cloud Python packages available they went
+from 1,712/50 to 1,722/40. The same ten cases passed on GNU Bash 5.3.20.
+All 18 cases in `TestUnitQuoteCompgen` passed on the patched shell.
+Raw results are under `target/issue-suites/results/c157/`.
+
 ## C153 — bash-completion 2.18.0 candidate mismatches (UNVERIFIED-BY-CAPTAIN)
 
 The Linux PTY run used upstream `b80d38cce5645fb98acd4eba857843fdf66be570`,

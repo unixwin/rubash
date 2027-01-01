@@ -746,10 +746,10 @@ mod issue2905_bash_completion_battery_gnu_parity;
 mod issue2905_compgen_command_paths;
 #[path = "issues_2800_2999/issue2905_compgen_word_unescape_scope.rs"]
 mod issue2905_compgen_word_unescape_scope;
-#[path = "issues_2800_2999/issue2905_completion_split_escapes.rs"]
-mod issue2905_completion_split_escapes;
 #[path = "issues_2800_2999/issue2905_completion_generators.rs"]
 mod issue2905_completion_generators;
+#[path = "issues_2800_2999/issue2905_completion_split_escapes.rs"]
+mod issue2905_completion_split_escapes;
 #[path = "issues_2800_2999/issue2905_ecosuite_mvdan_fixtures.rs"]
 mod issue2905_ecosuite_mvdan_fixtures;
 #[path = "issues_2800_2999/issue2905_printf_v_declared_unset_regressions.rs"]

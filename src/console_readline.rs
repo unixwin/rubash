@@ -156,40 +156,63 @@ pub fn prompt_display_width(line: &str) -> usize {
     width
 }
 
-/// Readline display.c:808 rl_redisplay (single-row branch, 1172-1187)
-/// and complete.c:859 fnprint. Keep the original bytes in the edit
-/// buffer. Only the terminal sees ^J, ^? and the other caret pairs.
-/// Tabs in the edit line retain their terminal tab-stop behavior.
-pub(crate) fn display_text(text: &str, listing: bool) -> std::borrow::Cow<'_, str> {
-    let caret = |c: char| c.is_ascii_control() && (listing || c != '\t');
-    if !text.chars().any(caret) {
-        return text.into();
-    }
-    let mut out = String::with_capacity(text.len() + 4);
-    for c in text.chars() {
-        if caret(c) {
-            out.push('^');
-            out.push(if c == '\x7f' {
-                '?'
-            } else {
-                (c as u8 | 0x40) as char
-            });
-        } else {
-            out.push(c);
-        }
-    }
-    out.into()
+/// Readline complete.c:859 fnprint renders controls, including Tab, as
+/// caret pairs in the match list.
+pub(crate) fn display_listing(text: &str) -> std::borrow::Cow<'_, str> {
+    render_controls(text, 0, None).0
 }
 
-fn edit_width(text: &str) -> usize {
-    display_text(text, false).chars().map(char_width).sum()
+/// display.c:808 rl_redisplay (1144-1187). Keep literal bytes in the
+/// edit buffer and map point into the display copy. A caret pair takes
+/// two columns, so it also affects the next tab stop.
+pub(crate) fn display_buffer<'a>(
+    prompt_tail: &str,
+    buffer: &'a str,
+    cursor: usize,
+) -> (std::borrow::Cow<'a, str>, usize) {
+    render_controls(buffer, cursor, Some(prompt_tail))
+}
+
+fn render_controls<'a>(
+    buffer: &'a str,
+    cursor: usize,
+    prompt_tail: Option<&str>,
+) -> (std::borrow::Cow<'a, str>, usize) {
+    if !buffer.as_bytes().iter().any(u8::is_ascii_control) {
+        return (buffer.into(), cursor);
+    }
+    let mut text = String::with_capacity(buffer.len());
+    let mut column = prompt_tail.map_or(0, prompt_display_width);
+    let mut point = cursor;
+    for (index, ch) in buffer.char_indices() {
+        if ch == '\t' && prompt_tail.is_some() {
+            let spaces = 8 - column % 8;
+            text.extend(std::iter::repeat_n(' ', spaces));
+            column += spaces;
+        } else if ch.is_ascii_control() {
+            text.push('^');
+            text.push(if ch == '\x7f' {
+                '?'
+            } else {
+                (ch as u8 | 0x40) as char
+            });
+            column += 2;
+        } else {
+            text.push(ch);
+            column += char_width(ch);
+        }
+        if index < cursor {
+            point = text.len();
+        }
+    }
+    (text.into(), point)
 }
 
 /// GNU Readline display.c:3015 _rl_move_cursor_relative backs up by
 /// display columns, not bytes, after printing past the edit point.
 #[cfg(unix)]
 pub(crate) fn back_over(text: &str) -> String {
-    "\x08".repeat(edit_width(text))
+    "\x08".repeat(display_listing(text).chars().map(char_width).sum())
 }
 
 /// The per-keystroke repaint (readline.c rl_redisplay, reduced): CR to the
@@ -197,11 +220,16 @@ pub(crate) fn back_over(text: &str) -> String {
 /// the cursor at the edit point. The caller prints the full prompt once per
 /// read; this only refreshes the shared last line.
 pub fn redraw_line(prompt_tail: &str, buffer: &str, cursor: usize) -> String {
-    let col = prompt_display_width(prompt_tail) + edit_width(&buffer[..cursor.min(buffer.len())]);
+    let (buffer, cursor) = display_buffer(prompt_tail, buffer, cursor);
+    let col = prompt_display_width(prompt_tail)
+        + buffer[..cursor.min(buffer.len())]
+            .chars()
+            .map(char_width)
+            .sum::<usize>();
     let mut out = String::with_capacity(prompt_tail.len() + buffer.len() + 24);
     out.push('\r');
     out.push_str(prompt_tail);
-    out.push_str(&display_text(buffer, false));
+    out.push_str(&buffer);
     out.push_str("\x1b[K");
     out.push('\r');
     if col > 0 {
@@ -585,6 +613,21 @@ mod tests {
         let out = redraw_line("$ ", "abc", 0);
         // cursor sits after the 2-column prompt even at buffer start
         assert!(out.ends_with("\r\x1b[2C"));
+    }
+
+    #[test]
+    fn newline_before_tab_uses_rendered_columns_and_keeps_point() {
+        let (text, point) = display_buffer("/@", "a\n\tx", 3);
+        assert_eq!(text, "a^J   x");
+        assert_eq!(point, 6);
+        assert_eq!(display_listing("a\n\tx"), "a^J^Ix");
+    }
+
+    #[test]
+    fn redraw_expands_tabs_from_visible_prompt_and_buffer_columns() {
+        let prompt = "\x1b[32m> \x1b[0m";
+        let out = redraw_line(prompt, "中\t\tx", "中\t".len());
+        assert_eq!(out, format!("\r{prompt}中            x\x1b[K\r\x1b[8C"));
     }
 
     #[test]
