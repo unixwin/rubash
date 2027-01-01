@@ -6730,7 +6730,17 @@ impl Executor {
             if let Some(fd) = redirect.fd {
                 occupied_slots.insert(fd);
             }
-            let target = self.expand_redirect_target(redirect);
+            // rubash#5580: heredoc/here-string bodies are expanded once when
+            // bound via expand_heredoc_redirect_text / here_string below; do
+            // not expand the raw here-string word as a file target here.
+            let target = if matches!(
+                redirect.kind,
+                crate::parser::RedirectKind::HereDoc | crate::parser::RedirectKind::HereString
+            ) {
+                String::new()
+            } else {
+                self.expand_redirect_target(redirect)
+            };
             if crate::executor::support_names::is_injected_group_redirect(redirect) {
                 let fd = redirect.fd.unwrap_or(match redirect.kind {
                     crate::parser::RedirectKind::Input

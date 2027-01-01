@@ -105,16 +105,28 @@ impl Executor {
         use crate::parser::RedirectKind;
         let input_side = redirect.is_input_side();
         let fd = redirect.fd.unwrap_or(if input_side { 0 } else { 1 });
-        let target = self.expand_redirect_target(redirect);
-        let closed = is_closed_redirect_target(&target);
-        let mark = match redirect.kind {
+        match redirect.kind {
             RedirectKind::Unknown => return Vec::new(),
-            RedirectKind::CloseInput | RedirectKind::CloseOutput => FdFactMark::Closed,
+            RedirectKind::CloseInput | RedirectKind::CloseOutput => {
+                return vec![(fd, FdFactMark::Closed)];
+            }
             RedirectKind::HereDoc | RedirectKind::HereString => {
                 // GNU feeds both from a pipe (or a temp file with the
                 // pipe's predicates); the binds state `prw` for them.
-                FdFactMark::Access("prw".to_string())
+                // Skip expand_redirect_target so here-string words are not
+                // expanded ahead of the actual here-string binding (rubash#5580).
+                return vec![(fd, FdFactMark::Access("prw".to_string()))];
             }
+            _ => {}
+        }
+        let target = self.expand_redirect_target(redirect);
+        let closed = is_closed_redirect_target(&target);
+        let mark = match redirect.kind {
+            RedirectKind::Unknown
+            | RedirectKind::CloseInput
+            | RedirectKind::CloseOutput
+            | RedirectKind::HereDoc
+            | RedirectKind::HereString => unreachable!(),
             RedirectKind::DuplicateInput => {
                 if closed {
                     FdFactMark::Closed
