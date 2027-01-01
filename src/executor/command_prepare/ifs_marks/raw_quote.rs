@@ -508,14 +508,16 @@ pub(in crate::executor) fn mark_quoted_ifs_from_raw_checked(
                     pending_name = false;
                     simulated.push(DATA_SQUOTE);
                 }
-                '*' | '?' | '[' | '@' | '+' | '!' => {
+                // Keep aligned with lexer/quotes.rs remove_double_quoted_into_cursor
+                // (rubash#4126 added `]` and `-`; rubash#5590).
+                '*' | '?' | '[' | ']' | '-' | '@' | '+' | '!' => {
                     pending_name = false;
                     simulated.push(CTLESC);
                     push_quoted_char(&mut simulated, &mut quoted_ifs_positions, ch, ifs, true);
                 }
                 _ => push_quoted_char(&mut simulated, &mut quoted_ifs_positions, ch, ifs, true),
             }
-            if !matches!(ch, '*' | '?' | '[' | '@' | '+' | '!' | '\'') {
+            if !matches!(ch, '*' | '?' | '[' | ']' | '-' | '@' | '+' | '!' | '\'') {
                 pending_name = pending_name && is_name_byte(ch);
             }
             index += 1;
@@ -669,9 +671,11 @@ fn try_mark_quoted_ifs_fast(
     // Only shortcut literal bytes that both quote modes copy unchanged.
     // Raw equality alone cannot prove this for carrier bytes or shell syntax.
     if cooked_with_marks == inner
-        && inner_bytes
-            .iter()
-            .all(|&b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.' | b'/'))
+        && inner_bytes.iter().all(|&b| {
+            b.is_ascii_alphanumeric()
+                || matches!(b, b'_' | b'.' | b'/')
+                || (first == b'\'' && b == b'-')
+        })
         && !ifs.as_bytes().iter().any(|b| inner_bytes.contains(b))
     {
         return Some((cooked_with_marks.to_string(), true));
