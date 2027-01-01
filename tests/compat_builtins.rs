@@ -60,6 +60,9 @@ mod fd0_consumption_cursor_transport_units;
 #[path = "compat_redir_pipeline/heredoc_regressions.rs"]
 mod heredoc_regressions;
 
+#[path = "compat_redir_pipeline/lastpipe_streaming_tail.rs"]
+mod lastpipe_streaming_tail;
+
 #[path = "compat_redir_pipeline/mapfile_procsub_redirect_drain.rs"]
 mod mapfile_procsub_redirect_drain;
 

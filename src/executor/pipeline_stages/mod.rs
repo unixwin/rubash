@@ -51,15 +51,24 @@ impl Executor {
         // fd-fact sync reads the fact beside the mirror (restored with
         // it below), like execute_pipeline_stage's installation.
         let old_stage_pipe_fact = self.shell_state.env_vars.get(FD0_STAGE_PIPE).cloned();
-        self.shell_state
-            .env_vars
-            .insert(FUNCTION_STDIN.to_string(), input.to_string());
-        self.shell_state
-            .env_vars
-            .insert(FUNCTION_STDIN_OFFSET.to_string(), "0".to_string());
-        self.shell_state
-            .env_vars
-            .insert(FD0_STAGE_PIPE.to_string(), "1".to_string());
+        // The streaming tail already bound fd 0 to the live pipe and
+        // restores it itself (finish_streaming_tail). The mirror must be
+        // absent there, or `read` would see its empty text as EOF.
+        let streaming_stdin = self.pipeline_stdin_stream.is_some();
+        if streaming_stdin {
+            self.shell_state.env_vars.remove(FUNCTION_STDIN);
+            self.shell_state.env_vars.remove(FUNCTION_STDIN_OFFSET);
+        } else {
+            self.shell_state
+                .env_vars
+                .insert(FUNCTION_STDIN.to_string(), input.to_string());
+            self.shell_state
+                .env_vars
+                .insert(FUNCTION_STDIN_OFFSET.to_string(), "0".to_string());
+            self.shell_state
+                .env_vars
+                .insert(FD0_STAGE_PIPE.to_string(), "1".to_string());
+        }
         // The staged mirror IS the stage's fd 0 (same invariant as
         // execute_pipeline_stage): GNU runs the lastpipe element in the
         // current shell with the pipe dup2'd onto fd 0
@@ -67,7 +76,11 @@ impl Executor {
         // 0<target`, an enclosing `done < file` stream bind) must not
         // shadow the staged payload. Clear the slot for the element and
         // restore it below — the parent keeps its descriptor.
-        let saved_stage_fd0 = self.fd_table.entries.remove(&0);
+        let saved_stage_fd0 = if streaming_stdin {
+            None
+        } else {
+            self.fd_table.entries.remove(&0)
+        };
         let stdin_rewrites = self.shell_state.env_vars.stdin_rewrites();
 
         let saved_stdout_capture = self.stdout_capture.take();
@@ -112,6 +125,7 @@ impl Executor {
         // own descriptor, redir.c RX_ACTIVE persistence for `exec
         // 0<target`).
         match saved_stage_fd0 {
+            _ if streaming_stdin => {}
             Some(entry) => {
                 self.fd_table.entries.insert(0, entry);
             }
@@ -130,6 +144,16 @@ impl Executor {
             FUNCTION_STDIN_OFFSET,
             old_stdin_offset,
         );
+        // GNU's element writes straight to the shell's fd 1 and 2, so what it
+        // (or an EXIT trap it ran) printed is out before `exit`, `return` or
+        // `break` leaves the pipeline. The captures would drop it.
+        if matches!(&result, Err(error) if !matches!(error, ExecuteError::BrokenPipe)) {
+            let text = crate::executor::substitution_metadata::bytes_to_shell_text(&output);
+            let _ = self.write_pipeline_output(command, &text, true);
+            if !stderr.is_empty() {
+                let _ = self.write_default_stderr(&stderr);
+            }
+        }
         // GNU execute_cmd.c:2758: the lastpipe stage runs in the current
         // shell.  `exit N` must therefore exit the current shell, not just
         // set the pipeline's exit status.  Convert ExitCode to LastpipeExit
