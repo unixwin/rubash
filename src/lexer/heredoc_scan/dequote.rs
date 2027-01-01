@@ -135,6 +135,16 @@ pub(crate) fn dequote_heredoc_delimiter(raw: &str) -> String {
                     }
                 }
             }
+            // `$$` is two literal characters; the second one does not
+            // start a `$'...'` or `$"..."` (parse.y read_token_word).
+            '$' if chars.peek() == Some(&'$') => {
+                chars.next();
+                out.push_str("$$");
+            }
+            // `$"..."` is translated, then treated as a double-quoted
+            // string (parse.y:5546-5598 locale_expand, sh_mkdoublequoted),
+            // so the `$` is not delimiter text.
+            '$' if chars.peek() == Some(&'"') => {}
             '$' if chars.peek() == Some(&'\'') => {
                 // `$'...'` ANSI-C span: gather with P_ALLOWESC (a `\`
                 // escapes the next byte, so `\'` never closes — the same
