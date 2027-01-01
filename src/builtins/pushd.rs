@@ -64,6 +64,21 @@ fn write_display_stack<W: Write, S: BuildHasher>(
     }
     stdout.write_all(b"\n")
 }
+
+fn write_display_carrier<W: Write, S: BuildHasher>(
+    stdout: &mut W,
+    carrier: &str,
+    env_vars: &std::collections::HashMap<String, String, S>,
+) -> io::Result<()> {
+    let home = env_vars.get("HOME").map(String::as_str);
+    for (i, entry) in carrier.split(SEP).enumerate() {
+        if i > 0 {
+            stdout.write_all(b" ")?;
+        }
+        write_polite_dir(stdout, entry, home)?;
+    }
+    stdout.write_all(b"\n")
+}
 /// GNU error.h EX_USAGE: a builtin's invalid number / usage error exits 2
 /// (builtins/common.c get_numeric_arg -> builtin_error("%s: invalid number")
 /// + return EX_USAGE). dirs/popd/pushd share that path for every ±N operand.
@@ -151,7 +166,11 @@ where
                 index += 1;
             }
             if clear {
-                save_stack(env_vars, &[]);
+                if env_vars.get(DIR_STACK).is_some_and(|v| !v.is_empty()) {
+                    save_stack(env_vars, &[]);
+                } else {
+                    env_vars.note_mirror_write("DIRSTACK");
+                }
                 return Ok(EXECUTION_SUCCESS);
             }
             let home = if long_form {
@@ -163,6 +182,38 @@ where
                 .get(DIR_STACK)
                 .map(String::as_str)
                 .filter(|v| !v.is_empty());
+            if desired_raw.is_none() {
+                if let Some(raw) = carrier {
+                    if numbered {
+                        for (index, dir) in raw.split(SEP).enumerate() {
+                            write!(stdout, "{index:2}  ")?;
+                            write_polite_dir(stdout, dir, home)?;
+                            stdout.write_all(b"\n")?;
+                        }
+                    } else if printable {
+                        for dir in raw.split(SEP) {
+                            write_polite_dir(stdout, dir, home)?;
+                            stdout.write_all(b"\n")?;
+                        }
+                    } else {
+                        for (i, dir) in raw.split(SEP).enumerate() {
+                            if i > 0 {
+                                stdout.write_all(b" ")?;
+                            }
+                            write_polite_dir(stdout, dir, home)?;
+                        }
+                        stdout.write_all(b"\n")?;
+                    }
+                } else {
+                    let top = validated_stack_top(env_vars, cwd);
+                    if numbered {
+                        write!(stdout, "{:2}  ", 0)?;
+                    }
+                    write_polite_dir(stdout, &top, home)?;
+                    stdout.write_all(b"\n")?;
+                }
+                return Ok(EXECUTION_SUCCESS);
+            }
             let fallback_top;
             let entries: Vec<&str> = match carrier {
                 Some(raw) => raw.split(SEP).collect(),
@@ -219,6 +270,32 @@ where
             Ok(EXECUTION_SUCCESS)
         }
         StackBuiltin::Pushd => {
+            if let ["-n", dir] = args.as_slice() {
+                let plain_dir =
+                    !dir.starts_with('-') && !dir.starts_with('+') && !dir.contains(SEP);
+                let carrier = plain_dir
+                    .then(|| env_vars.get(DIR_STACK).map(String::as_str))
+                    .flatten()
+                    .filter(|v| !v.is_empty());
+                if let Some(raw) = carrier {
+                    let sep_len = SEP.len_utf8();
+                    let mut updated = String::with_capacity(raw.len() + dir.len() + sep_len);
+                    if let Some(pos) = raw.find(SEP) {
+                        updated.push_str(&raw[..pos]);
+                        updated.push(SEP);
+                        updated.push_str(dir);
+                        updated.push_str(&raw[pos..]);
+                    } else {
+                        updated.push_str(raw);
+                        updated.push(SEP);
+                        updated.push_str(dir);
+                    }
+                    write_display_carrier(stdout, &updated, env_vars)?;
+                    env_vars.insert(DIR_STACK.to_string(), updated);
+                    env_vars.note_mirror_write("DIRSTACK");
+                    return Ok(EXECUTION_SUCCESS);
+                }
+            }
             let mut stack = load_stack(env_vars, cwd);
             // The walk already printed any usage/range diagnostic; the
             // outcome only carries the status it implies (EX_USAGE for a
@@ -501,6 +578,28 @@ where
             Ok(EXECUTION_SUCCESS)
         }
         StackBuiltin::Popd => {
+            if args.as_slice() == ["-n"] {
+                let carrier = env_vars
+                    .get(DIR_STACK)
+                    .map(String::as_str)
+                    .filter(|v| !v.is_empty());
+                if let Some((slot0, after_first)) = carrier.and_then(|raw| raw.split_once(SEP)) {
+                    let updated = match after_first.find(SEP) {
+                        Some(second_sep) => {
+                            let tail = &after_first[second_sep..];
+                            let mut out = String::with_capacity(slot0.len() + tail.len());
+                            out.push_str(slot0);
+                            out.push_str(tail);
+                            out
+                        }
+                        None => slot0.to_string(),
+                    };
+                    write_display_carrier(stdout, &updated, env_vars)?;
+                    env_vars.insert(DIR_STACK.to_string(), updated);
+                    env_vars.note_mirror_write("DIRSTACK");
+                    return Ok(EXECUTION_SUCCESS);
+                }
+            }
             let mut stack = load_stack(env_vars, cwd);
             // The walk already printed any usage/range diagnostic; the
             // outcome only carries the status it implies.
