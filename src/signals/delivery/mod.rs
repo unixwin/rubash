@@ -1,8 +1,8 @@
 //! Signal delivery primitives, console-signal hooks, and process-spawn signal policy.
 
-use crate::signals::mailbox::{
-    queue_self_signal, signal_mailbox_dir, signal_marker_path, unregister_signal_mailbox,
-};
+#[cfg(not(unix))]
+use crate::signals::mailbox::queue_self_signal;
+use crate::signals::mailbox::{signal_mailbox_dir, signal_marker_path, unregister_signal_mailbox};
 use std::io;
 
 pub fn process_exists(pid: u32) -> bool {
@@ -249,6 +249,28 @@ pub(in crate::signals) mod signal_hint {
 }
 
 pub(crate) fn deliver_rubash_signal(pid: u32, signal: i32) -> io::Result<bool> {
+    // rubash#5583: on the non-unix mailbox path, self-delivery (`kill $$`)
+    // never needs the `{pid}.alive` marker — `register_signal_mailbox_async`
+    // writes that marker on a background thread off the startup critical path
+    // specifically so only OTHER processes consult it (see `mailbox.rs`).
+    // Checking `signal_marker_path(pid).is_file()` first raced startup on busy
+    // Windows hosts, returning `Ok(false)` and falling back to
+    // `signal_process` -> `TerminateProcess` even when the signal was trapped
+    // or ignored. Keep uncatchable/native-only signals (KILL=9, CHLD=17,
+    // STOP=19) on the `Ok(false)` fallback, and answer signal 0 directly
+    // without touching the filesystem. On unix, kernel signal delivery
+    // (`libc::raise` in `signal_process`) owns self-signals instead.
+    #[cfg(not(unix))]
+    if pid == std::process::id() {
+        if matches!(signal, 9 | 17 | 19) {
+            return Ok(false);
+        }
+        if signal != 0 {
+            queue_self_signal(signal);
+        }
+        return Ok(true);
+    }
+
     if !signal_marker_path(pid).is_file() {
         return Ok(false);
     }
@@ -277,16 +299,6 @@ pub(crate) fn deliver_rubash_signal(pid: u32, signal: i32) -> io::Result<bool> {
         return Ok(false);
     }
     if signal == 0 {
-        return Ok(true);
-    }
-
-    // In-process delivery: a signal to the current shell never touches the
-    // filesystem. The per-command signal poll drains this queue directly;
-    // on Windows each intercepted filesystem operation costs ~0.25-0.5ms
-    // under real-time scanning, so both this write and the reader's poll
-    // must stay off the per-command hot path.
-    if pid == std::process::id() {
-        queue_self_signal(signal);
         return Ok(true);
     }
 
@@ -704,5 +716,39 @@ mod kill_pid_tests {
         );
         #[cfg(not(unix))]
         assert_eq!(verdict, KillPidVerdict::Unaddressable);
+    }
+
+    #[cfg(not(unix))]
+    #[test]
+    fn self_signal_queues_without_alive_marker() {
+        let pid = std::process::id();
+        // rubash#5583: simulate the startup race before
+        // `register_signal_mailbox_async` writes `{pid}.alive`. Self-delivery
+        // must still queue into `SELF_SIGNALS` instead of returning `Ok(false)`
+        // and falling back to `TerminateProcess`.
+        crate::signals::mailbox::join_signal_mailbox_registration();
+        crate::signals::mailbox::unregister_signal_mailbox(pid);
+        assert!(
+            !crate::signals::mailbox::signal_marker_path(pid).is_file(),
+            "precondition: own alive marker must be absent"
+        );
+        let _ = crate::signals::mailbox::take_pending_signals(pid);
+
+        assert!(super::deliver_rubash_signal(pid, 0).unwrap());
+        assert!(crate::signals::mailbox::take_pending_signals(pid)
+            .unwrap()
+            .is_empty());
+
+        // SIGKILL (9), SIGCHLD (17), and SIGSTOP (19) stay on native fallback.
+        assert!(!super::deliver_rubash_signal(pid, 9).unwrap());
+        assert!(!super::deliver_rubash_signal(pid, 17).unwrap());
+        assert!(!super::deliver_rubash_signal(pid, 19).unwrap());
+
+        // Trappable self-signal (SIGTERM = 15) queues in-process.
+        assert!(super::deliver_rubash_signal(pid, 15).unwrap());
+        assert_eq!(
+            crate::signals::mailbox::take_pending_signals(pid).unwrap(),
+            vec![15]
+        );
     }
 }
