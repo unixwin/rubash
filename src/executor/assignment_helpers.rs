@@ -772,6 +772,20 @@ pub(in crate::executor) fn compound_field_split_transport(
     if fields.is_empty() {
         return Vec::new();
     }
+    // subst.c:2957 string_list_dollar_at and arrayfunc.c:557
+    // expand_compound_array_assignment: with null IFS each surviving
+    // member remains a separate word for pathname expansion. No IFS
+    // character exists to encode the boundary inside one storage word.
+    if separator.is_empty() && fields.len() > 1 {
+        return fields
+            .into_iter()
+            .map(|field| {
+                let mut word = String::from(crate::executor::markers::ARRAY_FIELD_SPLIT_MARKER);
+                word.push_str(&quote_compound_field_value(&field));
+                word
+            })
+            .collect();
+    }
     let mut out = String::from(crate::executor::markers::ARRAY_FIELD_SPLIT_MARKER);
     let mut pos = 0usize;
     // Tracking stays true while every field so far was located as a

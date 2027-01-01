@@ -342,9 +342,10 @@ impl Executor {
             // stage's pipe (issue #70's `git ... 2>/dev/null | sed` idiom).
             if let Some(redirect) = &command.redirect_err {
                 let target = self.expand_redirect_target(redirect);
-                if redirect_target_fd(&target) == Some(1) {
-                    return Ok(self.dead_member_stage_result(diagnostic, String::new(), 127));
-                }
+                // execute_cmd.c:5771 execute_disk_command diagnoses a
+                // lookup miss on fd 2 after do_piping and do_redirections.
+                // Leave a dup to the driver's ordered routing walk: in
+                // 2>&1 >file, fd 2 still points at the pipe.
                 if !is_closed_redirect_target(&target) && redirect_target_fd(&target).is_none() {
                     if let Ok(file) =
                         self.create_redirect_output_for(Some(redirect), &target, redirect.clobber)

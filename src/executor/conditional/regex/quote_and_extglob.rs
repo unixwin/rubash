@@ -12,52 +12,6 @@ pub(in crate::executor::conditional) fn contains_extglob_pattern(pattern: &str) 
     false
 }
 
-/// Whether the raw spelling of a `[[ == ]]` / `[[ != ]]` RHS carries an
-/// extglob group operator in an unquoted span. GNU forces
-/// `extended_glob = 1` for the conditional pattern test
-/// (execute_cmd.c:4116-4118) and expands the RHS with mode 1
-/// (execute_cmd.c:4068), so quoting inside a group only makes the quoted
-/// characters literal — the group itself stays live, with or without
-/// `shopt extglob`. The cooked pattern cannot carry this decision (a
-/// fully quoted `"@(a)"` cooks to text shaped like a group), so the raw
-/// spelling is scanned: nested expansion bodies, backslash escapes and
-/// quoted spans are skipped as units, and only an operator character met
-/// in the remaining unquoted text counts.
-pub(in crate::executor::conditional) fn raw_rhs_has_unquoted_extglob_group(raw: &str) -> bool {
-    if !contains_extglob_pattern(raw) {
-        return false;
-    }
-    if !raw
-        .as_bytes()
-        .iter()
-        .any(|&b| matches!(b, b'\\' | b'$' | b'\'' | b'"' | b'`'))
-    {
-        return true;
-    }
-    let chars: Vec<char> = raw.chars().collect();
-    let mut index = 0;
-    while index < chars.len() {
-        if let Some(next) = crate::parser::pathname_pattern::skip_nested_expansion(&chars, index) {
-            index = next;
-            continue;
-        }
-        if chars[index] == '\\' {
-            index += 2;
-            continue;
-        }
-        if let Some((_, _, end)) = raw_quote_at(&chars, index) {
-            index = end + 1;
-            continue;
-        }
-        if matches!(chars[index], '@' | '*' | '+' | '?' | '!') && chars.get(index + 1) == Some(&'(')
-        {
-            return true;
-        }
-        index += 1;
-    }
-    false
-}
-
 pub(in crate::executor::conditional) fn raw_quote_at(
     chars: &[char],
     start: usize,

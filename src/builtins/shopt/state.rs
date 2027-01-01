@@ -72,6 +72,18 @@ fn set_option_inner(
         }
     }
     match name {
+        // bashline.c:378 enable_hostname_completion edits the live
+        // delimiter list, including any user customizations.
+        "hostcomplete" => {
+            if let Some(mut breaks) = env_vars.get("COMP_WORDBREAKS").cloned() {
+                if enabled && !breaks.contains('@') {
+                    breaks.insert(0, '@');
+                } else if !enabled {
+                    breaks.retain(|ch| ch != '@');
+                }
+                env_vars.insert("COMP_WORDBREAKS".into(), breaks);
+            }
+        }
         "xpg_echo" => XPG_ECHO.store(enabled, Ordering::Relaxed),
         "sourcepath" => SOURCEPATH.store(enabled, Ordering::Relaxed),
         "checkhash" => {
