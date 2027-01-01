@@ -2548,6 +2548,40 @@ fn builtin_pipeline_head_accepts_separate_line_count_argument() {
     assert!(lines.iter().any(|line| line.starts_with("declare -x ")));
 }
 
+#[cfg(unix)]
+#[test]
+fn wait_bang_keeps_background_builtin_status_and_dispatch() {
+    let output = rubash_command()
+        .arg("-c")
+        .arg(
+            r#"true & wait $!
+echo "true=$?"
+jobs
+false & p=$!; wait "$p"
+echo "false=$?"
+jobs
+wait "$p"; echo "repeat=$?"
+: & wait $!
+echo "colon=$?"
+jobs
+true() { return 17; }
+true & wait $!
+echo "shadow=$?"
+unset -f true
+true "$(echo expanded >&2)" & wait $!
+echo "argument=$?""#,
+        )
+        .output()
+        .expect("run background builtin wait probe");
+
+    assert!(output.status.success());
+    assert_eq!(
+        output.stdout,
+        b"true=0\nfalse=1\nrepeat=1\ncolon=0\nshadow=17\nargument=0\n"
+    );
+    assert_eq!(output.stderr, b"expanded\n");
+}
+
 #[test]
 fn wait_without_operands_returns_success_after_failed_background_job() {
     let output = rubash_command()

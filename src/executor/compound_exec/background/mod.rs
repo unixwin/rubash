@@ -238,6 +238,41 @@ impl Executor {
         result
     }
 
+    /// GNU execute_cmd.c:4468 execute_simple_command forks before expansion,
+    /// then runs the builtin in that child (execute_subshell_builtin_or_function,
+    /// :5461). Only a literal, argument-free status builtin has no expansion,
+    /// redirection, or other child-side work to replay (builtins/colon.def:64,71).
+    #[cfg(unix)]
+    fn background_builtin_status(&self, command: &CommandNode) -> Option<i32> {
+        let [name] = command.words.as_slice() else {
+            return None;
+        };
+        let status = match name.as_str() {
+            ":" => crate::builtins::colon::colon(),
+            "true" => crate::builtins::colon::true_builtin(),
+            "false" => crate::builtins::colon::false_builtin(),
+            _ => return None,
+        };
+        let env = &self.shell_state.env_vars;
+        // Fork the shell image only when the host has opted in. Embedded
+        // sessions and fork-copy executors keep the isolated wrapper.
+        if !self.real_shell_children_apply()
+            || !command.is_simple_command_kind()
+            || !crate::executor::command_execute::hot_test_command_is_fast(command)
+            || !matches!(command.word_metadata.as_slice(), [word] if word.raw == *name)
+            || self.shell_state.functions.contains_key(name)
+            || self.shell_state.aliases.contains_key(name)
+            || crate::builtins::enable::is_disabled(env, name)
+            || crate::builtins::dynamic::is_loaded(name)
+            || env.shell_option_enabled("monitor")
+            || env.has_loop_blocking_trap()
+            || self.debugger_session_here()
+        {
+            return None;
+        }
+        Some(status)
+    }
+
     // clippy::bind_instead_of_map: the standard_backing closures below
     // keep a cfg(windows) zero-handle guard (and_then with an early
     // None return); linux clippy strips the guard and reads the
@@ -325,6 +360,27 @@ impl Executor {
         // The gate runs BEFORE any wrapper-only setup (exe resolution, env
         // block, handle duplication): a direct spawn pays none of it.
         let direct_plan = if !self.xtrace_enabled() && !captured_pipe_writer {
+            #[cfg(unix)]
+            if let Some(status) = self.background_builtin_status(&background_command.command) {
+                crate::fault_injection::maybe_inject_spawn_error()?;
+                // SAFETY: like spawn_async_direct, the child uses only the
+                // async-signal-safe disposition reset and _exit. These builtins
+                // do no I/O. Keep a real, waitable pid even for immediate exit.
+                let pid = unsafe { libc::fork() };
+                if pid < 0 {
+                    return Err(std::io::Error::last_os_error().into());
+                }
+                if pid == 0 {
+                    let reset = crate::signals::child_pre_exec_reset_async();
+                    unsafe { libc::_exit(if reset.is_ok() { status } else { 126 }) };
+                }
+                self.register_background_child(
+                    crate::fd::SpawnedChild::from_pid(pid as u32),
+                    &background_command.command,
+                    display_source,
+                );
+                return Ok(());
+            }
             self.background_direct_external_command(
                 &background_command.command,
                 !consumed.is_empty() && consumed.iter().all(|entry| *entry),
@@ -1388,19 +1444,29 @@ impl Executor {
         if captured_pipe_writer {
             crate::executor::shell_options::register_background_capture_writer(pid);
         }
+        self.register_background_child(child, &background_command.command, display_source);
+        Ok(())
+    }
+
+    fn register_background_child(
+        &mut self,
+        child: crate::fd::SpawnedChild,
+        command: &CommandNode,
+        display_source: String,
+    ) {
+        let pid = child.id();
         self.background_children.insert(pid, child);
         let job_control = self.shell_state.env_vars.shell_option_enabled("monitor");
         let job_id = self.shell_state.job_table.register_process_with_stages(
             pid,
-            display_source.clone(),
+            display_source,
             true,
             async_job_pgrp(pid, job_control),
-            bash_job_stage_commands(&background_command.command),
+            bash_job_stage_commands(command),
         );
         self.shell_state.job_table.set_job_control(pid, job_control);
         self.shell_state.last_background_pid = Some(pid);
         self.notify_async_job_started(job_id, pid);
         self.exit_code = 0;
-        Ok(())
     }
 }
