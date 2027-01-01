@@ -4,6 +4,44 @@ use super::*;
 use crate::executor::function_body::function_export_value;
 
 impl Executor {
+    /// GNU execute_cmd.c:5461 execute_subshell_builtin_or_function runs
+    /// these builtins in the forked child (builtins/colon.def:64,71).
+    /// Only a single literal word has no expansion or other child work.
+    #[cfg(unix)]
+    pub(super) fn background_builtin_status(&self, command: &CommandNode) -> Option<i32> {
+        let [name] = command.words.as_slice() else {
+            return None;
+        };
+        let status = match name.as_str() {
+            ":" | "true" => crate::builtins::colon::SUCCESS,
+            "false" => crate::builtins::colon::FAILURE,
+            _ => return None,
+        };
+        // Leave process groups, tracing and inherited DEBUG/ERR traps
+        // to the wrapper, as well as anything that can change resolution.
+        const WRAPPER_OPTIONS: u64 = crate::builtins::set::shell_option_mask(&[
+            "monitor",
+            "xtrace",
+            "functrace",
+            "errtrace",
+            "restricted",
+        ]);
+        let state = &self.shell_state;
+        (Self::nofork_spawn_simple_shape_ok(command, false)
+            && command.word_metadata.first()?.raw == *name
+            && command.assignments.is_empty()
+            && command.assignment_raws.is_empty()
+            && command.compound_assignments.is_empty()
+            && command.array_element_assignments.is_empty()
+            && command.process_substitutions.is_empty()
+            && !state.env_vars.any_shell_option(WRAPPER_OPTIONS)
+            && !state.functions.contains_key(name)
+            && !state.aliases.contains_key(name)
+            && !crate::builtins::dynamic::is_loaded(name)
+            && !crate::builtins::enable::is_disabled(&state.env_vars, name))
+        .then_some(status)
+    }
+
     /// rubash#1035: whether GNU would EXECUTE the background body as a fresh
     /// process image (as opposed to running it in-process in the forked
     /// async child). Only exec-like bodies inherit the async SIGINT/SIGQUIT

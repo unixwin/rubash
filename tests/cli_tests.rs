@@ -2549,6 +2549,28 @@ fn builtin_pipeline_head_accepts_separate_line_count_argument() {
 }
 
 #[test]
+#[cfg(unix)]
+fn background_builtins_keep_distinct_waitable_pids_and_respect_functions() {
+    let output = rubash_command()
+        .arg("-c")
+        .arg(
+            r#"true & p=$!; false & q=$!
+[[ $p != "$q" && $p -gt 0 && $q -gt 0 ]] || exit 99
+wait "$p" "$q"; echo "last=$?"
+jobs
+wait "$p"; echo "first=$?"
+true() { return 17; }
+true & wait "$!"; echo "function=$?""#,
+        )
+        .output()
+        .expect("run background builtin probe");
+
+    assert!(output.status.success());
+    assert_eq!(output.stdout, b"last=1\nfirst=0\nfunction=17\n");
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
 fn wait_without_operands_returns_success_after_failed_background_job() {
     let output = rubash_command()
         .arg("-c")
