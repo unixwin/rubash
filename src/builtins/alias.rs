@@ -311,7 +311,7 @@ where
     Ok(status)
 }
 
-fn print_aliases<W>(
+pub(crate) fn print_aliases<W>(
     aliases: &HashMap<String, Alias>,
     stdout: &mut W,
     include_prefix: bool,
@@ -319,17 +319,23 @@ fn print_aliases<W>(
 where
     W: Write,
 {
-    let mut names: Vec<_> = aliases.keys().collect();
-    names.sort();
-    for name in names {
-        if let Some(alias) = aliases.get(name) {
-            print_alias(name, alias, stdout, include_prefix)?;
-        }
+    let mut entries: Vec<(&str, &Alias)> = aliases
+        .iter()
+        .map(|(name, alias)| (name.as_str(), alias))
+        .collect();
+    entries.sort_unstable_by_key(|(name, _)| *name);
+    for (name, alias) in entries {
+        print_alias(name, alias, stdout, include_prefix)?;
     }
     Ok(())
 }
 
-fn print_alias<W>(name: &str, alias: &Alias, stdout: &mut W, include_prefix: bool) -> io::Result<()>
+pub(crate) fn print_alias<W>(
+    name: &str,
+    alias: &Alias,
+    stdout: &mut W,
+    include_prefix: bool,
+) -> io::Result<()>
 where
     W: Write,
 {
