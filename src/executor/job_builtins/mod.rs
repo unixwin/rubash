@@ -1568,7 +1568,7 @@ impl Executor {
     /// command's redirects, so a dead coproc's `name`/`name_PID` are gone
     /// before that command expands.
     pub(in crate::executor) fn refresh_background_jobs(&mut self) -> Result<(), ExecuteError> {
-        self.refresh_background_jobs_impl(false, false)
+        self.refresh_background_jobs_impl(false, false, None)
     }
 
     /// The wait/fg form: an explicit wait observes reap state
@@ -1577,7 +1577,7 @@ impl Executor {
     pub(in crate::executor) fn refresh_background_jobs_observed(
         &mut self,
     ) -> Result<(), ExecuteError> {
-        self.refresh_background_jobs_impl(true, false)
+        self.refresh_background_jobs_impl(true, false, None)
     }
 
     /// The operand-wait form (rubash#2539): like the observed
@@ -1607,7 +1607,7 @@ impl Executor {
     pub(in crate::executor) fn refresh_background_jobs_observed_for_wait(
         &mut self,
     ) -> Result<(), ExecuteError> {
-        self.refresh_background_jobs_impl(true, !self.invocation_interactive())
+        self.refresh_background_jobs_impl(true, !self.invocation_interactive(), None)
     }
 
     /// Record that this executor blocked in wait() for a foreground
@@ -1650,10 +1650,22 @@ impl Executor {
         self.note_foreground_wait();
     }
 
+    /// The foreground suffix can run entirely in-process. Model wait_for's
+    /// observation and disposal (jobs.c:3385,3494) without consuming the
+    /// asynchronous job's saved status.
+    pub(in crate::executor) fn refresh_after_coproc_pipeline(
+        &mut self,
+        pipeline_coproc: Option<u32>,
+    ) -> Result<(), ExecuteError> {
+        self.note_emulated_foreground_wait();
+        self.refresh_background_jobs_impl(false, false, pipeline_coproc)
+    }
+
     fn refresh_background_jobs_impl(
         &mut self,
         force_observe: bool,
         wait_gate: bool,
+        pipeline_coproc: Option<u32>,
     ) -> Result<(), ExecuteError> {
         // part_036 (jobs.c waitchld lag): a reap becomes VISIBLE in the
         // job table only at a GNU observation point — the shell blocked
@@ -1755,11 +1767,18 @@ impl Executor {
                     || (line_advanced
                         && self.pipe_read_drained_coprocs.contains(pid)
                         && self.shell_state.coproc_names.contains_key(pid));
-                if grace {
+                // A respawned coproc starts a fresh interpreter while the
+                // suffix can see EOF immediately. Allow this worker one
+                // startup window at pipeline completion, never an unbounded
+                // wait: a live coproc may need input from the next command.
+                let pipeline_worker = pipeline_coproc == Some(*pid);
+                if grace || pipeline_worker {
                     if self.procsub_stream_children.contains_key(pid) {
                         self.procsub_stream_children.insert(*pid, true);
                     }
-                    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(5);
+                    let grace_ms = if pipeline_worker { 200 } else { 5 };
+                    let deadline =
+                        std::time::Instant::now() + std::time::Duration::from_millis(grace_ms);
                     loop {
                         match child.try_wait() {
                             Ok(Some(done)) => {

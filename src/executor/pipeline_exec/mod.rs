@@ -1154,7 +1154,11 @@ impl Executor {
         // external consumer chain runs the consumers concurrently on OS pipes
         // so an unbounded writer dies on the broken pipe instead of being
         // slurped into memory by the sequential loop.
-        if self.execute_shell_writer_pipeline(&commands)?.is_some() {
+        // A coproc must register before consumer expansion. The stage
+        // loop offers its downstream chain to this driver after launch.
+        if first.coproc_command.is_none()
+            && self.execute_shell_writer_pipeline(&commands)?.is_some()
+        {
             return Ok(Some(end + 1));
         }
 
@@ -1203,6 +1207,7 @@ impl Executor {
         // the stage-loop merge), never the inter-stage pipe.
         let mut ambient_stderr = String::new();
         let mut statuses = Vec::new();
+        let mut coproc_boundary = None;
         let mut first_stage = 0usize;
         // rubash#1141: production timing of the stream each stage reads.
         // `timed_stdin` on entry times the enclosing input this pipeline
@@ -1289,11 +1294,20 @@ impl Executor {
                 .filter(|_| stage_index == 0)
                 .map(|prefix| &prefix.command)
                 .unwrap_or(command);
+            // execute_cmd.c:667 dispatches cm_coproc in the parent at
+            // every position, including a time-wrapped element.
+            let stage_is_coproc = stage.coproc_command.is_some()
+                || stage
+                    .time_command
+                    .as_ref()
+                    .is_some_and(|time| time.command.coproc_command.is_some());
             let mut stage0_stdin_base = None;
             let mut stage0_alias_fold = None;
             let mut stage0_stdin_inherit = false;
             let mut stage0_stdin_live = false;
-            if stage_index == 0 {
+            // Its stdin is the private pipe (execute_cmd.c:2546). Do not
+            // materialize or drain the shell's stdin for this element.
+            if stage_index == 0 && !stage_is_coproc {
                 if self.pipeline_stage0_stdin_live(stage) {
                     // rubash#1873: element 0's fd 0 IS the shell's current
                     // fd 0 (see pipeline_stage0_stdin_live) — there is no
@@ -1435,15 +1449,7 @@ impl Executor {
             // stage's reads can be judged against real arrival times.
             self.timed_stdin = input_timing.clone();
             let stage_timing = super::shell_options::begin_capture_timing();
-            // rubash#2895: a coproc (optionally time-wrapped) in last
-            // position is set up in the current shell, not on the
-            // stage clone (see execute_coproc_pipeline_tail).
-            let stage_is_coproc_tail = last_stage
-                && (stage.coproc_command.is_some()
-                    || stage
-                        .time_command
-                        .as_ref()
-                        .is_some_and(|time| time.command.coproc_command.is_some()));
+            let previous_pid = self.shell_state.last_background_pid;
             // rubash#3434: arm the #2483 live-stderr channel for this
             // stage when its fd 2 is live (see
             // pipeline_stage_stderr_may_stream): a compound/function
@@ -1475,22 +1481,23 @@ impl Executor {
             let saved_measure_stdin = self
                 .pipeline_stage_measure_stdin
                 .replace(stage0_stdin_base.is_some() || stage0_alias_fold.is_some());
-            self.pipeline_stage_dead_pipe = !last_stage
+            let downstream_ignores_input = !last_stage
                 && commands
                     .get(stage_index + 1)
                     .is_some_and(|next| self.pipeline_stage_never_reads_stdin(next));
+            self.pipeline_stage_dead_pipe = downstream_ignores_input;
             // Sandwich form: capture the dispatch result with no `?`
             // between the set above and the unconditional restore
             // below; only then propagate or handle it.
             let dispatch_result: Result<Option<(String, String, i32)>, ExecuteError> =
                 (|| -> Result<Option<(String, String, i32)>, ExecuteError> {
-                    Ok(if stage_is_coproc_tail {
+                    Ok(if stage_is_coproc {
                         if pipeline_inverted {
                             self.with_errexit_suppressed(|executor| {
-                                executor.execute_coproc_pipeline_tail(stage).map(Some)
+                                executor.execute_coproc_pipeline_stage(stage).map(Some)
                             })?
                         } else {
-                            Some(self.execute_coproc_pipeline_tail(stage)?)
+                            Some(self.execute_coproc_pipeline_stage(stage)?)
                         }
                     } else if pipeline_inverted {
                         self.with_errexit_suppressed(|executor| {
@@ -1715,6 +1722,35 @@ impl Executor {
                 });
             input = next_input;
             statuses.push(next_status);
+            // execute_coproc calls stop_pipeline(1) after a successful
+            // launch (execute_cmd.c:2579, jobs.c:643-648). Only the suffix
+            // belongs to the foreground job. Keep indices intact for SIGPIPE.
+            if let Some(pid) = self.shell_state.last_background_pid.filter(|pid| {
+                stage_is_coproc
+                    && !last_stage
+                    && Some(*pid) != previous_pid
+                    && self.shell_state.coproc_names.contains_key(pid)
+            }) {
+                let worker = (!downstream_ignores_input).then_some(pid);
+                coproc_boundary = Some((statuses.len(), worker));
+
+                // Keep an external suffix concurrent (e.g. yes | head).
+                // It gets an empty pipe, never the coproc's stdout.
+                if stage_index == 0
+                    && commands.len() > 2
+                    && first.coproc_command.is_some()
+                    && input.is_empty()
+                    && ambient_stderr.is_empty()
+                {
+                    let saved = self.snapshot_discard_latches();
+                    if self.execute_shell_writer_pipeline(&commands)?.is_some() {
+                        self.timed_stdin = entry_timed_stdin;
+                        self.refresh_after_coproc_pipeline(worker)?;
+                        return Ok(Some(end + 1));
+                    }
+                    self.restore_discard_latches(&saved);
+                }
+            }
             // Stage 0's own feed (heredoc/FUNCTION_STDIN payload)
             // predates any producer and finds no slot to rewrite.
             if producer_died_sigpipe {
@@ -1810,6 +1846,10 @@ impl Executor {
         }
         if let Some((started, posix_format)) = deferred_time_report {
             self.print_time_shell(posix_format, started);
+        }
+        if let Some((foreground_start, pid)) = coproc_boundary {
+            statuses.drain(..foreground_start);
+            self.refresh_after_coproc_pipeline(pid)?;
         }
         let mut status = self.pipeline_exit_status(&statuses);
         if hoisted_time_inverted {
@@ -2899,6 +2939,12 @@ impl Executor {
             let (read, write) = self.create_pipeline_pipe()?;
             pipes.push((Some(read), Some(write)));
         }
+        // A coproc head has already launched on the parent. Close the
+        // unused writer before spawning consumers (execute_cmd.c:2574).
+        let coproc_launched = commands[0].coproc_command.is_some();
+        if coproc_launched {
+            drop(pipes[0].1.take());
+        }
         // rubash#3402: every non-last consumer's fd 2 is the ambient
         // fd-table binding (GNU execute_cmd.c:2620 execute_pipeline +
         // redir.c:237 do_redirections) — the loop used to wire it only
@@ -3083,7 +3129,8 @@ impl Executor {
         // rubash#1873: same stage-0 classification as the sequential
         // driver — a producer whose fd 0 is the shell's live fd 0 gets
         // no payload (computing one would drain a file endpoint).
-        let stage0_stdin_live = self.pipeline_stage0_stdin_live(commands[0])
+        let stage0_stdin_live = coproc_launched
+            || self.pipeline_stage0_stdin_live(commands[0])
             || self.stage0_fd0_redirects_fifo(commands[0]);
         // rubash#2029: this path's stage 0 is a compound shell-side writer
         // whose funnel binds its fd 0 to the materialized alias endpoint
@@ -3175,13 +3222,17 @@ impl Executor {
         let saved_measure_stdin = self
             .pipeline_stage_measure_stdin
             .replace(stage0_stdin_base.is_some());
-        let producer_result = self.execute_pipeline_stage(
-            commands[0],
-            &stage0_input,
-            stage0_stdin_inherit,
-            stage0_stdin_live,
-            false,
-        );
+        let producer_result = if coproc_launched {
+            Ok(None)
+        } else {
+            self.execute_pipeline_stage(
+                commands[0],
+                &stage0_input,
+                stage0_stdin_inherit,
+                stage0_stdin_live,
+                false,
+            )
+        };
         self.pipeline_stage_measure_stdin.set(saved_measure_stdin);
         self.pipeline_stdout_stream = saved_pipeline_stream;
         self.pipeline_stage_stderr_live = saved_stderr_live;
@@ -3341,7 +3392,9 @@ impl Executor {
         }
 
         let mut statuses = Vec::with_capacity(consumer_count + 1);
-        statuses.push(producer_status);
+        if !coproc_launched {
+            statuses.push(producer_status);
+        }
         statuses.extend(results.iter().map(|(_, _, status)| *status));
         self.exit_code = self.pipeline_exit_status(&statuses);
         self.set_pipestatus(statuses);

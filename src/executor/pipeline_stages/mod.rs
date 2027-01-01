@@ -155,13 +155,13 @@ impl Executor {
         ))
     }
 
-    /// rubash#2895: a coproc in LAST pipeline position is set up in
+    /// rubash#2895: a coproc in any pipeline position is set up in
     /// the CURRENT shell. GNU execute_pipeline (execute_cmd.c:2620)
     /// sends every element through execute_command_internal, whose
     /// cm_coproc dispatch (execute_cmd.c:667-669) calls execute_coproc
     /// in the parent shell itself — no element subshell — so the
     /// coproc's job registration and COPROC bindings land in the
-    /// parent, and the element's pipe_in is closed unread
+    /// parent, and the element's pipeline ends are closed
     /// (execute_cmd.c:2574 close_pipes): the coproc's stdin is its own
     /// pipe, never the pipeline's. The generic compound-stage route
     /// runs the element on a throwaway clone, which discarded the
@@ -171,7 +171,7 @@ impl Executor {
     /// the element produces no pipeline output (its stdout is the
     /// coproc pipe), so the returned streams are whatever the setup
     /// itself printed.
-    pub(in crate::executor) fn execute_coproc_pipeline_tail(
+    pub(in crate::executor) fn execute_coproc_pipeline_stage(
         &mut self,
         command: &CommandNode,
     ) -> Result<(String, String, i32), ExecuteError> {
