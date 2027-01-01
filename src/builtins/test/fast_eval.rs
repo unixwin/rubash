@@ -165,6 +165,58 @@ fn eval_fast_binary_cmp(left: &str, op: &str, right: &str) -> Option<bool> {
     }
 }
 
+const ARRAY_VARS: &str = "__RUBASH_ARRAY_VARS";
+const ASSOC_VARS: &str = "__RUBASH_ASSOC_VARS";
+const UNSET_DYNAMIC_VARS: &str = "__RUBASH_UNSET_DYNAMIC_VARS";
+
+fn is_fast_var_name(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    let Some((&first, rest)) = bytes.split_first() else {
+        return false;
+    };
+    (first == b'_' || first.is_ascii_alphabetic())
+        && rest.iter().all(|&b| b == b'_' || b.is_ascii_alphanumeric())
+}
+
+fn is_dynamic_param_name(name: &str) -> bool {
+    matches!(
+        name,
+        "EPOCHSECONDS"
+            | "EPOCHREALTIME"
+            | "BASH_MONOSECONDS"
+            | "SECONDS"
+            | "RANDOM"
+            | "SRANDOM"
+            | "BASHPID"
+            | "BASH_SUBSHELL"
+            | "BASH_ARGV0"
+            | "FUNCNAME"
+            | "GROUPS"
+            | "LINENO"
+            | "BASH_COMMAND"
+            | "SHELLOPTS"
+            | "BASHOPTS"
+            | "PIPESTATUS"
+    )
+}
+
+/// Fast path for unary `-v` on plain scalar variable names (no subscripts,
+/// positional digits, namerefs, or indexed/associative arrays). Returns `None`
+/// to fall back to `variable::variable_is_set` for every complex shape.
+fn fast_var_set(operand: &str, env_vars: &crate::shell::var_table::VarTable) -> Option<bool> {
+    if !is_fast_var_name(operand)
+        || env_vars.is_marked(NAMEREF_VARS, operand)
+        || env_vars.is_marked(ASSOC_VARS, operand)
+        || env_vars.is_marked(ARRAY_VARS, operand)
+    {
+        return None;
+    }
+    if env_vars.contains_key(operand) {
+        return Some(true);
+    }
+    Some(is_dynamic_param_name(operand) && !env_vars.is_marked(UNSET_DYNAMIC_VARS, operand))
+}
+
 fn eval_fast_unary(
     op: &str,
     operand: &str,
@@ -173,6 +225,7 @@ fn eval_fast_unary(
     match op {
         "-z" => Some(operand.is_empty()),
         "-n" => Some(!operand.is_empty()),
+        "-v" => fast_var_set(operand, env_vars),
         "-o" => Some(
             crate::builtins::set::is_shell_option(operand)
                 && crate::builtins::set::shell_option_enabled(env_vars, operand),
