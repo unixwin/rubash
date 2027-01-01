@@ -2550,6 +2550,11 @@ impl Executor {
                     }
                 }
             }
+            // Only release a direct async child when actually blocking
+            // on it. A refresh or an interrupted wait must not cut short
+            // the parent's chance to signal it (rubash#2925).
+            #[cfg(unix)]
+            child.release_async_signal_window();
             // Wake on exit within the same capture/signal observation
             // slice. Keep the signal-first check and try_wait above as
             // the only path to consuming its status (jobs.c:3064).

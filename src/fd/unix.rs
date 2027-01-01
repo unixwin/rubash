@@ -14,6 +14,9 @@
 //!     close-on-exec: every fd the child must keep is dup'd past the exec
 //!     barrier; everything else is CLOEXEC and disappears.
 
+mod async_signal_window;
+pub(crate) use async_signal_window::AsyncSignalWindow;
+
 use std::os::fd::{FromRawFd, RawFd};
 use std::os::unix::process::ExitStatusExt;
 
@@ -1357,6 +1360,7 @@ enum SpawnedChildInner {
     RawFork {
         pid: u32,
         status: Option<std::process::ExitStatus>,
+        signal_window: Option<AsyncSignalWindow>,
     },
 }
 
@@ -1369,16 +1373,28 @@ impl SpawnedChild {
     }
 
     /// Construct from a bare pid (raw-fork spawn, rubash#2925).
-    pub fn from_pid(pid: u32) -> Self {
+    pub(crate) fn from_pid(pid: u32, window: AsyncSignalWindow) -> Self {
         Self {
-            inner: SpawnedChildInner::RawFork { pid, status: None },
+            inner: SpawnedChildInner::RawFork {
+                pid,
+                status: None,
+                signal_window: Some(window),
+            },
+        }
+    }
+
+    pub(crate) fn release_async_signal_window(&mut self) {
+        if let SpawnedChildInner::RawFork { signal_window, .. } = &mut self.inner {
+            if let Some(window) = signal_window.take() {
+                window.release();
+            }
         }
     }
 
     pub fn try_wait(&mut self) -> std::io::Result<Option<std::process::ExitStatus>> {
         match &mut self.inner {
             SpawnedChildInner::Std(child) => child.try_wait(),
-            SpawnedChildInner::RawFork { pid, status } => {
+            SpawnedChildInner::RawFork { pid, status, .. } => {
                 if let Some(done) = status {
                     return Ok(Some(*done));
                 }
@@ -1401,7 +1417,7 @@ impl SpawnedChild {
     pub fn wait(&mut self) -> std::io::Result<std::process::ExitStatus> {
         match &mut self.inner {
             SpawnedChildInner::Std(child) => child.wait(),
-            SpawnedChildInner::RawFork { pid, status } => {
+            SpawnedChildInner::RawFork { pid, status, .. } => {
                 if let Some(done) = status {
                     return Ok(*done);
                 }

@@ -396,7 +396,6 @@ impl Executor {
                     &self.shell_state.cwd,
                     job_control,
                 )
-                .map(crate::fd::SpawnedChild::from_pid)
             };
             #[cfg(not(unix))]
             let spawned = {

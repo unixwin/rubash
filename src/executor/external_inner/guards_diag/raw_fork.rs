@@ -47,6 +47,7 @@ pub(in crate::executor::external_inner) unsafe fn raw_fork_async_child(
     stdio_fd: [Option<libc::c_int>; 3],
     stdio_null: [bool; 3],
     max_fd: libc::c_int,
+    signal_window: &crate::fd::AsyncSignalWindow,
     monitor: bool,
     fail_prefix_c: &std::ffi::CString,
     fail_enoent_c: &std::ffi::CString,
@@ -101,30 +102,9 @@ pub(in crate::executor::external_inner) unsafe fn raw_fork_async_child(
     for fd in 3..=max_fd {
         unsafe { libc::close(fd) };
     }
-    // rubash#2925: align the child's fork-to-ignore latency with GNU's
-    // measured ~2 ms (strace 2026-11-07: GNU's child installs
-    // SIGINT->IGN at +1.98 ms, its parent's kill lands at +0.37 ms).
-    // Rubash's parent dispatch (`p=$!` + `kill`, ~1.0-1.5 ms idle) is
-    // ~4x GNU's, while the raw-fork child reaches the ignore in ~0.3 ms
-    // — without this pause the parent loses the race 8/10 and the job
-    // survives (`w=0`). The pause puts the install at ~5.3 ms, giving
-    // the parent GNU's ~1.6 ms margin plus headroom for its dispatch
-    // tail under load (the parent's dispatch stretches past 3 ms when
-    // this 2-core VM is saturated — a 3 ms pause still lost 1/20 at
-    // load ~7 and the pin's 5-run vote failed once at load ~9, while
-    // GNU itself went 18/20 at load ~7: the race is load-dependent in
-    // both shells, and the pin votes over 5 runs for that reason).
-    // Cost: +5 ms per direct async spawn (100-spawn loop: 499 ms with
-    // no pause, 695 ms with a 3 ms pause; the 5 ms loop number is in
-    // the REPORT) — background spawns are not the hot path (Pareto: the
-    // Top-4 foreground shapes are 72.5% of executions).
-    unsafe {
-        let delay = libc::timespec {
-            tv_sec: 0,
-            tv_nsec: 5_000_000,
-        };
-        libc::nanosleep(&delay, std::ptr::null_mut());
-    }
+    // rubash#2925: keep the pre-ignore grace until the parent waits
+    // for us, or until the original 5 ms bound expires.
+    signal_window.wait();
     let pre_exec: std::io::Result<()> = if monitor {
         crate::signals::child_pre_exec_reset_grouped()
     } else {

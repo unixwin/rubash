@@ -2358,7 +2358,7 @@ impl Executor {
         env_pairs: &[(String, String)],
         cwd: &std::path::Path,
         monitor: bool,
-    ) -> std::io::Result<u32> {
+    ) -> std::io::Result<crate::fd::SpawnedChild> {
         use std::ffi::CString;
         use std::os::unix::ffi::OsStrExt;
 
@@ -2488,6 +2488,8 @@ impl Executor {
         // applied in the child's tail before execve.
         let limit_pairs = crate::builtins::ulimit::emulated_limit_pairs(&self.shell_state.env_vars);
 
+        let signal_window = crate::fd::AsyncSignalWindow::new();
+
         // ---- fork: the parent returns the pid at once, no sync. ----
         let pid = unsafe { libc::fork() };
         if pid < 0 {
@@ -2507,6 +2509,7 @@ impl Executor {
                     stdio_fd,
                     stdio_null,
                     max_fd,
+                    &signal_window,
                     monitor,
                     &fail_prefix_c,
                     &fail_enoent_c,
@@ -2518,7 +2521,7 @@ impl Executor {
         for dup in stdio_fd.iter().flatten() {
             unsafe { libc::close(*dup) };
         }
-        Ok(pid as u32)
+        Ok(crate::fd::SpawnedChild::from_pid(pid as u32, signal_window))
     }
 
     // wide flat parameter list mirrors the upstream bash call shape

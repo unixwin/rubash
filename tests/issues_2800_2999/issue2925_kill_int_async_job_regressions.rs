@@ -16,7 +16,8 @@
 //!
 //! Fix: the direct async spawn is a raw fork (not `Command::spawn`,
 //! whose error-pipe sync blocks the parent until the child execs),
-//! and the forked child pauses 5 ms before installing the ignore —
+//! and the forked child allows up to 5 ms before installing the ignore,
+//! ending early on Linux when the parent blocks waiting for it,
 //! aligning its fork-to-ignore latency with GNU's measured ~2 ms, so
 //! the parent's immediate kill lands in the same window GNU's does.
 //! The pause is calibrated, not arbitrary: GNU's child installs at
@@ -121,4 +122,19 @@ fn kill_term_kill_hup_report_usual_wait_codes() {
             "kill -{sig} should report w={want}: {stdout:?}"
         );
     }
+}
+
+/// The parent can end the pre-ignore grace by waiting immediately.
+/// GNU jobs.c:2729 wait_for_single_pid returns each child's status
+/// and marks the dead job notified, so neither appears in jobs.
+#[cfg(unix)]
+#[test]
+fn immediate_wait_reports_status_and_retires_direct_async_jobs() {
+    let (stdout, stderr, rc) = run_shell(
+        "sleep 0 & wait $!; echo sleep=$?; jobs; \
+         /bin/false & wait $!; echo false=$?; jobs",
+    );
+    assert_eq!(rc, Some(0));
+    assert_eq!(stderr, "");
+    assert_eq!(stdout, "sleep=0\nfalse=1\n");
 }
