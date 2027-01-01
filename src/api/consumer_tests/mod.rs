@@ -1054,6 +1054,48 @@ fn issue863_gap12_restricted_is_two_phase() {
 }
 
 #[test]
+fn restricted_extglob_resync_preserves_startup_bashopts() {
+    // shell.c:580,682 and builtins/shopt.def:917: the startup snapshot
+    // predates the live restricted_shell shopt. niu restores the lexer
+    // gate after tokenizing a whole script, before executing any of it.
+    let saved_gate = crate::lexer::parse_extended_glob();
+    for (flag, enabled) in [("+O", false), ("-O", true)] {
+        let mut session = Session::builder().build().expect("session builds");
+        session
+            .apply_invocation_before_startup(&gap12_parse(&["-r", flag, "extglob"]))
+            .expect("apply succeeds");
+        session.finish_invocation_startup();
+        assert_eq!(session.options().get("restricted_shell"), Some(true));
+        let initial = session.variable_value("BASHOPTS").unwrap();
+        assert!(!initial.split(':').any(|s| s == "restricted_shell"));
+
+        crate::lexer::set_parse_extended_glob(!enabled);
+        assert!(session.options().set("extglob", enabled));
+        assert_eq!(crate::lexer::parse_extended_glob(), enabled);
+        assert_eq!(session.variable_value("BASHOPTS").unwrap(), initial);
+    }
+    crate::lexer::set_parse_extended_glob(saved_gate);
+}
+
+#[test]
+fn restricted_explicit_shopt_refreshes_bashopts_even_when_unchanged() {
+    // builtins/shopt.def:460-485 toggle_shopts does publish a new
+    // snapshot, even for a redundant operand.
+    let mut session = Session::builder().build().expect("session builds");
+    session
+        .apply_invocation_before_startup(&gap12_parse(&["-r", "+O", "extglob"]))
+        .expect("apply succeeds");
+    session.finish_invocation_startup();
+    let outcome = session.run("shopt -u extglob", &RunOptions::new()).unwrap();
+    assert_eq!(outcome.status, 0);
+    assert!(session
+        .variable_value("BASHOPTS")
+        .unwrap()
+        .split(':')
+        .any(|s| s == "restricted_shell"));
+}
+
+#[test]
 fn issue863_gap12_finish_without_apply_is_noop() {
     // Finish with nothing retained is a no-op, not an error: a host
     // that never applied an invocation finishes a plain session.

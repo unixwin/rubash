@@ -261,6 +261,8 @@ impl OptionsView<'_> {
     /// machinery the `set -r` builtin branch uses (rubash#2040), with
     /// GNU's one-way gate intact: change_flag refuses FLAG_OFF while
     /// the option is on (flags.c:231-233).
+    /// Reapplying the current extglob value only restores the parser
+    /// setting after whole-script tokenization.
     pub fn set(&mut self, name: &str, enabled: bool) -> bool {
         if self.executor.is_shell_option(name) {
             self.executor.set_shell_option(name, enabled);
@@ -271,6 +273,13 @@ impl OptionsView<'_> {
                 return false;
             }
             self.executor.set_shell_option(name, enabled);
+            true
+        } else if name == "extglob" && self.get(name) == Some(enabled) {
+            // GNU parse.y:3502 reset_parser copies extglob_flag without
+            // running toggle_shopts (builtins/shopt.def:461-485). Rebinding
+            // BASHOPTS here would expose restricted_shell before the first
+            // real shopt write (shell.c:580,682).
+            crate::lexer::set_parse_extended_glob(enabled);
             true
         } else {
             let ok = self.executor.set_shopt_option(name, enabled);
