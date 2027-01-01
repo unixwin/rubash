@@ -442,13 +442,38 @@ impl Executor {
                     body_status = Some(status);
                     // rubash#1461: this layer was killed by a signal (a
                     // `kill` to its fake BASHPID, intercepted in
-                    // execute_kill). A GNU process killed by a signal runs
-                    // no EXIT trap; consume the death mark here and let
-                    // the code after the state restore queue the parent's
-                    // jobs.c notice instead.
+                    // execute_kill). GNU sig.c:590 termsig_handler still
+                    // runs the layer's EXIT trap for a caught terminating
+                    // signal, with the kill's own status 0, and then dies
+                    // by the signal whatever the action did. Consume the
+                    // death mark here and let the code after the state
+                    // restore queue the parent's jobs.c notice instead.
                     if executor.subshell_signal_death == Some((saved_depth + 1, status - 128))
                         && status >= 128
                     {
+                        #[cfg(unix)]
+                        if !matches!(status - 128, libc::SIGKILL | libc::SIGQUIT)
+                            && crate::signals::exit_reroutes(status - 128)
+                            && crate::builtins::trap::active_trap_action_ref(
+                                &executor.shell_state.env_vars,
+                                "EXIT",
+                            )
+                            .is_some()
+                        {
+                            trap_stdio_redirect_cmd =
+                                Some(subshell_stdio_redirect_cmd(redirect_cmd));
+                            // `exit` or `return` in the action cannot
+                            // change how the dying layer is reported.
+                            match executor.run_exit_trap_for_status_with_output_redirects(
+                                0,
+                                trap_stdio_redirect_cmd.as_ref(),
+                            ) {
+                                Ok(_)
+                                | Err(ExecuteError::ExitCode(_))
+                                | Err(ExecuteError::Return(_)) => {}
+                                Err(error) => return Err(error),
+                            }
+                        }
                         trap_result = None;
                         return Ok(());
                     }
