@@ -259,20 +259,9 @@ impl Executor {
                         true,
                     )
                 });
-                // A mapfile/readarray invocation in a form that
-                // drains fd 0 to EOF (mapfile_drain_redirect_form)
-                // is served through the text channel, which slurps
-                // the whole stream by construction — streaming buys
-                // it nothing, and the spawned producer's startup is
-                // a fixed per-invocation toll every such read paid
-                // (the shellbench mapfile family's flat ~4.3 ms/op
-                // sat in that startup, not in the serve).
-                // Materialize those bodies collected, in-process,
-                // exactly as the spawn-failure fallback below
-                // already does; bounded readers (external commands,
-                // `read`, `-n`/`-C` forms) keep the streamed
-                // producer, whose early-exit consumers a collected
-                // body would starve.
+                // Drain-to-EOF forms can collect the producer in process.
+                // Bounded reads still need a concurrent producer unless its
+                // whole output is known to fit in a pipe.
                 let read_finite_in_process = redirect.fd.unwrap_or(0) == 0
                     && original_redirects.len() == 1
                     && rewritten.words.first().map(String::as_str) == Some("read")
@@ -280,26 +269,26 @@ impl Executor {
                     && self.procsub_source_is_finite_in_process(source);
                 let prefer_collected = (redirect.fd.unwrap_or(0) == 0 && redirect_in_words_drain)
                     || read_finite_in_process;
-                // `-n`/`-C` forms read a small literal body from a
-                // prefilled pipe instead of a spawned producer.
+                // GNU subst.c:6362 process_substitute hands the reader a pipe.
+                // Try the same small-body pipe for draining mapfile/readarray
+                // as for -n/-C before falling back to a temporary file.
                 let prefill_pipe = redirect_in_words_mapfile
                     && redirect.fd.unwrap_or(0) == 0
                     && original_redirects.len() == 1
                     && spawn_plan.as_ref().is_none_or(|plan| plan.fds().is_empty());
-                let streamed = if prefer_collected {
-                    None
-                } else {
-                    prefill_pipe
-                        .then(|| self.process_substitution_prefilled_pipe_word(source))
-                        .flatten()
-                        .or_else(|| {
-                            self.process_substitution_child_fd_word_with_plan(
-                                source,
-                                cmd_line,
-                                spawn_plan.as_ref(),
-                            )
-                        })
-                };
+                let streamed = prefill_pipe
+                    .then(|| self.process_substitution_prefilled_pipe_word(source))
+                    .flatten()
+                    .or_else(|| {
+                        if prefer_collected {
+                            return None;
+                        }
+                        self.process_substitution_child_fd_word_with_plan(
+                            source,
+                            cmd_line,
+                            spawn_plan.as_ref(),
+                        )
+                    });
                 if let Some(streamed) = streamed {
                     let old_target = redirect.target.clone();
                     redirect.target = streamed;

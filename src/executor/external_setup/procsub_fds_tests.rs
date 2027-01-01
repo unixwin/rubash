@@ -160,6 +160,22 @@ mod procsub_stream_registry_tests {
     }
 
     #[test]
+    fn draining_mapfile_prefills_small_producers_without_temp_files() {
+        for builtin in ["mapfile", "readarray"] {
+            let script = format!(r"{builtin} -t a < <(printf 'p\r\nq\0r\n')");
+            let ast = crate::parser::parse(&crate::lexer::tokenize(&script));
+            let mut exec = crate::executor::Executor::new();
+            let (cmd, files) = exec
+                .command_with_process_substitution_files(&ast.commands[0])
+                .unwrap();
+            assert!(files.inputs.is_empty(), "{script}");
+            let target = cmd.redirect_in.unwrap().target;
+            let fd = target.strip_prefix("/dev/fd/").unwrap().parse().unwrap();
+            assert_eq!(exec.fd_table.read_all_bytes(fd).unwrap(), b"p\r\nq\0r\n");
+        }
+    }
+
+    #[test]
     fn mapfile_early_stop_prefills_only_output_that_fits_the_pipe() {
         let mut exec = crate::executor::Executor::new();
         for source in [
