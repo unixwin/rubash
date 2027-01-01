@@ -114,16 +114,15 @@ pub(in crate::executor::external_inner) unsafe fn raw_fork_async_child(
     // load ~7 and the pin's 5-run vote failed once at load ~9, while
     // GNU itself went 18/20 at load ~7: the race is load-dependent in
     // both shells, and the pin votes over 5 runs for that reason).
-    // Cost: +5 ms per direct async spawn (100-spawn loop: 499 ms with
-    // no pause, 695 ms with a 3 ms pause; the 5 ms loop number is in
-    // the REPORT) — background spawns are not the hot path (Pareto: the
-    // Top-4 foreground shapes are 72.5% of executions).
-    unsafe {
+    // GNU execute_cmd.c:5709 setup_async_signals installs the INT/QUIT
+    // ignores only without job control. The grouped reset below never
+    // installs them, so monitored jobs have no such race to delay for.
+    if !monitor {
         let delay = libc::timespec {
             tv_sec: 0,
             tv_nsec: 5_000_000,
         };
-        libc::nanosleep(&delay, std::ptr::null_mut());
+        unsafe { libc::nanosleep(&delay, std::ptr::null_mut()) };
     }
     let pre_exec: std::io::Result<()> = if monitor {
         crate::signals::child_pre_exec_reset_grouped()
