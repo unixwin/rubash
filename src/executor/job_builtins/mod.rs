@@ -129,6 +129,42 @@ impl Executor {
         &mut self,
         cmd: &CommandNode,
     ) -> Result<i32, ExecuteError> {
+        // Fast lane: when no background jobs or pending job/coproc queues exist
+        // and the invocation is a pure listing form with no jobspec operands
+        // (`jobs`, `jobs -l`/`-p`/`-r`/`-s`/`-n` or combined flags), update the
+        // idle reap marks identically to `refresh_background_jobs_impl` and skip
+        // coproc/table/BuiltinOpt/output staging.
+        if self.background_children.is_empty()
+            && self.pending_job_completions.is_empty()
+            && self.pending_coproc_retirements.is_empty()
+            && self.pipe_read_drained_coprocs.is_empty()
+            && self.pending_signal_notices.borrow().is_empty()
+            && self.shell_state.job_table.jobs.is_empty()
+            && self.shell_state.job_table.deferred_state_marks.is_empty()
+            && self.shell_state.job_table.completed_job_pids.is_empty()
+        {
+            let args = &cmd.words[1..];
+            let pure_list_flags = args.iter().all(|arg| {
+                let bytes = arg.as_bytes();
+                bytes.len() >= 2
+                    && bytes[0] == b'-'
+                    && bytes[1..]
+                        .iter()
+                        .all(|b| matches!(b, b'l' | b'p' | b'r' | b's' | b'n'))
+            });
+            if pure_list_flags {
+                let mark = (
+                    self.execute_generation.get(),
+                    self.reader_command_line.get(),
+                    self.foreground_wait_count.get(),
+                );
+                self.pipe_read_saw_eof.set(false);
+                self.reap_prev_mark.set(mark);
+                self.disposal_prev_mark.set(self.disposal_wait_count.get());
+                self.write_buffered_builtin_output(cmd, &[], &[])?;
+                return Ok(0);
+            }
+        }
         self.refresh_background_jobs()?;
         // GNU's jobs listing disposes dead coprocs before printing
         // (jobs.c list_all_jobs/list_one_job call cleanup_dead_jobs,
