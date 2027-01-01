@@ -2,6 +2,8 @@
 #[path = "compat_redir/redir_clobber_readwrite.rs"]
 mod redir_clobber_readwrite;
 
+#[path = "compat_redir/redir_close_direction.rs"]
+mod redir_close_direction;
 #[path = "compat_redir/redir_fast_lanes.rs"]
 mod redir_fast_lanes;
 

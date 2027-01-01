@@ -104,7 +104,15 @@ pub(in crate::parser) fn redirect_node_with_raw(
     // CLOBBERING_REDIRECT (redir.c) leaves out, whatever redirector the
     // operator token carries (`3>|`, `{v}>|`): derive the flag from the
     // kind, not from each caller's operator spelling.
-    let kind = redirect_kind(operator, target);
+    // GNU parse.y:772-793 builds r_close_this for `n<&-` as for `n>&-`: the
+    // spelling does not say which way the descriptor was open. Consumers of
+    // the close kinds tell stdin from stdout/stderr, so fds 0-2 take their
+    // kind from the number.
+    let kind = match (redirect_kind(operator, target), fd) {
+        (RedirectKind::CloseInput, Some(1 | 2)) => RedirectKind::CloseOutput,
+        (RedirectKind::CloseOutput, Some(0)) => RedirectKind::CloseInput,
+        (kind, _) => kind,
+    };
     let clobber = clobber || kind == RedirectKind::ClobberOutput;
     Redirect {
         fd,
