@@ -215,14 +215,19 @@ impl Executor {
                 | crate::parser::RedirectKind::HereString => redirect.fd.unwrap_or(0),
                 crate::parser::RedirectKind::Unknown => continue,
             };
-            let target = self.expand_redirect_target(redirect);
             match redirect.kind {
                 crate::parser::RedirectKind::CloseOutput
                 | crate::parser::RedirectKind::CloseInput => {
                     opened.insert(fd, false);
                 }
+                crate::parser::RedirectKind::HereDoc | crate::parser::RedirectKind::HereString => {
+                    // Staged heredoc/here-string text always binds its redirector;
+                    // do not expand the here-string word as a file target (rubash#5580).
+                    opened.insert(fd, true);
+                }
                 crate::parser::RedirectKind::DuplicateInput
                 | crate::parser::RedirectKind::DuplicateOutput => {
+                    let target = self.expand_redirect_target(redirect);
                     if is_closed_redirect_target(&target) {
                         opened.insert(fd, false);
                         continue;
@@ -279,6 +284,7 @@ impl Executor {
                 // redirector (the open walk reports its own failures), so
                 // it counts as open for a later dup's source check.
                 _ => {
+                    let target = self.expand_redirect_target(redirect);
                     if is_closed_redirect_target(&target) {
                         opened.insert(fd, false);
                     } else if let Some(source) =
