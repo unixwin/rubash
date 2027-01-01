@@ -126,3 +126,43 @@ fn posix_eval_assignment_user_tilde() {
         "posix eval assignment to another name",
     );
 }
+
+#[test]
+fn element_assignment_expands_only_unquoted_source_tildes() {
+    expect(
+        r#"
+HOME='/home/a $x'
+x=wrong
+literal='~'
+a[0]=~/bin:~
+a[1]='~'
+a[2]=\~
+a[3]=$literal
+set -o posix
+i=4
+a[i++]=~/$((1+2))
+a[5]=prefix
+a[5]+=~
+printf '<%s>\n' "${a[@]}" "$i"
+"#,
+        b"</home/a $x/bin:/home/a $x>\n<~>\n<~>\n<~>\n</home/a $x/3>\n<prefix/home/a $x>\n<5>\n",
+        "element assignment RHS",
+    );
+}
+
+#[test]
+fn associative_element_preserves_quoted_tildes_and_subscript_delimiters() {
+    expect(
+        r#"
+set -o posix
+HOME=/home/test
+declare -A table
+key='a=b'
+table[$key]=~/"dir name":'~'
+table[plain]='~':~/bin
+printf '<%s>\n' "${table[$key]}" "${table[plain]}"
+"#,
+        b"</home/test/dir name:~>\n<~:/home/test/bin>\n",
+        "associative element assignment RHS",
+    );
+}

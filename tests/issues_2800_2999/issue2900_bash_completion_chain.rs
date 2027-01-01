@@ -81,6 +81,35 @@ fn run_script(
     )
 }
 
+/// The 2.18.0 _comp_expand uses eval to assign COMPREPLY[0]. A completed
+/// username returns 1 to stop further completion, even with failglob set.
+#[test]
+fn bash_completion_expands_user_home_in_compreply() {
+    let asset = asset_path()
+        .with_file_name("upstream")
+        .join("bash_completion");
+    let (stdout, stderr, code) = run_script(
+        "user-home",
+        r#"
+set -o posix
+set -u
+source "$BC_ASSET"
+printf '%s\n' ~root
+for mode in -u -s; do
+    shopt "$mode" failglob
+    cur='~root'
+    _comp_expand
+    printf '%s %s\n' "$?" "${COMPREPLY[0]}"
+done
+"#,
+        &[("BC_ASSET", asset.to_str().unwrap())],
+    );
+    assert_eq!(code, Some(0), "stdout={stdout:?} stderr={stderr:?}");
+    let (home, replies) = stdout.split_once('\n').expect("root's home directory");
+    assert!(home.starts_with('/'), "{stdout}");
+    assert_eq!(replies, format!("1 {home}\n1 {home}\n"), "{stderr}");
+}
+
 #[test]
 fn pinned_asset_is_the_real_bash_completion_2_14_0_file() {
     use sha2::{Digest, Sha256};
