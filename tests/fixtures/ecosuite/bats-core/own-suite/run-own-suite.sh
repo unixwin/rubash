@@ -9,7 +9,7 @@
 #
 #   <file>\t<test>\t<verdict>\t<failbody>
 #
-# verdict: ok | not-ok | timeout (timeout = the per-run watchdog killed the
+# verdict: ok | not-ok | error (incomplete full run) | timeout (timeout = the per-run watchdog killed the
 # whole run; every face of that run that produced no TAP line is recorded
 # as timeout). failbody: the normalized failure body (the `# ` lines
 # following a not-ok), newlines/tabs escaped so every row is one physical
@@ -18,7 +18,7 @@
 # the eco chain's "path artifact" exclusion, so ledgers do not depend on
 # the checkout or run location.
 #
-# usage: run-own-suite.sh <shell-under-test> <out.tsv>
+# usage: run-own-suite.sh [--full|--full-inherited-fds] <shell-under-test> <out.tsv>
 #   <shell-under-test> is executed AS `bash`: a PATH shim dir holding a
 #   `bash` symlink is prepended, so bin/bats' `#!/usr/bin/env bash`
 #   shebang and every nested `env bash` resolve to the shell under test.
@@ -35,8 +35,20 @@
 # and exit code there (numbered <n>-<file>.(tap|err|rc)).
 set -u
 
+# --full runs the ten files in #2212, including the three outstanding
+# whole-file counts. Keep the default byte-exact CI pin unchanged.
+full=0
+inherited=0
+if [ "${1-}" = --full-inherited-fds ]; then
+  inherited=1
+  full=1
+  shift
+elif [ "${1-}" = --full ]; then
+  full=1
+  shift
+fi
 if [ "$#" -ne 2 ]; then
-  echo "usage: $0 <shell-under-test> <out.tsv>" >&2
+  echo "usage: $0 [--full|--full-inherited-fds] <shell-under-test> <out.tsv>" >&2
   exit 2
 fi
 SHELL_UNDER_TEST=$1
@@ -44,10 +56,15 @@ OUT=$2
 
 OWN_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 BATS_ROOT=$(cd -- "$OWN_DIR/../upstream" && pwd)
-BATS_BIN="$BATS_ROOT/bin/bats"
 
 SCRATCH=$(mktemp -d "${TMPDIR:-/tmp}/bats-own-suite-XXXXXX")
 trap 'rm -rf "$SCRATCH"' EXIT
+if ((inherited)); then
+  echo "Linux inheritance experiment (private copy, issue-205 post-close probe)" >&2
+  python3 "$OWN_DIR/prepare-inherited-fds.py" "$BATS_ROOT" "$SCRATCH/upstream" || exit 1
+  BATS_ROOT="$SCRATCH/upstream"
+fi
+BATS_BIN="$BATS_ROOT/bin/bats"
 SHIM="$SCRATCH/shim"
 mkdir -p "$SHIM" "$SCRATCH/tmp" "$SCRATCH/tap"
 ln -s "$(cd -- "$(dirname -- "$SHELL_UNDER_TEST")" && pwd)/$(basename -- "$SHELL_UNDER_TEST")" "$SHIM/bash"
@@ -67,11 +84,20 @@ SCOPED_RUNS=(
   "load.bats|"
   "warnings.bats|"
   "junit-formatter.bats|"
-  "bats.bats|^-- can follow an option value containing --\$"
-  "bats.bats|^teardown is run once after each test, even if it fails\$"
 )
-
+full_env=()
 PER_RUN_WATCHDOG=240
+if ((full)); then
+  SCOPED_RUNS+=("bats.bats|" "suite.bats|" "bats_pipe.bats|")
+  # The summary cases run tput even without a terminal.
+  full_env=(TERM=dumb LC_ALL=C.UTF-8)
+  PER_RUN_WATCHDOG=3600
+else
+  SCOPED_RUNS+=(
+    "bats.bats|^-- can follow an option value containing --\$"
+    "bats.bats|^teardown is run once after each test, even if it fails\$"
+  )
+fi
 
 save_artifacts() { # <n> <file>
   if [ "${BATS_OWN_SUITE_ARTIFACTS:-}" = "" ]; then
@@ -101,6 +127,7 @@ emit_timeout_rows() { # <file> <tapfile>
 parse_tap() { # <file> <tapfile>
   awk -v OFS='\t' \
       -v f="$1" \
+      -v full="$full" \
       -v scratch="$SCRATCH" \
       -v batsroot="$BATS_ROOT" '
     function flush_body() {
@@ -125,7 +152,7 @@ parse_tap() { # <file> <tapfile>
     # A verdict this race-dependent cannot be pinned byte-exactly against
     # any shell; it stays with the #2241 CTRL-C/signal family and the
     # issue keeps it on its adjudication list.
-    f == "file_setup_teardown.bats" && $0 ~ /^(not )?ok [0-9]+ teardown_file should run even after user abort via CTRL-C$/ {
+    !full && f == "file_setup_teardown.bats" && $0 ~ /^(not )?ok [0-9]+ teardown_file should run even after user abort via CTRL-C$/ {
       flush_body()
       pending = 0
       body = ""
@@ -162,20 +189,40 @@ for scoped in "${SCOPED_RUNS[@]}"; do
   run_rc=0
   run_start=$SECONDS
   if [ -n "$filter" ]; then
-    timeout "$PER_RUN_WATCHDOG" env -i \
+    timeout -k 10 "$PER_RUN_WATCHDOG" env -i "${full_env[@]}" \
       PATH="$SHIM:$BATS_ROOT/bin:/usr/bin:/bin" \
       HOME="$SCRATCH" BATS_TMPDIR="$SCRATCH/tmp" \
       "$BATS_BIN" --formatter tap --filter "$filter" \
       "$BATS_ROOT/test/$file" >"$tapfile" 2>"$SCRATCH/tap/$i.err" || run_rc=$?
   else
-    timeout "$PER_RUN_WATCHDOG" env -i \
+    timeout -k 10 "$PER_RUN_WATCHDOG" env -i "${full_env[@]}" \
       PATH="$SHIM:$BATS_ROOT/bin:/usr/bin:/bin" \
       HOME="$SCRATCH" BATS_TMPDIR="$SCRATCH/tmp" \
       "$BATS_BIN" --formatter tap \
       "$BATS_ROOT/test/$file" >"$tapfile" 2>"$SCRATCH/tap/$i.err" || run_rc=$?
   fi
   save_artifacts "$i" "$file" "rc=$run_rc seconds=$((SECONDS - run_start))"
-  if [ "$run_rc" -eq 124 ]; then
+  if ((full)); then
+    # A test process can stop after printing only part of its TAP plan.
+    # Keep completed results even on timeout, and flag an incomplete run
+    # instead of silently presenting the prefix as a complete ledger.
+    parse_tap "$file" "$tapfile" >>"$OUT"
+    awk -v f="$file" -v rc="$run_rc" -v OFS='\t' '
+      /^1\.\.[0-9]+$/ { plans++; plan = substr($0, 4) }
+      /^Bail out!/ { invalid = 1 }
+      /^(not )?ok [0-9]+ / {
+        n++
+        id = ($1 == "not" ? $3 : $2)
+        if (id + 0 != n) invalid = 1
+      }
+      /^not ok / { failures++ }
+      END {
+        if (plans != 1 || invalid || n + 0 != plan + 0 || rc > 1 || (rc == 1 && !failures))
+          print f, "<incomplete>", (rc == 124 ? "timeout" : "error"),
+                "rc=" rc " seen=" (n + 0) " plan=" plan
+      }
+    ' "$tapfile" >>"$OUT"
+  elif [ "$run_rc" -eq 124 ]; then
     emit_timeout_rows "$file" "$tapfile"
   else
     parse_tap "$file" "$tapfile" >>"$OUT"

@@ -93,3 +93,72 @@ Same boundary as the mvdan-sh pin (#3033 decides any dedicated lane):
 this pin deliberately adds no CI job; it runs wherever the full
 integration-test set runs — the #3430 pin-stem census enumerates new
 test stems by default, so the module is covered without workflow edits.
+
+## Full issue #2212 differential run
+
+Run the driver once per interpreter from the repository root. Use absolute
+paths to the executables. Each file gets a separate one-hour watchdog.
+
+```sh
+driver=tests/fixtures/ecosuite/bats-core/own-suite/run-own-suite.sh
+bash "$driver" --full "$PWD/third_party/bash/bash" gnu.tsv
+bash "$driver" --full "$PWD/target/release/rubash" rubash.tsv
+diff -u gnu.tsv rubash.tsv
+```
+
+The full run includes all of bats.bats, suite.bats and bats_pipe.bats and
+keeps the signal-sensitive Ctrl-C case. The pinned revision has 422 cases
+in ten files. The driver sets TERM=dumb for the pretty formatter and
+LC_ALL=C.UTF-8. A partial TAP plan leaves its completed cases in the
+ledger and adds an incomplete row with the exit code and counts. Check
+the ledger for failures and incomplete rows even when the driver exits
+successfully. The default CI selection is unchanged.
+
+Run `bash tests/fixtures/ecosuite/bats-core/own-suite/test-driver.sh` to
+check full and filtered selection, timeouts and incomplete TAP output.
+
+### Linux case 107 and descriptor inheritance
+
+The original `--full` run uses the pinned suite verbatim. Keep its TAP
+when comparing shells. The case 107 fixture runs two background jobs
+and records the numbers in `/proc/$BASHPID/fd` from an external `ls`.
+That directory belongs to the shell waiting for `ls`. On rubash it
+includes private close-on-exec sockets, a directory handle, the output
+file opened for the listing and a pidfd used to wait for the observer.
+These can make the exact parent list differ even when both jobs close
+the Bats output pipes and the suite returns before the sleepers exit.
+
+For independent evidence, run the following on Linux with Python 3 and
+access to procfs for child processes.
+
+```sh
+own=tests/fixtures/ecosuite/bats-core/own-suite
+python3 "$own/test-inherited-fds.py" "$PWD/third_party/bash/bash"
+python3 "$own/test-inherited-fds.py" "$PWD/target/release/rubash"
+```
+
+The probe runs the **original** issue-205 fixture in a new session. It
+checks that the two real `sleep 10` processes have only fds 0, 1 and 2,
+that neither parent keeps an extra pipe or inheritable descriptor, and
+that the fixture completes within ten seconds. It prints the observed
+fd targets and close-on-exec flags as JSON. An independent control sends
+an open pipe through exec and requires the observer to report it.
+
+For a second full ledger measuring inheritance, run both shells with
+the same alternative observation point.
+
+```sh
+bash "$own/run-own-suite.sh" --full-inherited-fds "$PWD/third_party/bash/bash" gnu-inherited.tsv
+bash "$own/run-own-suite.sh" --full-inherited-fds "$PWD/target/release/rubash" rubash-inherited.tsv
+diff -u gnu-inherited.tsv rubash-inherited.tsv
+```
+
+This opt-in mode verifies the fixture hash and works on a temporary
+copy. It changes only the post-close measurement in issue-205. An
+external Python process enumerates its own descriptors after exec,
+checking each with fstat after the directory scan has closed. The
+original pre-close listings, close loop, disown, liveness and time
+checks, and both exact descriptor assertions remain in place. It never
+filters failed TAP rows. Report this result separately from the original
+parent-list test. Neither the vendored files nor the default CI ledger
+change.
