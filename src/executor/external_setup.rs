@@ -202,11 +202,10 @@ struct OutputProcessSubstitution {
 /// are linked; anything else keeps the file-append delivery.
 #[derive(Default)]
 struct ProcsubLiveStdio {
-    /// Live pipe read end for the child's fd 0, plus the snapshot
-    /// feed sink: the feed thread writes this consumer's carrier
-    /// snapshot into the sink (a dup of the pipe write end) instead
-    /// of the child's stdin pipe.
-    stdin: Option<(std::fs::File, std::fs::File)>,
+    /// Live reader for fd 0. External argv writers feed it directly.
+    stdin: Option<std::fs::File>,
+    /// Only chained redirects also need a writer for their carrier snapshot.
+    feed_sink: Option<std::fs::File>,
     /// Live pipe write end for the child's fd 1.
     stdout: Option<std::fs::File>,
     /// Live pipe write end for the child's fd 2.

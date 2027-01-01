@@ -2,10 +2,9 @@ use super::super::*;
 
 impl Executor {
     /// Spawn the `>(body)` consumer detached, the stand-in for GNU's
-    /// process_substitute fork. `input` is the bytes the owning command
-    /// wrote into the temp carrier; they stream to the child's fd 0 over an
-    /// OS pipe from a writer thread, so a slow reader paces the writer
-    /// exactly like GNU's pipe. Registration matches `cmd &` minus the job
+    /// process_substitute fork. A live argv pipe supplies fd 0 directly.
+    /// For a carrier, a writer thread feeds its snapshot (`input`) to fd 0.
+    /// Registration matches `cmd &` minus the job
     /// listing (GNU parks procsub children on a separate list — jobs.c
     /// procsub_add keeps them off `jobs`): the handle lands in
     /// `background_children` so `wait $!` and a bare `wait` reap it, and $!
@@ -401,10 +400,7 @@ impl Executor {
         // rubash#2234: a linked reader/writer overrides the plan stdio
         // with the live pipe ends (see ProcsubLiveStdio); anything
         // unlinked keeps the #2195 plan delivery below.
-        let (stdin_stdio, feed_sink) = match live.stdin {
-            Some((read, sink)) => (Stdio::from(read), Some(sink)),
-            None => (Stdio::piped(), None),
-        };
+        let stdin_stdio = live.stdin.map(Stdio::from).unwrap_or_else(Stdio::piped);
         // rubash#4129: GNU's process_substitute fork (subst.c:6362)
         // inherits the shell's whole ambient fd table — the spawn plan
         // (rubash#2195) only records the consuming command's own
@@ -499,7 +495,7 @@ impl Executor {
         // bytes ride the feed sink (a dup of the live pipe write end)
         // instead, so the reader sees its carrier bytes first and the
         // writer's live output after them.
-        let feed_target: Option<Box<dyn std::io::Write + Send>> = match feed_sink {
+        let feed_target: Option<Box<dyn std::io::Write + Send>> = match live.feed_sink {
             Some(sink) => Some(Box::new(sink)),
             None => child.stdin.take().map(|stdin| Box::new(stdin) as _),
         };

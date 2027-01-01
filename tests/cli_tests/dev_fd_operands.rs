@@ -286,6 +286,56 @@ fn external_stage0_inherits_process_stdin() {
     assert_eq!(String::from_utf8_lossy(&output.stdout), "inherited-stdin\n");
 }
 
+// GNU subst.c:6362 process_substitute gives the external command the
+// pipe's write end. A builtin predicate would only inspect the shell table.
+#[cfg(unix)]
+#[test]
+fn external_output_procsub_is_a_pipe() {
+    for (flag, status) in [("-p", 0), ("-f", 1)] {
+        let output = run(&format!("/usr/bin/test {flag} >(cat)"));
+        assert_eq!(output.status.code(), Some(status), "{flag}");
+        assert_eq!(output.stdout, b"");
+        assert_eq!(output.stderr, b"");
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn external_output_procsub_early_exit_breaks_writer_and_preserves_wait() {
+    // More than a pipe buffer, so the write cannot finish before exit 23.
+    let path = temp_seed(&"x".repeat(2 * 1024 * 1024));
+    let output = run(&format!(
+        r#"/usr/bin/tee >(exit 23) <'{path}' >/dev/null; p=$?; wait "$!"; echo "$p $?""#
+    ));
+    let _ = std::fs::remove_file(path);
+    assert!(output.status.success());
+    assert_eq!(output.stdout, b"141 23\n");
+    assert_eq!(output.stderr, b"");
+}
+
+#[cfg(unix)]
+#[test]
+fn external_output_procsub_pipeline_stage_releases_writer() {
+    // A parent-side writer left open past stage exit would block wait.
+    let path = temp_seed("");
+    let mut child = crate::rubash_command()
+        .arg("-c")
+        .arg(format!("echo hi | tee >(cat >'{path}') >/dev/null; wait"))
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("run rubash");
+    let finished = crate::wait_for_child_exit(&mut child, Duration::from_secs(5));
+    let bytes = std::fs::read(&path).expect("read procsub output");
+    let _ = std::fs::remove_file(path);
+    assert!(finished, "output process substitution did not receive EOF");
+    let output = child.wait_with_output().expect("collect rubash output");
+    assert!(output.status.success());
+    assert_eq!(output.stdout, b"");
+    assert_eq!(output.stderr, b"");
+    assert_eq!(bytes, b"hi\n");
+}
+
 #[test]
 fn dev_fd_operand_flows_to_external_child() {
     // A real child (a second rubash) resolves /dev/stdin through the

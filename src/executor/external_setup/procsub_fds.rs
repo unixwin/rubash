@@ -51,7 +51,7 @@ impl Executor {
         fd
     }
 
-    /// The fd a word-form input process substitution binds.
+    /// The fd a word-form process substitution binds.
     /// move_to_high_fd (general.c:681) is dup2-backed in GNU — it scans
     /// downward from maxfd-1 via fcntl F_GETFD and dup2()s into the
     /// first free slot — a different mechanism from the fcntl F_DUPFD
@@ -60,7 +60,7 @@ impl Executor {
     /// as every other dynamic allocation (rubash#773); its low-first
     /// pick order is a pre-existing simplification of GNU's high-side
     /// scan.
-    fn allocate_process_substitution_word_fd(&mut self) -> u32 {
+    pub(super) fn allocate_process_substitution_word_fd(&mut self) -> u32 {
         let mut fd = 63u32;
         while fd > 3 && !self.fd_table_fd_free(fd) {
             fd -= 1;
@@ -179,7 +179,7 @@ impl Executor {
         let fd = self.allocate_process_substitution_word_fd();
         self.fd_table
             .open_input(fd, FdReadEndpoint::File(file_fd), true);
-        self.command_scoped_procsub_input_fds.push(fd);
+        self.command_scoped_procsub_fds.push(fd);
         format!("/dev/fd/{fd}")
     }
 
@@ -238,17 +238,17 @@ impl Executor {
         if let Some(timing) = timing {
             self.fd_table.set_input_timing(fd, timing);
         }
-        self.command_scoped_procsub_input_fds.push(fd);
+        self.command_scoped_procsub_fds.push(fd);
         format!("/dev/fd/{fd}")
     }
 
-    /// rubash#545 (cell 2): close the input-procsub word fds the command
+    /// rubash#545 (cell 2): close the procsub word fds the command
     /// created (every fd recorded at or after `base`). GNU closes a
     /// command's process-substitution fds and reaps its processes when the
     /// command ends (subst.c process_substitute bookkeeping), so a stored
     /// `/dev/fd/N` string names a dead path afterwards.
-    pub(in crate::executor) fn close_command_scoped_procsub_input_fds_from(&mut self, base: usize) {
-        for fd in self.command_scoped_procsub_input_fds.drain(base..) {
+    pub(in crate::executor) fn close_command_scoped_procsub_fds_from(&mut self, base: usize) {
+        for fd in self.command_scoped_procsub_fds.drain(base..) {
             self.fd_table.entries.remove(&fd);
         }
     }

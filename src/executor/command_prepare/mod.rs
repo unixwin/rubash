@@ -537,7 +537,7 @@ impl Executor {
         // fds realized for its operands and any `>(...)` bodies queued
         // during evaluation — close/run them at the command's end, the same
         // lifetime execute_materialized_command gives simple commands.
-        let procsub_fd_base = self.command_scoped_procsub_input_fds.len();
+        let procsub_fd_base = self.command_scoped_procsub_fds.len();
         if let Err(error) = self.bind_conditional_stdio_redirects(cmd) {
             self.current_conditional_redirects = saved_conditional_redirects;
             return Err(error);
@@ -569,7 +569,7 @@ impl Executor {
                 self.exit_code = status;
             }
             self.finish_conditional_output_procsubs()?;
-            self.close_command_scoped_procsub_input_fds_from(procsub_fd_base);
+            self.close_command_scoped_procsub_fds_from(procsub_fd_base);
             for (fd, saved) in [(1u32, saved_stdout), (2, saved_stderr)] {
                 match saved {
                     Some(entry) => {
@@ -586,7 +586,7 @@ impl Executor {
             return Err(ExecuteError::ExitCode(self.exit_code));
         }
         self.finish_conditional_output_procsubs()?;
-        self.close_command_scoped_procsub_input_fds_from(procsub_fd_base);
+        self.close_command_scoped_procsub_fds_from(procsub_fd_base);
         for (fd, saved) in [(1u32, saved_stdout), (2, saved_stderr)] {
             match saved {
                 Some(entry) => {

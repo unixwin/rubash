@@ -1742,7 +1742,7 @@ impl Executor {
             dispatch_net_bound_fds: Vec::new(),
             pipestatus_write_absorbed: Cell::new(false),
             tempenv_pipestatus_state: None,
-            command_scoped_procsub_input_fds: Vec::new(),
+            command_scoped_procsub_fds: Vec::new(),
             conditional_output_procsubs: Vec::new(),
             current_conditional_redirects: None,
             pending_scalar_assignment: false,

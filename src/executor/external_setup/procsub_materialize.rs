@@ -76,6 +76,7 @@ impl Executor {
             }
             merge_index += 1;
         }
+        let forked = self.runs_as_disk_command(&rewritten.words);
         for word_index in 0..rewritten.words.len() {
             // Keyed lookup, never positional: word_metadata carries no
             // entry for a process-substitution word (its record lives in
@@ -136,6 +137,7 @@ impl Executor {
                     self.materialize_standalone_process_substitution_word(
                         &mut rewritten.words[word_index],
                         &mut files,
+                        forked,
                         cmd_line,
                     )?;
                 }
@@ -144,6 +146,7 @@ impl Executor {
                     &mut rewritten.words[word_index],
                     substitutions,
                     &mut files,
+                    forked,
                     cmd_line,
                 )?;
             }
@@ -151,7 +154,6 @@ impl Executor {
         // GNU forks an external command before do_redirections
         // (execute_cmd.c:5771 execute_disk_command), so from here on its
         // substitutions are not children of the shell.
-        let forked = self.runs_as_disk_command(&rewritten.words);
         files.forked_after_outputs = forked.then_some(files.outputs.len());
         let children_before = self.child_pids();
         // rubash#2195/#2196: redirect-derived substitutions are
@@ -931,10 +933,45 @@ impl Executor {
         })
     }
 
+    fn materialize_output_word(
+        &mut self,
+        source: String,
+        files: &mut ProcessSubstitutionFiles,
+        external: bool,
+        line: Option<usize>,
+    ) -> Result<String, ExecuteError> {
+        // GNU subst.c:6381-6394,6412,6557 process_substitute: start the
+        // reader during word expansion, before the external writer runs.
+        // A File endpoint is pinned at its shell fd by ambient_fd_pins_for.
+        #[cfg(unix)]
+        if external {
+            let writer = self.spawn_output_procsub_reader(&source, line)?;
+            let fd = self.allocate_process_substitution_word_fd();
+            let file = FileFd::from_file(writer, format!(">({source})").into());
+            self.fd_table
+                .open_output(fd, FdWriteEndpoint::File(file), true);
+            self.command_scoped_procsub_fds.push(fd);
+            return Ok(format!("/dev/fd/{fd}"));
+        }
+        #[cfg(not(unix))]
+        let _ = external;
+        // In-shell writers and Windows still deliver through the carrier.
+        let path = self.empty_process_substitution_temp()?;
+        let word = self.process_substitution_output_fd_word(&path);
+        files.outputs.push(OutputProcessSubstitution {
+            path,
+            source,
+            line,
+            spawn_plan: ProcsubSpawnPlan::default(),
+        });
+        Ok(word)
+    }
+
     fn materialize_standalone_process_substitution_word(
         &mut self,
         word: &mut String,
         files: &mut ProcessSubstitutionFiles,
+        external: bool,
         line: Option<usize>,
     ) -> Result<(), ExecuteError> {
         if let Some(source) = word
@@ -961,15 +998,7 @@ impl Executor {
             .strip_prefix(">(")
             .and_then(|word| word.strip_suffix(')'))
         {
-            let source = source.to_string();
-            let path = self.empty_process_substitution_temp()?;
-            *word = self.process_substitution_output_fd_word(&path);
-            files.outputs.push(OutputProcessSubstitution {
-                path,
-                source,
-                line,
-                spawn_plan: ProcsubSpawnPlan::default(),
-            });
+            *word = self.materialize_output_word(source.to_owned(), files, external, line)?;
         }
         Ok(())
     }
@@ -979,6 +1008,7 @@ impl Executor {
         word: &mut String,
         substitutions: Vec<crate::parser::ProcessSubstitution>,
         files: &mut ProcessSubstitutionFiles,
+        external: bool,
         line: Option<usize>,
     ) -> Result<(), ExecuteError> {
         // rubash#3353: the recorded `target` is the RAW span spelling.
@@ -1017,14 +1047,8 @@ impl Executor {
                 }
             };
             if substitution.output {
-                let path = self.empty_process_substitution_temp()?;
-                files.outputs.push(OutputProcessSubstitution {
-                    path: path.clone(),
-                    source: substitution.source,
-                    line,
-                    spawn_plan: ProcsubSpawnPlan::default(),
-                });
-                let display_path = self.process_substitution_output_fd_word(&path);
+                let display_path =
+                    self.materialize_output_word(substitution.source, files, external, line)?;
                 *word = word.replacen(&splice_target, &display_path, 1);
             } else {
                 // rubash#1952: stream first (see

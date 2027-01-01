@@ -53,7 +53,8 @@ impl Executor {
                 if let Some(pipe) = live_pipes.get_mut(&output.path) {
                     if let Some(read) = pipe.read.take() {
                         if let Ok(sink) = pipe.write.try_clone() {
-                            live.stdin = Some((read, sink));
+                            live.stdin = Some(read);
+                            live.feed_sink = Some(sink);
                         } else {
                             // The snapshot feed has nowhere to go; fall
                             // back to the snapshot-fed stdin pipe below
@@ -292,6 +293,27 @@ impl Executor {
             self.forget_procsub_stream(&output.path);
             let _ = fs::remove_file(output.path);
         }
+    }
+
+    #[cfg(unix)]
+    pub(super) fn spawn_output_procsub_reader(
+        &mut self,
+        source: &str,
+        line: Option<usize>,
+    ) -> Result<std::fs::File, ExecuteError> {
+        let (reader, writer) = std::io::pipe()?;
+        let live = ProcsubLiveStdio {
+            stdin: Some(crate::fd::handle_to_file(crate::fd::into_handle(reader))),
+            ..Default::default()
+        };
+        self.spawn_output_process_substitution_child(
+            source,
+            Vec::new(),
+            line,
+            &ProcsubSpawnPlan::default(),
+            live,
+        )?;
+        Ok(crate::fd::handle_to_file(crate::fd::into_handle(writer)))
     }
 
     fn execute_output_process_substitution(
