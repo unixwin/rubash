@@ -1413,7 +1413,7 @@ impl VarTable {
     /// Each table owns its cache. Clones start with identical contents
     /// and independently invalidate on trap mutations and retain.
     pub(crate) fn has_loop_blocking_trap(&self) -> bool {
-        use crate::builtins::trap::{TRAP_ORIG_IGNORES, TRAP_PREFIX, TRAP_RESET};
+        use crate::builtins::trap::{TRAP_BG_REARM, TRAP_ORIG_IGNORES, TRAP_PREFIX, TRAP_RESET};
         if let Some((generation, active)) = self.loop_trap_cache.get() {
             if generation == self.trap_generation {
                 return active;
@@ -1423,6 +1423,7 @@ impl VarTable {
         let active = self.iter().any(|(key, action)| {
             key.starts_with(TRAP_PREFIX)
                 && key.as_str() != TRAP_RESET
+                && key.as_str() != TRAP_BG_REARM
                 && key.as_str() != TRAP_ORIG_IGNORES
                 && key.as_str() != "__RUBASH_TRAP_EXIT"
                 && !action.is_empty()
@@ -1453,7 +1454,7 @@ impl VarTable {
     /// shell code). Finding out walks the whole table, so the answer is kept
     /// until a trap-family write bumps `trap_generation`.
     pub(crate) fn any_trap_action(&self) -> bool {
-        use crate::builtins::trap::{TRAP_ORIG_IGNORES, TRAP_PREFIX, TRAP_RESET};
+        use crate::builtins::trap::{TRAP_BG_REARM, TRAP_ORIG_IGNORES, TRAP_PREFIX, TRAP_RESET};
         let generation = self.trap_generation;
         match self.any_trap_action_cache.get() {
             Some((cached, any)) if cached == generation => any,
@@ -1461,6 +1462,7 @@ impl VarTable {
                 let any = self.values.iter().any(|(key, action)| {
                     key.starts_with(TRAP_PREFIX)
                         && key.as_str() != TRAP_RESET
+                        && key.as_str() != TRAP_BG_REARM
                         && key.as_str() != TRAP_ORIG_IGNORES
                         && !action.is_empty()
                 });
