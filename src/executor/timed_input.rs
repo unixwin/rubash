@@ -128,6 +128,29 @@ impl TimedInput {
         &self.arrivals
     }
 
+    /// rubash#5573: virtual GNU timing window for bytes the producer wrote
+    /// past `consumed_end`. Returns `Some((consumer_read_at, last_write_at))`
+    /// where `consumer_read_at` is the earliest virtual instant a consumer
+    /// that read `consumed_end` units could have exited (accounting for any
+    /// virtual waits already charged to earlier reads), and `last_write_at`
+    /// is the latest arrival instant of any write beyond `consumed_end`.
+    /// Returns `None` when nothing was written past `consumed_end`.
+    pub(crate) fn unread_write_window(&self, consumed_end: usize) -> Option<(Duration, Duration)> {
+        let mut last_write = None;
+        for &(cum, elapsed) in &self.arrivals {
+            if cum > consumed_end {
+                last_write = Some(last_write.map_or(elapsed, |prev: Duration| prev.max(elapsed)));
+            }
+        }
+        let last_write_at = last_write?;
+        let consumer_read_at = if consumed_end == 0 {
+            Duration::ZERO
+        } else {
+            self.arrival_of(consumed_end)
+        };
+        Some((consumer_read_at.max(self.skipped_wait), last_write_at))
+    }
+
     /// The same schedule re-expressed for a rewritten buffer
     /// (rubash#3293): the caller maps the arrival segments into the
     /// new buffer's coordinates and supplies its total length, while

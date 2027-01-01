@@ -1435,6 +1435,7 @@ impl Executor {
             // stage's reads can be judged against real arrival times.
             self.timed_stdin = input_timing.clone();
             let stage_timing = super::shell_options::begin_capture_timing();
+            let stage_started = std::time::Instant::now();
             // rubash#2895: a coproc (optionally time-wrapped) in last
             // position is set up in the current shell, not on the
             // stage clone (see execute_coproc_pipeline_tail).
@@ -1705,12 +1706,41 @@ impl Executor {
                                 .len()
                         })
                         .unwrap_or_else(|| consumed.min(written));
+                    // rubash#5573: timing-aware dead-pipe verdict. Even when the
+                    // unread payload stays under the 64 KiB pipe capacity, a
+                    // producer that writes after the consumer has already exited
+                    // (e.g. a delayed loop or slow bounded loop into `true`)
+                    // hits a closed pipe in GNU bash and dies by SIGPIPE (141)
+                    // unless SIGPIPE is ignored (`trap '' PIPE`).
+                    const DEAD_PIPE_TIMING_GRACE: std::time::Duration =
+                        std::time::Duration::from_millis(25);
+                    let sigpipe_ignored = crate::builtins::trap::get_trap_action(
+                        &self.shell_state.env_vars,
+                        "SIGPIPE",
+                    )
+                    .is_some_and(|action| action.is_empty());
+                    let timed_dead_pipe = !sigpipe_ignored
+                        && written > read
+                        && input_timing.as_ref().is_some_and(|timing| {
+                            let timing = timing.borrow();
+                            timing.matches_len(input.len())
+                                && timing.unread_write_window(consumed).is_some_and(
+                                    |(consumer_read_at, last_write_at)| {
+                                        let consumer_exit_at = consumer_read_at
+                                            .saturating_add(stage_started.elapsed());
+                                        last_write_at
+                                            > consumer_exit_at
+                                                .saturating_add(DEAD_PIPE_TIMING_GRACE)
+                                    },
+                                )
+                        });
                     if member_spawn_dead && written > 0 {
                         commands.get(stage_index - 1).is_some_and(|producer| {
                             !self.pipeline_producer_beats_dead_member(producer)
                         }) || written > read + PIPE_STAGE_CAPACITY
+                            || timed_dead_pipe
                     } else {
-                        written > read + PIPE_STAGE_CAPACITY
+                        written > read + PIPE_STAGE_CAPACITY || timed_dead_pipe
                     }
                 });
             input = next_input;
