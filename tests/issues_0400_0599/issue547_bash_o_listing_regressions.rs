@@ -1,8 +1,8 @@
 //! rubash#547: `bash -o` / `bash +o` with no option argument is the list
 //! form, not a usage error.
 //!
-//! GNU shell.c routes the argument-less `-o'/`+o' to the same listing
-//! `set -o` / `set +o` prints (options.c print_all_shell_options). WSL GNU
+//! GNU shell.c routes argument-less `-o` / `+o` through the same renderer
+//! as `set -o` / `set +o` (set.def list_minus_o_opts). WSL GNU
 //! 5.3.0(1) probes, 2026-10-12:
 //!   `bash -o`  -> the `name\tstate` table (allexport first), rc 0
 //!   `bash +o`  -> `set +o name` / `set -o name` recreate lines, rc 0
@@ -57,11 +57,14 @@ fn plus_o_without_argument_lists_the_recreate_commands() {
 
 #[test]
 fn dash_o_matches_set_dash_o_byte_for_byte() {
-    let (bash_o_stdout, _, _) = run(&["-o"]);
+    // CLI listings precede shell.c init_noninteractive, which disables
+    // Readline. Compare the renderers at the same editor setting. The
+    // default CLI mode is checked separately by invocation_t93 N21/N22.
+    let (bash_o_stdout, _, _) = run(&["--noediting", "-o"]);
     let (set_o_stdout, _, _) = run(&["-c", "set -o"]);
     assert_eq!(bash_o_stdout, set_o_stdout);
 
-    let (plus_o_stdout, _, _) = run(&["+o"]);
+    let (plus_o_stdout, _, _) = run(&["--noediting", "+o"]);
     let (set_plus_o_stdout, _, _) = run(&["-c", "set +o"]);
     assert_eq!(plus_o_stdout, set_plus_o_stdout);
 }
