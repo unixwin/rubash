@@ -306,6 +306,39 @@ impl Executor {
         self.clear_command_expansion_memos();
         let (stdio, consumed, mut captured_pipe_writer) =
             self.resolve_background_stdio(&background_command.command);
+        // GNU execute_cmd.c:4468 execute_simple_command forks even a null
+        // builtin, then :5461 execute_subshell_builtin_or_function runs it
+        // without exec. Keep a real, waitable child but avoid rebuilding a
+        // shell for builtins/colon.def:64,71. Leave monitored jobs and
+        // non-default stdio (including capture pipes) on the wrapper path.
+        #[cfg(unix)]
+        if !self.shell_state.env_vars.shell_option_enabled("monitor")
+            && matches!(
+                stdio,
+                [
+                    BackgroundStdio::Null,
+                    BackgroundStdio::Inherit,
+                    BackgroundStdio::Inherit
+                ]
+            )
+        {
+            if let Some(status) = self.bare_async_builtin_status(&background_command.command) {
+                crate::fault_injection::maybe_inject_spawn_error()?;
+                // SAFETY: only the existing async-signal-safe reset hook and
+                // _exit run after fork in the child. No I/O or Rust cleanup.
+                let pid = unsafe { libc::fork() };
+                if pid < 0 {
+                    return Err(std::io::Error::last_os_error().into());
+                }
+                if pid == 0 {
+                    let reset = crate::signals::child_pre_exec_reset_async();
+                    unsafe { libc::_exit(if reset.is_ok() { status } else { 126 }) }
+                }
+                let child = crate::fd::SpawnedChild::from_pid(pid as u32);
+                self.register_background_child(child, background_command, display_source, false);
+                return Ok(());
+            }
+        }
         // rubash#809: GNU executes a background SIMPLE command as fork+exec —
         // execute_connection '&' (execute_cmd.c:5562+) forks, and the async
         // child's execute_simple_command ends in shell_execve for an external,
@@ -1381,6 +1414,22 @@ impl Executor {
                 return Err(error.into());
             }
         };
+        self.register_background_child(
+            child,
+            background_command,
+            display_source,
+            captured_pipe_writer,
+        );
+        Ok(())
+    }
+
+    fn register_background_child(
+        &mut self,
+        child: crate::fd::SpawnedChild,
+        background_command: &BackgroundCommand,
+        display_source: String,
+        captured_pipe_writer: bool,
+    ) {
         let pid = child.id();
         // rubash#169: the child holds a capture write end — registering its
         // pid lets the reap path (wait/refresh) drain the shared pipe into
@@ -1392,7 +1441,7 @@ impl Executor {
         let job_control = self.shell_state.env_vars.shell_option_enabled("monitor");
         let job_id = self.shell_state.job_table.register_process_with_stages(
             pid,
-            display_source.clone(),
+            display_source,
             true,
             async_job_pgrp(pid, job_control),
             bash_job_stage_commands(&background_command.command),
@@ -1401,6 +1450,5 @@ impl Executor {
         self.shell_state.last_background_pid = Some(pid);
         self.notify_async_job_started(job_id, pid);
         self.exit_code = 0;
-        Ok(())
     }
 }

@@ -1621,6 +1621,36 @@ fn malformed_heredoc_reports_offending_source_line() {
     assert!(stderr.contains("`<<EOF; then <W'"));
 }
 
+#[cfg(unix)]
+#[test]
+fn background_constant_builtins_have_distinct_waitable_pids_and_respect_shadowing() {
+    let output = crate::rubash_command()
+        .arg("-c")
+        .arg(
+            r#"true & a=$!
+false & b=$!
+: & c=$!
+[[ $a -gt 0 && $b -gt 0 && $c -gt 0 && $a != "$b" && $a != "$c" && $b != "$c" ]] || exit 99
+wait "$c"; echo "colon=$?"
+wait "$a"; echo "true=$?"
+wait "$b"; echo "false=$?"
+true & true & true & wait
+echo "wait=$?"
+jobs -r
+true() { return 42; }
+true & p=$!; wait "$p"; echo "function=$?""#,
+        )
+        .output()
+        .expect("run background builtin probe");
+
+    assert!(output.status.success());
+    assert_eq!(
+        output.stdout,
+        b"colon=0\ntrue=0\nfalse=1\nwait=0\nfunction=42\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
 #[test]
 fn grouped_background_trap_receives_kill_from_parent() {
     let output = crate::rubash_command()

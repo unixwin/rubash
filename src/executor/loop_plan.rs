@@ -388,6 +388,30 @@ impl LastArgBuf {
 }
 
 impl Executor {
+    /// Reuse the plan's shape and live dispatch checks for a forked builtin.
+    /// Only a literal name with no operands can skip expansion entirely.
+    /// The child's local bookkeeping (e.g. binding `$_`) dies with it.
+    #[cfg(unix)]
+    pub(in crate::executor) fn bare_async_builtin_status(&self, cmd: &CommandNode) -> Option<i32> {
+        if cmd.words.len() != 1 || cmd.word_metadata.first()?.raw != cmd.words[0] {
+            return None;
+        }
+        let plan = classify_node(cmd)?;
+        if !self.plan_state_admits(std::slice::from_ref(&plan)) {
+            return None;
+        }
+        use crate::builtins::colon;
+        match plan {
+            PlanKind::BareColon => Some(colon::colon()),
+            PlanKind::Builtin { kind, .. } => Some(match kind {
+                BuiltinKind::Colon => colon::colon(),
+                BuiltinKind::True => colon::true_builtin(),
+                BuiltinKind::False => colon::false_builtin(),
+            }),
+            PlanKind::Assign => None,
+        }
+    }
+
     /// State admission (7.3): does the CURRENT shell state let the plan
     /// stand in for the walker for these command shapes? Re-run whenever the
     /// armed epoch moved. Every input read here has a bump site (see the
