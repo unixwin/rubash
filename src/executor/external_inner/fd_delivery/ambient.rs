@@ -51,10 +51,9 @@ impl Executor {
         if self.exec_walk_save_slots.contains(&fd) {
             return true;
         }
-        match &self.compound_binder_saves {
-            Some((_, _, saves)) => saves.iter().any(|(_, slot, _)| *slot == fd),
-            None => false,
-        }
+        self.compound_binder_saves
+            .iter()
+            .any(|frame| frame.saves.iter().any(|(_, slot, _)| *slot == fd))
     }
 
     #[cfg(unix)]
