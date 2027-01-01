@@ -83,7 +83,7 @@ impl Executor {
             return None;
         }
         if integer_only {
-            let rhs = Self::parse_plain_signed_decimal(value)?;
+            let rhs = self.eval_simple_integer_expr(value)?;
             let cur_num = match self.shell_state.env_vars.get(base) {
                 Some(cur)
                     if cur

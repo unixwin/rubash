@@ -87,7 +87,7 @@ impl Executor {
             let mut only_integer = non_export_attrs;
             only_integer.integer = false;
             if only_integer == VarAttrs::default() {
-                Self::eval_integer_literal(value)
+                self.eval_simple_integer_expr(value)
             } else {
                 None
             }
@@ -127,12 +127,9 @@ impl Executor {
         // For an integer-literal bind the stored form is the evaluated
         // canonical decimal, exactly what the generic tail stores; the
         // skip/store logic below then runs on that value unchanged.
-        let canonical_value;
+        let mut int_buf = [0u8; 24];
         let value = match integer_literal {
-            Some(evaluated) => {
-                canonical_value = evaluated.to_string();
-                canonical_value.as_str()
-            }
+            Some(evaluated) => Self::format_i64_stack(evaluated, &mut int_buf),
             None => value,
         };
         // Single lookup per store: check readonly, update in place only when
@@ -193,7 +190,7 @@ impl Executor {
             let mut only_integer = non_export_attrs;
             only_integer.integer = false;
             if only_integer == VarAttrs::default() {
-                Self::eval_integer_literal(value)
+                self.eval_simple_integer_expr(value)
             } else {
                 None
             }
@@ -231,6 +228,118 @@ impl Executor {
         match self.shell_state.variables.get(base) {
             Some(v) => !v.readonly && matches!(v.value, crate::shell::ShellValue::Scalar(_)),
             None => true,
+        }
+    }
+
+    #[inline]
+    fn format_i64_stack(value: i64, buf: &mut [u8; 24]) -> &str {
+        let mut cursor = std::io::Cursor::new(&mut buf[..]);
+        use std::io::Write as _;
+        let _ = write!(cursor, "{value}");
+        let len = cursor.position() as usize;
+        std::str::from_utf8(&buf[..len]).unwrap_or("0")
+    }
+
+    /// Zero-allocation fast path for simple `declare -i` RHS expressions:
+    /// a single numeric literal, a single plain scalar variable holding a
+    /// numeric literal (or empty/unset), or one binary `+`/`-`/`*`/`/`/`%`
+    /// operation over two such atoms with checked `i64` arithmetic. Any
+    /// overflow, division by zero, `set -u` unbound variable, nameref, array,
+    /// dynamic variable, or compound expression returns `None` so the generic
+    /// `evalexp` path handles it identically.
+    pub(super) fn eval_simple_integer_expr(&self, value: &str) -> Option<i64> {
+        if let Some(atom) = self.eval_simple_integer_atom(value) {
+            return Some(atom);
+        }
+        let trimmed = value.trim_matches(|c: char| c.is_ascii_whitespace());
+        let bytes = trimmed.as_bytes();
+        if bytes.len() < 3 {
+            return None;
+        }
+        let op_idx =
+            bytes.iter().enumerate().skip(1).find_map(|(idx, &b)| {
+                matches!(b, b'+' | b'-' | b'*' | b'/' | b'%').then_some(idx)
+            })?;
+        let op = bytes[op_idx];
+        let lhs = &trimmed[..op_idx];
+        let rhs = &trimmed[op_idx + 1..];
+        if rhs
+            .as_bytes()
+            .first()
+            .is_none_or(|b| matches!(b, b'+' | b'-' | b'*' | b'/' | b'%' | b'='))
+        {
+            return None;
+        }
+        let a = self.eval_simple_integer_atom(lhs)?;
+        let b = self.eval_simple_integer_atom(rhs)?;
+        match op {
+            b'+' => a.checked_add(b),
+            b'-' => a.checked_sub(b),
+            b'*' => a.checked_mul(b),
+            b'/' => {
+                if b == 0 {
+                    None
+                } else {
+                    a.checked_div(b)
+                }
+            }
+            b'%' => {
+                if b == 0 {
+                    None
+                } else {
+                    a.checked_rem(b)
+                }
+            }
+            _ => None,
+        }
+    }
+
+    fn eval_simple_integer_atom(&self, raw: &str) -> Option<i64> {
+        if let Some(n) = Self::eval_integer_literal(raw) {
+            return Some(n);
+        }
+        let token = raw.trim_matches(|c: char| c.is_ascii_whitespace());
+        if !is_shell_name(token)
+            || matches!(
+                token,
+                "SECONDS"
+                    | "RANDOM"
+                    | "SRANDOM"
+                    | "LINENO"
+                    | "BASHPID"
+                    | "BASH_SUBSHELL"
+                    | "EPOCHSECONDS"
+                    | "EPOCHREALTIME"
+            )
+        {
+            return None;
+        }
+        let env = &self.shell_state.env_vars;
+        let attrs = env.attr_of(token);
+        if attrs.nameref || attrs.array || attrs.assoc || attrs.declared_unset {
+            return None;
+        }
+        match env.get(token) {
+            Some(stored) => {
+                if stored.starts_with(STORAGE_WORD_PREFIX) {
+                    return None;
+                }
+                if stored
+                    .trim_matches(|c: char| c.is_ascii_whitespace())
+                    .is_empty()
+                {
+                    Some(0)
+                } else {
+                    Self::eval_integer_literal(stored)
+                }
+            }
+            None => {
+                if env.shell_option_enabled("nounset") {
+                    None
+                } else {
+                    Some(0)
+                }
+            }
         }
     }
 
