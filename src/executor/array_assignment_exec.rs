@@ -115,10 +115,9 @@ impl Executor {
     /// `b]=2`).
     ///
     /// Returns the word the array-element executor should see when the
-    /// expanded key would be unparseable: the key is the expanded subscript
-    /// (marker-encoded when it carries a delimiter) and the value the
-    /// assignment-RHS expansion of the raw value. `None` keeps the ordinary
-    /// whole-word expansion, whose split is reliable for every other key.
+    /// value needs assignment tilde expansion or the expanded key would
+    /// be unparseable. Indexed subscripts are evaluated at the store.
+    /// `None` keeps the ordinary whole-word expansion.
     pub(in crate::executor) fn prepare_array_element_assignment_word(
         &mut self,
         assignment: &crate::parser::ArrayElementAssignment,
@@ -130,6 +129,41 @@ impl Executor {
         let raw_subscript = assignment.subscript_metadata.raw.as_str();
         let associative = is_marked_var(&self.shell_state.env_vars, ASSOC_VARS, name)
             || self.is_assoc_parameter_array(name);
+        let dynamic = matches!(name, "BASH_ALIASES" | "BASH_CMDS" | "DIRSTACK");
+
+        // GNU subst.c:3524 do_assignment_internal splits off the RHS before
+        // assign_array_element. expand_string_assignment (4357) sets W_TILDEEXP
+        // even in POSIX mode. A whole-word walk sees the tilde in the middle
+        // of name[sub]=value and cannot apply that assignment rule.
+        let raw = assignment.raw_value.as_str();
+        if tilde_expand::assignment_value_needs_tilde_expansion(raw, true) {
+            // Recover the scalar assignment lexer's quote state when the
+            // element token lost it, e.g. a[0]='~':~user.
+            let cooked;
+            let rhs = if raw == assignment.value {
+                raw
+            } else {
+                (cooked, _) = crate::lexer::word_value_from_raw(
+                    &format!("{name}={raw}"),
+                    self.posix_mode_enabled(),
+                    false,
+                );
+                cooked.split_once('=')?.1
+            };
+            let value = self.expand_assignment_value_with_raw(name, rhs, Some(raw));
+            let key = if associative {
+                let key = self.expand_assignment_subscript_string(raw_subscript);
+                if dynamic {
+                    key
+                } else {
+                    super::arithmetic::encode_arithmetic_assoc_key(&key)
+                }
+            } else {
+                // The indexed store evaluates the arithmetic subscript once.
+                assignment.subscript.clone()
+            };
+            return Some(format!("{name}[{key}]{}{value}", assignment.operator));
+        }
         if !associative {
             return None;
         }
@@ -149,9 +183,7 @@ impl Executor {
             // word directly and skip the whole-word roundtrip entirely.
             // Otherwise fall through (None) to the ordinary path unchanged.
             // Dynamic arrays keep the readable subscript (see below).
-            if is_plain_literal_subscript(raw_subscript)
-                && !matches!(name, "BASH_ALIASES" | "BASH_CMDS" | "DIRSTACK")
-            {
+            if is_plain_literal_subscript(raw_subscript) && !dynamic {
                 if let Some(spliced) = self.fast_assignment_plain_splice(&assignment.value) {
                     return Some(format!(
                         "{name}[{}]{}{spliced}",
@@ -181,7 +213,7 @@ impl Executor {
         }
         // Dynamic arrays are consumed by name before the associative branch,
         // so their subscript must stay readable text.
-        if matches!(name, "BASH_ALIASES" | "BASH_CMDS" | "DIRSTACK") {
+        if dynamic {
             return None;
         }
         // GNU assign_array_element (arrayfunc.c:815-865): the value part of
