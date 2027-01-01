@@ -28,10 +28,13 @@ impl Executor {
         // pre-list table), captures the slots' pre-scope state,
         // and materializes; the sibling finds the saves already in
         // the table and claims nothing.
-        let saves_by_index = self.compound_binder_saves_for(cmd);
+        let saves_by_index = self.compound_binder_saves_for(cmd, false);
         let mut saved: Vec<SavedOutputFd> = Vec::new();
         for (_, slot, _) in &saves_by_index {
-            self.save_compound_output_fd(&mut saved, *slot)?;
+            if let Err(error) = self.save_compound_output_fd(&mut saved, *slot) {
+                self.restore_compound_output_redirects(saved);
+                return Err(error);
+            }
         }
         if let Err(error) = self.open_compound_output_redirects_in(
             cmd,
@@ -580,9 +583,9 @@ impl Executor {
         &mut self,
         saved: Vec<SavedOutputFd>,
     ) {
-        // rubash#3991 backstop, twin of the numbered restore: the
-        // shared save claim belongs to the bracket that just ended.
-        self.compound_binder_saves = None;
+        // rubash#3991 / rubash#5593: release this binder's half of
+        // the top save-claim frame, preserving enclosing frames.
+        self.release_compound_binder_saves(false);
         for saved in saved {
             match saved.entry {
                 Some(entry) => {

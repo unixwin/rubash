@@ -1501,7 +1501,7 @@ impl Executor {
             command_builtin_depth: 0,
             builtin_wrapper_depth: 0,
             compound_redirect_scope_depth: 0,
-            compound_binder_saves: None,
+            compound_binder_saves: Vec::new(),
             exec_walk_save_slots: Vec::new(),
             exec_scoped_redirect_walk_depth: 0,
             standard_path_scope: None,

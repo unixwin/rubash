@@ -807,15 +807,16 @@ impl Executor {
                     // through the list's undo saves at its own entry's
                     // turn (see procsub_producer_stdio_disposition in
                     // trap_exec.rs).
-                    let binder_saves: Vec<(usize, u32, u32)> = match &self.compound_binder_saves {
-                        Some((ptr, len, saves))
-                            if (*ptr, *len)
-                                == (cmd.redirects.as_ptr() as usize, cmd.redirects.len()) =>
-                        {
-                            saves.clone()
-                        }
-                        _ => Vec::new(),
-                    };
+                    let binder_saves: Vec<(usize, u32, u32)> =
+                        match self.compound_binder_saves.last() {
+                            Some(frame)
+                                if (frame.ptr, frame.len)
+                                    == (cmd.redirects.as_ptr() as usize, cmd.redirects.len()) =>
+                            {
+                                frame.saves.clone()
+                            }
+                            _ => Vec::new(),
+                        };
                     // rubash#4189: the spawn entry's turn is the
                     // position of the redirect_in entry in the ordered
                     // list — the mirror is a clone of that entry, so
@@ -1208,10 +1209,13 @@ impl Executor {
         // output binder through compound_binder_saves_for: only
         // the first binder on this list claims (against the
         // pre-list table) and captures.
-        let saves_by_index = self.compound_binder_saves_for(cmd);
+        let saves_by_index = self.compound_binder_saves_for(cmd, true);
         let mut saved: Vec<SavedNumberedFd> = Vec::new();
         for (_, slot, _) in &saves_by_index {
-            self.save_compound_numbered_input_fd(&mut saved, *slot)?;
+            if let Err(error) = self.save_compound_numbered_input_fd(&mut saved, *slot) {
+                self.restore_compound_numbered_input_redirects(saved);
+                return Err(error);
+            }
         }
         if let Err(error) = self.open_compound_numbered_input_redirects_in(
             cmd,
@@ -1642,10 +1646,9 @@ impl Executor {
         &mut self,
         saved: Vec<SavedNumberedFd>,
     ) {
-        // rubash#3991 backstop: the shared save claim belongs to
-        // the binder bracket that just ended; no later list may
-        // observe it.
-        self.compound_binder_saves = None;
+        // rubash#3991 / rubash#5593: release this binder's half of
+        // the top save-claim frame, preserving enclosing frames.
+        self.release_compound_binder_saves(true);
         for saved in saved {
             match saved.entry {
                 Some(entry) => {
@@ -1713,16 +1716,50 @@ impl Executor {
     /// land on different slots (the two binders run in either
     /// order: a function call binds outputs and inputs through
     /// separate wrappers).
-    fn compound_binder_saves_for(&mut self, cmd: &CommandNode) -> Vec<(usize, u32, u32)> {
+    fn compound_binder_saves_for(
+        &mut self,
+        cmd: &CommandNode,
+        is_numbered: bool,
+    ) -> Vec<(usize, u32, u32)> {
         let identity = (cmd.redirects.as_ptr() as usize, cmd.redirects.len());
-        if let Some((ptr, len, _)) = &self.compound_binder_saves {
-            if (*ptr, *len) == identity {
+        if let Some(top) = self.compound_binder_saves.last_mut() {
+            let slot_already_open = if is_numbered {
+                top.numbered_open
+            } else {
+                top.output_open
+            };
+            if (top.ptr, top.len) == identity && !slot_already_open {
+                if is_numbered {
+                    top.numbered_open = true;
+                } else {
+                    top.output_open = true;
+                }
                 return Vec::new();
             }
         }
         let saves = self.compound_list_saves_by_index(cmd);
-        self.compound_binder_saves = Some((identity.0, identity.1, saves.clone()));
+        self.compound_binder_saves
+            .push(crate::executor::CompoundBinderSaveFrame {
+                ptr: identity.0,
+                len: identity.1,
+                saves: saves.clone(),
+                numbered_open: is_numbered,
+                output_open: !is_numbered,
+            });
         saves
+    }
+
+    pub(in crate::executor) fn release_compound_binder_saves(&mut self, is_numbered: bool) {
+        if let Some(top) = self.compound_binder_saves.last_mut() {
+            if is_numbered {
+                top.numbered_open = false;
+            } else {
+                top.output_open = false;
+            }
+            if !top.numbered_open && !top.output_open {
+                self.compound_binder_saves.pop();
+            }
+        }
     }
 
     /// rubash#4189: the entry-time spawn plan for a `<(...)`

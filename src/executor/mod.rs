@@ -790,6 +790,15 @@ pub(crate) enum RedirectProbeVerdict {
     ProbedOther,
 }
 
+#[derive(Clone, Debug)]
+pub(in crate::executor) struct CompoundBinderSaveFrame {
+    pub(in crate::executor) ptr: usize,
+    pub(in crate::executor) len: usize,
+    pub(in crate::executor) saves: Vec<(usize, u32, u32)>,
+    pub(in crate::executor) numbered_open: bool,
+    pub(in crate::executor) output_open: bool,
+}
+
 /// Command executor
 #[derive(Debug)]
 pub struct Executor {
@@ -1218,9 +1227,10 @@ pub struct Executor {
     /// holding the first binder's saves and land on a different
     /// slot). Both binder restores clear the field. None outside
     /// that bracket.
-    // nested aggregate named by its use sites; an alias would only restate it
-    #[allow(clippy::type_complexity)]
-    compound_binder_saves: Option<(usize, usize, Vec<(usize, u32, u32)>)>,
+    /// Active stack of compound binder undo-save frames (rubash#5593:
+    /// nested compounds such as a loop inside a redirected `{ ...; }`
+    /// must not overwrite or clear the enclosing compound's save slots).
+    compound_binder_saves: Vec<CompoundBinderSaveFrame>,
     /// rubash#3998 (rework): the fd slots the CURRENT exec walk
     /// (execute_stdio_only_exec_redirect) has materialized as undo
     /// saves into the fd table. A walk save is walk-local currency

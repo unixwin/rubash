@@ -30,7 +30,13 @@ impl Executor {
             );
         }
         let saved_numbered = self.open_compound_numbered_input_redirects(cmd)?;
-        let saved_output = self.open_compound_output_redirects(cmd)?;
+        let saved_output = match self.open_compound_output_redirects(cmd) {
+            Ok(saved) => saved,
+            Err(error) => {
+                self.restore_compound_numbered_input_redirects(saved_numbered);
+                return Err(error);
+            }
+        };
         // rubash#1867: the numbered heredoc/herestring entries stage
         // through the same wrap as every other compound — a definition
         // carrying `3<<<word` binds the text for the body's duration.

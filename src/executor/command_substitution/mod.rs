@@ -1767,7 +1767,7 @@ impl Executor {
             command_builtin_depth: self.command_builtin_depth,
             builtin_wrapper_depth: self.builtin_wrapper_depth,
             compound_redirect_scope_depth: self.compound_redirect_scope_depth,
-            compound_binder_saves: None,
+            compound_binder_saves: Vec::new(),
             exec_walk_save_slots: Vec::new(),
             exec_scoped_redirect_walk_depth: self.exec_scoped_redirect_walk_depth,
             standard_path_scope: self.standard_path_scope.clone(),

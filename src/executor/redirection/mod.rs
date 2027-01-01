@@ -1306,7 +1306,7 @@ impl Executor {
             return Ok(());
         }
         let _leaked_redirect_state = self.open_compound_output_redirects(&prefix_cmd)?;
-        self.compound_binder_saves = None;
+        self.release_compound_binder_saves(false);
         Ok(())
     }
 
