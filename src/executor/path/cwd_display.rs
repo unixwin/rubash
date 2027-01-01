@@ -1,4 +1,5 @@
 use super::*;
+use std::path::Component;
 
 /// Windows extended-length ("verbatim") prefixes are an artifact of
 /// `std::fs::canonicalize` (`\\?\C:\…`, `\\?\UNC\server\share\…`).
@@ -108,6 +109,27 @@ pub(crate) fn probe_directory_for_chdir(path: &Path) -> io::Result<PathBuf> {
 
 /// The probe's adjudication, split from the canonicalize call so a
 /// test can force canonicalize's verdict (rubash#5637).
+///
+/// A canonicalize FAILURE is not a chdir verdict. GNU's
+/// change_to_directory (builtins/cd.def) canonicalizes with
+/// sh_canonpath — bash's own per-component stat walk — and even when
+/// that fails it chdirs the non-canonical form ("if canonicalization
+/// failed, use the non-canonical form"): the chdir itself
+/// adjudicates. This port's canonicalize is realpath(3), whose
+/// failure modes are the FILESYSTEM's, not the kernel's: on iSH's
+/// fakefs (Alpine/musl on iOS) realpath returns ENOENT for existing
+/// directories under the mapped /workspace and /tmp trees while
+/// stat/mkdir/chdir on the same paths succeed, so treating
+/// realpath's error as the verdict refused every cd into them
+/// (rubash#5637). The Err arm therefore adjudicates the path the
+/// way the kernel would — stat for the traversal and the directory
+/// check, access(2) X_OK for the search half — and only that
+/// verdict stands. On a conforming filesystem the two arms agree
+/// (realpath fails only where the traversal fails too), so the
+/// fallback is reachable exactly where realpath disagrees with the
+/// kernel. The #3788 guarantee is preserved in both arms: the
+/// search-permission check runs on whichever spelling adjudicates,
+/// so success still means the directory can actually be entered.
 fn probe_directory_verdict(
     path: &Path,
     canon: io::Result<PathBuf>,
@@ -127,10 +149,54 @@ fn probe_directory_verdict(
 }
 
 /// rubash#5637: the adjudication for a target whose canonicalize
-/// failed. For now realpath's error stands as the verdict — the
-/// defect the pins below are written against.
-fn probe_directory_verbatim(_path: &Path, error: io::Error) -> io::Result<PathBuf> {
-    Err(error)
+/// failed — stat + access(2) on the path as given (the callers pass
+/// absolute spellings: cd joins the operand onto the session cwd,
+/// pushd/popd join stack words the same way). Success yields the
+/// textually normalized absolute spelling: no physical form exists
+/// to report on a filesystem whose realpath is broken, and GNU's
+/// canon-failed chdir binds the position getcwd reports, which on
+/// such a filesystem is that same textual path. Failure reports
+/// the traversal's own error — the errno chdir would have raised.
+fn probe_directory_verbatim(path: &Path, _canon_error: io::Error) -> io::Result<PathBuf> {
+    let meta = std::fs::metadata(path)?;
+    if !meta.is_dir() {
+        return Err(not_a_directory_error());
+    }
+    if !directory_has_search_permission(path) {
+        return Err(search_denied_error());
+    }
+    Ok(textually_absolute(path))
+}
+
+/// Textual absolutization for the rubash#5637 fallback: join a
+/// relative spelling onto the process cwd (the base canonicalize
+/// itself would have used), then fold `.`/`..` components
+/// textually — sh_canonpath's half of GNU's algorithm, the only
+/// normalization available where realpath cannot run.
+fn textually_absolute(path: &Path) -> PathBuf {
+    let joined;
+    let absolute = if path.is_absolute() {
+        path
+    } else {
+        joined = std::env::current_dir()
+            .unwrap_or_else(|_| PathBuf::from("/"))
+            .join(path);
+        &joined
+    };
+    let mut out = PathBuf::new();
+    for component in absolute.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other),
+        }
+    }
+    if out.as_os_str().is_empty() {
+        out.push(Path::new("/"));
+    }
+    out
 }
 
 /// The canonical PWD display form: always the POSIX `/<drive>/…` spelling
