@@ -77,6 +77,51 @@ impl Executor {
         cmd: &CommandNode,
     ) -> Result<i32, ExecuteError> {
         let args = &cmd.words[1..];
+        // Fast lane for pure listing forms (`shopt`, `shopt -p`, `shopt -s`,
+        // `shopt -u`, `shopt -sp`/`-ps`, `shopt -up`/`-pu`): no option
+        // mutation, no stderr interleaving, so skip OrderedOutputLog,
+        // BuiltinOpt, prolog staging, and post-mutation hooks.
+        let fast_listing = match args {
+            [] => Some((None, false)),
+            [a] => match a.as_str() {
+                "-p" => Some((None, true)),
+                "-s" => Some((Some(true), false)),
+                "-u" => Some((Some(false), false)),
+                "-sp" | "-ps" => Some((Some(true), true)),
+                "-up" | "-pu" => Some((Some(false), true)),
+                "-q" => {
+                    self.latch_extdebug_bash_argv();
+                    self.latch_extdebug_bash_argv();
+                    self.write_buffered_builtin_output(cmd, &[], &[])?;
+                    return Ok(0);
+                }
+                _ => None,
+            },
+            _ => None,
+        };
+        if let Some((filter_enabled, reusable)) = fast_listing {
+            let mut stdout = Vec::with_capacity(2048);
+            match filter_enabled {
+                None => {
+                    crate::builtins::shopt::print_shopt_listing(
+                        &self.shell_state.env_vars,
+                        reusable,
+                        &mut stdout,
+                    )?;
+                }
+                Some(enabled) => {
+                    crate::builtins::shopt::print_shopt_listing_by_state(
+                        &self.shell_state.env_vars,
+                        enabled,
+                        reusable,
+                        &mut stdout,
+                    )?;
+                }
+            }
+            self.latch_extdebug_bash_argv();
+            self.write_buffered_builtin_output(cmd, &stdout, &[])?;
+            return Ok(0);
+        }
         if args.len() == 2 && is_fast_shopt_option(&args[1]) {
             match args[0].as_str() {
                 "-q" => {
@@ -84,6 +129,7 @@ impl Executor {
                         &self.shell_state.env_vars,
                         &args[1],
                     ));
+                    self.latch_extdebug_bash_argv();
                     self.write_buffered_builtin_output(cmd, &[], &[])?;
                     return Ok(status);
                 }
@@ -174,9 +220,7 @@ impl Executor {
         // pure `set_option` (which has no executor state): by the time
         // a script runs `shopt`, the positional window is settled,
         // which is what makes the latched frame correct.
-        if crate::builtins::shopt::option_enabled(&self.shell_state.env_vars, "extdebug") {
-            self.init_bash_argv();
-        }
+        self.latch_extdebug_bash_argv();
         self.sync_shopt_rebound_var();
         self.write_buffered_builtin_output_chunks(cmd, &log)?;
         Ok(status)
@@ -190,6 +234,12 @@ impl Executor {
     /// while `declare -p` showed 44). Re-sync the rebound name after every
     /// shopt invocation (the unset_arrays dual-store precedent); a missing
     /// typed cell needs nothing (expansion falls back to the mirror).
+    fn latch_extdebug_bash_argv(&mut self) {
+        if crate::builtins::shopt::option_enabled(&self.shell_state.env_vars, "extdebug") {
+            self.init_bash_argv();
+        }
+    }
+
     pub(in crate::executor) fn sync_shopt_rebound_var(&mut self) {
         if self.shell_state.variables.get("BASH_COMPAT").is_none() {
             return;
