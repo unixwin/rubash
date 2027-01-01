@@ -5,6 +5,7 @@ use std::process::Command;
 fn clean_output(script: &str) -> String {
     let output = Command::new(env!("CARGO_BIN_EXE_rubash"))
         .args(["--noprofile", "--norc", "-c", script])
+        .env_remove("BASH_ENV")
         .env("RUBASH_5189_SENTINEL", "must-not-leak")
         .output()
         .unwrap();
@@ -81,6 +82,30 @@ fn native_children_get_system_directories_without_other_exports() {
     }
 }
 
+// Inspect the process environment before a command processor can populate
+// its own variables (in particular ComSpec).
+#[test]
+#[ignore = "subprocess probe for clean_native_environment_excludes_shell_exports"]
+fn issue5189_probe_exports() {
+    for key in ["APPDATA", "USERPROFILE", "HOME", "ComSpec", "BASH_ENV"] {
+        assert!(std::env::var_os(key).is_none(), "leaked {key}");
+    }
+    println!("clean probe passed");
+}
+
+#[test]
+fn clean_native_environment_excludes_shell_exports() {
+    let probe = std::env::current_exe().unwrap();
+    for prefix in ["exec -c", "env -i"] {
+        let output = clean_output(&format!(
+            "export APPDATA=x USERPROFILE=x HOME=x ComSpec=x BASH_ENV=x; \
+             {prefix} '{}' --ignored --nocapture issue5189_probe_exports",
+            probe.display()
+        ));
+        assert!(output.contains("clean probe passed"), "{prefix}: {output}");
+    }
+}
+
 #[cfg(windows)]
 #[test]
 fn explicit_native_assignment_survives_default_insertion() {
@@ -103,4 +128,14 @@ fn explicit_native_assignment_survives_default_insertion() {
             ))),
         "{output}"
     );
+}
+
+#[cfg(windows)]
+#[test]
+fn clean_powershell_starts_and_reads_system_root() {
+    let root = std::env::var("SystemRoot").unwrap();
+    let output = clean_output(&format!(
+        r"env -i '{root}\System32\WindowsPowerShell\v1.0\powershell.exe' -NoProfile -NonInteractive -Command 'Write-Output $env:SystemRoot'"
+    ));
+    assert!(output.trim().eq_ignore_ascii_case(&root), "{output}");
 }

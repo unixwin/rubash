@@ -240,6 +240,18 @@ impl Executor {
             &env_vars,
             !config.ignore_environment,
         );
+        // WinuxCmd identity needs the shell's installation context even
+        // under env -i. Never export that context into the clean child.
+        #[cfg(windows)]
+        if config.ignore_environment
+            && crate::executor::path::clean_windows_env::child_needs_windows_system_directories(
+                &process,
+                used_shell,
+                &self.shell_state.env_vars,
+            )
+        {
+            crate::executor::path::clean_windows_env::apply_system_directories(&mut process);
+        }
         if let Some(chdir) = &config.chdir {
             let directory = shell_path_to_windows(chdir, &env_map);
             if !directory.is_dir() {

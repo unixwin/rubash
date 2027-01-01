@@ -46,14 +46,15 @@ pub(in crate::builtins::exec) fn external_exec_process(
     // the execve filename below — take the same com2 string: the target
     // word rebound by full_pathname (exec.def:172).
     let exec_filename = full_pathname(&exec_target_word(command_name, program, env_vars), cwd);
-    let mut process = if let Some((command, _)) = crate::executor::path::shebang_interpreter_command(
-        program,
-        &exec_filename,
-        operands,
-        env_vars,
-    ) {
+    let (mut process, used_shell) = if let Some(command) =
+        crate::executor::path::shebang_interpreter_command(
+            program,
+            &exec_filename,
+            operands,
+            env_vars,
+        ) {
         command
-    } else if let Some((command, _)) =
+    } else if let Some(command) =
         crate::executor::path::shell_wrapped_command(program, &exec_filename, operands, env_vars)
     {
         command
@@ -68,7 +69,7 @@ pub(in crate::builtins::exec) fn external_exec_process(
         // the session-anchored program, whose cwd join keeps a `./`
         // the GNU rebinding strips — so a `#!` script run through
         // `exec` sees the full_pathname string as its $0.
-        let (command, _) = crate::executor::path::external_command_for_named_program_with_exec_name(
+        crate::executor::path::external_command_for_named_program_with_exec_name(
             program,
             Some(command_name),
             operands,
@@ -77,8 +78,7 @@ pub(in crate::builtins::exec) fn external_exec_process(
                 .get("BASH_ARGV0")
                 .is_some_and(|value| !value.is_empty()),
             Some(&exec_filename),
-        );
-        command
+        )
     };
 
     // GNU shell_execve hands argv0 to execve verbatim (rubash#1132).
@@ -130,8 +130,14 @@ pub(in crate::builtins::exec) fn external_exec_process(
         crate::executor::ChildCwdStamp::Unstamped => {}
     }
     process.env_clear();
+    #[cfg(not(windows))]
+    let _ = used_shell;
     #[cfg(windows)]
-    if clean_env && crate::executor::path::external_child_uses_native_env(program, env_vars) {
+    if clean_env
+        && crate::executor::path::clean_windows_env::child_needs_windows_system_directories(
+            &process, used_shell, env_vars,
+        )
+    {
         crate::executor::path::clean_windows_env::apply_system_directories(&mut process);
     }
     if !clean_env {
@@ -401,6 +407,52 @@ mod tests {
             false,
         );
         assert!(!collected_envs(&clean).contains_key("FOO"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn issue5189_clean_bridges_and_native_shebang_get_only_system_directories() {
+        let mut vars = crate::shell::var_table::VarTable::default();
+        for name in ["APPDATA", "USERPROFILE", "HOME", "ComSpec", "BASH_ENV"] {
+            vars.insert(name.into(), "must-not-leak".into());
+            vars.mark_name(crate::executor::types::EXPORTED_VARS, name);
+        }
+        let clean = |program: &Path| {
+            external_exec_process(
+                program,
+                program.to_str().unwrap(),
+                &[],
+                &vars,
+                true,
+                None,
+                Path::new("."),
+                crate::executor::ChildCwdStamp::Unstamped,
+                false,
+            )
+        };
+        let check_roots = |cmd: &Command| {
+            let env = collected_envs(cmd);
+            assert_eq!(env.len(), 2, "{cmd:?}");
+            for key in ["SystemRoot", "WINDIR"] {
+                assert!(
+                    env.get(key).is_some_and(|value| !value.is_empty()),
+                    "{cmd:?}"
+                );
+            }
+        };
+        for bridge in ["ssh.exe", "scp.exe", "sftp.exe", "wsl.exe"] {
+            check_roots(&clean(Path::new(bridge)));
+        }
+        assert!(collected_envs(&clean(Path::new("winuxcmd.exe"))).is_empty());
+
+        // Exercise the actual rewrite without requiring Python on the host.
+        let root = std::env::var("SystemRoot").unwrap().replace('\\', "/");
+        let script = std::env::temp_dir().join(format!("rubash-5189-{}.test", std::process::id()));
+        std::fs::write(&script, format!("#!{root}/System32/cmd.exe\n")).unwrap();
+        let cmd = clean(&script);
+        std::fs::remove_file(script).unwrap();
+        assert!(Path::new(cmd.get_program()).ends_with("cmd.exe"), "{cmd:?}");
+        check_roots(&cmd);
     }
 
     #[cfg(windows)]
