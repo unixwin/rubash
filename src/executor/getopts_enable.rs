@@ -85,8 +85,7 @@ impl Executor {
             .shell_state
             .env_vars
             .get("__RUBASH_GETOPTS_OFFSET")
-            .and_then(|value| value.parse::<usize>().ok())
-            .filter(|value| *value > 0)
+            .and_then(|value| parse_positive_usize(value))
             .unwrap_or(1);
         let mut offset = prev_offset;
 
@@ -319,7 +318,7 @@ impl Executor {
         if starts_upper && variable == "OPTIND" {
             return self.getopts_bind_optind_name(value, stderr);
         }
-        if self.getopts_apply_bind("getopts", variable, value, stderr) {
+        if self.getopts_apply_bind_with_attrs("getopts", variable, value, attrs, stderr) {
             0
         } else {
             2
@@ -373,17 +372,18 @@ impl Executor {
     /// `getopts: `?': not a valid identifier`, nameref11.sub:31).
     /// Stage-2 ④ Phase 4 (A3-R1): this replaces the deleted
     /// buffer_assignment_diagnostics mechanism.
-    fn getopts_apply_bind<W>(
+    fn getopts_apply_bind_with_attrs<W>(
         &mut self,
         command: &str,
         variable: &str,
         value: &str,
+        attrs: crate::shell::var_table::VarAttrs,
         stderr: &mut W,
     ) -> bool
     where
         W: Write,
     {
-        if self.try_getopts_bind_plain_scalar(variable, value) {
+        if self.try_getopts_bind_plain_scalar_with_attrs(variable, value, attrs) {
             return true;
         }
         let row = crate::executor::builtin_table::builtin_table_row(command)
@@ -400,7 +400,12 @@ impl Executor {
     /// or `set -a` allexport). Anything carrying attributes, uppercase
     /// special-variable hooks, or compound markers falls back to
     /// `apply_shell_assignment_command`.
-    fn try_getopts_bind_plain_scalar(&mut self, variable: &str, value: &str) -> bool {
+    fn try_getopts_bind_plain_scalar_with_attrs(
+        &mut self,
+        variable: &str,
+        value: &str,
+        attrs: crate::shell::var_table::VarAttrs,
+    ) -> bool {
         if self.shell_state.env_vars.shell_option_enabled("allexport") {
             return false;
         }
@@ -416,7 +421,6 @@ impl Executor {
         {
             return false;
         }
-        let attrs = self.shell_state.env_vars.attr_of(variable);
         if attrs.readonly
             || attrs.nameref
             || attrs.integer
@@ -430,27 +434,29 @@ impl Executor {
         {
             return false;
         }
-        if self
-            .shell_state
-            .env_vars
-            .get(variable)
-            .is_some_and(|existing| is_array_storage(existing))
-        {
-            return false;
-        }
-        if attrs.declared_unset {
-            unmark_env_name(
-                &mut self.shell_state.env_vars,
-                DECLARED_UNSET_VARS,
-                variable,
-            );
-        }
         if let Some(slot) = self.shell_state.env_vars.get_mut(variable) {
+            if is_array_storage(slot) {
+                return false;
+            }
             if slot != value {
                 slot.clear();
                 slot.push_str(value);
             }
+            if attrs.declared_unset {
+                unmark_env_name(
+                    &mut self.shell_state.env_vars,
+                    DECLARED_UNSET_VARS,
+                    variable,
+                );
+            }
         } else {
+            if attrs.declared_unset {
+                unmark_env_name(
+                    &mut self.shell_state.env_vars,
+                    DECLARED_UNSET_VARS,
+                    variable,
+                );
+            }
             self.shell_state
                 .env_vars
                 .insert(variable.to_string(), value.to_string());
@@ -482,11 +488,12 @@ impl Executor {
     where
         W: Write,
     {
-        if is_marked_var(&self.shell_state.env_vars, READONLY_VARS, "OPTARG") {
+        let attrs = self.shell_state.env_vars.attr_of("OPTARG");
+        if attrs.readonly {
             let _ = writeln!(stderr, "{}OPTARG: readonly variable", self.error_prefix());
             return;
         }
-        self.getopts_apply_bind("getopts", "OPTARG", value, stderr);
+        self.getopts_apply_bind_with_attrs("getopts", "OPTARG", value, attrs, stderr);
     }
 
     /// The NULL-valued half of getopts.def:301's unconditional
@@ -517,7 +524,7 @@ impl Executor {
                 return;
             }
             if has_env {
-                self.remove_env("OPTARG");
+                self.shell_state.env_vars.remove("OPTARG");
             }
             if has_var {
                 self.shell_state.variables.remove("OPTARG");
@@ -545,9 +552,7 @@ impl Executor {
     /// `typeset -n OPTARG=...` succeeds, and a nameref OPTARG is unset
     /// itself instead of following to its target.
     fn getopts_unbind_optarg(&mut self) {
-        if self.shell_state.env_vars.contains_key("OPTARG") {
-            self.remove_env("OPTARG");
-        }
+        self.shell_state.env_vars.remove("OPTARG");
         if self.shell_state.variables.get("OPTARG").is_some() {
             self.shell_state.variables.remove("OPTARG");
         }
@@ -635,13 +640,12 @@ impl Executor {
     /// so the advancing value rides in a shadow key instead
     /// (rubash#1268).
     fn getopts_start_optind(&self) -> usize {
-        if is_marked_var(&self.shell_state.env_vars, READONLY_VARS, "OPTIND") {
+        if self.shell_state.env_vars.attr_of("OPTIND").readonly {
             if let Some(shadow) = self
                 .shell_state
                 .env_vars
                 .get("__RUBASH_GETOPTS_OPTIND")
-                .and_then(|value| value.parse::<usize>().ok())
-                .filter(|value| *value > 0)
+                .and_then(|value| parse_positive_usize(value))
             {
                 return shadow;
             }
@@ -649,8 +653,7 @@ impl Executor {
         self.shell_state
             .env_vars
             .get("OPTIND")
-            .and_then(|value| value.parse::<usize>().ok())
-            .filter(|value| *value > 0)
+            .and_then(|value| parse_positive_usize(value))
             .unwrap_or(1)
     }
 
@@ -663,7 +666,7 @@ impl Executor {
         // `OPTIND: readonly variable`, keeps its value, and the internal
         // counter still advances (rubash#1268) — the shadow key carries
         // it to the next call (see getopts_start_optind).
-        if is_marked_var(&self.shell_state.env_vars, READONLY_VARS, "OPTIND") {
+        if self.shell_state.env_vars.attr_of("OPTIND").readonly {
             let _ = writeln!(stderr, "{}OPTIND: readonly variable", self.error_prefix());
             self.shell_state
                 .env_vars
@@ -687,7 +690,6 @@ impl Executor {
     }
 
     fn write_optind_value_str(&mut self, value: &str) {
-        set_session_env("OPTIND", value);
         if let Some(slot) = self.shell_state.env_vars.get_mut("OPTIND") {
             if slot != value {
                 slot.clear();
@@ -742,6 +744,19 @@ impl Executor {
         self.write_buffered_builtin_output(cmd, &stdout, &stderr)?;
         Ok(status)
     }
+}
+
+#[inline]
+fn parse_positive_usize(s: &str) -> Option<usize> {
+    let bytes = s.as_bytes();
+    if bytes.is_empty() {
+        return None;
+    }
+    if bytes.len() == 1 {
+        let d = bytes[0].wrapping_sub(b'0');
+        return (1..=9).contains(&d).then_some(usize::from(d));
+    }
+    s.parse::<usize>().ok().filter(|&v| v > 0)
 }
 
 #[inline]
