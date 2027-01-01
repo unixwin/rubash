@@ -15,6 +15,11 @@ impl Executor {
         cmd: &CommandNode,
         body: impl FnOnce(&mut Executor) -> Result<T, ExecuteError>,
     ) -> Result<T, ExecuteError> {
+        // redir.c:963-1010 do_redirection_internal: {var} entries need
+        // the compound walk's ordered allocation and varredir_close undo.
+        if crate::executor::redirection::command_has_dynamic_fd_var_redirects(cmd) {
+            return self.with_command_input_redirects_scoped(cmd, FdVarMode::FunctionBody, body);
+        }
         // Same preflight-first discipline as with_command_input_redirects:
         // the walk is pure, and the abandonment it triggers must not race
         // half-applied binds.

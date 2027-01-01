@@ -104,6 +104,17 @@ impl Executor {
                     .collect()
             })
             .unwrap_or_default();
+        // execute_cmd.c:683,1761: a parenthesized body binds its list
+        // inside the subshell. Let that scope own the dynamic descriptors.
+        let subshell_bindings = definition_redirects.as_ref().is_some_and(|definition| {
+            crate::executor::redirection::command_has_dynamic_fd_var_redirects(definition)
+                && self
+                    .shell_state
+                    .function_def_infos
+                    .get(name)
+                    .and_then(|info| info.body_kind)
+                    == Some(crate::parser::FunctionBodyKind::Subshell)
+        });
         let mut call_opened = Vec::new();
         let mut definition_opened = Vec::new();
         let redirected_body = if body_needs_redirects {
@@ -124,6 +135,17 @@ impl Executor {
             if let Some(definition_redirects) = &definition_redirects {
                 definition_opened =
                     self.apply_function_call_redirects(&mut commands, definition_redirects, &[])?;
+            }
+            if subshell_bindings {
+                // parse_parenthesized_function_body normally marks the
+                // outer subshell on the first and last commands. The
+                // explicit subshell scope below replaces those markers.
+                if let Some(first) = commands.first_mut() {
+                    first.subshell = false;
+                }
+                if let Some(last) = commands.last_mut() {
+                    last.subshell_end = false;
+                }
             }
             Some(Ast { commands })
         } else {
@@ -579,10 +601,17 @@ impl Executor {
         };
         let definition_body_redirects = definition_redirects.as_ref().map(|definition| {
             let mut selected = CommandNode::new();
+            if subshell_bindings {
+                selected.line = body
+                    .commands
+                    .first()
+                    .and_then(|first| first.subshell_end_line);
+            }
             for (position, redirect) in definition.redirects.iter().enumerate() {
-                if redirect.fd_var.is_none()
-                    && (is_output_leg(redirect) || redirect.fd.is_some_and(|fd| fd > 2))
-                {
+                // parse.y:1064 function_body stores {var} redirects too.
+                // Bind them once here, inside the invocation's scope
+                // (execute_cmd.c:5395,854), never on individual leaves.
+                if is_output_leg(redirect) || redirect.is_list_only_redirect() {
                     // The bind walk numbers the selected list.
                     if let Some(opened) = definition_opened
                         .iter_mut()
@@ -700,7 +729,14 @@ impl Executor {
                         match &definition_body_redirects {
                             Some(definition) => {
                                 executor.park_function_redirects(definition_opened);
-                                executor.with_numbered_fd_bindings(definition, body_run)
+                                if subshell_bindings {
+                                    executor.execute_subshell_body_with_redirects(
+                                        definition,
+                                        &body_ast.commands,
+                                    )
+                                } else {
+                                    executor.with_numbered_fd_bindings(definition, body_run)
+                                }
                             }
                             None => body_run(executor),
                         }

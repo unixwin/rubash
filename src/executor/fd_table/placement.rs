@@ -318,7 +318,8 @@ impl FdTable {
     /// add_undo_redirect for the dup case); the dup2 clears CLOEXEC
     /// and the table's discipline is restored after.
     ///
-    /// The table arms stay the caller's clones: a kernel-backed source
+    /// Except for pipe ends (see below), the table arms stay the
+    /// caller's clones: a kernel-backed source
     /// (File/Coproc) keeps sharing the source's Rc (the dup shares one
     /// open file description; the Rc share models that exactly), and a
     /// symbolic stdio source keeps its MARKER arm - the fd-fact marks
@@ -408,7 +409,20 @@ impl FdTable {
         unsafe {
             libc::fcntl(to, libc::F_SETFD, libc::FD_CLOEXEC);
         }
-        (read, write, true)
+        // GNU redir.c:1193,1267: a placed pipe end must own its dup2
+        // number. Sharing only the source Rc would leave that number
+        // open after the logical close, suppressing EOF or SIGPIPE.
+        match (&read, &write) {
+            (None, Some(FdWriteEndpoint::File(file))) if crate::fd::is_pipe_handle(to) => {
+                let placed = Self::landed_file(target, file.path.clone());
+                (None, Some(FdWriteEndpoint::File(placed)), true)
+            }
+            (Some(FdReadEndpoint::File(file)), None) if crate::fd::is_pipe_handle(to) => {
+                let placed = Self::landed_file(target, file.path.clone());
+                (Some(FdReadEndpoint::File(placed)), None, true)
+            }
+            _ => (read, write, true),
+        }
     }
 
     /// rubash#3938 face C: land a restored scope-snapshot entry back

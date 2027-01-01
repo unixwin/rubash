@@ -4,6 +4,17 @@ mod fd_walk;
 
 use super::*;
 
+/// How the owner of a {var} redirect applies and undoes the entry.
+#[derive(Clone, Copy)]
+pub(in crate::executor) enum FdVarMode {
+    /// Simple commands defer closes until their dispatch.
+    Simple { auto_close: bool },
+    /// exec and compound scopes perform closes in their own table.
+    Immediate,
+    /// A stored body also needs live consumers in the invocation's scope.
+    FunctionBody,
+}
+
 pub(super) enum ShellWriterKind<'a> {
     ProcessSubstitution,
     Pipeline(Option<&'a CommandNode>),
@@ -6936,8 +6947,7 @@ impl Executor {
                     Some(error) => Err(error),
                     None => self.execute_dynamic_fd_var_redirect(
                         redirect,
-                        false,
-                        false,
+                        FdVarMode::Immediate,
                         &occupied_slots,
                         &std::collections::HashSet::new(),
                         0,
@@ -8603,7 +8613,7 @@ impl Executor {
         }
     }
 
-    fn close_persistent_fd(&mut self, fd: u32) -> Result<(), ExecuteError> {
+    pub(in crate::executor) fn close_persistent_fd(&mut self, fd: u32) -> Result<(), ExecuteError> {
         // rubash#3930 (round 5): capture the adopted copy's fstat
         // identity BEFORE the entry is removed — the entry holds
         // the Rc, so the copy's handle is live here. Only when the
@@ -9442,8 +9452,7 @@ impl Executor {
             } else {
                 self.execute_dynamic_fd_var_redirect(
                     redirect,
-                    auto_close,
-                    true,
+                    FdVarMode::Simple { auto_close },
                     &occupied_slots,
                     &list_closed,
                     position,
@@ -10257,8 +10266,7 @@ impl Executor {
         name: &str,
         source_fd: u32,
         move_source: bool,
-        auto_close: bool,
-        defer_closes: bool,
+        mode: FdVarMode,
         occupied_slots: &std::collections::HashSet<u32>,
         list_closed: &std::collections::HashSet<u32>,
         position: usize,
@@ -10271,15 +10279,14 @@ impl Executor {
                 replay.fd_var = Some(name.to_string());
                 self.execute_dynamic_fd_var_redirect(
                     &replay,
-                    auto_close,
-                    defer_closes,
+                    mode,
                     occupied_slots,
                     list_closed,
                     position,
                     walk,
                 )?;
                 if move_source {
-                    if defer_closes {
+                    if matches!(mode, FdVarMode::Simple { .. }) {
                         self.fd_var_pending_closes.push((position, source_fd));
                     } else {
                         self.close_persistent_fd(source_fd)?;
@@ -10295,8 +10302,7 @@ impl Executor {
     pub(in crate::executor) fn execute_dynamic_fd_var_redirect(
         &mut self,
         redirect: &Redirect,
-        auto_close: bool,
-        // rubash#2272: when true (the simple-command funnel), the
+        // rubash#2272: in the simple-command funnel, the
         // closes a `{var}` entry asks for — close-form targets and
         // move-form dup sources — are only RECORDED in
         // fd_var_pending_closes, not performed in this table: GNU
@@ -10304,10 +10310,10 @@ impl Executor {
         // commands), and performing them here destroyed the parent's
         // bindings and made the ordered redirect preflight reject
         // the very dup the applier had just serviced. The exec face
-        // and the compound scope path pass false: exec's closes are
+        // and compound scopes close immediately: exec's closes are
         // persistent by definition, and the scope restores its own
         // snapshots.
-        defer_closes: bool,
+        mode: FdVarMode,
         // rubash#2282: the descriptor slots the ordered walk has
         // already bound, counted as occupied by every allocation
         // below (see apply_dynamic_fd_var_redirects).
@@ -10340,6 +10346,8 @@ impl Executor {
         let Some(name) = redirect.fd_var.as_deref() else {
             return Ok(false);
         };
+        let defer_closes = matches!(mode, FdVarMode::Simple { .. });
+        let auto_close = matches!(mode, FdVarMode::Simple { auto_close: true });
         let target = self.expand_redirect_target(redirect);
         // rubash#4300: an arithmetic error inside this word was already
         // reported at expansion time; GNU redir.c stops the walk at
@@ -10428,7 +10436,7 @@ impl Executor {
                     ))));
                 }
                 // rubash#2272: on the funnel path the close is only
-                // recorded (see the defer_closes parameter) — GNU
+                // recorded (see the simple-command mode) — GNU
                 // closes the descriptor in the command's own context,
                 // and the parent's binding must survive the command.
                 if defer_closes {
@@ -10463,8 +10471,7 @@ impl Executor {
                         name,
                         source_fd,
                         move_source,
-                        auto_close,
-                        defer_closes,
+                        mode,
                         occupied_slots,
                         list_closed,
                         position,
@@ -10525,8 +10532,7 @@ impl Executor {
                         name,
                         source_fd,
                         move_source,
-                        auto_close,
-                        defer_closes,
+                        mode,
                         occupied_slots,
                         list_closed,
                         position,
@@ -10662,8 +10668,7 @@ impl Executor {
                                 replay.fd_var = Some(name.to_string());
                                 return self.execute_dynamic_fd_var_redirect(
                                     &replay,
-                                    auto_close,
-                                    defer_closes,
+                                    mode,
                                     occupied_slots,
                                     list_closed,
                                     position,
@@ -10789,7 +10794,21 @@ impl Executor {
                     // literal filename (subst.c:11365-11372).
                     .filter(|_| super::external_setup::redirect_target_span_is_recorded(redirect))
                 {
-                    if self.open_persistent_output_process_substitution(fd, &target)? {
+                    // subst.c:6362 process_substitute forks before the body.
+                    // A deferred consumer would see the caller's arguments
+                    // after return and could not read until the fd closes.
+                    let opened = if matches!(mode, FdVarMode::FunctionBody) {
+                        let writer = self.spawn_live_output_process_substitution(
+                            source,
+                            self.ambient_line.get(),
+                            &Default::default(),
+                        )?;
+                        self.set_fd_output_file_from_file(fd, target.clone(), true, writer.into())?;
+                        true
+                    } else {
+                        self.open_persistent_output_process_substitution(fd, &target)?
+                    };
+                    if opened {
                         if !self.set_dynamic_fd_variable(name, fd) {
                             self.close_persistent_fd(fd)?;
                             return Err(ExecuteError::IoError(std::io::Error::other(format!(
@@ -10799,7 +10818,6 @@ impl Executor {
                         close_after_success(self, fd)?;
                         return Ok(true);
                     }
-                    let _ = source;
                 }
                 // rubash#3828: the probe's open IS the entry's one
                 // open — adopt its File as the bind (see the fixed-fd
@@ -11097,7 +11115,7 @@ impl Executor {
     /// rubash#2272: record the descriptor a `{var}<&-` / `{var}>&-`
     /// entry closes — the number the var currently holds — in
     /// fd_var_pending_closes instead of closing it in this table
-    /// (see the defer_closes parameter of
+    /// (see the simple-command mode of
     /// execute_dynamic_fd_var_redirect). rubash#2281: the record
     /// carries the entry's position in the redirects list.
     fn record_fd_var_pending_close(&mut self, name: &str, position: usize) {

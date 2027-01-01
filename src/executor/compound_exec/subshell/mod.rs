@@ -73,6 +73,14 @@ impl Executor {
         cmd: &CommandNode,
         subshell_command: &SubshellCommand,
     ) -> Result<(), ExecuteError> {
+        self.execute_subshell_body_with_redirects(cmd, &subshell_command.body)
+    }
+
+    pub(in crate::executor) fn execute_subshell_body_with_redirects(
+        &mut self,
+        cmd: &CommandNode,
+        body: &[CommandNode],
+    ) -> Result<(), ExecuteError> {
         // GNU execute_cmd.c:1576 execute_in_subshell: the forked child's
         // mutable state is a whole-copy of the parent's. The in-place body
         // gets the same boundary from a ShellState clone — assignments,
@@ -178,11 +186,9 @@ impl Executor {
         // execute_cmd.c:1799-1806: a single-simple-command body runs in
         // this subshell process under CMD_NO_FORK; a multi-command body
         // forks its members, whose notices name their own text.
-        self.shell_state.subshell_body_no_fork.set(
-            crate::executor::command_text::subshell_body_runs_in_parens_process(
-                &subshell_command.body,
-            ),
-        );
+        self.shell_state
+            .subshell_body_no_fork
+            .set(crate::executor::command_text::subshell_body_runs_in_parens_process(body));
         // rubash#1115: the forked child reseeds RANDOM
         // (variables.c:1418-1423 get_random_number); saved_state keeps
         // the parent's sequence for the wholesale restore.
@@ -290,7 +296,6 @@ impl Executor {
                 return Err(error);
             }
         }
-        let body: &[CommandNode] = &subshell_command.body;
         // rubash#720 form 1: GNU execute_cmd.c:1799-1806 (execute_in_subshell)
         // marks a user subshell's WHOLE body CMD_NO_FORK when it is a single
         // simple or subshell command; execute_cmd.c:662-663 runs a subshell

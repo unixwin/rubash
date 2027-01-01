@@ -313,7 +313,7 @@ impl Executor {
         // 6421 restore_original_signals, :6628 exit).
         self.spawn_output_process_substitution_child(
             &output.source,
-            input,
+            spawn_child::ConsumerInput::Snapshot(input),
             output.line,
             &output.spawn_plan,
             live,

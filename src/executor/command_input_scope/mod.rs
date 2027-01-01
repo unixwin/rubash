@@ -10,6 +10,7 @@ pub(in crate::executor) use fd_guards::{
 pub(in crate::executor) use heredoc::prepare_unquoted_heredoc_expansion;
 use heredoc::*;
 
+use super::trap_exec::FdVarMode;
 use super::*;
 use crate::executor::fd_table::FdEntry;
 use crate::executor::markers::STORAGE_WORD_PREFIX;
@@ -32,10 +33,11 @@ impl Executor {
         // at reader depth, evalerror_exec_depth == 1). Flag the body's
         // first dispatch so only pre-body failures mark.
         let body_dispatched = std::cell::Cell::new(false);
-        let result = self.with_command_input_redirects_scoped(cmd, |executor| {
-            body_dispatched.set(true);
-            execute(executor)
-        });
+        let result =
+            self.with_command_input_redirects_scoped(cmd, FdVarMode::Immediate, |executor| {
+                body_dispatched.set(true);
+                execute(executor)
+            });
         // rubash#2659: a failure to apply a statement compound's OWN
         // redirection list is GNU's do_redirections failure for the
         // compound itself (execute_cmd.c:854-883) — an ordinary command
@@ -67,6 +69,7 @@ impl Executor {
     fn with_command_input_redirects_scoped<T: Default>(
         &mut self,
         cmd: &CommandNode,
+        mode: FdVarMode,
         execute: impl FnOnce(&mut Executor) -> Result<T, ExecuteError>,
     ) -> Result<T, ExecuteError> {
         // GNU redir.c do_redirection_internal (redir.c:767-955) applies a
@@ -103,6 +106,11 @@ impl Executor {
         // per-kind saved sets are its equivalent, so every exit from
         // this function — body completion, dup-preflight abandonment,
         // a mid-list apply or open failure — replays them all.
+        // redir.c:978,1383 add_undo_close_redirect saves the number at
+        // bind time. A function can change both the option and the variable.
+        let function_autoclose = matches!(mode, FdVarMode::FunctionBody).then(|| {
+            crate::builtins::shopt::option_enabled(&self.shell_state.env_vars, "varredir_close")
+        });
         let mut bound_dynamic_fds: Vec<(String, u32)> = Vec::new();
         let mut saved_dynamic_closes: Vec<SavedDynamicClose> = Vec::new();
         // rubash#2615: the undo saves this list's fixed entries earn
@@ -189,8 +197,7 @@ impl Executor {
                 let value_before = prior_value;
                 match self.execute_dynamic_fd_var_redirect(
                     redirect,
-                    false,
-                    false,
+                    mode,
                     &occupied_slots,
                     &std::collections::HashSet::new(),
                     0,
@@ -349,7 +356,11 @@ impl Executor {
         if bracket_active {
             self.compound_redirect_scope_depth += 1;
         }
-        let result = self.with_command_input_redirects_inner(cmd, execute);
+        // The function dispatcher already owns fd 0 and FUNCTION_STDIN.
+        let result = match mode {
+            FdVarMode::FunctionBody => self.with_loop_fd_heredocs(cmd, execute),
+            _ => self.with_command_input_redirects_inner(cmd, execute),
+        };
         if bracket_active {
             self.compound_redirect_scope_depth -= 1;
         }
@@ -379,7 +390,16 @@ impl Executor {
         // twins 1091/1153), so with varredir_close OFF the scope's
         // `{var}` bindings persist past the compound command, like a
         // plain command's; only the option's ON arm closes them here.
-        if crate::builtins::shopt::option_enabled(&self.shell_state.env_vars, "varredir_close") {
+        if let Some(autoclose) = function_autoclose {
+            if autoclose {
+                for (_, fd) in bound_dynamic_fds.into_iter().rev() {
+                    self.close_persistent_fd(fd)?;
+                }
+            }
+        } else if crate::builtins::shopt::option_enabled(
+            &self.shell_state.env_vars,
+            "varredir_close",
+        ) {
             for (name, fd) in &bound_dynamic_fds {
                 self.close_bound_dynamic_fd(name, *fd)?;
             }
