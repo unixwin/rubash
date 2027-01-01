@@ -200,7 +200,7 @@ pub(super) fn eval_integer_value(
 /// decode to user-visible text before display quoting; the $'...' arm
 /// decodes raw-byte markers internally already.
 fn display_text(value: &str) -> String {
-    crate::locale::decode_to_visible_text(value)
+    crate::locale::decode_listing_value(value)
 }
 
 pub(super) fn quote_declare_value(value: &str) -> String {

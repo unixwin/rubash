@@ -265,7 +265,7 @@ pub(super) fn quote_listing_value(value: &str) -> String {
     if crate::executor::substitution_metadata::has_raw_byte_marker_pair(value) {
         return crate::executor::ansic_quote(value);
     }
-    let visible = crate::locale::decode_to_visible_text(value);
+    let visible = crate::locale::decode_listing_value(value);
     // rubash#3921: re-spell as transport text before the byte-view
     // quoters (see builtins/declare/storage.rs quote_declare_value)
     // — a lone U+E000 in the visible text is user data and must not

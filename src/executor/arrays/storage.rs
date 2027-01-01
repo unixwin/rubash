@@ -1436,7 +1436,7 @@ pub(crate) fn ansic_shouldquote(value: &str) -> bool {
             // strtrans.c:351-354; under a non-UTF-8 locale (LC_ALL=C)
             // every high-bit byte is non-printing and forces quoting
             // (rubash#1464).
-            Some(ch) if utf8 && is_printable_wide(ch) => index += ch.len_utf8(),
+            Some(ch) if utf8 && crate::locale::is_glibc_print(ch) => index += ch.len_utf8(),
             _ => return true,
         }
     }
@@ -1523,7 +1523,7 @@ fn ansic_quote_impl(value: &str, octal_escape_zone: bool) -> String {
                 // byte at a time (rubash#1464).
                 Some(ch)
                     if utf8
-                        && is_printable_wide(ch)
+                        && crate::locale::is_glibc_print(ch)
                         && !(octal_escape_zone
                             && crate::executor::markers::is_marker_zone_char(ch)) =>
                 {
@@ -1555,18 +1555,6 @@ fn push_octal_escape(out: &mut String, byte: u8) {
 /// strtrans.c ISPRINT for single-byte characters.
 fn is_print_byte(byte: u8) -> bool {
     (0x20..=0x7e).contains(&byte)
-}
-
-/// strtrans.c iswprint under a UTF-8 locale (ansic_wshouldquote's
-/// mbstowcs + iswprint walk, strtrans.c:312-336): glibc's print class is
-/// the complement of its cntrl table — category Cc plus the
-/// line/paragraph separators U+2028/U+2029 are non-printing
-/// (locale.rs is_glibc_cntrl, the model printf's ansic_char_printable
-/// verified against the glibc oracle for rubash#3942), while Cf format
-/// characters (U+200B, U+00AD, U+FEFF) print. Rust's is_control() alone
-/// misses the two separators (rubash#3946).
-fn is_printable_wide(ch: char) -> bool {
-    !crate::locale::is_glibc_cntrl(ch)
 }
 
 /// Decode one UTF-8 character at the slice start; None for an invalid or

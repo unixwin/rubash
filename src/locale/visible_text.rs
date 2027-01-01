@@ -65,6 +65,17 @@
 /// pattern byte-chars 0x01-0x0C (same bug class as the retired E10A
 /// FAILED_SUBSCRIPT_SENTINEL split).
 pub fn decode_to_visible_text(text: &str) -> String {
+    decode_visible(text, true)
+}
+
+/// GNU setattr.def:528 show_var_attributes quotes a stored value cell.
+/// Pattern matching's byte characters never enter that cell. A literal
+/// U+E1xx (e.g. from consecutive octal escapes) is data here.
+pub(crate) fn decode_listing_value(text: &str) -> String {
+    decode_visible(text, false)
+}
+
+fn decode_visible(text: &str, decode_pattern_bytes: bool) -> String {
     use crate::executor::conditional::pattern::BYTE_CHAR_BASE;
     use crate::executor::embedded_mutations::{COMPOUND_EXPANSION_WS_TAG, QUOTED_NULL_MARKER};
     use crate::executor::substitution_metadata::{
@@ -177,7 +188,9 @@ pub fn decode_to_visible_text(text: &str) -> String {
             | DATA_ESCAPED_DQUOTE => out.push('"'),
             crate::executor::markers::DATA_BACKTICK | DATA_BACKTICK => out.push('`'),
             crate::executor::markers::DATA_DOLLAR => out.push('$'),
-            c if (BYTE_CHAR_BASE..BYTE_CHAR_BASE + 0x100).contains(&(c as u32)) => {
+            c if decode_pattern_bytes
+                && (BYTE_CHAR_BASE..BYTE_CHAR_BASE + 0x100).contains(&(c as u32)) =>
+            {
                 if let Some(decoded) = char::from_u32(c as u32 - BYTE_CHAR_BASE) {
                     out.push(decoded);
                 }

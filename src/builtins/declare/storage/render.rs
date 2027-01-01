@@ -258,7 +258,7 @@ impl Locale {
         }
         !wide
             || (*self.0.get_or_insert_with(crate::locale::is_utf8)
-                && !text.chars().any(crate::locale::is_glibc_cntrl))
+                && text.chars().all(crate::locale::is_glibc_print))
     }
 }
 

@@ -598,6 +598,16 @@ pub(crate) fn is_glibc_cntrl(ch: char) -> bool {
     ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}')
 }
 
+/// UTF-8 iswprint for GNU strtrans.c:275,328. Unassigned code points
+/// (including noncharacters) are neither controls nor printable in glibc.
+/// Use the Unicode category table already in regex, keeping format and
+/// private-use characters printable.
+pub(crate) fn is_glibc_print(ch: char) -> bool {
+    static UNASSIGNED: std::sync::LazyLock<regex::Regex> =
+        std::sync::LazyLock::new(|| regex::Regex::new(r"\p{Cn}").unwrap());
+    !is_glibc_cntrl(ch) && (ch.is_ascii() || !UNASSIGNED.is_match(ch.encode_utf8(&mut [0; 4])))
+}
+
 /// POSIX character-class membership under a UTF-8 locale, following
 /// glibc's C.UTF-8 tables — GNU resolves classes through
 /// wctype/iswctype (lib/glob/smatch.c for the pattern matcher, the
@@ -1382,6 +1392,7 @@ pub fn init_locale() {
 }
 
 mod visible_text;
+pub(crate) use visible_text::decode_listing_value;
 pub use visible_text::decode_to_visible_text;
 
 #[cfg(test)]
