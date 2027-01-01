@@ -18,9 +18,13 @@ impl Executor {
         // for that unchanged case; attributes and the EXPORTED_VARS
         // rewrite keep their existing (no-op-gated) logic untouched.
         if self.shell_state.env_vars.get("_").map(String::as_str) != Some(value) {
-            self.shell_state
-                .env_vars
-                .insert("_".to_string(), value.to_string());
+            if let Some(slot) = self.shell_state.env_vars.get_mut("_") {
+                value.clone_into(slot);
+            } else {
+                self.shell_state
+                    .env_vars
+                    .insert("_".to_string(), value.to_string());
+            }
         }
         // perf17: GNU's attribute clear is a flag-bit test
         // (variables.h:124-133 att_exported, VUNSETATTR at
@@ -77,7 +81,10 @@ impl Executor {
         });
         if rebind {
             if let Some(old) = self.shell_state.variables.get_mut("_") {
-                old.value = crate::shell::ShellValue::Scalar(value.to_string());
+                match &mut old.value {
+                    crate::shell::ShellValue::Scalar(slot) => value.clone_into(slot),
+                    other => *other = crate::shell::ShellValue::Scalar(value.to_string()),
+                }
             }
         }
     }

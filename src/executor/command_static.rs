@@ -56,6 +56,7 @@ fn short_path_builtin(word: &str) -> bool {
             | "printf"
             | "getopts"
             | "shopt"
+            | "help"
             | "hash"
             | "alias"
             | "unalias"
@@ -90,6 +91,7 @@ fn output_only_builtin(word: &str) -> bool {
             | "shopt"
             | "alias"
             | "unalias"
+            | "help"
             | "hash"
     )
 }
@@ -637,6 +639,9 @@ mod tests {
             ("echo a >>/dev/null", true),
             ("declare x=1 2>/dev/null", true),
             ("true >/dev/null 2>&1", true),
+            ("help echo >/dev/null 2>&1", true),
+            ("help -s local >>/dev/null", true),
+            ("help echo 2>&1 >/dev/null", false),
             ("echo a 2>&1 >/dev/null", false),
             ("echo a >$f", false),
             ("echo a >/dev/n*", false),

@@ -4,6 +4,7 @@
 //! `builtins/declare.def`. The executor's legacy environment map remains an
 //! adapter while callers migrate to this owner.
 
+use rustc_hash::FxHashMap;
 #[cfg(debug_assertions)]
 use std::collections::HashSet;
 use std::collections::{BTreeMap, HashMap};
@@ -49,7 +50,7 @@ struct StoreLayer {
     cells: std::collections::HashMap<String, Option<Rc<Variable>>>,
     /// Debug builds also keep the whole map and check the journal against it.
     #[cfg(debug_assertions)]
-    shadow: Rc<BTreeMap<String, Rc<Variable>>>,
+    shadow: Rc<FxHashMap<String, Rc<Variable>>>,
 }
 
 #[derive(Debug, Default, Clone)]
@@ -74,7 +75,7 @@ pub struct VariableStore {
     /// of a name that is not bound) deliberately do NOT unshare: a miss
     /// leaves a child sharing its parent's map, the same discipline as
     /// `FunctionTable::remove`.
-    variables: Rc<BTreeMap<String, Rc<Variable>>>,
+    variables: Rc<FxHashMap<String, Rc<Variable>>>,
     /// rubash#1956: registry of names that may currently hold a
     /// structured cell, feeding the debug-only command-boundary
     /// verifier's candidate set. Over-approximation is the safe side
@@ -118,7 +119,7 @@ impl VariableStore {
     }
 
     /// The map, about to change `name`: the one funnel every write uses.
-    fn map_mut(&mut self, name: &str) -> &mut BTreeMap<String, Rc<Variable>> {
+    fn map_mut(&mut self, name: &str) -> &mut FxHashMap<String, Rc<Variable>> {
         if let Some(layer) = self.journal.last_mut() {
             if !layer.cells.contains_key(name) {
                 layer
@@ -217,13 +218,13 @@ impl VariableStore {
             ShellValue::IndexedArray(_) | ShellValue::AssociativeArray(_)
         );
         match self.map_mut(&name).entry(name.clone()) {
-            std::collections::btree_map::Entry::Occupied(mut occupied) => {
+            std::collections::hash_map::Entry::Occupied(mut occupied) => {
                 // In-place cell replace on the (overwhelmingly common)
                 // unique-store path: no new allocation, and a shared cell
                 // unshares to exactly one cloned `Variable`.
                 *Rc::make_mut(occupied.get_mut()) = variable;
             }
-            std::collections::btree_map::Entry::Vacant(vacant) => {
+            std::collections::hash_map::Entry::Vacant(vacant) => {
                 vacant.insert(Rc::new(variable));
             }
         }
@@ -660,8 +661,12 @@ impl VariableStore {
     }
 
     pub fn iter(&self) -> impl Iterator<Item = (&String, &Variable)> {
-        self.variables
-            .iter()
+        // Keep the public name order, but pay for ordering only on enumeration.
+        // Local bindings and frame restores probe this map several times per name.
+        let mut entries: Vec<_> = self.variables.iter().collect();
+        entries.sort_unstable_by(|a, b| a.0.cmp(b.0));
+        entries
+            .into_iter()
             .map(|(name, variable)| (name, &**variable))
     }
 
@@ -678,7 +683,7 @@ impl VariableStore {
     /// [`VariableStore::from_var_table`] so seeded names keep their
     /// unexported provenance (rubash#3108).
     pub fn from_environment<S: BuildHasher>(environment: &HashMap<String, String, S>) -> Self {
-        let mut variables = BTreeMap::new();
+        let mut variables = FxHashMap::default();
         for (name, value) in environment {
             // GNU variables.c:511-526 (initialize_shell_variables): only
             // valid identifiers are bound as shell variables; entries with
@@ -722,9 +727,7 @@ impl VariableStore {
     /// binding source (rubash#3108; binding the whole seeded table
     /// exported made every seed name snapshot as exported).
     pub fn from_var_table(table: &crate::shell::var_table::VarTable) -> Self {
-        // Collected, not inserted one by one: the map is then built in one
-        // pass over the sorted names.
-        let variables: BTreeMap<_, _> = table
+        let variables: FxHashMap<_, _> = table
             .iter()
             // Same identifier gate as from_environment
             // (variables.c:511-526): invalid names never become shell
@@ -785,6 +788,20 @@ fn is_valid_identifier(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn variable_iteration_keeps_name_order_across_frame_restore() {
+        let mut store = VariableStore::default();
+        for name in ["z", "a", "B", "aa"] {
+            store.set_scalar(name, name).unwrap();
+        }
+        let saved = store.open_boundary();
+        store.remove("a");
+        store.set_scalar("temp", "local").unwrap();
+        store.roll_back(saved.boundary_mark().unwrap());
+        let names: Vec<_> = store.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(names, ["B", "a", "aa", "z"]);
+    }
 
     #[test]
     fn sparse_and_associative_values_are_typed() {

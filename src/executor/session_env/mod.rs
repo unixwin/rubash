@@ -63,7 +63,7 @@ pub(crate) struct SessionEnvOverlay {
     /// This lineage's own writes over `inherited`: name -> `Some(value)`
     /// (set) or `None` (removed) — the former G-03 journal, now the
     /// storage itself rather than a record of process-env writes.
-    writes: HashMap<String, Option<String>>,
+    writes: rustc_hash::FxHashMap<String, Option<String>>,
     /// Windows only: ASCII-upper-cased name -> the spelling its write is
     /// stored under in `writes`. Environment names are case-insensitive
     /// there (`std::env::var("Path")` and `("PATH")` read one variable),
@@ -106,13 +106,16 @@ impl SessionEnvOverlay {
             }
             self.folded.insert(upper, name.to_string());
         }
-        match self.writes.get_mut(name) {
-            Some(slot) => {
-                if slot.as_deref() != value {
-                    *slot = value.map(str::to_string);
+        match (self.writes.get_mut(name), value) {
+            // Function calls alternate caller and body line stamps. Reuse
+            // the slot when a binding changes without being removed.
+            (Some(Some(current)), Some(next)) => {
+                if current != next {
+                    next.clone_into(current);
                 }
             }
-            None => {
+            (Some(slot), value) => *slot = value.map(str::to_string),
+            (None, value) => {
                 self.writes
                     .insert(name.to_string(), value.map(str::to_string));
             }

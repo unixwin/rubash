@@ -152,7 +152,9 @@ impl Executor {
             // map-equality gate left the view stale (alias/declare
             // diagnostics reported an earlier line).
             if self.line_session_env_value.get() != Some(line) {
-                self.record_session_env("__RUBASH_CURRENT_LINE", Some(&line.to_string()));
+                // set_current_line_value has already rendered this exact stamp.
+                let rendered = &self.shell_state.env_vars["__RUBASH_CURRENT_LINE"];
+                self.record_session_env("__RUBASH_CURRENT_LINE", Some(rendered));
                 self.line_session_env_value.set(Some(line));
             }
             // The FILE half of the same frame stamp (rubash#3035):
