@@ -385,3 +385,26 @@ fn trap_listing_uses_platform_order_and_refreshes_membership() {
     assert!(all.contains("trap -- - 32\ntrap -- - 33\n"));
     assert!(all.ends_with("trap -- - DEBUG\ntrap -- 'report' ERR\ntrap -- - RETURN\n"));
 }
+
+#[test]
+fn numeric_reset_decodes_operands_using_selected_platform() {
+    let mut vars = VarTable::default();
+    set_trap(&mut vars, "SIGSYS", "keep_sys");
+    set_trap(&mut vars, "SIGUSR2", "drop_usr2");
+    set_trap(&mut vars, "SIGINT", "drop_int");
+
+    let args = vec!["31".to_string(), "INT".to_string()];
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let status =
+        execute_with_io_for_platform(&args, &mut vars, &mut out, &mut err, Platform::MacOs)
+            .unwrap();
+    assert_eq!(status, 0);
+    assert!(err.is_empty(), "stderr: {}", String::from_utf8_lossy(&err));
+    let mut listed = Vec::new();
+    print_traps(&vars, None, Platform::MacOs, &mut listed, false, true).unwrap();
+    assert_eq!(
+        String::from_utf8(listed).unwrap(),
+        "trap -- 'keep_sys' SIGSYS\n"
+    );
+}
