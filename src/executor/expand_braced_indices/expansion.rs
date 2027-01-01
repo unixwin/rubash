@@ -367,11 +367,15 @@ impl Executor {
                         .map(|element| parameter_char_length(element).to_string())
                         .unwrap_or_else(|| "0".to_string());
                 }
-                self.write_diagnostic_fd2(
-                    format!("{}[{}]: bad array subscript\n", self.error_prefix(), index).as_bytes(),
-                );
-                self.shell_state.arithmetic_nonfatal_error.set(true);
-                return String::new();
+                if index < 0 {
+                    self.write_diagnostic_fd2(
+                        format!("{}[{}]: bad array subscript\n", self.error_prefix(), index)
+                            .as_bytes(),
+                    );
+                    self.shell_state.arithmetic_nonfatal_error.set(true);
+                    return String::new();
+                }
+                return "0".to_string();
             }
             if let Some(entries) = self.shell_state.env_vars.indexed_view(array_name) {
                 if let Some(resolved) = resolve_indexed_subscript_in(&entries, index) {
@@ -662,9 +666,17 @@ impl Executor {
             .then(|| self.plain_scalar_value_ref(var_name))
             .flatten()
         {
-            return scalar_opt
-                .map(|value| parameter_substring(value, offset, length))
-                .unwrap_or_default();
+            match scalar_opt {
+                Some(value)
+                    if !value
+                        .bytes()
+                        .any(|b| matches!(b, 0x14 | 0x17 | 0x18 | 0x1a | 0x1f | 0xEE)) =>
+                {
+                    return parameter_substring(value, offset, length);
+                }
+                None => return String::new(),
+                _ => {}
+            }
         }
         if let Some(value) = self.indirect_substring_parameter(var_name, offset, length) {
             return value;
