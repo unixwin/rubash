@@ -166,28 +166,54 @@ impl Executor {
         line: &str,
         cursor: usize,
     ) -> Option<crate::builtins::complete::CompgenDynamic> {
-        let split = crate::builtins::complete::split_for_completion(
-            line,
-            cursor,
-            &crate::builtins::complete::comp_wordbreaks(&self.shell_state.env_vars),
-        );
-        let (words, cur_idx, cur_word) =
-            (split.words.clone(), split.cur_idx, split.cur_word.clone());
-        let wordbreaks = crate::builtins::complete::comp_wordbreaks(&self.shell_state.env_vars);
-        let (spec, rebuilt) = crate::builtins::complete::resolve_compspec_with_rebuild(
-            &self.shell_state.completion_specs,
-            &words,
-            cur_idx,
-            &self.shell_state.aliases,
-            crate::builtins::shopt::option_enabled(&self.shell_state.env_vars, "progcomp_alias"),
-            &split.segment_line,
-            split.segment_point,
-            &wordbreaks,
-        )?;
-        let spec = spec.clone();
-        if spec.funcname.is_none() && spec.command.is_none() && spec.words.is_none() {
-            return None;
+        use crate::builtins::complete::{self, CompgenDynamic};
+        let wordbreaks = complete::comp_wordbreaks(&self.shell_state.env_vars);
+        let split = complete::split_for_completion(line, cursor, &wordbreaks);
+        let mut last = None;
+        // pcomplete.c:1553 programmable_completions. A loader can install
+        // a new spec and return 124. Resolve it on this same keystroke,
+        // after restoring the previous attempt's COMP_* and compopt state.
+        for _ in 0..=32 {
+            let (spec, rebuilt) = complete::resolve_compspec_with_rebuild(
+                &self.shell_state.completion_specs,
+                &split.words,
+                split.cur_idx,
+                &self.shell_state.aliases,
+                crate::builtins::shopt::option_enabled(
+                    &self.shell_state.env_vars,
+                    "progcomp_alias",
+                ),
+                &split.segment_line,
+                split.segment_point,
+                &wordbreaks,
+            )?;
+            if last == Some(spec.registration) {
+                break;
+            }
+            if spec.funcname.is_none() && spec.command.is_none() && spec.words.is_none() {
+                return None;
+            }
+            last = Some(spec.registration);
+            let (dynamic, retry) = self.run_live_compspec(spec.clone(), &split, rebuilt);
+            if !retry {
+                return Some(dynamic);
+            }
         }
+        // pcomplete.c:1504,1652: never run an unchanged spec twice, and
+        // bound a chain that keeps installing new registrations.
+        Some(CompgenDynamic {
+            skip_spec: true,
+            ..Default::default()
+        })
+    }
+
+    fn run_live_compspec(
+        &mut self,
+        spec: crate::builtins::complete::Compspec,
+        split: &crate::builtins::complete::CompletionSplit,
+        rebuilt: Option<crate::builtins::complete::RebuiltCommandLine>,
+    ) -> (crate::builtins::complete::CompgenDynamic, bool) {
+        let (words, cur_idx, cur_word) = (&split.words, split.cur_idx, &split.cur_word);
         // rubash#2610: when an alias hop governed, GNU restarts the
         // lookup on the rebuilt line, so the generators bind the
         // REBUILT word list (build_arg_list's $1/$3 come from it) and
@@ -259,15 +285,16 @@ impl Executor {
         dynamic.pipestatus = self.pipestatus_listing();
         // niubash#1147: same fd feed as the compgen arm.
         dynamic.open_fds = self.open_fds();
+        let mut retry = false;
         if let Some(funcname) = spec.funcname.as_deref() {
-            dynamic.function_candidates = self.run_completion_function_live(
+            (dynamic.function_candidates, retry) = self.run_completion_function_live(
                 funcname,
                 &bind_line,
                 bind_point,
                 &bind_words,
                 cword,
                 &cmd_name,
-                &cur_word,
+                cur_word,
                 &prev_word,
             );
         }
@@ -279,7 +306,7 @@ impl Executor {
                 &bind_words,
                 cword,
                 &cmd_name,
-                &cur_word,
+                cur_word,
                 &prev_word,
             );
         }
@@ -313,6 +340,6 @@ impl Executor {
         // pcomplete.c:1530-1531: restore the enclosing completion context.
         *self.shell_state.pcomp_curcs.borrow_mut() = saved_curcs;
         *self.shell_state.pcomp_curcmd.borrow_mut() = saved_curcmd;
-        Some(dynamic)
+        (dynamic, retry)
     }
 }

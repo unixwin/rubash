@@ -32,6 +32,7 @@ mod completion_hook_tests {
         specs.insert(
             "y",
             Compspec {
+                registration: 0,
                 actions: 0,
                 options: 0,
                 globpat: None,
@@ -56,6 +57,7 @@ mod completion_hook_tests {
 
     fn wordlist_compspec(words: &str) -> Compspec {
         Compspec {
+            registration: 0,
             actions: 0,
             options: 0,
             globpat: None,
@@ -138,6 +140,7 @@ mod completion_hook_tests {
         specs.insert(
             "z",
             Compspec {
+                registration: 0,
                 actions: file_bit,
                 options: 0,
                 globpat: None,

@@ -4,6 +4,9 @@ use super::*;
 /// complete_builtin builds it at lines 468-478).
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Compspec {
+    /// Identity of the registry entry, including replacements in place.
+    /// GNU pcomplete.c:1504 compares COMPSPEC pointers across a retry.
+    pub(crate) registration: u64,
     pub(crate) actions: u64,
     pub(crate) options: u64,
     pub(crate) globpat: Option<String>,
@@ -18,6 +21,7 @@ pub(crate) struct Compspec {
 impl Compspec {
     pub(crate) fn from_parsed(p: &ParsedCompletionOptions) -> Self {
         Compspec {
+            registration: 0,
             actions: p.actions,
             options: p.options,
             globpat: p.globpat.clone(),
@@ -87,6 +91,7 @@ const HASH_REHASH_FACTOR: usize = 2;
 pub(crate) struct CompletionRegistry {
     buckets: Vec<Vec<(String, Compspec)>>,
     nentries: usize,
+    last_registration: u64,
     created: bool,
 }
 
@@ -95,6 +100,7 @@ impl CompletionRegistry {
         CompletionRegistry {
             buckets: vec![Vec::new(); COMPLETE_HASH_BUCKETS],
             nentries: 0,
+            last_registration: 0,
             created: false,
         }
     }
@@ -133,7 +139,9 @@ impl CompletionRegistry {
         }
     }
 
-    pub(crate) fn insert(&mut self, name: &str, spec: Compspec) {
+    pub(crate) fn insert(&mut self, name: &str, mut spec: Compspec) {
+        self.last_registration = self.last_registration.wrapping_add(1);
+        spec.registration = self.last_registration;
         self.created = true;
         if self.nentries >= self.buckets.len() * HASH_REHASH_FACTOR {
             self.grow();

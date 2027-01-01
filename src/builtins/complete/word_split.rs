@@ -748,15 +748,14 @@ pub(crate) fn completion_quote_context(
 /// against `bash_dequote_text (text)` (pcomplete.c:657
 /// `gen_matches_from_itemlist`; bashline.c `bash_dequote_text`).
 ///
-/// GNU counts a backslash as a found quote, because a backslash in a
-/// POSIX word only escapes. A path word of this engine keeps its
-/// backslashes — they are separators on the Windows host
-/// (`path_completion_base`, rubash#2846's drive prefixes) — so a word
-/// built from quote characters is dequoted and a bare backslash is left
-/// alone.
+/// A backslash alone also sets RL_QF_BACKSLASH (complete.c:1171).
+/// Use the same unquoted escape rules as compgen so a quoted blank
+/// reaches the lookup literally while Windows path separators survive.
 pub(crate) fn completion_generators_word(quote: &CompletionQuoteContext) -> String {
     if quote.quote_char.is_some() || quote.text.contains(['\'', '"']) {
         dequote_filename(&quote.text, quote.quote_char)
+    } else if quote.found_quote {
+        super::glob_unescape_word(&quote.text)
     } else {
         quote.text.clone()
     }

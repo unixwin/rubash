@@ -4599,12 +4599,17 @@ pub fn run_interactive_stdin(executor: &mut Executor) -> i32 {
                                     frame.push_str(&display);
                                     frame.push_str(eol);
                                     frame.push_str(&prompt_tail);
-                                    frame.push_str(&st.buffer);
+                                    let (buffer, cursor) = crate::console_readline::display_buffer(
+                                        &prompt_tail,
+                                        &st.buffer,
+                                        st.cursor,
+                                    );
+                                    frame.push_str(&buffer);
                                     frame.push_str(&crate::console_readline::back_over(
-                                        &st.buffer[st.cursor..],
+                                        &buffer[cursor..],
                                     ));
                                     guard.write_bytes(&frame);
-                                    prev_frame = Some((st.buffer.clone(), st.cursor));
+                                    prev_frame = Some((buffer.into_owned(), cursor));
                                 } else {
                                     tty_redraw(&guard, &prompt_tail, &st, &mut prev_frame);
                                 }
@@ -6819,31 +6824,31 @@ fn tty_redraw(
     st: &EditState,
     prev: &mut Option<(String, usize)>,
 ) {
+    let (buffer, cursor) =
+        crate::console_readline::display_buffer(prompt_tail, &st.buffer, st.cursor);
     let frame = match prev.as_ref() {
-        Some((prev_buffer, prev_cursor))
-            if *prev_buffer == st.buffer && st.cursor <= *prev_cursor =>
-        {
-            crate::console_readline::back_over(&st.buffer[st.cursor..*prev_cursor])
+        Some((prev_buffer, prev_cursor)) if *prev_buffer == buffer && cursor <= *prev_cursor => {
+            crate::console_readline::back_over(&buffer[cursor..*prev_cursor])
         }
         Some((prev_buffer, prev_cursor)) => {
             let pc = *prev_cursor;
-            let append_at_point = st.cursor > pc
-                && pc <= st.buffer.len()
-                && st.buffer.is_char_boundary(pc)
-                && st.buffer.is_char_boundary(st.cursor)
-                && st.buffer[..pc] == prev_buffer[..pc]
-                && st.buffer[st.cursor..] == prev_buffer[pc..];
+            let append_at_point = cursor > pc
+                && pc <= buffer.len()
+                && buffer.is_char_boundary(pc)
+                && buffer.is_char_boundary(cursor)
+                && buffer[..pc] == prev_buffer[..pc]
+                && buffer[cursor..] == prev_buffer[pc..];
             if append_at_point {
-                let mut frame = st.buffer[pc..].to_string();
-                frame.push_str(&crate::console_readline::back_over(&st.buffer[st.cursor..]));
+                let mut frame = buffer[pc..].to_string();
+                frame.push_str(&crate::console_readline::back_over(&buffer[cursor..]));
                 frame
             } else {
-                crate::console_readline::redraw_line(prompt_tail, &st.buffer, st.cursor)
+                crate::console_readline::redraw_line(prompt_tail, &buffer, cursor)
             }
         }
-        None => crate::console_readline::redraw_line(prompt_tail, &st.buffer, st.cursor),
+        None => crate::console_readline::redraw_line(prompt_tail, &buffer, cursor),
     };
-    *prev = Some((st.buffer.clone(), st.cursor));
+    *prev = Some((buffer.into_owned(), cursor));
     if !frame.is_empty() {
         guard.write_bytes(&frame);
     }

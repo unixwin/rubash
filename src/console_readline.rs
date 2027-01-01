@@ -156,6 +156,36 @@ pub fn prompt_display_width(line: &str) -> usize {
     width
 }
 
+/// Readline display.c:1144 rl_redisplay expands tabs in the display
+/// copy only. Map the byte offset of point into that same copy so
+/// incremental edits and cursor motion agree with a full repaint.
+pub(crate) fn display_buffer<'a>(
+    prompt_tail: &str,
+    buffer: &'a str,
+    cursor: usize,
+) -> (std::borrow::Cow<'a, str>, usize) {
+    if !buffer.contains('\t') {
+        return (buffer.into(), cursor);
+    }
+    let mut text = String::with_capacity(buffer.len());
+    let mut column = prompt_display_width(prompt_tail);
+    let mut point = cursor;
+    for (index, ch) in buffer.char_indices() {
+        if ch == '\t' {
+            let spaces = 8 - column % 8;
+            text.extend(std::iter::repeat_n(' ', spaces));
+            column += spaces;
+            if index < cursor {
+                point += spaces - 1;
+            }
+        } else {
+            text.push(ch);
+            column += char_width(ch);
+        }
+    }
+    (text.into(), point)
+}
+
 /// GNU Readline display.c:3015 _rl_move_cursor_relative backs up by
 /// display columns, not bytes, after printing past the edit point.
 #[cfg(unix)]
@@ -168,6 +198,7 @@ pub(crate) fn back_over(text: &str) -> String {
 /// the cursor at the edit point. The caller prints the full prompt once per
 /// read; this only refreshes the shared last line.
 pub fn redraw_line(prompt_tail: &str, buffer: &str, cursor: usize) -> String {
+    let (buffer, cursor) = display_buffer(prompt_tail, buffer, cursor);
     let col = prompt_display_width(prompt_tail)
         + buffer[..cursor.min(buffer.len())]
             .chars()
@@ -176,7 +207,7 @@ pub fn redraw_line(prompt_tail: &str, buffer: &str, cursor: usize) -> String {
     let mut out = String::with_capacity(prompt_tail.len() + buffer.len() + 24);
     out.push('\r');
     out.push_str(prompt_tail);
-    out.push_str(buffer);
+    out.push_str(&buffer);
     out.push_str("\x1b[K");
     out.push('\r');
     if col > 0 {
@@ -560,6 +591,13 @@ mod tests {
         let out = redraw_line("$ ", "abc", 0);
         // cursor sits after the 2-column prompt even at buffer start
         assert!(out.ends_with("\r\x1b[2C"));
+    }
+
+    #[test]
+    fn redraw_expands_tabs_from_visible_prompt_and_buffer_columns() {
+        let prompt = "\x1b[32m> \x1b[0m";
+        let out = redraw_line(prompt, "中\t\tx", "中\t".len());
+        assert_eq!(out, format!("\r{prompt}中            x\x1b[K\r\x1b[8C"));
     }
 
     #[test]

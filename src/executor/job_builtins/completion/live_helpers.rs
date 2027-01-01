@@ -17,11 +17,11 @@ impl Executor {
         cmd_name: &str,
         cur_word: &str,
         prev_word: &str,
-    ) -> Vec<String> {
+    ) -> (Vec<String>, bool) {
         if !self.has_function(funcname) {
             // GNU writes internal_error to the completion's stderr; the
             // host completion channel carries no stderr — no candidates.
-            return Vec::new();
+            return (Vec::new(), false);
         }
         self.bind_compfunc_variables_live(line, point, words, cword);
         let args = [
@@ -29,12 +29,13 @@ impl Executor {
             cur_word.to_string(),
             prev_word.to_string(),
         ];
-        let _ = self.call_function(funcname, args);
+        // pcomplete.c:1108 gen_shell_function_matches, shell.h:61 EX_RETRYFAIL.
+        let retry = matches!(self.call_function(funcname, args), Ok(124));
         let reply = self
             .array_at_word_values("${COMPREPLY[@]}")
             .unwrap_or_default();
         self.unbind_compfunc_variables();
-        reply
+        (reply, retry)
     }
 
     /// pcomplete.c:1140 gen_command_matches for a live completion: the -C
