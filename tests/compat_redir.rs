@@ -7,3 +7,9 @@ mod redir_fast_lanes;
 
 #[path = "compat_redir/redir_exec_parked_fd.rs"]
 mod redir_exec_parked_fd;
+
+#[cfg(unix)]
+mod common;
+
+#[path = "compat_redir/function_definition_procsub.rs"]
+mod function_definition_procsub;

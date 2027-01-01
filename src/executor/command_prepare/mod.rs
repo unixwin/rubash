@@ -6124,7 +6124,7 @@ impl Executor {
         // A call with no redirect, no recorded substitution and no
         // substitution-shaped word is untouched by the materialization
         // pass: borrow it instead of cloning the whole node per call.
-        let (materialized_cmd, process_substitution_files): (
+        let (materialized_cmd, mut process_substitution_files): (
             std::borrow::Cow<'_, CommandNode>,
             ProcessSubstitutionFiles,
         ) = if super::external_setup::command_has_no_process_substitution_work(cmd) {
@@ -6333,11 +6333,25 @@ impl Executor {
         // rubash#2397: execute_cmd.c:4810-4813 — a function dispatch
         // rolls this/last with this = NULL (the `Other` projection).
         self.note_builtin_dispatch(crate::shell::BuiltinDispatchClass::Other);
-        let result = self.execute_function(
-            &function_name,
-            &materialized_cmd.words[1..],
-            &materialized_cmd,
-        );
+        let outer = if self
+            .shell_state
+            .function_definition_redirects
+            .contains_key(&function_name)
+        {
+            self.start_function_redirect_consumers(
+                &materialized_cmd,
+                &mut process_substitution_files,
+            )
+        } else {
+            Ok(())
+        };
+        let result = outer.and_then(|()| {
+            self.execute_function(
+                &function_name,
+                &materialized_cmd.words[1..],
+                &materialized_cmd,
+            )
+        });
         // GNU execute_cmd.c:4746/4943 — the CALL's expanded last word is
         // bound to `$_` at return_result AFTER execute_function returns, so a
         // body command's own `$_` write is overwritten by the call's last

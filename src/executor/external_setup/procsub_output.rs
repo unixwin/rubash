@@ -1,6 +1,48 @@
 use super::*;
 
 impl Executor {
+    /// An inner definition substitution can keep writing to the call's
+    /// output after the function returns. A snapshot at return would
+    /// truncate that stream and also replace the definition child's $!.
+    /// Hand the call binder live writers in place of its preopened files.
+    pub(in crate::executor) fn start_function_redirect_consumers(
+        &mut self,
+        cmd: &CommandNode,
+        files: &mut ProcessSubstitutionFiles,
+    ) -> Result<(), ExecuteError> {
+        let mut writers = std::collections::HashMap::new();
+        for (position, redirect) in cmd.redirects.iter().enumerate() {
+            let Some(index) = files.outputs.iter().position(|output| {
+                shell_display_path(&output.path.to_string_lossy()) == redirect.target
+            }) else {
+                continue;
+            };
+            let mut output = files.outputs.remove(index);
+            // The temp path is still due for cleanup, but there is no
+            // deferred consumer left for finish_process_substitutions.
+            files.inputs.push(output.path.clone());
+            for (_, fd) in &mut output.spawn_plan.fds {
+                if let ProcsubSpawnFd::CarrierWrite(path) = fd {
+                    if let Some(writer) = writers.get(path).cloned() {
+                        *fd = ProcsubSpawnFd::File {
+                            read: None,
+                            write: Some(writer),
+                        };
+                    }
+                }
+            }
+            let writer = self.spawn_live_output_process_substitution(
+                &output.source,
+                output.line,
+                &output.spawn_plan,
+            )?;
+            let file = crate::executor::fd_table::FileFd::from_file(writer, output.path.clone());
+            writers.insert(output.path, file.clone());
+            self.store_pending_preopened(position, &redirect.target, file);
+        }
+        Ok(())
+    }
+
     pub(in crate::executor) fn finish_process_substitutions(
         &mut self,
         files: ProcessSubstitutionFiles,
@@ -313,7 +355,7 @@ impl Executor {
         // 6421 restore_original_signals, :6628 exit).
         self.spawn_output_process_substitution_child(
             &output.source,
-            input,
+            spawn_child::ConsumerInput::Snapshot(input),
             output.line,
             &output.spawn_plan,
             live,

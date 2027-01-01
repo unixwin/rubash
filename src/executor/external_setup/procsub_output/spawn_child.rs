@@ -1,11 +1,36 @@
 use super::super::*;
 
+pub(super) enum ConsumerInput {
+    Snapshot(Vec<u8>),
+    Live(std::fs::File),
+}
+
 impl Executor {
+    /// GNU subst.c:6362 process_substitute forks at the redirect, so the
+    /// consumer sees the current descriptors and arguments, and $! is live
+    /// before the first body command. Only the bound writers keep it open.
+    pub(in crate::executor) fn spawn_live_output_process_substitution(
+        &mut self,
+        body: &str,
+        line: Option<usize>,
+        plan: &ProcsubSpawnPlan,
+    ) -> Result<std::fs::File, ExecuteError> {
+        let (read, write) = crate::fd::create_capture_pipe()?;
+        let writer = crate::fd::handle_to_file(write);
+        self.spawn_output_process_substitution_child(
+            body,
+            ConsumerInput::Live(crate::fd::handle_to_file(read)),
+            line,
+            plan,
+            ProcsubLiveStdio::default(),
+        )?;
+        Ok(writer)
+    }
+
     /// Spawn the `>(body)` consumer detached, the stand-in for GNU's
-    /// process_substitute fork. `input` is the bytes the owning command
-    /// wrote into the temp carrier; they stream to the child's fd 0 over an
-    /// OS pipe from a writer thread, so a slow reader paces the writer
-    /// exactly like GNU's pipe. Registration matches `cmd &` minus the job
+    /// process_substitute fork. A live pipe goes straight to fd 0. A
+    /// carrier snapshot streams through a pipe from a writer thread.
+    /// Registration matches `cmd &` minus the job
     /// listing (GNU parks procsub children on a separate list — jobs.c
     /// procsub_add keeps them off `jobs`): the handle lands in
     /// `background_children` so `wait $!` and a bare `wait` reap it, and $!
@@ -14,7 +39,7 @@ impl Executor {
     pub(super) fn spawn_output_process_substitution_child(
         &mut self,
         body: &str,
-        input: Vec<u8>,
+        input: ConsumerInput,
         line: Option<usize>,
         spawn_plan: &ProcsubSpawnPlan,
         live: ProcsubLiveStdio,
@@ -401,9 +426,12 @@ impl Executor {
         // rubash#2234: a linked reader/writer overrides the plan stdio
         // with the live pipe ends (see ProcsubLiveStdio); anything
         // unlinked keeps the #2195 plan delivery below.
-        let (stdin_stdio, feed_sink) = match live.stdin {
-            Some((read, sink)) => (Stdio::from(read), Some(sink)),
-            None => (Stdio::piped(), None),
+        let (stdin_stdio, feed_sink, input) = match input {
+            ConsumerInput::Live(read) => (Stdio::from(read), None, None),
+            ConsumerInput::Snapshot(bytes) => match live.stdin {
+                Some((read, sink)) => (Stdio::from(read), Some(sink), Some(bytes)),
+                None => (Stdio::piped(), None, Some(bytes)),
+            },
         };
         // rubash#4129: GNU's process_substitute fork (subst.c:6362)
         // inherits the shell's whole ambient fd table — the spawn plan
@@ -503,7 +531,7 @@ impl Executor {
             Some(sink) => Some(Box::new(sink)),
             None => child.stdin.take().map(|stdin| Box::new(stdin) as _),
         };
-        if let Some(mut stdin) = feed_target {
+        if let (Some(mut stdin), Some(input)) = (feed_target, input) {
             let feed = std::thread::spawn(move || {
                 use std::io::Write as _;
                 // A child that exits early leaves a broken pipe; the

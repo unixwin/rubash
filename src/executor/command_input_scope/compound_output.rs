@@ -47,7 +47,7 @@ impl Executor {
         Ok(saved)
     }
 
-    fn save_compound_output_fd(
+    pub(super) fn save_compound_output_fd(
         &mut self,
         saved: &mut Vec<SavedOutputFd>,
         fd: u32,

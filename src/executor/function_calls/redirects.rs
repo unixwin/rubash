@@ -267,7 +267,10 @@ impl Executor {
         }
     }
 
-    pub(super) fn restore_function_call_fd0(&mut self, binding: FunctionCallStdinBinding) {
+    pub(in crate::executor) fn restore_function_call_fd0(
+        &mut self,
+        binding: FunctionCallStdinBinding,
+    ) {
         match binding.entry {
             Some(entry) => {
                 self.fd_table.entries.insert(0, entry);
@@ -297,7 +300,7 @@ pub(in crate::executor) struct OpenedFunctionRedirect {
 /// binds a read-write endpoint pair (rubash#2249). `entry` is the
 /// displaced table entry — `None` when fd 0 was unbound — restored after
 /// the body finishes (GNU execute_cmd.c undo_redirections); `env` holds
-/// the displaced fd-0 env keys a `<>` bind overwrote (empty otherwise).
+/// the fd-0 env keys displaced by a read-write or process-substitution bind.
 pub(in crate::executor) struct FunctionCallStdinBinding {
     pub(in crate::executor) entry: Option<crate::executor::fd_table::FdEntry>,
     pub(in crate::executor) env: Vec<(String, Option<String>)>,

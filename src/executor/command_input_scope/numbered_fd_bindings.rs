@@ -1,42 +1,171 @@
 use super::*;
 use crate::executor::redirection::{dup_bad_fd_name, dup_source_fd_open};
 
+// A later redirect can change the direction of an earlier one on the
+// same descriptor. Unwind by position, including a partially bound step.
+#[derive(Default)]
+struct DefinitionRedirectUndo {
+    inputs: Vec<SavedNumberedFd>,
+    outputs: Vec<SavedOutputFd>,
+    stdin: Option<crate::executor::function_calls::FunctionCallStdinBinding>,
+}
+
 impl Executor {
-    /// Bind ONLY the numbered (>2) input and output redirects of `cmd` on
-    /// the fd table for `body`'s duration — the narrow subset of
-    /// with_command_input_redirects that a function-definition redirect
-    /// list needs (GNU execute_cmd.c:854 applies tc->redirects when the
-    /// stored body command runs). The full wrapper is wrong here: its
-    /// fd-0/FUNCTION_STDIN text-channel bookkeeping belongs to compounds
-    /// with stdin redirects, and saving/restoring it around a function
-    /// body corrupted the driver's pending-stdin state.
-    pub(in crate::executor) fn with_numbered_fd_bindings<T: Default>(
+    /// GNU execute_cmd.c:5395,854 and redir.c:237: a stored function body
+    /// has its own redirect walk. Each substitution inherits the descriptor
+    /// table at its position, and its child becomes $! at that point.
+    pub(in crate::executor) fn with_function_definition_redirects<T: Default>(
         &mut self,
         cmd: &CommandNode,
         body: impl FnOnce(&mut Executor) -> Result<T, ExecuteError>,
     ) -> Result<T, ExecuteError> {
-        // Same preflight-first discipline as with_command_input_redirects:
-        // the walk is pure, and the abandonment it triggers must not race
-        // half-applied binds.
-        if let Some((index, name, cannot_duplicate, is_undo_save_emfile)) =
-            self.compound_dup_bad_fd(cmd)
-        {
-            return self.abandon_compound_for_dup_bad_fd(
-                cmd,
-                index,
-                &name,
-                cannot_duplicate,
-                is_undo_save_emfile,
-            );
+        use crate::parser::RedirectKind;
+
+        // GNU execute_function sets line_number to the body line before
+        // execute_command_internal expands the list (execute_cmd.c:5351).
+        if let Some(line) = self.ambient_line.get() {
+            self.set_current_line_value(line);
         }
-        let saved_numbered = self.open_compound_numbered_input_redirects(cmd)?;
-        let saved_output = self.open_compound_output_redirects(cmd)?;
-        // rubash#1867: the numbered heredoc/herestring entries stage
-        // through the same wrap as every other compound — a definition
-        // carrying `3<<<word` binds the text for the body's duration.
-        let result = self.with_loop_fd_heredocs(cmd, body);
-        self.restore_compound_output_redirects(saved_output);
-        self.restore_compound_numbered_input_redirects(saved_numbered);
+        self.clear_command_expansion_memos();
+        let bad_dup = self.compound_dup_bad_fd(cmd);
+        let saves = self.compound_binder_saves_for(cmd);
+        let mut slots = Vec::new();
+        let mut undo = Vec::with_capacity(cmd.redirects.len());
+        let mut heredocs = cmd.heredoc_redirects.iter();
+        let bound = (|| {
+            for (_, slot, _) in &saves {
+                self.save_compound_numbered_input_fd(&mut slots, *slot)?;
+            }
+            for (i, redirect) in cmd.redirects.iter().enumerate() {
+                if let Some((_, name, cannot_dup, emfile)) =
+                    bad_dup.as_ref().filter(|(index, ..)| *index == i)
+                {
+                    // The prefix is already live. Replaying it here would
+                    // reopen targets and run substitutions a second time.
+                    return self.abandon_compound_for_dup_bad_fd(
+                        cmd,
+                        0,
+                        name,
+                        *cannot_dup,
+                        *emfile,
+                    );
+                }
+                undo.push(DefinitionRedirectUndo::default());
+                let step = &mut undo[i];
+                self.open_compound_numbered_input_redirects_in(
+                    cmd,
+                    i,
+                    i + 1,
+                    &mut step.inputs,
+                    MoveSourceSave::GnuUndoable,
+                    &saves,
+                )?;
+                if matches!(
+                    redirect.kind,
+                    RedirectKind::HereDoc | RedirectKind::HereString
+                ) {
+                    // Only an unnumbered here-string has no parallel
+                    // heredoc record. Expand its own raw word, since the
+                    // command mirror holds only the last one.
+                    let text = if redirect.kind == RedirectKind::HereString
+                        && redirect.fd.is_none()
+                        && redirect.fd_var.is_none()
+                    {
+                        let mut text = self.expand_here_string_mut(&redirect.target_metadata.raw);
+                        text.push('\n');
+                        text
+                    } else {
+                        let Some(doc) = heredocs.next() else { continue };
+                        if redirect.fd_var.is_some() {
+                            continue;
+                        }
+                        self.expand_heredoc_redirect_text(doc)
+                    };
+                    let fd = redirect.fd.unwrap_or(0);
+                    self.save_compound_numbered_input_fd(&mut step.inputs, fd)?;
+                    self.set_fd_input_text(fd, text, fd != 0);
+                    continue;
+                }
+                if redirect.fd_var.is_some() {
+                    continue;
+                }
+                if redirect.fd.unwrap_or(0) == 0
+                    && matches!(redirect.kind, RedirectKind::Input | RedirectKind::ReadWrite)
+                {
+                    let (text, _, binding) = self.function_file_stdin(redirect)?;
+                    step.stdin = binding;
+                    if let Some(text) = text {
+                        self.save_compound_numbered_input_fd(&mut step.inputs, 0)?;
+                        self.set_fd_input_text(0, text, false);
+                    }
+                } else if redirect.is_output_side()
+                    && crate::executor::external_setup::redirect_target_span_is_recorded(redirect)
+                {
+                    if let Some(source) = redirect
+                        .target
+                        .strip_prefix(">(")
+                        .and_then(|s| s.strip_suffix(')'))
+                    {
+                        let fd = redirect.fd.unwrap_or(1);
+                        self.save_compound_output_fd(&mut step.outputs, fd)?;
+                        let writer = self.spawn_live_output_process_substitution(
+                            source,
+                            self.ambient_line.get(),
+                            &Default::default(),
+                        )?;
+                        self.set_fd_output_file_from_file(
+                            fd,
+                            redirect.target.clone(),
+                            fd >= 10,
+                            writer.into(),
+                        )?;
+                        if matches!(
+                            redirect.kind,
+                            RedirectKind::CombinedOutput | RedirectKind::CombinedAppend
+                        ) {
+                            self.save_compound_output_fd(&mut step.outputs, 2)?;
+                            self.share_fd_output_file(fd, 2, &redirect.target, false);
+                        }
+                        continue;
+                    }
+                }
+                self.open_compound_output_redirects_in(
+                    cmd,
+                    i,
+                    i + 1,
+                    &mut step.outputs,
+                    MoveSourceSave::GnuUndoable,
+                    &[],
+                )?;
+            }
+            Ok(true)
+        })();
+        // redir.c:260 emits the error on the already-bound stderr before
+        // execute_cmd.c:856 undoes the prefix. Do not replay that prefix.
+        let result = match bound {
+            Ok(true) => body(self),
+            Ok(false) => Ok(T::default()), // bad dup already diagnosed
+            Err(ExecuteError::IoError(error)) => {
+                let prefix = self.error_prefix();
+                let message = format!("{prefix}{}\n", crate::posix_errors::message(&error));
+                self.exit_code = 1;
+                self.write_redirect_diagnostic_routed_with_prefix(
+                    &CommandNode::new(),
+                    message.as_bytes(),
+                    &prefix,
+                )
+                .map(|()| T::default())
+            }
+            Err(error) => Err(error),
+        };
+        for step in undo.into_iter().rev() {
+            self.restore_compound_output_redirects(step.outputs);
+            if let Some(binding) = step.stdin {
+                self.restore_function_call_fd0(binding);
+            }
+            self.restore_compound_numbered_input_redirects(step.inputs);
+        }
+        self.restore_compound_numbered_input_redirects(slots);
         result
     }
 

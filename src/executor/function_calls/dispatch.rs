@@ -71,10 +71,6 @@ impl Executor {
             .function_definition_redirects
             .get(name)
             .cloned();
-        let body_needs_redirects = definition_redirects
-            .as_ref()
-            .is_some_and(function_redirects_affect_body)
-            || function_redirects_affect_body(call_cmd);
         // The stdio slots (1/2) the definition redirect list rebinds. Those
         // bindings are applied to the fd table AFTER the call-site ones, so
         // the call-site's per-leaf stdio splice for such a slot is moot —
@@ -105,26 +101,10 @@ impl Executor {
             })
             .unwrap_or_default();
         let mut call_opened = Vec::new();
-        let mut definition_opened = Vec::new();
-        let redirected_body = if body_needs_redirects {
+        let redirected_body = if function_redirects_affect_body(call_cmd) {
             let mut commands = body.commands.clone();
-            // GNU applies the invocation's redirects first
-            // (execute_cmd.c:5606, execute_builtin_or_function's
-            // do_redirections on the call's redirect list before dispatch)
-            // and the stored DEFINITION redirects only when the body
-            // command itself runs (execute_cmd.c:854 do_redirections over
-            // tc->redirects, the body copy from execute_function:5205) —
-            // the definition-level binding is the inner one and wins for
-            // the body. `fn() { command : <&5; } 5</dev/null` called as
-            // `fn 5<&-' therefore keeps fd 5 open in the body (fatal.sh
-            // FTL_FNREDIR); splicing in the definition redirects first let
-            // the call-site `5<&-' close what the body still needed.
             call_opened =
                 self.apply_function_call_redirects(&mut commands, call_cmd, &definition_stdio_fds)?;
-            if let Some(definition_redirects) = &definition_redirects {
-                definition_opened =
-                    self.apply_function_call_redirects(&mut commands, definition_redirects, &[])?;
-            }
             Some(Ast { commands })
         } else {
             None
@@ -143,67 +123,19 @@ impl Executor {
         } else {
             0
         };
-        let mut fd0_bindings: Vec<FunctionCallStdinBinding> = Vec::new();
         // rubash#2239: the inherited fd-0 entry displaced below while
         // this call's staged FUNCTION_STDIN text serves the body;
-        // restored on the exit path next to the fd0_bindings restore.
+        // restored on the exit path next to the fd0_binding restore.
         let mut displaced_fd0_entry: Option<Option<crate::executor::fd_table::FdEntry>> = None;
         // A call that leaves fd 0 alone reads the caller's stream where it
         // is: nothing to stage, restore or fold back.
-        let mut shares_stdin = false;
-        let (call_stdin, stdin_carved_from_parent) = if let Some(definition_redirects) =
-            &definition_redirects
-        {
-            if self.function_call_shares_stdin(definition_redirects) {
-                shares_stdin = true;
-                (None, false)
-            } else {
-                match self.function_call_stdin(definition_redirects)? {
-                    (Some(input), carved, binding) => {
-                        if let Some(binding) = binding {
-                            fd0_bindings.push(binding);
-                        }
-                        (Some(input), carved)
-                    }
-                    (None, _, binding) => {
-                        // GNU execute_cmd.c: the definition redirects apply
-                        // inside execute_function (execute_command_internal
-                        // over the body copy), i.e. after the call-site
-                        // redirects, so a definition `< file` that installed
-                        // a live fd 0 wins and the call site must not
-                        // overwrite it.
-                        if binding.is_some() {
-                            if let Some(binding) = binding {
-                                fd0_bindings.push(binding);
-                            }
-                            (None, false)
-                        } else {
-                            let (input, carved, binding) = self.function_call_stdin(call_cmd)?;
-                            if let Some(binding) = binding {
-                                fd0_bindings.push(binding);
-                            }
-                            (input, carved)
-                        }
-                    }
-                }
-            }
-        } else if self.function_call_shares_stdin(call_cmd) {
-            shares_stdin = true;
-            (None, false)
+        let shares_stdin = self.function_call_shares_stdin(call_cmd);
+        let (call_stdin, stdin_carved_from_parent, fd0_binding) = if shares_stdin {
+            (None, false, None)
         } else {
-            let (input, carved, binding) = self.function_call_stdin(call_cmd)?;
-            if let Some(binding) = binding {
-                fd0_bindings.push(binding);
-            }
-            (input, carved)
+            self.function_call_stdin(call_cmd)?
         };
-        // GNU redir.c do_redirections applies the call's redirects last;
-        // when materialized FUNCTION_STDIN text serves the body, a device
-        // bind installed by an earlier redirect would shadow it — undo.
         if call_stdin.is_some() || shares_stdin {
-            while let Some(binding) = fd0_bindings.pop() {
-                self.restore_function_call_fd0(binding);
-            }
             // rubash#2239: the same supersession must hold against the
             // INHERITED fd-0 entry. GNU installs the call's heredoc on
             // fd 0 itself for the body's duration (execute_cmd.c:854
@@ -541,69 +473,6 @@ impl Executor {
         // check_loop_level's empty case (rubash#1064/#1065 boundary rule).
         let saved_inherited_loop_depth = self.shell_state.inherited_loop_depth;
         self.shell_state.inherited_loop_depth = 0;
-        // GNU execute_cmd.c:5205 (execute_function) runs a copy of the
-        // stored body command, and execute_command_internal:854 applies
-        // the DEFINITION's redirect list when that body command runs —
-        // after the invocation's redirects (execute_builtin_or_function's
-        // do_redirections at execute_cmd.c:5606) — so the definition-level
-        // bindings are the innermost ones and win for the body:
-        // `fn() { command : <&5; } 5</dev/null' called as `fn 5<&-' keeps
-        // fd 5 open inside the body (modernish fatal.sh FTL_FNREDIR).
-        //
-        // Bind the definition's whole ordered output list — stdio slots
-        // included, not only the numbered (>2) entries — on the real fd
-        // table. The per-leaf stdio splice in apply_function_call_redirects
-        // carries at most one stdout/stderr leg and is skipped once the
-        // call-site splice claimed the slot, so a definition-level
-        // `2>&1 >err' never reached the body (rubash#726: `f(){ echo OUT;
-        // echo ERR >&2; } 2>&1 >err; f 1>out' sent OUT to stdout). Only the
-        // stdout/stderr OPEN/APPEND legs are spliced per-leaf (a dup leg is
-        // never spliced — see is_stdout_splice_redirect), and the definition
-        // is spliced AFTER the call site, so the ordered fd-table binding is
-        // what makes the definition authoritative. open_compound_output_
-        // redirects walks left to right like redir.c:767-955; an injected
-        // call-site splice on a slot it rebinds is then skipped because the
-        // fd-table binding wins (injected_redirect_fd_is_bound).
-        // Numbered INPUT legs keep their existing binding path.
-        let is_output_leg = |redirect: &Redirect| {
-            matches!(
-                redirect.kind,
-                crate::parser::RedirectKind::Output
-                    | crate::parser::RedirectKind::Append
-                    | crate::parser::RedirectKind::ClobberOutput
-                    | crate::parser::RedirectKind::DuplicateOutput
-                    | crate::parser::RedirectKind::CloseOutput
-                    | crate::parser::RedirectKind::CombinedOutput
-                    | crate::parser::RedirectKind::CombinedAppend
-            )
-        };
-        let definition_body_redirects = definition_redirects.as_ref().map(|definition| {
-            let mut selected = CommandNode::new();
-            for (position, redirect) in definition.redirects.iter().enumerate() {
-                if redirect.fd_var.is_none()
-                    && (is_output_leg(redirect) || redirect.fd.is_some_and(|fd| fd > 2))
-                {
-                    // The bind walk numbers the selected list.
-                    if let Some(opened) = definition_opened
-                        .iter_mut()
-                        .find(|opened| opened.position == position)
-                    {
-                        opened.position = selected.redirects.len();
-                    }
-                    selected.redirects.push(redirect.clone());
-                }
-            }
-            // rubash#1867: keep the numbered heredoc/herestring bodies
-            // that pair with the selected redirect nodes (same fd > 2
-            // cut) so with_numbered_fd_bindings can stage them.
-            selected.heredoc_redirects = definition
-                .heredoc_redirects
-                .iter()
-                .filter(|redirect| redirect.fd.is_some_and(|fd| fd > 2))
-                .cloned()
-                .collect();
-            selected
-        });
         // The body's own read-time alias state governs its execution,
         // not the caller's ambient stream state: a body flagged
         // UNSTREAMED_FUNCTION_BODIES still holds unexpanded alias words,
@@ -667,7 +536,7 @@ impl Executor {
             Ok(())
         } else if call_has_no_redirects
             && deferred_fd_var_closes.is_empty()
-            && definition_body_redirects.is_none()
+            && definition_redirects.is_none()
         {
             self.with_ambient_line(body_open_line, |executor| {
                 executor.execute_ast_inner(&body_ast.commands)
@@ -691,20 +560,20 @@ impl Executor {
                     // wraps unwind their own restores.
                     let close_snapshots =
                         executor.apply_deferred_fd_var_closes(&deferred_fd_var_closes, call_cmd);
-                    let body_result = {
-                        let body_run = |executor: &mut Executor| {
-                            executor.with_ambient_line(body_open_line, |executor| {
-                                executor.execute_ast_inner(&body_ast.commands)
-                            })
+                    // GNU execute_cmd.c:5606,5340,5395,854: only now,
+                    // inside the call redirects and argument frame, does
+                    // the stored body command expand its own redirects.
+                    let body_result = executor.with_ambient_line(body_open_line, |executor| {
+                        let run = |executor: &mut Executor| {
+                            executor.execute_ast_inner(&body_ast.commands)
                         };
-                        match &definition_body_redirects {
+                        match &definition_redirects {
                             Some(definition) => {
-                                executor.park_function_redirects(definition_opened);
-                                executor.with_numbered_fd_bindings(definition, body_run)
+                                executor.with_function_definition_redirects(definition, run)
                             }
-                            None => body_run(executor),
+                            None => run(executor),
                         }
-                    };
+                    });
                     if !close_snapshots.is_empty() {
                         executor.restore_fd_var_close_snapshots(close_snapshots);
                     }
@@ -719,7 +588,7 @@ impl Executor {
         self.shell_state.inherited_loop_depth = saved_inherited_loop_depth;
         // GNU execute_cmd.c:5269+ — the call's input redirections are
         // undone when the function returns.
-        while let Some(binding) = fd0_bindings.pop() {
+        if let Some(binding) = fd0_binding {
             self.restore_function_call_fd0(binding);
         }
         // rubash#2239: reinstate the fd-0 entry the staged body

@@ -153,6 +153,48 @@ impl Executor {
         if redirect.fd.unwrap_or(0) != 0 {
             return Ok((None, false, None));
         }
+        self.function_file_stdin(redirect)
+    }
+
+    pub(in crate::executor) fn function_file_stdin(
+        &mut self,
+        redirect: &Redirect,
+    ) -> Result<(Option<String>, bool, Option<FunctionCallStdinBinding>), ExecuteError> {
+        // A stored definition still carries the parser's substitution
+        // span. GNU redir.c:298 -> subst.c:6362 forks its producer here,
+        // before a filename lookup. A quoted lookalike remains a path.
+        if let Some(source) = redirect
+            .target
+            .strip_prefix("<(")
+            .and_then(|s| s.strip_suffix(')'))
+            .filter(|_| crate::executor::external_setup::redirect_target_span_is_recorded(redirect))
+        {
+            let reader = self
+                .spawn_input_process_substitution_child(
+                    source,
+                    self.ambient_line.get(),
+                    &[],
+                    0,
+                    None,
+                )
+                .ok_or_else(|| {
+                    std::io::Error::other("cannot make child for process substitution")
+                })?;
+            // Spawning may promote the caller's text stdin to a shared
+            // file. Save that endpoint and its cursor after the promotion.
+            let saved = self.fd_table.saved_entry(0)?;
+            let env = [FUNCTION_STDIN, FUNCTION_STDIN_OFFSET]
+                .into_iter()
+                .map(|key| (key.to_string(), self.shell_state.env_vars.remove(key)))
+                .collect();
+            self.fd_table
+                .open_input(0, FdReadEndpoint::File(reader), false);
+            return Ok((
+                None,
+                false,
+                Some(FunctionCallStdinBinding { entry: saved, env }),
+            ));
+        }
         let target = self.expand_redirect_target(redirect);
         if is_closed_redirect_target(&target) {
             return Ok((None, false, None));
