@@ -294,17 +294,21 @@ impl SessionHistory {
         histsize: Option<usize>,
         comment_char_armed: bool,
     ) -> bool {
-        if history_should_ignore(line, histignore, self.entries.last().map(String::as_str)) {
+        if !histignore.is_empty()
+            && history_should_ignore(line, histignore, self.entries.last().map(String::as_str))
+        {
             return false;
         }
         let mut control = 0u8;
-        for part in histcontrol.split(':') {
-            match part.trim() {
-                "ignorespace" => control |= 1,
-                "ignoredups" => control |= 2,
-                "ignoreboth" => control |= 3,
-                "erasedups" => control |= 4,
-                _ => {}
+        if !histcontrol.is_empty() {
+            for part in histcontrol.split(':') {
+                match part.trim() {
+                    "ignorespace" => control |= 1,
+                    "ignoredups" => control |= 2,
+                    "ignoreboth" => control |= 3,
+                    "erasedups" => control |= 4,
+                    _ => {}
+                }
             }
         }
         // bashhist.c:694-708 check_history_control: ignorespace drops
@@ -358,12 +362,14 @@ impl SessionHistory {
         let Some(histsize) = histsize else {
             return;
         };
-        while self.entries.len() > histsize {
-            self.entries.remove(0);
-            if !self.timestamps.is_empty() {
-                self.timestamps.remove(0);
+        if self.entries.len() > histsize {
+            let excess = self.entries.len() - histsize;
+            self.entries.drain(..excess);
+            let ts_drop = excess.min(self.timestamps.len());
+            if ts_drop > 0 {
+                self.timestamps.drain(..ts_drop);
             }
-            self.base += 1;
+            self.base += excess;
         }
     }
 
