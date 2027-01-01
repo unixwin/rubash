@@ -10,6 +10,16 @@ impl Executor {
         cmd: &CommandNode,
         coproc_cmd: &crate::parser::CoprocCommand,
     ) -> Result<(), ExecuteError> {
+        self.launch_coproc(cmd, coproc_cmd, &[], None)
+    }
+
+    pub(in crate::executor) fn launch_coproc(
+        &mut self,
+        cmd: &CommandNode,
+        coproc_cmd: &crate::parser::CoprocCommand,
+        prefix: &[&CommandNode],
+        pipeline_writer: Option<std::io::PipeWriter>,
+    ) -> Result<(), ExecuteError> {
         let mut array_name = coproc_cmd
             .name
             .clone()
@@ -561,6 +571,25 @@ impl Executor {
                 }
             }
 
+            // execute_cmd.c:2682,2546,1709-1711: the close bitmap
+            // includes the downstream reader. The worker retains the
+            // writer across exec, separate from both private pipes.
+            #[cfg(unix)]
+            if let Some(writer) = &pipeline_writer {
+                use std::os::unix::{io::AsRawFd, process::CommandExt};
+                let fd = writer.as_raw_fd();
+                // SAFETY: the writer lives through spawn. Only fcntl runs
+                // in the child, leaving CLOEXEC intact in the parent.
+                unsafe {
+                    child.pre_exec(move || {
+                        if libc::fcntl(fd, libc::F_SETFD, 0) == -1 {
+                            return Err(std::io::Error::last_os_error());
+                        }
+                        Ok(())
+                    });
+                }
+            }
+
             // rubash#2241: a coproc is an async child — under job
             // control it leads its own process group like any other
             // async spawn (GNU jobs.c:2390 make_child).
@@ -636,9 +665,20 @@ impl Executor {
             crate::builtins::ulimit::arm_emulated_limits(&mut child, &self.shell_state.env_vars);
             match crate::fault_injection::spawn_command(&mut child) {
                 Ok(mut child_proc) => {
-                    // Rubash does not expose real coproc file descriptors yet,
-                    // but keep the parent ends until after spawn so stdio uses
-                    // the correct pipe direction on all hosts.
+                    // execute_cmd.c:2574 close_pipes. A direct exec owns
+                    // the writer itself. A respawn can close descriptors
+                    // before its interpreter is waitable. Tie EOF to
+                    // termination in that case, as on Windows.
+                    if let Some(writer) = pipeline_writer {
+                        #[cfg(unix)]
+                        if direct_plan.is_some() {
+                            drop(writer);
+                        } else {
+                            Self::hold_coproc_writer_until_child_exit(&child_proc, writer);
+                        }
+                        #[cfg(not(unix))]
+                        Self::hold_coproc_writer_until_child_exit(&child_proc, writer);
+                    }
                     let pid = child_proc.id();
                     adopt_orphan_console(pid);
                     // rubash#1632/#4008: settle the displaced stdout
@@ -679,12 +719,20 @@ impl Executor {
                     if job_control {
                         crate::signals::group_spawned_child(pid);
                     }
+                    // jobs.c:643-648 stop_pipeline detaches the whole
+                    // prefix. In-process stages have no separate child
+                    // handle, but participate in jobs and jobspec lookup.
+                    let mut stages: Vec<_> = prefix
+                        .iter()
+                        .map(|stage| bash_command_source_text(stage))
+                        .collect();
+                    stages.extend(bash_job_stage_commands(cmd));
                     let job_id = self.shell_state.job_table.register_process_with_stages(
                         pid,
-                        bash_command_source_text(cmd),
+                        stages.join(" | "),
                         true,
                         async_job_pgrp(pid, job_control),
-                        bash_job_stage_commands(cmd),
+                        stages,
                     );
                     self.shell_state.job_table.set_job_control(pid, job_control);
                     // GNU coproc.c: the coproc is an async child, so $!
@@ -945,6 +993,38 @@ impl Executor {
         }
 
         Ok(())
+    }
+
+    // A consumer may never read, so never block the executor here.
+    // WNOWAIT leaves the status for refresh_background_jobs / wait $!.
+    // The worker also owns the real writer, so failure to start this
+    // observer still preserves the pipe across fork and exec.
+    #[cfg(unix)]
+    fn hold_coproc_writer_until_child_exit(
+        child: &std::process::Child,
+        writer: std::io::PipeWriter,
+    ) {
+        let pid = child.id();
+        let _ = std::thread::Builder::new().spawn(move || {
+            let mut info = std::mem::MaybeUninit::<libc::siginfo_t>::uninit();
+            loop {
+                // SAFETY: waitid only writes to this local siginfo buffer.
+                let rc = unsafe {
+                    libc::waitid(
+                        libc::P_PID,
+                        pid as _,
+                        info.as_mut_ptr(),
+                        libc::WEXITED | libc::WNOWAIT,
+                    )
+                };
+                if rc == 0
+                    || std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted
+                {
+                    break;
+                }
+            }
+            drop(writer);
+        });
     }
 
     /// rubash#4008: on hosts without child-fd injection, GNU's

@@ -1146,7 +1146,7 @@ impl Executor {
             return Ok(Some(end + 1));
         }
 
-        if self.try_concurrent_external_pipeline(&commands)? {
+        if self.try_concurrent_external_pipeline(&commands, &mut None)? {
             return Ok(Some(end + 1));
         }
 
@@ -1154,7 +1154,11 @@ impl Executor {
         // external consumer chain runs the consumers concurrently on OS pipes
         // so an unbounded writer dies on the broken pipe instead of being
         // slurped into memory by the sequential loop.
-        if self.execute_shell_writer_pipeline(&commands)?.is_some() {
+        // A coproc owns its own stdio. Launch it before expanding
+        // consumers, with a separate downstream pipe (execute_cmd.c:667).
+        if first.coproc_command.is_none()
+            && self.execute_shell_writer_pipeline(&commands)?.is_some()
+        {
             return Ok(Some(end + 1));
         }
 
@@ -1203,6 +1207,9 @@ impl Executor {
         // the stage-loop merge), never the inter-stage pipe.
         let mut ambient_stderr = String::new();
         let mut statuses = Vec::new();
+        let mut foreground_start = 0;
+        let mut coproc_reader = None;
+        let mut status_worker = None;
         let mut first_stage = 0usize;
         // rubash#1141: production timing of the stream each stage reads.
         // `timed_stdin` on entry times the enclosing input this pipeline
@@ -1289,6 +1296,61 @@ impl Executor {
                 .filter(|_| stage_index == 0)
                 .map(|prefix| &prefix.command)
                 .unwrap_or(command);
+            // execute_cmd.c:2704,667,2579: cm_coproc closes the
+            // current job in the parent. Its private stdin never
+            // consumes the previous stage's output or the shell input.
+            if let Some(worker) = stage
+                .coproc_command
+                .as_ref()
+                .filter(|_| stage_index + 1 < commands.len())
+            {
+                let (reader, writer) = std::io::pipe()?;
+                let previous = self.shell_state.last_background_pid;
+                self.set_current_command(stage);
+                self.launch_coproc(
+                    stage,
+                    worker,
+                    &commands[foreground_start..stage_index],
+                    Some(writer),
+                )?;
+                input.clear();
+                input_timing = None;
+                statuses.push(self.exit_code);
+                if let Some(pid) = self
+                    .shell_state
+                    .last_background_pid
+                    .filter(|pid| Some(*pid) != previous)
+                {
+                    foreground_start = stage_index + 1;
+                    status_worker = self.coproc_is_status_builtin(stage, worker).then_some(pid);
+                }
+                coproc_reader = Some(reader);
+                // An all-external suffix still runs concurrently, including
+                // unbounded producers. Only transfer fd 0 on admission.
+                let suffix = &commands[stage_index + 1..];
+                if foreground_start == stage_index + 1
+                    && ambient_stderr.is_empty()
+                    && time_prefix.is_none()
+                    && !first.inverted
+                    && !self.lastpipe_enabled()
+                    && !compound_command_has_redirects(suffix[0])
+                {
+                    let saved = self.snapshot_discard_latches();
+                    // execute_cmd.c:2563-2564: do not pin the private
+                    // close-on-exec endpoints into external consumers.
+                    let parent_fds = self.fd_table.clone();
+                    self.fd_table.close_coproc_endpoints_for_subshell();
+                    let ran = self.try_concurrent_external_pipeline(suffix, &mut coproc_reader);
+                    self.fd_table = parent_fds;
+                    if ran? {
+                        self.timed_stdin = entry_timed_stdin;
+                        self.observe_coproc_pipeline(status_worker)?;
+                        return Ok(Some(end + 1));
+                    }
+                    self.restore_discard_latches(&saved);
+                }
+                continue;
+            }
             let mut stage0_stdin_base = None;
             let mut stage0_alias_fold = None;
             let mut stage0_stdin_inherit = false;
@@ -1479,6 +1541,19 @@ impl Executor {
                 && commands
                     .get(stage_index + 1)
                     .is_some_and(|next| self.pipeline_stage_never_reads_stdin(next));
+            // Bind only the next stage. Readers see EOF when the worker
+            // drops its inherited writer. Non-readers need never block.
+            let saved_fd0 = coproc_reader.take().map(|reader| {
+                stage0_stdin_live = true;
+                let file = FileFd::from_redirect_file(
+                    crate::fd::handle_to_redirect_file(crate::fd::into_handle(reader)),
+                    "<rubash-pipeline-stdin>".into(),
+                );
+                let saved = self.fd_table.entries.remove(&0);
+                self.fd_table
+                    .open_input(0, FdReadEndpoint::File(file), false);
+                saved
+            });
             // Sandwich form: capture the dispatch result with no `?`
             // between the set above and the unconditional restore
             // below; only then propagate or handle it.
@@ -1543,6 +1618,12 @@ impl Executor {
                         res?
                     })
                 })();
+            if let Some(saved) = saved_fd0 {
+                self.fd_table.entries.remove(&0);
+                if let Some(entry) = saved {
+                    self.fd_table.entries.insert(0, entry);
+                }
+            }
             self.pipeline_stage_stderr_live = saved_stderr_live;
             self.pipeline_stage_dead_pipe = saved_dead_pipe;
             self.pipeline_stage_measure_stdin.set(saved_measure_stdin);
@@ -1811,6 +1892,11 @@ impl Executor {
         if let Some((started, posix_format)) = deferred_time_report {
             self.print_time_shell(posix_format, started);
         }
+        if foreground_start != 0 {
+            // jobs.c:4464 setjstatus only sees the foreground suffix.
+            statuses.drain(..foreground_start);
+            self.observe_coproc_pipeline(status_worker)?;
+        }
         let mut status = self.pipeline_exit_status(&statuses);
         if hoisted_time_inverted {
             status = invert_exit_status(status);
@@ -1825,6 +1911,43 @@ impl Executor {
         };
         self.set_pipestatus(statuses);
         Ok(Some(end + 1))
+    }
+
+    fn observe_coproc_pipeline(&mut self, status_worker: Option<u32>) -> Result<(), ExecuteError> {
+        // An inline consumer may finish before a fresh interpreter
+        // even starts. Only a literal, unshadowed status builtin is
+        // guaranteed to need no input. Child::wait caches its status
+        // for the normal foreground reap and subsequent explicit wait.
+        if let Some(child) = status_worker.and_then(|pid| self.background_children.get_mut(&pid)) {
+            child.wait()?;
+        }
+        self.note_emulated_foreground_wait();
+        self.refresh_background_jobs()
+    }
+
+    // builtins/colon.def:64,71: no expansion, redirects or user
+    // code may intervene if we rely on the builtin returning immediately.
+    fn coproc_is_status_builtin(
+        &self,
+        stage: &CommandNode,
+        worker: &crate::parser::CoprocCommand,
+    ) -> bool {
+        use super::command_registry::{pipeline_stage_slot, PipelineSlot};
+        let [word] = worker.words.as_slice() else {
+            return false;
+        };
+        matches!(
+            pipeline_stage_slot(word),
+            Some(PipelineSlot::TrueColon | PipelineSlot::False)
+        ) && worker.body.is_none()
+            && worker
+                .word_metadata
+                .first()
+                .is_some_and(|meta| meta.raw == *word)
+            && !compound_command_has_redirects(stage)
+            && self.aliases_inactive()
+            && !self.shell_state.functions.contains_key(word)
+            && !crate::builtins::enable::is_disabled(&self.shell_state.env_vars, word)
     }
 
     fn execute_timed_read_pipeline(
@@ -2193,6 +2316,7 @@ impl Executor {
     fn try_concurrent_external_pipeline(
         &mut self,
         commands: &[&CommandNode],
+        upstream: &mut Option<std::io::PipeReader>,
     ) -> Result<bool, ExecuteError> {
         use crate::special_paths::{classify_special_path, SpecialPathClass::*};
 
@@ -2238,7 +2362,7 @@ impl Executor {
         }
         if inputs.is_empty() {
             return Ok(self
-                .execute_external_pipeline_concurrently(commands, &[])?
+                .execute_external_pipeline_concurrently(commands, &[], upstream)?
                 .is_some());
         }
         let mut stages = commands.to_vec();
@@ -2246,7 +2370,7 @@ impl Executor {
             stages[*index] = stage;
         }
         Ok(self
-            .execute_external_pipeline_concurrently(&stages, &inputs)?
+            .execute_external_pipeline_concurrently(&stages, &inputs, upstream)?
             .is_some())
     }
 
@@ -2255,11 +2379,18 @@ impl Executor {
     fn open_concurrent_inputs(
         &self,
         inputs: &[(usize, &str)],
+        upstream: &mut Option<std::io::PipeReader>,
     ) -> Option<std::collections::HashMap<usize, crate::fd::RedirectFile>> {
-        inputs
+        let mut files = inputs
             .iter()
             .map(|&(index, path)| Some((index, self.open_input_redirect(path).ok()?)))
-            .collect()
+            .collect::<Option<std::collections::HashMap<_, _>>>()?;
+        if let Some(reader) = upstream.take() {
+            files.entry(0).or_insert_with(|| {
+                crate::fd::handle_to_redirect_file(crate::fd::into_handle(reader))
+            });
+        }
+        Some(files)
     }
 
     /// Connect a pipeline of native external processes with OS pipes.  The
@@ -2275,8 +2406,9 @@ impl Executor {
         &mut self,
         commands: &[&CommandNode],
         inputs: &[(usize, &str)],
+        upstream: &mut Option<std::io::PipeReader>,
     ) -> Result<Option<Vec<(String, String, i32)>>, ExecuteError> {
-        if commands.len() < 2
+        if (commands.len() < 2 && upstream.is_none())
             || self.stderr_capture.is_some()
             // GNU runs each pipeline element's run_debug_trap inside the
             // element's child (execute_cmd.c:4506). This fast path spawns the
@@ -2383,7 +2515,7 @@ impl Executor {
         // time overlaps, which a sequential frame stack cannot represent.
         let _profiler_external_pipeline = super::profiler::enter_external("pipeline");
         let Some(mut results) =
-            self.spawn_wait_concurrent_external_stages(commands, specs, true, inputs)?
+            self.spawn_wait_concurrent_external_stages(commands, specs, true, inputs, upstream)?
         else {
             return Ok(None);
         };
@@ -3790,6 +3922,7 @@ impl Executor {
         specs: Vec<(std::path::PathBuf, String, Vec<String>)>,
         allow_stream_stdout: bool,
         inputs: &[(usize, &str)],
+        upstream: &mut Option<std::io::PipeReader>,
     ) -> Result<Option<Vec<(String, String, i32)>>, ExecuteError> {
         let mut pipes: Vec<(Option<os_pipe::PipeReader>, Option<os_pipe::PipeWriter>)> =
             Vec::with_capacity(commands.len() - 1);
@@ -3805,7 +3938,7 @@ impl Executor {
         // fd-alias redirect (concurrent_external_stage_spec declines
         // redirect_in), so the alias fold target cannot exist here.
         let mut stage0_heredoc_death = None;
-        let Some(mut redirected) = self.open_concurrent_inputs(inputs) else {
+        let Some(mut redirected) = self.open_concurrent_inputs(inputs, upstream) else {
             return Ok(None);
         };
         // A redirected device stream has no path a child could reopen,
@@ -5780,7 +5913,7 @@ impl Executor {
         // The last prefix member's payload becomes the sequential tail's
         // stage input — it must be collected, never streamed away.
         let Some(results) =
-            self.spawn_wait_concurrent_external_stages(commands, specs, false, &[])?
+            self.spawn_wait_concurrent_external_stages(commands, specs, false, &[], &mut None)?
         else {
             return Ok(None);
         };
@@ -6208,8 +6341,9 @@ impl Executor {
         &mut self,
         commands: &[&CommandNode],
         inputs: &[(usize, &str)],
+        upstream: &mut Option<std::io::PipeReader>,
     ) -> Result<Option<Vec<(String, String, i32)>>, ExecuteError> {
-        if commands.len() < 2
+        if (commands.len() < 2 && upstream.is_none())
             || self.stderr_capture.is_some()
             // GNU runs each pipeline element's run_debug_trap inside the
             // element's child (execute_cmd.c:4506). This fast path spawns the
@@ -6394,7 +6528,7 @@ impl Executor {
         // redirect (concurrent_external_stage_spec declines redirect_in),
         // so the alias fold target cannot exist here.
         let mut stage0_heredoc_death = None;
-        let Some(mut redirected) = self.open_concurrent_inputs(inputs) else {
+        let Some(mut redirected) = self.open_concurrent_inputs(inputs, upstream) else {
             return Ok(None);
         };
         let (stage0_input, stage0_stdin_base, _alias_fold) = if redirected.contains_key(&0) {

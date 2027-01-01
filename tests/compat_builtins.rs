@@ -1,5 +1,8 @@
 mod common;
 
+#[path = "compat_redir_pipeline/coproc_pipeline.rs"]
+mod coproc_pipeline;
+
 #[path = "compat_builtins/a3_f1_sparse_declare_order.rs"]
 mod a3_f1_sparse_declare_order;
 
