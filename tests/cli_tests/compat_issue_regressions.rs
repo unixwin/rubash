@@ -1638,6 +1638,30 @@ fn grouped_background_trap_receives_kill_from_parent() {
 }
 
 #[test]
+#[cfg(unix)]
+fn background_null_builtins_keep_wait_status_and_respect_overrides() {
+    // GNU execute_cmd.c:4468 forks before expansion and command lookup.
+    // The child may already be gone at kill -0, but wait must keep its status.
+    let output = crate::rubash_command()
+        .arg("-c")
+        .arg(
+            r#"
+true & p=$!; kill -0 "$p" 2>/dev/null || :; wait "$p"; echo "wait=$?"
+jobs
+: & wait "$!"; echo "colon=$?"
+true "$(echo expanded >&2)" & wait "$!"
+true() { return 23; }
+true & wait "$!"; echo "override=$?"
+"#,
+        )
+        .output()
+        .expect("run background null builtins");
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(output.stdout, b"wait=0\ncolon=0\noverride=23\n");
+    assert_eq!(output.stderr, b"expanded\n");
+}
+
+#[test]
 fn background_redirected_job_releases_stdout_pipe_at_exit() {
     // niubash#122: `sleep 2 >/dev/null 2>&1 &` must leave no copy of the
     // caller's stdout/stderr pipe write ends in the background child, so a

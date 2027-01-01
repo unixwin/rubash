@@ -3,6 +3,12 @@
 use super::*;
 use crate::executor::function_body::function_export_value;
 
+pub(super) enum DirectCommand {
+    External(std::path::PathBuf, Vec<String>),
+    #[cfg(unix)]
+    NullBuiltin,
+}
+
 impl Executor {
     /// rubash#1035: whether GNU would EXECUTE the background body as a fresh
     /// process image (as opposed to running it in-process in the forked
@@ -61,19 +67,18 @@ impl Executor {
             || self.shell_state.aliases.contains_key(name))
     }
 
-    /// rubash#809: resolve a background body to a directly-spawnable external
-    /// — `(program, argv)` — or None when the wrapper respawn must run.
+    /// rubash#809: resolve a background body that can run without a wrapper.
     /// The gate is deliberately narrow: every construct the `rubash -c`
     /// wrapper exists to carry (compound semantics, assignment tempenv,
     /// redirection application, substitution execution, fd>=3 forwarding,
-    /// restricted-shell rejection, alias/function/builtin dispatch, script
+    /// restricted-shell rejection, alias/function dispatch, script
     /// fallback, capture plumbing) falls back to the wrapper, whose behavior
     /// is unchanged.
-    pub(super) fn background_direct_external_command(
+    pub(super) fn background_direct_command(
         &mut self,
         command: &CommandNode,
         redirects_fully_consumed: bool,
-    ) -> Option<(std::path::PathBuf, Vec<String>)> {
+    ) -> Option<DirectCommand> {
         // A restricted shell refuses command names carrying `/' before any
         // dispatch (execute_prepared_command -> restricted_command_error,
         // pipeline_exec.rs:3564). The wrapper keeps that rejection exactly
@@ -178,6 +183,28 @@ impl Executor {
         }
         if command.words.is_empty() {
             return None;
+        }
+        // GNU execute_cmd.c:4468 execute_simple_command forks before
+        // expansion. Only the literal, argument-free forms of colon_builtin
+        // (builtins/colon.def:64) have no expansion, I/O or shell work left
+        // in the child. Keep redirects, tracing and overrides on the wrapper.
+        // Only the standalone shell owns process startup. Embedded sessions
+        // keep the wrapper's descriptor isolation and job publication timing.
+        #[cfg(unix)]
+        if let [name] = command.words.as_slice() {
+            if self.is_process_exit_executor
+                && matches!(name.as_str(), ":" | "true")
+                && matches!(command.word_metadata.as_slice(), [word] if word.raw == *name)
+                && !redirect_fields_present
+                && !self.shell_state.env_vars.has_loop_blocking_trap()
+                && !self.debugger_session_here()
+                && !self.shell_state.aliases.contains_key(name)
+                && !self.shell_state.functions.contains_key(name)
+                && !crate::builtins::dynamic::is_loaded(name)
+                && !crate::builtins::enable::is_disabled(&self.shell_state.env_vars, name)
+            {
+                return Some(DirectCommand::NullBuiltin);
+            }
         }
         // rubash#809 CR F2-R2: the fatal parameter pre-scan lives on the
         // dispatch path (command_execute.rs -> validate_command_parameter_
@@ -284,7 +311,7 @@ impl Executor {
         if crate::executor::proc_operands::args_name_synthetic_proc(&expanded.words) {
             return None;
         }
-        Some((program, expanded.words))
+        Some(DirectCommand::External(program, expanded.words))
     }
 
     pub(super) fn background_command_source(&self, prelude: &str, command: &CommandNode) -> String {
