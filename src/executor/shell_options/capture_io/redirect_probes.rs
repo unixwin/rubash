@@ -51,6 +51,34 @@ pub(in crate::executor) fn probe_input_redirect_gate(
     open_redirect_input_file(path).map(|_| ())
 }
 
+/// `probe_input_redirect_gate` for a command whose reader adopts the
+/// gate's open: a regular file comes back open, so that open is the
+/// entry's only one (GNU redir.c:949 do_redirection_internal calls
+/// redir_open once). Every other file type keeps the validation-only
+/// probe and answers `None`; the reader then performs the open.
+pub(in crate::executor) fn open_input_redirect_gate(
+    path: &std::path::Path,
+) -> std::io::Result<Option<std::fs::File>> {
+    if std::fs::metadata(path).is_ok_and(|meta| meta.is_file()) && !redirect_path_is_marker(path) {
+        return open_redirect_input_file(path).map(Some);
+    }
+    probe_input_redirect_gate(path).map(|()| None)
+}
+
+/// A WinuxCmd FIFO marker is a regular file that stands for a pipe
+/// (rubash#1903), so it must not be opened as a file.
+fn redirect_path_is_marker(path: &std::path::Path) -> bool {
+    #[cfg(windows)]
+    {
+        crate::winuxcmd_fifo::path_is_winuxcmd_fifo(path)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+        false
+    }
+}
+
 /// access(2) validation for a FIFO redirect target whose real open is
 /// deferred to the bind phase (rubash#1820): proves existence and the
 /// requested access without taking an fd, so no rendezvous pairing is

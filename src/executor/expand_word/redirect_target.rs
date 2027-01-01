@@ -83,6 +83,9 @@ impl Executor {
         raw: &str,
         target: &str,
     ) -> bool {
+        if super::command_execute::is_literal_input_redirect(redirect) {
+            return false;
+        }
         let extglob = crate::builtins::shopt::option_enabled(&self.shell_state.env_vars, "extglob");
         let posix_nosplit = self.posix_mode_enabled() && !self.invocation_interactive();
         // rubash#3089: the expansion's own field-count verdict (recorded
@@ -212,6 +215,9 @@ impl Executor {
     }
 
     pub(crate) fn expand_redirect_target(&self, redirect: &crate::parser::Redirect) -> String {
+        if super::command_execute::is_literal_input_redirect(redirect) {
+            return redirect.target.clone();
+        }
         let Some(frame) = self.comsub_site_frame_for_redirect(redirect) else {
             return self.expand_redirect_target_inner(redirect);
         };

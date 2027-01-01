@@ -221,7 +221,12 @@ impl Executor {
             // targets, a forked child for external ones — so the walker
             // reports here and hands the fatal class back to the caller
             // (rubash#535).
-            if let Some(name) = self.redirect_word_nounset_hit(redirect) {
+            // A literal `< word` is that word: nothing below can reject it.
+            let literal_input = super::command_execute::is_literal_input_redirect(redirect);
+            if let Some(name) = (!literal_input)
+                .then(|| self.redirect_word_nounset_hit(redirect))
+                .flatten()
+            {
                 let mut stderr = Vec::new();
                 // rubash#3406: a redirection_expand failure inside
                 // the walk is the same do_redirections moment as
@@ -240,7 +245,7 @@ impl Executor {
             // the same ordered do_redirections expansion point as nounset
             // (routing diagnostics through earlier fd-2 redirects and
             // containing external-command fatals in the forked child).
-            if redirect.kind != crate::parser::RedirectKind::HereDoc {
+            if !literal_input && redirect.kind != crate::parser::RedirectKind::HereDoc {
                 let target_word = redirect.target.as_str();
                 if !((target_word.starts_with(">(") || target_word.starts_with("<("))
                     && target_word.ends_with(')'))
@@ -1016,6 +1021,17 @@ impl Executor {
                 // keeps the gate below.
                 let probe_verdict = match self.anchored_redirect_probe(&target, false) {
                     Some(verdict) => verdict,
+                    None if index == 0 && self.read_adopts_gate_open(cmd, redirect) => {
+                        super::shell_options::open_input_redirect_gate(&path).map(|opened| {
+                            if let Some(file) = opened {
+                                self.store_pending_preopened(
+                                    index,
+                                    &target,
+                                    FileFd::from_filesystem_file(file.into(), path.clone()),
+                                );
+                            }
+                        })
+                    }
                     None => super::shell_options::probe_input_redirect_gate(&path),
                 };
                 // The setup and mirror walks of this command reuse a

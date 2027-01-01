@@ -219,6 +219,36 @@ impl Executor {
         }) && !self.shell_state.env_vars.shell_option_enabled("noclobber")
     }
 
+    /// Whether `cmd` is the `read` builtin with `redirect` as its whole
+    /// redirect list, a plain `< word` on fd 0. `read` then takes the
+    /// file this gate opened (`take_pending_preopened`) instead of
+    /// opening the path again. A longer list keeps the separate probe:
+    /// its later entries can move or close what this one opened.
+    pub(in crate::executor) fn read_adopts_gate_open(
+        &self,
+        cmd: &CommandNode,
+        redirect: &crate::parser::Redirect,
+    ) -> bool {
+        cmd.redirects.len() == 1
+            && redirect.kind == crate::parser::RedirectKind::Input
+            && redirect.fd_var.is_none()
+            && redirect.fd.is_none_or(|fd| fd == 0)
+            && cmd.words.first().is_some_and(|word| {
+                word.as_str() == "read"
+                    && self.function_name_for_command_word(word).is_none()
+                    && !crate::builtins::enable::is_disabled(&self.shell_state.env_vars, word)
+            })
+    }
+
+    /// Whether the gate left an open regular file for the entry at
+    /// `position` (see `read_adopts_gate_open`).
+    pub(in crate::executor) fn has_pending_preopened(&self, position: usize, target: &str) -> bool {
+        self.pending_preopened_redirects
+            .borrow()
+            .get(&position)
+            .is_some_and(|(recorded, _, _)| recorded == target)
+    }
+
     /// rubash#3828: hand a walk-opened File to the bind walk through
     /// `pending_preopened_redirects`, keyed by the entry's
     /// `cmd.redirects` position.
