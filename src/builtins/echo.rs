@@ -5,7 +5,67 @@
 
 use crate::executor::markers::DATA_DOLLAR;
 use std::borrow::Cow;
+use std::cell::RefCell;
 use std::io::{self, Write};
+use std::ops::{Deref, DerefMut};
+
+const ECHO_BUF_MAX_RETAIN: usize = 4096;
+
+thread_local! {
+    static ECHO_BUF: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Thread-local recycled byte buffer for `echo` rendering.
+/// Automatically returns its backing allocation (up to `ECHO_BUF_MAX_RETAIN`)
+/// on drop so every return path stays allocation-free on steady-state calls.
+pub(crate) struct EchoBuf(Vec<u8>);
+
+impl EchoBuf {
+    pub(crate) fn take() -> Self {
+        let mut buf = ECHO_BUF.with(|cell| {
+            cell.try_borrow_mut()
+                .map(|mut slot| std::mem::take(&mut *slot))
+                .unwrap_or_default()
+        });
+        buf.clear();
+        if buf.capacity() < 64 {
+            buf.reserve(64);
+        }
+        Self(buf)
+    }
+}
+
+impl Deref for EchoBuf {
+    type Target = Vec<u8>;
+
+    #[inline]
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl DerefMut for EchoBuf {
+    #[inline]
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl Drop for EchoBuf {
+    fn drop(&mut self) {
+        if self.0.capacity() <= ECHO_BUF_MAX_RETAIN {
+            let mut buf = std::mem::take(&mut self.0);
+            buf.clear();
+            ECHO_BUF.with(|cell| {
+                if let Ok(mut slot) = cell.try_borrow_mut() {
+                    if slot.capacity() < buf.capacity() {
+                        *slot = buf;
+                    }
+                }
+            });
+        }
+    }
+}
 
 /// Execute `echo` with arguments after the command name.
 pub fn execute(args: &[String]) -> io::Result<()> {
@@ -72,21 +132,34 @@ where
     Ok(())
 }
 
+/// Render echo output directly into `out`, consuming shell-text raw-byte
+/// markers in place only when a marker lead byte (`0xEE`) is present.
+pub(crate) fn write_echo_decoded_into_buf<'a, I>(args: I, out: &mut Vec<u8>) -> io::Result<()>
+where
+    I: IntoIterator<Item = &'a str>,
+{
+    let start = out.len();
+    write_echo(args, out)?;
+    // Raw-byte markers begin with U+E000 / U+E400 (UTF-8 lead byte 0xEE).
+    // Skip decoding when no marker lead byte is present in the appended slice.
+    if out[start..].contains(&0xEE) {
+        let decoded =
+            crate::executor::substitution_metadata::decode_raw_byte_markers(&out[start..]);
+        out.truncate(start);
+        out.extend_from_slice(&decoded);
+    }
+    Ok(())
+}
+
 /// Write echo output after consuming shell-text raw-byte markers.
 pub(crate) fn write_echo_decoded<'a, I, W>(args: I, writer: &mut W) -> io::Result<()>
 where
     I: IntoIterator<Item = &'a str>,
     W: Write,
 {
-    let mut raw = Vec::with_capacity(64);
-    write_echo(args, &mut raw)?;
-    // Raw-byte markers begin with U+E000 / U+E400 (UTF-8 lead byte 0xEE).
-    // Skip the second Vec allocation & scan when no marker lead byte is present.
-    if !raw.contains(&0xEE) {
-        return writer.write_all(&raw);
-    }
-    let decoded = crate::executor::substitution_metadata::decode_raw_byte_markers(&raw);
-    writer.write_all(&decoded)
+    let mut raw = EchoBuf::take();
+    write_echo_decoded_into_buf(args, &mut raw)?;
+    writer.write_all(&raw)
 }
 
 #[inline]

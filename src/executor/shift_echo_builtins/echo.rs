@@ -6,7 +6,41 @@ impl Executor {
         cmd: &CommandNode,
     ) -> Result<(), ExecuteError> {
         self.exit_code = 0;
-        let fast_path = self.classify_buffered_stdout_fast_path(cmd);
+        let no_redirects = cmd.redirects.is_empty()
+            && cmd.redirect_in.is_none()
+            && cmd.redirect_out.is_none()
+            && cmd.append.is_none()
+            && cmd.redirect_err.is_none()
+            && cmd.redirect_err_append.is_none()
+            && cmd.heredoc.is_none()
+            && cmd.heredoc_body.is_none()
+            && cmd.here_string.is_none()
+            && cmd.here_string_carrier.is_none()
+            && cmd.heredoc_redirects.is_empty();
+        #[cfg(any(test, debug_assertions))]
+        let write_fault_armed = crate::fault_injection::write_fault_armed();
+        #[cfg(not(any(test, debug_assertions)))]
+        let write_fault_armed = false;
+        let direct_default_stdout = !write_fault_armed
+            && no_redirects
+            && match self.fd_table.entries.get(&1) {
+                None => true,
+                Some(entry) => {
+                    !entry.closed
+                        && matches!(
+                            entry.write.as_ref(),
+                            Some(
+                                crate::executor::fd_table::FdWriteEndpoint::Stdout
+                                    | crate::executor::fd_table::FdWriteEndpoint::File(_)
+                            )
+                        )
+                }
+            };
+        let fast_path = if direct_default_stdout {
+            None
+        } else {
+            self.classify_buffered_stdout_fast_path(cmd)
+        };
         if matches!(
             fast_path,
             Some(super::trap_stack_builtins::BufferedStdoutFastPath::DevNull)
@@ -25,18 +59,32 @@ impl Executor {
         // pay for the guard when an argument actually contains \u or \U.
         let _locale_guard = echo_args
             .iter()
-            .any(|arg| arg.contains("\\u") || arg.contains("\\U"))
+            .any(|arg| {
+                arg.as_bytes().contains(&b'\\') && (arg.contains("\\u") || arg.contains("\\U"))
+            })
             .then(|| crate::locale::ShellLocaleGuard::new(&self.shell_state.env_vars));
-        let mut output = Vec::new();
-        crate::builtins::echo::write_echo_decoded(
+        let mut output = crate::builtins::echo::EchoBuf::take();
+        crate::builtins::echo::write_echo_decoded_into_buf(
             echo_args.iter().map(String::as_str),
             &mut output,
         )?;
+        if direct_default_stdout {
+            match self.write_default_stdout(&output) {
+                Ok(()) => {
+                    self.last_builtin_write_failed.set(false);
+                    return Ok(());
+                }
+                Err(ExecuteError::BrokenPipe) => return Err(ExecuteError::BrokenPipe),
+                Err(_) => {
+                    // Write failed: fall through to ordered router for exact sh_chkwrite diagnostic.
+                }
+            }
+        }
         if let Some(super::trap_stack_builtins::BufferedStdoutFastPath::DupFile(file_fd)) =
             fast_path
         {
-            let decoded = super::trap_stack_builtins::decode_raw_byte_marker_bytes(&output);
-            if decoded.is_empty() || crate::fd::write_all(file_fd.handle, &decoded).is_ok() {
+            // `output` is already raw-byte-marker decoded by `write_echo_decoded_into_buf`.
+            if output.is_empty() || crate::fd::write_all(file_fd.handle, &output).is_ok() {
                 self.last_builtin_write_failed.set(false);
                 return Ok(());
             }
