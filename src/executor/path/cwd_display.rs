@@ -130,10 +130,7 @@ pub(crate) fn probe_directory_for_chdir(path: &Path) -> io::Result<PathBuf> {
 /// kernel. The #3788 guarantee is preserved in both arms: the
 /// search-permission check runs on whichever spelling adjudicates,
 /// so success still means the directory can actually be entered.
-fn probe_directory_verdict(
-    path: &Path,
-    canon: io::Result<PathBuf>,
-) -> io::Result<PathBuf> {
+fn probe_directory_verdict(path: &Path, canon: io::Result<PathBuf>) -> io::Result<PathBuf> {
     match canon {
         Ok(resolved) => {
             if !resolved.is_dir() {
