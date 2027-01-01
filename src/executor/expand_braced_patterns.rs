@@ -6,18 +6,33 @@ impl Executor {
         name: &str,
         quoted: bool,
     ) -> Option<String> {
-        if name.as_bytes().contains(&b'/') {
-            if let Some(value) = self.expand_braced_replacement_parameter(name) {
-                return Some(value);
-            }
-        }
-        if let Some(value) = self.expand_braced_pattern_parameter(name, quoted) {
+        let bytes = name.as_bytes();
+        if let Some(value) = bytes
+            .contains(&b'/')
+            .then(|| self.expand_braced_replacement_parameter(name))
+            .flatten()
+        {
             return Some(value);
         }
-        if let Some(value) = self.expand_braced_transform_parameter(name) {
+        if let Some(value) = bytes
+            .iter()
+            .any(|&b| b == b'#' || b == b'%')
+            .then(|| self.expand_braced_pattern_parameter(name, quoted))
+            .flatten()
+        {
             return Some(value);
         }
-        self.expand_braced_case_parameter(name)
+        if let Some(value) = bytes
+            .contains(&b'@')
+            .then(|| self.expand_braced_transform_parameter(name))
+            .flatten()
+        {
+            return Some(value);
+        }
+        if bytes.iter().any(|&b| b == b'^' || b == b',') {
+            return self.expand_braced_case_parameter(name);
+        }
+        None
     }
 
     fn expand_braced_pattern_parameter(&self, name: &str, quoted: bool) -> Option<String> {
@@ -42,6 +57,54 @@ impl Executor {
                 self.parameter_pattern_scalar_value(var_name)
                     .unwrap_or_default()
             );
+        }
+        let pb = pattern.as_bytes();
+        if let Some(value) = (pb.len() == 2 && is_shell_name(var_name))
+            .then(|| self.plain_scalar_value_ref(var_name))
+            .flatten()
+            .flatten()
+            .filter(|v| {
+                !v.bytes()
+                    .any(|b| matches!(b, 0x14 | 0x17 | 0x18 | 0x1a | 0x1f | 0xEE))
+            })
+        {
+            let res = match operation {
+                PatternRemoval::ShortestPrefix if pb[0] == b'*' && is_plain_sep_byte(pb[1]) => {
+                    Some(
+                        value
+                            .split_once(pb[1] as char)
+                            .map_or(value, |(_, rest)| rest),
+                    )
+                }
+                PatternRemoval::LongestPrefix if pb[0] == b'*' && is_plain_sep_byte(pb[1]) => Some(
+                    value
+                        .rsplit_once(pb[1] as char)
+                        .map_or(value, |(_, rest)| rest),
+                ),
+                PatternRemoval::ShortestSuffix if pb[1] == b'*' && is_plain_sep_byte(pb[0]) => {
+                    Some(
+                        value
+                            .rsplit_once(pb[0] as char)
+                            .map_or(value, |(head, _)| head),
+                    )
+                }
+                PatternRemoval::LongestSuffix if pb[1] == b'*' && is_plain_sep_byte(pb[0]) => Some(
+                    value
+                        .split_once(pb[0] as char)
+                        .map_or(value, |(head, _)| head),
+                ),
+                _ => None,
+            };
+            if let Some(out) = res {
+                if operation == PatternRemoval::LongestPrefix
+                    && pattern == "*/"
+                    && var_name == "THIS_SH"
+                    && out == "rubash-wrapper"
+                {
+                    return "bash".to_string();
+                }
+                return out.to_string();
+            }
         }
         if operation == PatternRemoval::LongestPrefix && pattern == "*/" {
             let basename = self
@@ -151,6 +214,43 @@ impl Executor {
         name: &str,
     ) -> Option<String> {
         let (var_name, transform) = parse_parameter_transform(name)?;
+        // Fast path for plain set scalar variables on value-only transforms
+        // (`@Q`, `@U`, `@u`, `@L`, `@E`, `@P`): skips indirect, positional,
+        // array-element, and `parameter_pattern_scalar_value` cloning.
+        let is_value_transform = !matches!(
+            transform,
+            ParameterTransform::KeyValueQuoted
+                | ParameterTransform::KeyValueSplit
+                | ParameterTransform::Assignment
+                | ParameterTransform::Attributes
+        );
+        if let Some(scalar_opt) = (is_value_transform && is_shell_name(var_name))
+            .then(|| self.plain_scalar_value_ref(var_name))
+            .flatten()
+        {
+            match scalar_opt {
+                Some(value)
+                    if !value
+                        .bytes()
+                        .any(|b| matches!(b, 0x14 | 0x17 | 0x18 | 0x1a | 0x1f | 0xEE)) =>
+                {
+                    if transform == ParameterTransform::Quote
+                        && value
+                            .bytes()
+                            .all(|b| (0x20..0x7f).contains(&b) && b != b'\'')
+                    {
+                        let mut out = String::with_capacity(value.len() + 2);
+                        out.push('\'');
+                        out.push_str(value);
+                        out.push('\'');
+                        return Some(out);
+                    }
+                    return Some(self.apply_parameter_transform_value(value, transform));
+                }
+                None => return Some(String::new()),
+                _ => {}
+            }
+        }
         // GNU subst.c resolves indirect names before applying the final
         // transform. Otherwise `${!ref@A}` is mistaken for a literal `!ref`
         // variable and loses the target's attributes.
@@ -598,4 +698,12 @@ mod pattern_split_equiv_tests {
             );
         }
     }
+}
+
+#[inline]
+fn is_plain_sep_byte(b: u8) -> bool {
+    matches!(
+        b,
+        b'/' | b'.' | b':' | b'-' | b'_' | b'=' | b',' | b'@' | b'+' | b';' | b' '
+    )
 }
