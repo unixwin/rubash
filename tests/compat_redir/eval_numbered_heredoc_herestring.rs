@@ -47,8 +47,13 @@ fn eval_multiple_numbered_herestrings_and_stdin() {
 
 #[test]
 fn eval_numbered_herestring_does_not_leak_after_eval() {
-    let got = run(
-        r#"eval 'read -r x <&3; echo "$x"' 3<<<inside; read -r y 2>/dev/null <&3; echo "rc=$?""#,
-    );
+    let got = run(r#"eval 'read -r x <&3; echo "$x"' 3<<<inside; : 2>/dev/null <&3; echo "rc=$?""#);
     assert_eq!(got, (Some(0), "inside\nrc=1\n".into(), String::new()));
+}
+
+#[test]
+fn eval_numbered_herestring_binds_in_left_to_right_order() {
+    let got =
+        run(r#"exec 3<<<old; eval 'read -r x <&4; read -r y <&3; echo "$x|$y"' 4<&3 3<<<new"#);
+    assert_eq!(got, (Some(0), "old|new\n".into(), String::new()));
 }
