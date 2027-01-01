@@ -19,82 +19,68 @@ impl Executor {
         // shape: `--help` in option position → Help, `--` → End with
         // the rest as operands, `-x` → InvalidOpt, `--badflag` →
         // InvalidOpt("--") (bashgetopt.c:99, rubash#1259).
-        let Some(row) = super::builtin_table::builtin_table_row("builtin") else {
-            self.exit_code = 1;
-            return Ok(());
-        };
-        let mut stdout = Vec::new();
-        let mut stderr = Vec::new();
-        let mut diag = super::builtin_diag::Diag::new(row, &mut stderr);
-        let (help, operands) = {
-            let mut opt = super::builtin_opt::BuiltinOpt::new(row, args, &mut diag, false);
-            let mut help = false;
-            match opt.next() {
-                super::builtin_opt::OptEvent::Help => {
-                    help = true;
+        // Fast option-prefix classification for `builtin` (spec `""`):
+        // only an operand starting with `-` other than bare `-` or `--`
+        // can trigger `--help` or an invalid-option diagnostic.
+        let consumed = match args.first().map(String::as_str) {
+            None | Some("-") => 1usize,
+            Some("--") => 2usize,
+            Some(first) if !first.starts_with('-') => 1usize,
+            Some(_) => {
+                let Some(row) = super::builtin_table::builtin_table_row("builtin") else {
+                    self.exit_code = 1;
+                    return Ok(());
+                };
+                let mut stdout = Vec::new();
+                let mut stderr = Vec::new();
+                let mut diag = super::builtin_diag::Diag::new(row, &mut stderr);
+                let (help, remaining_len) = {
+                    let mut opt = super::builtin_opt::BuiltinOpt::new(row, args, &mut diag, false);
+                    let mut help = false;
+                    match opt.next() {
+                        super::builtin_opt::OptEvent::Help => {
+                            help = true;
+                        }
+                        super::builtin_opt::OptEvent::End => {}
+                        // The row's spec is `""`: no option character
+                        // (and no argument-taking option) can ever arrive.
+                        super::builtin_opt::OptEvent::Opt(_)
+                        | super::builtin_opt::OptEvent::OptArg(_, _) => {
+                            unreachable!("builtin spec is \"\"")
+                        }
+                    }
+                    (help, opt.operands().len())
+                };
+                if help {
+                    crate::builtins::help::print_builtin_help(row.name, &mut stdout)?;
+                    // The scan records nothing on the help path, but flush
+                    // anyway: a `Diag` dropped with pending diagnostics
+                    // loses them, and the cost here is one `is_empty`.
+                    diag.flush_with(|| self.diagnostic_prolog());
+                    self.write_buffered_builtin_output(cmd, &stdout, &[])?;
+                    self.exit_code = 2;
+                    return Ok(());
                 }
-                super::builtin_opt::OptEvent::End => {}
-                // The row's spec is `""`: no option character
-                // (and no argument-taking option) can ever arrive.
-                super::builtin_opt::OptEvent::Opt(_)
-                | super::builtin_opt::OptEvent::OptArg(_, _) => {
-                    unreachable!("builtin spec is \"\"")
+                if diag.status() != 0 {
+                    diag.usage();
+                    diag.flush_with(|| self.diagnostic_prolog());
+                    let status = diag.status();
+                    drop(diag);
+                    self.write_buffered_builtin_output(cmd, &[], &stderr)?;
+                    self.exit_code = status;
+                    return Ok(());
                 }
+                // Flush before the dispatch drops the handle: the scan
+                // records nothing on the clean path, but the flush is the
+                // only render point — dropping first would lose a message
+                // the scan ever recorded without setting a status.
+                diag.flush_with(|| self.diagnostic_prolog());
+                drop(diag);
+                cmd.words.len().saturating_sub(remaining_len)
             }
-            let operands: Vec<String> = opt.operands().iter().map(|s| s.to_string()).collect();
-            (help, operands)
         };
-        if help {
-            crate::builtins::help::print_builtin_help(row.name, &mut stdout)?;
-            // The scan records nothing on the help path, but flush
-            // anyway: a `Diag` dropped with pending diagnostics
-            // loses them, and the cost here is one `is_empty`.
-            diag.flush_with(|| self.diagnostic_prolog());
-            self.write_buffered_builtin_output(cmd, &stdout, &[])?;
-            self.exit_code = 2;
-            return Ok(());
-        }
-        if diag.status() != 0 {
-            diag.usage();
-            diag.flush_with(|| self.diagnostic_prolog());
-            let status = diag.status();
-            drop(diag);
-            self.write_buffered_builtin_output(cmd, &[], &stderr)?;
-            self.exit_code = status;
-            return Ok(());
-        }
-        // Flush before the dispatch drops the handle: the scan
-        // records nothing on the clean path, but the flush is the
-        // only render point — dropping first would lose a message
-        // the scan ever recorded without setting a status.
-        diag.flush_with(|| self.diagnostic_prolog());
-        drop(diag);
-        // rubash#4755 rule (b): the name behind a `builtin` prefix gets
-        // the same literal-first dequote fallback as a plain command
-        // word; only a builtin-table hit counts as a literal resolution
-        // on this path, and the fallback fires only when the dequoted
-        // form IS a builtin (anything else keeps the historical
-        // not-a-shell-builtin report under the literal name).
-        let mut operands = operands;
-        let consumed = cmd.words.len().saturating_sub(operands.len());
-        let first_raw = if cmd.word_metadata.len() == cmd.words.len() {
-            cmd.word_metadata
-                .get(consumed)
-                .map(|metadata| metadata.raw.as_str())
-        } else {
-            None
-        };
-        if let Some(first) = operands.first().cloned() {
-            if let Some(dequoted) = super::command_prepare::midword_backslash_fallback_builtin_word(
-                self, &first, first_raw,
-            ) {
-                if crate::executor::builtin_names::is_shell_builtin_name(&dequoted) {
-                    operands[0] = dequoted;
-                }
-            }
-        }
-        let args: &[String] = &operands;
-        let Some(name) = args.first().map(String::as_str) else {
+
+        if consumed >= cmd.words.len() {
             // rubash#1643: a bare `builtin` runs no builtin, but GNU still
             // performs the invocation's own redirections first (redir.c
             // do_redirections runs for the command node, not for the named
@@ -104,7 +90,19 @@ impl Executor {
             let redirect_failed = self.apply_no_output_builtin_redirects_with_status(cmd)?;
             self.exit_code = i32::from(redirect_failed);
             return Ok(());
-        };
+        }
+
+        // Zero-allocation fast path for redirect-free `builtin :` / `true` / `false`.
+        let raw_name = cmd.words[consumed].as_str();
+        if matches!(raw_name, ":" | "true" | "false")
+            && cmd.redirects.is_empty()
+            && !crate::builtins::enable::is_disabled(&self.shell_state.env_vars, raw_name)
+            && !crate::builtins::dynamic::is_loaded(raw_name)
+        {
+            self.note_simple_command_dispatch(raw_name);
+            self.exit_code = i32::from(raw_name == "false");
+            return Ok(());
+        }
 
         let mut builtin_cmd = cmd.clone();
         if builtin_cmd.word_metadata.len() == cmd.words.len() {
@@ -112,7 +110,28 @@ impl Executor {
         } else {
             builtin_cmd.word_metadata.clear();
         }
-        builtin_cmd.words = args.to_vec();
+        builtin_cmd.words.drain(..consumed);
+
+        // rubash#4755 rule (b): the name behind a `builtin` prefix gets
+        // the same literal-first dequote fallback as a plain command
+        // word; only a builtin-table hit counts as a literal resolution
+        // on this path, and the fallback fires only when the dequoted
+        // form IS a builtin (anything else keeps the historical
+        // not-a-shell-builtin report under the literal name).
+        let first_raw = builtin_cmd
+            .word_metadata
+            .first()
+            .map(|metadata| metadata.raw.as_str());
+        if let Some(dequoted) = super::command_prepare::midword_backslash_fallback_builtin_word(
+            self,
+            &builtin_cmd.words[0],
+            first_raw,
+        )
+        .filter(|dequoted| crate::executor::builtin_names::is_shell_builtin_name(dequoted))
+        {
+            builtin_cmd.words[0] = dequoted;
+        }
+        let name = builtin_cmd.words[0].as_str();
 
         if crate::builtins::enable::is_disabled(&self.shell_state.env_vars, name) {
             self.write_builtin_not_found(cmd, name)?;
