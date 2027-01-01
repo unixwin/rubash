@@ -1,5 +1,5 @@
 use super::*;
-use crate::executor::markers::DATA_DOLLAR;
+use crate::executor::markers::{DATA_DOLLAR, STORAGE_WORD_PREFIX};
 
 impl Executor {
     pub(in crate::executor) fn reparse_reserved_word_aliases(
@@ -612,7 +612,11 @@ impl Executor {
             // subscripts still expand inside array_expand_index unless
             // `shopt -s array_expand_once` (expr.c:1171 AV_NOEXPAND);
             // eval handles that internally.
-            value = self.eval_arithmetic_command_value_no_expand(&expression);
+            value = if let Some(fast_val) = self.fast_eval_let_expression(&expression) {
+                Some(i128::from(fast_val))
+            } else {
+                self.eval_arithmetic_command_value_no_expand(&expression)
+            };
             if value.is_none() {
                 self.report_let_arithmetic_error(&expression);
                 return 1;
@@ -627,6 +631,266 @@ impl Executor {
         match value {
             Some(0) | None => 1,
             Some(_) => 0,
+        }
+    }
+
+    /// Zero-allocation fast path for common `let` expressions operating on
+    /// existing plain decimal scalar variables:
+    /// - `var++`, `++var`, `var--`, `--var`
+    /// - `var += rhs`, `var -= rhs`, `var *= rhs`
+    /// - `var = rhs`, `var = a + b`, `var = a - b`, `var = a * b`, `var = a / b`, `var = a % b`
+    ///
+    /// Returns `None` on any special/dynamic/session-env/readonly/nameref/array/
+    /// case-converting/unset variable, `allexport` mode, non-decimal value,
+    /// overflow, division by zero, or compound expression so the full
+    /// `eval_arithmetic_command_value_no_expand` path handles it identically.
+    fn fast_eval_let_expression(&mut self, expression: &str) -> Option<i64> {
+        let trimmed = expression.trim_matches(|c: char| c.is_ascii_whitespace());
+        if trimmed.is_empty() || self.shell_state.env_vars.shell_option_enabled("allexport") {
+            return None;
+        }
+
+        // 1. Pre/post increment & decrement: `var++`, `var--`, `++var`, `--var`.
+        if let Some(name) = trimmed.strip_suffix("++") {
+            let name = name.trim_matches(|c: char| c.is_ascii_whitespace());
+            let old = self.fast_let_read_mutable_scalar_i64(name)?;
+            let next = old.checked_add(1)?;
+            self.fast_let_write_existing_scalar_i64(name, next)?;
+            return Some(old);
+        }
+        if let Some(name) = trimmed.strip_suffix("--") {
+            let name = name.trim_matches(|c: char| c.is_ascii_whitespace());
+            let old = self.fast_let_read_mutable_scalar_i64(name)?;
+            let next = old.checked_sub(1)?;
+            self.fast_let_write_existing_scalar_i64(name, next)?;
+            return Some(old);
+        }
+        if let Some(name) = trimmed.strip_prefix("++") {
+            let name = name.trim_matches(|c: char| c.is_ascii_whitespace());
+            let old = self.fast_let_read_mutable_scalar_i64(name)?;
+            let next = old.checked_add(1)?;
+            self.fast_let_write_existing_scalar_i64(name, next)?;
+            return Some(next);
+        }
+        if let Some(name) = trimmed.strip_prefix("--") {
+            let name = name.trim_matches(|c: char| c.is_ascii_whitespace());
+            let old = self.fast_let_read_mutable_scalar_i64(name)?;
+            let next = old.checked_sub(1)?;
+            self.fast_let_write_existing_scalar_i64(name, next)?;
+            return Some(next);
+        }
+
+        // 2. Assignment & compound assignment: `lhs = rhs`, `lhs += rhs`, `lhs -= rhs`, `lhs *= rhs`.
+        if let Some(eq_idx) = trimmed.as_bytes().iter().position(|&b| b == b'=') {
+            let bytes = trimmed.as_bytes();
+            if bytes.get(eq_idx + 1) == Some(&b'=') {
+                return None;
+            }
+            if eq_idx == 0 {
+                return None;
+            }
+            let prev = bytes[eq_idx - 1];
+            let (lhs_raw, assign_op) = match prev {
+                b'+' | b'-' | b'*' => (&trimmed[..eq_idx - 1], Some(prev)),
+                b'!' | b'<' | b'>' | b'/' | b'%' | b'&' | b'|' | b'^' => return None,
+                _ => (&trimmed[..eq_idx], None),
+            };
+            let lhs = lhs_raw.trim_matches(|c: char| c.is_ascii_whitespace());
+            let rhs_raw = &trimmed[eq_idx + 1..];
+            let rhs_val = self.fast_let_eval_simple_rhs(rhs_raw)?;
+            let next = match assign_op {
+                None => {
+                    self.fast_let_check_mutable_scalar_target(lhs)?;
+                    rhs_val
+                }
+                Some(b'+') => self
+                    .fast_let_read_mutable_scalar_i64(lhs)?
+                    .checked_add(rhs_val)?,
+                Some(b'-') => self
+                    .fast_let_read_mutable_scalar_i64(lhs)?
+                    .checked_sub(rhs_val)?,
+                Some(b'*') => self
+                    .fast_let_read_mutable_scalar_i64(lhs)?
+                    .checked_mul(rhs_val)?,
+                _ => return None,
+            };
+            self.fast_let_write_existing_scalar_i64(lhs, next)?;
+            return Some(next);
+        }
+
+        None
+    }
+
+    fn fast_let_parse_plain_i64(raw: &str) -> Option<i64> {
+        let text = raw.trim_matches(|c: char| c.is_ascii_whitespace());
+        if text.is_empty() {
+            return None;
+        }
+        let digits = text
+            .strip_prefix('-')
+            .or_else(|| text.strip_prefix('+'))
+            .unwrap_or(text);
+        if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        if digits.len() > 1 && digits.starts_with('0') {
+            return None;
+        }
+        text.parse::<i64>().ok()
+    }
+
+    fn fast_let_is_plain_scalar_name(&self, name: &str) -> bool {
+        if !is_shell_name(name)
+            || matches!(
+                name,
+                "IGNOREEOF"
+                    | "ignoreeof"
+                    | "SECONDS"
+                    | "RANDOM"
+                    | "SRANDOM"
+                    | "BASHPID"
+                    | "BASH_SUBSHELL"
+                    | "FUNCNAME"
+                    | "LINENO"
+                    | "BASH_COMMAND"
+                    | "BASH_ARGC"
+                    | "BASH_ARGV"
+                    | "BASH_LINENO"
+                    | "BASH_SOURCE"
+                    | "PIPESTATUS"
+                    | "GLOBIGNORE"
+                    | "EPOCHSECONDS"
+                    | "EPOCHREALTIME"
+                    | "OPTIND"
+            )
+            || shell_assignment_needs_session_env(name)
+        {
+            return false;
+        }
+        let env = &self.shell_state.env_vars;
+        let attrs = env.attr_of(name);
+        !attrs.readonly
+            && !attrs.nameref
+            && !attrs.array
+            && !attrs.assoc
+            && !attrs.declared_unset
+            && !attrs.lowercase
+            && !attrs.uppercase
+            && !is_marked_var(env, CAPCASE_VARS, name)
+    }
+
+    fn fast_let_check_mutable_scalar_target(&self, name: &str) -> Option<()> {
+        if !self.fast_let_is_plain_scalar_name(name) {
+            return None;
+        }
+        match self.shell_state.variables.get(name) {
+            Some(v) if !v.readonly && matches!(v.value, crate::shell::ShellValue::Scalar(_)) => {
+                if self
+                    .shell_state
+                    .env_vars
+                    .get(name)
+                    .is_some_and(|s| !s.starts_with(STORAGE_WORD_PREFIX))
+                {
+                    Some(())
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        }
+    }
+
+    fn fast_let_read_mutable_scalar_i64(&self, name: &str) -> Option<i64> {
+        self.fast_let_check_mutable_scalar_target(name)?;
+        let raw = self.shell_state.env_vars.get(name)?;
+        Self::fast_let_parse_plain_i64(raw)
+    }
+
+    fn fast_let_read_atom_i64(&self, raw: &str) -> Option<i64> {
+        if let Some(n) = Self::fast_let_parse_plain_i64(raw) {
+            return Some(n);
+        }
+        let name = raw.trim_matches(|c: char| c.is_ascii_whitespace());
+        if !self.fast_let_is_plain_scalar_name(name) {
+            return None;
+        }
+        let stored = self.shell_state.env_vars.get(name)?;
+        if stored.starts_with(STORAGE_WORD_PREFIX) {
+            return None;
+        }
+        Self::fast_let_parse_plain_i64(stored)
+    }
+
+    fn fast_let_eval_simple_rhs(&self, raw: &str) -> Option<i64> {
+        if let Some(n) = self.fast_let_read_atom_i64(raw) {
+            return Some(n);
+        }
+        let trimmed = raw.trim_matches(|c: char| c.is_ascii_whitespace());
+        let bytes = trimmed.as_bytes();
+        if bytes.len() < 3 {
+            return None;
+        }
+        let op_idx =
+            bytes.iter().enumerate().skip(1).find_map(|(idx, &b)| {
+                matches!(b, b'+' | b'-' | b'*' | b'/' | b'%').then_some(idx)
+            })?;
+        let op = bytes[op_idx];
+        let lhs = &trimmed[..op_idx];
+        let rhs = &trimmed[op_idx + 1..];
+        if rhs
+            .as_bytes()
+            .first()
+            .is_none_or(|b| matches!(b, b'+' | b'-' | b'*' | b'/' | b'%' | b'='))
+        {
+            return None;
+        }
+        let a = self.fast_let_read_atom_i64(lhs)?;
+        let b = self.fast_let_read_atom_i64(rhs)?;
+        match op {
+            b'+' => a.checked_add(b),
+            b'-' => a.checked_sub(b),
+            b'*' => a.checked_mul(b),
+            b'/' => {
+                if b == 0 {
+                    None
+                } else {
+                    a.checked_div(b)
+                }
+            }
+            b'%' => {
+                if b == 0 {
+                    None
+                } else {
+                    a.checked_rem(b)
+                }
+            }
+            _ => None,
+        }
+    }
+
+    fn fast_let_write_existing_scalar_i64(&mut self, name: &str, value: i64) -> Option<()> {
+        use std::fmt::Write as _;
+        match self.shell_state.variables.get_mut(name) {
+            Some(v) => {
+                if v.readonly {
+                    return None;
+                }
+                match &mut v.value {
+                    crate::shell::ShellValue::Scalar(cur) => {
+                        cur.clear();
+                        let _ = write!(cur, "{value}");
+                    }
+                    _ => return None,
+                }
+            }
+            None => return None,
+        }
+        if let Some(ecur) = self.shell_state.env_vars.get_mut(name) {
+            ecur.clear();
+            let _ = write!(ecur, "{value}");
+            Some(())
+        } else {
+            None
         }
     }
 
