@@ -49,7 +49,7 @@ src/executor/arrays.rs | L3 | replace:DATA_SQUOTE | test code: needle operations
 src/executor/arrays.rs | L3 | replace:IFS_GLUE | test code: needle operations over fixture strings in the test module
 src/executor/arrays.rs | L3 | replace:PARAM_NAME_END_MARKER | test code: needle operations over fixture strings in the test module
 src/executor/arrays/executor.rs | L3 | trim_end_matches:PARAM_NAME_END_MARKER | strips a sentinel/prefix this subsystem itself inserted into the text; the stripped text is not raw user input
-src/executor/arrays/storage.rs | L3 | contains:CTLESC | presence gate only: a hit routes into the pair-aware decoder/helper; the check itself transforms nothing
+src/executor/arrays/storage/quoting.rs | L3 | contains:CTLESC | presence gate only: a hit routes into the pair-aware decoder/helper; the check itself transforms nothing
 src/executor/assignment_expansion/mod.rs | L3 | contains:ANSI_C_IFS_GUARD | presence gate only: a hit routes into the pair-aware decoder/helper; the check itself transforms nothing
 src/executor/assignment_expansion/compound/element_fields.rs | L3 | contains:ASSIGN_DATA_DQUOTE | presence gate only: a hit routes into the pair-aware decoder/helper; the check itself transforms nothing
 src/executor/assignment_expansion/mod.rs | L3 | contains:DATA_DQUOTE | presence gate only: a hit routes into the pair-aware decoder/helper; the check itself transforms nothing
