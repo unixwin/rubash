@@ -3816,11 +3816,17 @@ impl Executor {
         // the whole pipeline to the backpressure-free sequential driver
         // for exactly this shape — the niubash#1497 hang itself, one
         // level up.
-        let (stage0_input, stage0_stdin_base, _alias_fold) = if redirected.contains_key(&0) {
-            (String::new(), None, None)
+        let mut stage0_shared_stdin = if redirected.contains_key(&0) {
+            None
         } else {
-            self.initial_pipeline_input(commands[0], &mut stage0_heredoc_death)
+            self.stage0_shared_stdin(commands[0])?
         };
+        let (stage0_input, stage0_stdin_base, _alias_fold) =
+            if redirected.contains_key(&0) || stage0_shared_stdin.is_some() {
+                (String::new(), None, None)
+            } else {
+                self.initial_pipeline_input(commands[0], &mut stage0_heredoc_death)
+            };
         if stage0_heredoc_death.is_some() {
             // rubash#2763: the funsub-`exit` death belongs to the
             // element's own child — no spawn ran yet, so decline and
@@ -3835,6 +3841,7 @@ impl Executor {
         // handle rather than a pre-drained payload (which also streams
         // instead of buffering the whole upstream first).
         let stage0_inherits = !redirected.contains_key(&0)
+            && stage0_shared_stdin.is_none()
             && stage0_input.is_empty()
             && self.stdin_string_for_command(commands[0]).is_none()
             && match self.fd_table.entries.get(&0) {
@@ -3935,7 +3942,7 @@ impl Executor {
                     _ => crate::executor::dev_fd_operands::DevOperandStdin::OwnStream,
                 }
             } else if index == 0 {
-                if stage0_inherits {
+                if stage0_inherits || stage0_shared_stdin.is_some() {
                     // fd 0 is the live inherited process stdin — an fd-0
                     // operand drains it through the fd-table endpoint.
                     crate::executor::dev_fd_operands::DevOperandStdin::FdTable
@@ -4094,7 +4101,9 @@ impl Executor {
             if let Some(file) = input {
                 process.stdin(file.into_stdio());
             } else if index == 0 {
-                if stage0_inherits {
+                if let Some(shared) = stage0_shared_stdin.take() {
+                    process.stdin(shared);
+                } else if stage0_inherits {
                     process.stdin(Stdio::inherit());
                 } else if stage0_stdin_base.is_some() {
                     let raw = crate::executor::substitution_metadata::shell_text_to_raw_bytes(
@@ -4676,7 +4685,8 @@ impl Executor {
                     .and_then(|meta| meta.raw.strip_prefix('"')?.strip_suffix('"'))
                     .is_some_and(|inner| inner.chars().all(|c| !matches!(c, '"' | '`' | '(' | ')')))
             })
-            && self.stdin_string_for_command(commands[0]).is_none()
+            && (self.pipeline_stage0_stdin_live(commands[0])
+                || self.stdin_string_for_command(commands[0]).is_none())
         {
             let writer = commands[0];
             let source = super::command_text::command_words_source_text(
@@ -4719,7 +4729,10 @@ impl Executor {
                 || writer.loop_command.is_some()
                 || writer.for_command.is_some())
             && !self.pipeline_stage_never_reads_stdin(tail)
-            && self.stdin_string_for_command(writer).is_none()
+            // A shared fd 0 goes to the writer as it is; the text lookup
+            // would read it to the end.
+            && (self.pipeline_stage0_stdin_live(writer)
+                || self.stdin_string_for_command(writer).is_none())
         {
             let source = super::command_text::bash_command_source_text(writer);
             if let Some((child, reader)) = self.spawn_shell_writer(
@@ -4760,14 +4773,19 @@ impl Executor {
         // (concurrent_external_stage_spec declines redirect_in), so the
         // alias fold target cannot exist here.
         let mut stage0_heredoc_death = None;
-        let (stage0_input, _stage0_stdin_base, _alias_fold) =
-            self.initial_pipeline_input(commands[0], &mut stage0_heredoc_death);
+        let mut stage0_shared_stdin = self.stage0_shared_stdin(commands[0])?;
+        let (stage0_input, _stage0_stdin_base, _alias_fold) = if stage0_shared_stdin.is_some() {
+            (String::new(), None, None)
+        } else {
+            self.initial_pipeline_input(commands[0], &mut stage0_heredoc_death)
+        };
         // rubash#2763: a funsub-`exit` death in the element's stdin bodies
         // belongs to the sequential stage loop's dead-element verdict.
         if stage0_heredoc_death.is_some() || !stage0_input.is_empty() {
             return Ok(None);
         }
-        let stage0_inherits = self.stdin_string_for_command(commands[0]).is_none()
+        let stage0_inherits = stage0_shared_stdin.is_none()
+            && self.stdin_string_for_command(commands[0]).is_none()
             && match self.fd_table.entries.get(&0) {
                 Some(entry) => {
                     !entry.closed
@@ -4837,7 +4855,9 @@ impl Executor {
             let prefix_arith_status = self.take_prefix_arith_failure(&prefix_arith_before);
             self.restore_spec_env_into_process(saved_env, &mut process);
             if index == 0 {
-                if stage0_inherits {
+                if let Some(shared) = stage0_shared_stdin.take() {
+                    process.stdin(shared);
+                } else if stage0_inherits {
                     process.stdin(Stdio::inherit());
                 } else {
                     process.stdin(Stdio::null());
@@ -5298,15 +5318,20 @@ impl Executor {
         // descriptors); a staged FUNCTION_STDIN payload keeps the
         // sequential path, as in the streaming tail.
         let mut stage0_heredoc_death = None;
-        let (stage0_input, _stage0_stdin_base, _alias_fold) =
-            self.initial_pipeline_input(commands[0], &mut stage0_heredoc_death);
+        let mut stage0_shared_stdin = self.stage0_shared_stdin(commands[0])?;
+        let (stage0_input, _stage0_stdin_base, _alias_fold) = if stage0_shared_stdin.is_some() {
+            (String::new(), None, None)
+        } else {
+            self.initial_pipeline_input(commands[0], &mut stage0_heredoc_death)
+        };
         // rubash#2763: a funsub-`exit` death in the element's stdin bodies
         // belongs to the sequential stage loop's dead-element verdict.
         if stage0_heredoc_death.is_some() || !stage0_input.is_empty() {
             self.restore_discard_latches(&saved_discard_latches);
             return Ok(None);
         }
-        let stage0_inherits = self.stdin_string_for_command(commands[0]).is_none()
+        let stage0_inherits = stage0_shared_stdin.is_none()
+            && self.stdin_string_for_command(commands[0]).is_none()
             && match self.fd_table.entries.get(&0) {
                 Some(entry) => {
                     !entry.closed
@@ -5379,7 +5404,9 @@ impl Executor {
             let prefix_arith_status = self.take_prefix_arith_failure(&prefix_arith_before);
             self.restore_spec_env_into_process(saved_env, &mut process);
             if index == 0 {
-                if stage0_inherits {
+                if let Some(shared) = stage0_shared_stdin.take() {
+                    process.stdin(shared);
+                } else if stage0_inherits {
                     process.stdin(Stdio::inherit());
                 } else {
                     process.stdin(Stdio::null());
@@ -6397,11 +6424,17 @@ impl Executor {
         let Some(mut redirected) = self.open_concurrent_inputs(inputs) else {
             return Ok(None);
         };
-        let (stage0_input, stage0_stdin_base, _alias_fold) = if redirected.contains_key(&0) {
-            (String::new(), None, None)
+        let mut stage0_shared_stdin = if redirected.contains_key(&0) {
+            None
         } else {
-            self.initial_pipeline_input(commands[0], &mut stage0_heredoc_death)
+            self.stage0_shared_stdin(commands[0])?
         };
+        let (stage0_input, stage0_stdin_base, _alias_fold) =
+            if redirected.contains_key(&0) || stage0_shared_stdin.is_some() {
+                (String::new(), None, None)
+            } else {
+                self.initial_pipeline_input(commands[0], &mut stage0_heredoc_death)
+            };
         if stage0_heredoc_death.is_some() {
             // rubash#2763: a funsub-`exit` death in the element's stdin
             // bodies belongs to the sequential stage loop's dead-element
@@ -6411,6 +6444,7 @@ impl Executor {
         // Same contract as the Windows path: with no fd-0 binding the
         // first child inherits the shell's real stdin handle.
         let stage0_inherits = !redirected.contains_key(&0)
+            && stage0_shared_stdin.is_none()
             && stage0_input.is_empty()
             && self.stdin_string_for_command(commands[0]).is_none()
             && match self.fd_table.entries.get(&0) {
@@ -6524,7 +6558,9 @@ impl Executor {
             } else if let Some(stdout) = previous_stdout.take() {
                 process.stdin(Stdio::from(stdout));
             } else if index == 0 {
-                if stage0_inherits {
+                if let Some(shared) = stage0_shared_stdin.take() {
+                    process.stdin(shared);
+                } else if stage0_inherits {
                     process.stdin(Stdio::inherit());
                 } else if stage0_stdin_base.is_some() {
                     let raw = crate::executor::substitution_metadata::shell_text_to_raw_bytes(

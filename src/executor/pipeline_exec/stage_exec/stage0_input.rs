@@ -216,6 +216,30 @@ impl Executor {
         }
     }
 
+    /// The shell's own fd 0 for an external element 0 that inherits it, for
+    /// the drivers that spawn the members themselves. GNU forks the element
+    /// with the shell's descriptors (execute_cmd.c:2620 execute_pipeline), so
+    /// both sides share one file offset and only what the element reads is
+    /// gone. Reading the file here instead would leave nothing for the next
+    /// command of `{ cat f | wc -l; read x; } <in`. None when the element's
+    /// input is a payload (`pipeline_stage0_stdin_live` is false), which
+    /// `initial_pipeline_input` computes.
+    pub(in crate::executor::pipeline_exec) fn stage0_shared_stdin(
+        &mut self,
+        command: &CommandNode,
+    ) -> Result<Option<Stdio>, ExecuteError> {
+        if !self.pipeline_stage0_stdin_live(command) {
+            return Ok(None);
+        }
+        self.apply_comsub_stdin_writeback();
+        match self.fd_table.read_endpoint(0) {
+            Some(FdReadEndpoint::File(file)) => {
+                Ok(Some(file.duplicate_redirect_file()?.into_stdio()))
+            }
+            _ => Ok(Some(Stdio::inherit())),
+        }
+    }
+
     /// rubash#5543: true when element 0's winning fd-0 redirect is a plain
     /// file/read-write redirect targeting an existing FIFO (Unix FIFO or
     /// WinuxCmd FIFO marker on Windows). A FIFO open carries rendezvous
