@@ -1006,6 +1006,9 @@ pub struct Executor {
     /// 0 instead of the recorded status) or a `{C[1]}` redirect
     /// operand (ambiguous redirect).
     pending_coproc_retirements: Vec<u32>,
+    /// Children awaiting the coproc tail's stop_pipeline (execute_cmd.c:2579).
+    /// Drained into the job on registration, never inherited by a subshell.
+    coproc_pipeline_prefix: pipeline_stages::CoprocPipelinePrefix,
     /// rubash#1528: deferred `time` reports for timed coproc commands.
     /// GNU times a coproc like any async job — the interval is the
     /// job's lifetime (spawn to completion) and the report prints when

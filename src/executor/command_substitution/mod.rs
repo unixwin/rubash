@@ -1724,6 +1724,7 @@ impl Executor {
             forked_procsub_children: Default::default(),
             pending_job_completions: Vec::new(),
             pending_coproc_retirements: Vec::new(),
+            coproc_pipeline_prefix: Default::default(),
             pending_timed_coproc_reports: Vec::new(),
             timed_coproc_death_instants: std::collections::HashMap::new(),
             reap_prev_mark: Cell::new((0, None, 0)),

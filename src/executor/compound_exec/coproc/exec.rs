@@ -10,6 +10,8 @@ impl Executor {
         cmd: &CommandNode,
         coproc_cmd: &crate::parser::CoprocCommand,
     ) -> Result<(), ExecuteError> {
+        // Take these before name/redirect expansion can launch a nested job.
+        let mut prefix = std::mem::take(&mut self.coproc_pipeline_prefix);
         let mut array_name = coproc_cmd
             .name
             .clone()
@@ -561,15 +563,12 @@ impl Executor {
                 }
             }
 
-            // rubash#2241: a coproc is an async child — under job
-            // control it leads its own process group like any other
-            // async spawn (GNU jobs.c:2390 make_child).
+            // jobs.c:2390 make_child: the first member leads the group.
             #[cfg(unix)]
             if self.shell_state.env_vars.shell_option_enabled("monitor") {
-                unsafe {
-                    use std::os::unix::process::CommandExt as _;
-                    child.pre_exec(crate::signals::child_pre_exec_setpgid);
-                }
+                use std::os::unix::process::CommandExt as _;
+                let leader = prefix.members.first().map_or(0, |(_, child)| child.id());
+                child.process_group(leader as i32);
             }
             // rubash#2893: the coproc child must not inherit a blocked
             // SIGPIPE mask across the exec — when the coproc command
@@ -634,7 +633,20 @@ impl Executor {
             // child is a fork of the region's shell and carries its
             // pair. No-op when no emulated-limit cells exist.
             crate::builtins::ulimit::arm_emulated_limits(&mut child, &self.shell_state.env_vars);
-            match crate::fault_injection::spawn_command(&mut child) {
+            // execute_cmd.c:2546 execute_coproc binds private stdin in
+            // the child. Only the parent calls close_pipes (:2574). The
+            // child's unread copy lets short writes finish, while a full
+            // pipe breaks on worker exit. Never feed it to the worker.
+            let spawned = prefix
+                .reader
+                .take()
+                .map(|reader| crate::fd::duplicate_handle_inheritable(reader.handle))
+                .transpose()
+                .and_then(|reader| {
+                    coproc_fd_dups.extend(reader);
+                    crate::fault_injection::spawn_command(&mut child)
+                });
+            match spawned {
                 Ok(mut child_proc) => {
                     // Rubash does not expose real coproc file descriptors yet,
                     // but keep the parent ends until after spawn so stdio uses
@@ -673,19 +685,34 @@ impl Executor {
                         &self.shell_state.env_vars,
                         "monitor",
                     );
-                    // rubash#2241: parent half of the grouping
-                    // (GNU jobs.c:2455).
+                    let mut pids = Vec::with_capacity(prefix.members.len() + 1);
+                    let mut stages = Vec::with_capacity(prefix.members.len() + 1);
+                    for (source, member) in prefix.members.drain(..) {
+                        pids.push(member.id());
+                        stages.push(source);
+                        self.background_children.insert(member.id(), member.into());
+                    }
+                    pids.push(pid);
+                    stages.push(bash_command_source_text(cmd));
                     #[cfg(unix)]
                     if job_control {
-                        crate::signals::group_spawned_child(pid);
+                        crate::signals::group_spawned_child_into(pid, pids[0]);
                     }
-                    let job_id = self.shell_state.job_table.register_process_with_stages(
-                        pid,
-                        bash_command_source_text(cmd),
+                    let pgrp = async_job_pgrp(pids[0], job_control);
+                    let job_id = self.shell_state.job_table.register_pipeline_stages(
+                        pids,
+                        stages.join(" | "),
                         true,
-                        async_job_pgrp(pid, job_control),
-                        bash_job_stage_commands(cmd),
+                        pgrp,
+                        stages,
                     );
+                    // jobs.c:658 stop_pipeline snapshots pipefail at launch.
+                    self.shell_state
+                        .job_table
+                        .jobs
+                        .get_mut(&job_id)
+                        .unwrap()
+                        .pipefail = self.shell_state.env_vars.shell_option_enabled("pipefail");
                     self.shell_state.job_table.set_job_control(pid, job_control);
                     // GNU coproc.c: the coproc is an async child, so $!
                     // (last_made_pid) tracks it like any `&` spawn.

@@ -801,7 +801,17 @@ impl Executor {
                         .chain(live_procsubs.iter().copied())
                         .collect()
                 } else {
-                    candidates.clone()
+                    let table = &self.shell_state.job_table;
+                    candidates
+                        .iter()
+                        .flat_map(|pid| {
+                            table
+                                .job_id_for_pid(*pid)
+                                .and_then(|id| table.jobs.get(&id))
+                                .map_or(std::slice::from_ref(pid), |job| job.pids.as_slice())
+                        })
+                        .copied()
+                        .collect()
                 };
                 running.retain(|pid| self.background_children.contains_key(pid));
                 if running.is_empty() {
@@ -1373,7 +1383,7 @@ impl Executor {
         live_procsubs: &[u32],
     ) -> Option<(u32, i32)> {
         for job in self.shell_state.job_table.jobs.values() {
-            if !job.background {
+            if !job.background || job.state != crate::jobs::ProcessState::Completed {
                 continue;
             }
             let Some(pid) = job.pids.last().copied() else {
@@ -1389,6 +1399,9 @@ impl Executor {
         // Numeric operands may name a saved reaped pid whose job entry is
         // already gone (bgpids; wait.def check_nonjobs).
         for pid in candidates {
+            if self.shell_state.job_table.job_id_for_pid(*pid).is_some() {
+                continue;
+            }
             if let Some(status) = self.shell_state.job_table.completed_statuses.get(pid) {
                 return Some((*pid, *status));
             }
@@ -2356,6 +2369,24 @@ impl Executor {
         retain_for_explicit_wait: bool,
         force: bool,
     ) -> Result<WaitPidOutcome, ExecuteError> {
+        // jobs.c:3114-3214 wait_for blocks until the entire job is
+        // dead even when addressed by the coprocess pid. Let the last
+        // member's wait consume the job after all its writers settled.
+        let table = &self.shell_state.job_table;
+        if let Some(job) = table.job_id_for_pid(pid).and_then(|id| table.jobs.get(&id)) {
+            if job.pids.len() > 1 && job.pids.last() == Some(&pid) {
+                let prefix = job.pids[..job.pids.len() - 1].to_vec();
+                for member in prefix {
+                    if self.background_children.contains_key(&member) {
+                        let outcome =
+                            self.wait_for_background_pid_inner(member, false, force, None, None)?;
+                        if !matches!(outcome, WaitPidOutcome::Status(_)) {
+                            return Ok(outcome);
+                        }
+                    }
+                }
+            }
+        }
         self.wait_for_background_pid_inner(pid, retain_for_explicit_wait, force, None, None)
     }
 
@@ -2562,6 +2593,7 @@ impl Executor {
         };
         self.join_coproc_stderr_forwarder(pid)?;
         self.shell_state.job_table.mark_completed(pid, status);
+        let status = self.shell_state.job_table.completed_statuses[&pid];
         self.flush_timed_coproc_report(pid);
         self.run_sigchld_trap_for_reaped_child()?;
         // rubash#2340: this wait reaped the child itself, so it follows
@@ -3242,11 +3274,50 @@ impl Executor {
                 _ => ' ',
             };
 
+            let job = job_id.and_then(|id| self.shell_state.job_table.jobs.get(&id));
             if options.pids_only {
-                output.push_str(&format!(
-                    "{pid}
-"
-                ));
+                // jobs.c:2184 pretty_print_job prints the first process.
+                let leader = job.and_then(|j| j.pids.first()).copied().unwrap_or(pid);
+                output.push_str(&format!("{leader}\n"));
+            } else if let Some(job) = job.filter(|j| {
+                options.long && j.pids.len() > 1 && j.pids.len() == j.stage_commands.len()
+            }) {
+                // jobs.c:2046 print_pipeline: suppress repeated statuses
+                // and indent subsequent members under the leading pid.
+                output.push_str(&format!("[{job_number}]{marker} "));
+                let first = &job.processes[&job.pids[0]];
+                for (i, (member, command)) in job.pids.iter().zip(&job.stage_commands).enumerate() {
+                    let process = &job.processes[member];
+                    if i > 0 {
+                        output.push_str("\n     ");
+                    }
+                    output.push_str(&format!("{member:>5} "));
+                    if i > 0
+                        && (process.state, process.exit_status) == (first.state, first.exit_status)
+                    {
+                        output.push_str(&" ".repeat(25));
+                    } else {
+                        let status = if job.state == crate::jobs::ProcessState::Completed {
+                            match (process.term_signal, process.exit_status) {
+                                (Some(signal), _) => {
+                                    crate::signals::signal_death_description(signal)
+                                }
+                                (_, Some(0)) => "Done".to_string(),
+                                (_, Some(code)) => format!("Exit {code}"),
+                                _ => display_text.to_owned(),
+                            }
+                        } else {
+                            display_text.to_owned()
+                        };
+                        output.push_str(&format!("{status:<27}"));
+                    }
+                    if i > 0 {
+                        output.push_str("| ");
+                    }
+                    output.push_str(command);
+                }
+                output.push_str(async_suffix);
+                output.push('\n');
             } else if options.long {
                 // jobs.c:2207 pretty_print_job prints `[%d]%c ` (one space
                 // after the flag), then jobs.c:2065 print_pipeline formats

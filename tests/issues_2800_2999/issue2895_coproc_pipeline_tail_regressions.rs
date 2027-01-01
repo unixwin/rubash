@@ -79,3 +79,94 @@ fn coproc_pipeline_tail_is_set_up_external_chain() {
     );
     assert_seed_shape(&run);
 }
+
+#[test]
+fn coproc_pipeline_tail_pipefail_launch_succeeds() {
+    let run = run_script("set -o pipefail\nfalse | coproc T { :; }\n");
+    assert_eq!(run.status, 0, "stderr: {}", run.stderr);
+    assert_eq!(run.stdout, "");
+    assert_eq!(run.stderr, "");
+}
+
+#[test]
+fn coproc_pipeline_tail_prefix_belongs_to_job() {
+    let run = run_script(
+        r#"set -o pipefail
+false | coproc T { read x; }
+printf 'pipeline=%s PIPESTATUS=(%s) T_PID=%s COPROC_PID=%s\n' "$?" "${PIPESTATUS[*]}" "${T_PID:+present}" "${COPROC_PID-unset}"
+jobs
+p=$T_PID
+set +o pipefail
+echo go >&"${T[1]}"
+wait "$p"
+printf 'wait=%s\n' "$?"
+"#,
+    );
+    assert_eq!(run.status, 0, "stderr: {}", run.stderr);
+    assert_eq!(
+        run.stdout,
+        "pipeline=0 PIPESTATUS=(0) T_PID=present COPROC_PID=unset\n\
+         [1]+  Running                    false | coproc T { read x; } &\n\
+         wait=1\n"
+    );
+    assert_eq!(run.stderr, "");
+}
+
+#[test]
+fn coproc_pipeline_tail_wait_uses_rightmost_failure() {
+    let run = run_script(
+        r#"set -o pipefail
+(exit 6) | coproc T { read x; exit 4; }
+s=$? p=$T_PID
+echo go >&"${T[1]}"
+wait "$p"
+printf 'pipeline=%s wait=%s\n' "$s" "$?"
+"#,
+    );
+    assert_eq!(run.status, 0, "stderr: {}", run.stderr);
+    assert_eq!(run.stdout, "pipeline=0 wait=4\n");
+    assert_eq!(run.stderr, "");
+}
+
+#[test]
+fn coproc_pipeline_tail_registers_distinct_members() {
+    let run = run_script(
+        r#"set -o pipefail
+false | coproc T { read x; }
+echo "$T_PID $!"
+jobs -l
+jobs -p
+echo go >&"${T[1]}"
+wait %false
+"#,
+    );
+    assert_eq!(run.status, 1, "stderr: {}", run.stderr);
+    assert_eq!(run.stderr, "");
+    let lines: Vec<_> = run.stdout.lines().collect();
+    assert_eq!(lines.len(), 4, "{}", run.stdout);
+    let leader = lines[3];
+    let worker = lines[2].split_whitespace().next().unwrap();
+    assert_ne!(leader, worker);
+    assert_eq!(lines[0], format!("{worker} {worker}"));
+    assert_eq!(lines[1].split_whitespace().nth(1), Some(leader));
+    assert!(lines[1].ends_with(" false"));
+    assert!(lines[2].ends_with("| coproc T { read x; } &"));
+}
+
+#[test]
+fn coproc_pipeline_tail_wait_n_uses_launch_options() {
+    let run = run_script(
+        r#"set -o pipefail
+(exit 6) | (exit 3) | true | coproc { read x; }
+p=$COPROC_PID
+set +o pipefail
+echo go >&"${COPROC[1]}"
+wait -n -p seen "$p"
+echo "wait=$?"
+[[ $seen == "$p" ]]
+"#,
+    );
+    assert_eq!(run.status, 0, "stderr: {}", run.stderr);
+    assert_eq!(run.stdout, "wait=3\n");
+    assert_eq!(run.stderr, "");
+}

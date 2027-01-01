@@ -1220,7 +1220,18 @@ impl Executor {
         // shell-side tail, run the leading external members concurrently
         // here and continue the sequential loop from the tail with the
         // bounded captured output as its input.
-        if time_prefix.is_none() {
+        // execute_cmd.c:2579 stop_pipeline(1): a coproc tail takes the
+        // entire prefix into its asynchronous job. Only setup contributes
+        // to the foreground status vector.
+        let tail = commands[commands.len() - 1];
+        let coproc_tail = tail.coproc_command.is_some()
+            || tail
+                .time_command
+                .as_ref()
+                .is_some_and(|time| time.command.coproc_command.is_some());
+        if coproc_tail {
+            first_stage = commands.len() - 1;
+        } else if time_prefix.is_none() {
             // rubash#1540: same speculation bracket as the fast paths
             // above — a declined prefix attempt expanded member words on
             // this executor, and its DISCARD latches must not become the
@@ -1438,12 +1449,7 @@ impl Executor {
             // rubash#2895: a coproc (optionally time-wrapped) in last
             // position is set up in the current shell, not on the
             // stage clone (see execute_coproc_pipeline_tail).
-            let stage_is_coproc_tail = last_stage
-                && (stage.coproc_command.is_some()
-                    || stage
-                        .time_command
-                        .as_ref()
-                        .is_some_and(|time| time.command.coproc_command.is_some()));
+            let stage_is_coproc_tail = last_stage && coproc_tail;
             // rubash#3434: arm the #2483 live-stderr channel for this
             // stage when its fd 2 is live (see
             // pipeline_stage_stderr_may_stream): a compound/function
@@ -1485,12 +1491,19 @@ impl Executor {
             let dispatch_result: Result<Option<(String, String, i32)>, ExecuteError> =
                 (|| -> Result<Option<(String, String, i32)>, ExecuteError> {
                     Ok(if stage_is_coproc_tail {
+                        let mut prefix = commands[..stage_index].to_vec();
+                        if let Some(time) = &time_prefix {
+                            prefix[0] = &time.command;
+                        }
+                        let launch = |executor: &mut Executor| {
+                            executor
+                                .execute_coproc_pipeline_tail(stage, &prefix)
+                                .map(Some)
+                        };
                         if pipeline_inverted {
-                            self.with_errexit_suppressed(|executor| {
-                                executor.execute_coproc_pipeline_tail(stage).map(Some)
-                            })?
+                            self.with_errexit_suppressed(launch)?
                         } else {
-                            Some(self.execute_coproc_pipeline_tail(stage)?)
+                            launch(self)?
                         }
                     } else if pipeline_inverted {
                         self.with_errexit_suppressed(|executor| {

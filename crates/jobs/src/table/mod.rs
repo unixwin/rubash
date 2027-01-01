@@ -68,6 +68,8 @@ pub struct JobEntry {
     /// the joined `command`. For a pipeline `a | b` this is `["a", "b"]`;
     /// for a plain command it is `[command]` verbatim.
     pub stage_commands: Vec<String>,
+    /// GNU jobs.c:658 stop_pipeline saves J_PIPEFAIL on the job.
+    pub pipefail: bool,
     pub state: ProcessState,
     pub exit_status: Option<i32>,
     /// GNU jobs.c: the WSTOPSIG of the process whose stop report made
@@ -284,6 +286,7 @@ impl JobTable {
             processes,
             command,
             stage_commands,
+            pipefail: false,
             state: ProcessState::Running,
             exit_status: None,
             stop_signal: None,
@@ -499,6 +502,22 @@ impl JobTable {
         // change so the next `jobs -n` reports this job again.
         job.notified = false;
         self.recompute_job(job_id);
+        // jobs.c:2990 raw_job_exit_status, 3214 wait_for. Preserve each
+        // member's own status for jobs, but cache the job result under
+        // its last pid for both immediate and already-reaped waits.
+        let job = &self.jobs[&job_id];
+        if job.pipefail && job.state == ProcessState::Completed {
+            if let Some(last) = job.pids.last() {
+                let result = job
+                    .pids
+                    .iter()
+                    .rev()
+                    .filter_map(|pid| job.processes[pid].exit_status)
+                    .find(|status| *status != 0)
+                    .unwrap_or(0);
+                self.completed_statuses.insert(*last, result);
+            }
+        }
     }
 
     /// GNU jobs.c J_JOBCONTROL flag, recorded at spawn: fg/bg refuse jobs

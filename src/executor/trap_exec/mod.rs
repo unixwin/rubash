@@ -7,6 +7,11 @@ use super::*;
 pub(super) enum ShellWriterKind<'a> {
     ProcessSubstitution,
     Pipeline(Option<&'a CommandNode>),
+    CoprocPrefix {
+        stage: &'a CommandNode,
+        input: Option<Rc<FileFd>>,
+        leader: Option<u32>,
+    },
 }
 
 /// rubash#3467 (Windows only): how a console ^Z against the emulated
@@ -6046,9 +6051,20 @@ impl Executor {
         kind: ShellWriterKind<'_>,
     ) -> Option<(std::process::Child, Rc<FileFd>)> {
         use std::process::Command;
-        let (payload_face, root) = match kind {
-            ShellWriterKind::ProcessSubstitution => ("procsub", None),
-            ShellWriterKind::Pipeline(root) => ("simple", root),
+        let (payload_face, root, pipeline_input) = match kind {
+            ShellWriterKind::ProcessSubstitution => ("procsub", None, None),
+            ShellWriterKind::Pipeline(root) => ("simple", root, None),
+            ShellWriterKind::CoprocPrefix {
+                stage,
+                input,
+                leader,
+            } => {
+                let stdin = match input {
+                    Some(reader) => Some(FileFd::into_redirect_file(reader)?.into_stdio()),
+                    None => None,
+                };
+                ("simple", Some(stage), Some((stdin, leader)))
+            }
         };
         let exe = test_rubash_binary_from_env()
             .or_else(test_rubash_binary_from_current_exe)
@@ -6395,7 +6411,20 @@ impl Executor {
         // producer as a writer of the capture scope (rubash#2484),
         // like the fd >= 3 transport above; StreamWrite needs no
         // registration (rubash#3149).
-        let stdin = self.procsub_producer_stdin(binder_saves, spawn_index, spawn_plan);
+        #[cfg(unix)]
+        if let Some((_, leader)) = &pipeline_input {
+            use std::os::unix::process::CommandExt;
+            if self.shell_state.env_vars.shell_option_enabled("monitor") {
+                child.process_group(leader.unwrap_or(0) as i32);
+            }
+            // The parent's pipeline dispatch blocks SIGPIPE.
+            unsafe {
+                child.pre_exec(crate::signals::child_pre_exec_unblock_sigpipe);
+            }
+        }
+        let stdin = pipeline_input
+            .and_then(|(stdin, _)| stdin)
+            .unwrap_or_else(|| self.procsub_producer_stdin(binder_saves, spawn_index, spawn_plan));
         let stderr_disposition =
             self.procsub_producer_stdio_disposition(2, binder_saves, spawn_index, spawn_plan);
         if matches!(

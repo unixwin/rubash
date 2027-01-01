@@ -24,6 +24,23 @@ pub(in crate::executor) fn stdio_from_fd_handle(handle: crate::fd::HANDLE) -> St
     }
 }
 
+#[derive(Debug, Default)]
+pub(super) struct CoprocPipelinePrefix {
+    pub(super) members: Vec<(String, std::process::Child)>,
+    pub(super) reader: Option<Rc<FileFd>>,
+}
+
+impl Drop for CoprocPipelinePrefix {
+    fn drop(&mut self) {
+        // A successful launch drains the children into the job. Clean up
+        // any unregistered writers if a spawn or name expansion failed.
+        for (_, child) in &mut self.members {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
 impl Executor {
     // execute_cmd.c:2704 execute_pipeline runs an already parsed command.
     // Unlike a fresh substitution, its alias tokens have already passed
@@ -174,13 +191,33 @@ impl Executor {
     pub(in crate::executor) fn execute_coproc_pipeline_tail(
         &mut self,
         command: &CommandNode,
+        prefix: &[&CommandNode],
     ) -> Result<(String, String, i32), ExecuteError> {
+        // GNU execute_pipeline (execute_cmd.c:2702) starts each writer
+        // before launching the tail. Keep the final reader open through
+        // setup, then close it unread. The worker uses its private pipe.
+        let mut writers = CoprocPipelinePrefix::default();
+        for stage in prefix {
+            let source = bash_command_source_text(stage);
+            let kind = super::trap_exec::ShellWriterKind::CoprocPrefix {
+                stage,
+                input: writers.reader.take(),
+                leader: writers.members.first().map(|(_, child)| child.id()),
+            };
+            let (child, reader) = self
+                .spawn_shell_writer(&source, None, &[], 0, None, kind)
+                .ok_or_else(|| std::io::Error::other("cannot spawn coproc pipeline stage"))?;
+            writers.members.push((source, child));
+            writers.reader = Some(reader);
+        }
+        let saved_prefix = std::mem::replace(&mut self.coproc_pipeline_prefix, writers);
         let saved_stdout_capture = self.stdout_capture.take();
         let saved_stderr_capture = self.stderr_capture.take();
         self.stdout_capture = Some(Vec::new());
         self.stderr_capture = Some(Vec::new());
         let (thread_captured, result) =
             crate::executor::shell_options::capture_stdout(|| self.execute_command(command));
+        self.coproc_pipeline_prefix = saved_prefix;
         let mut output = self.stdout_capture.take().unwrap_or_default();
         output.extend_from_slice(&thread_captured);
         let stderr = self.stderr_capture.take().unwrap_or_default();
