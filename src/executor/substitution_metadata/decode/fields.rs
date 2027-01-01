@@ -16,12 +16,23 @@ pub(in crate::executor) fn split_expanded_fragments(
     // live CTLESC markers so materialization keeps them as marker chars
     // instead of owner-tagging them as payload data (rubash#187).
     let mut fields = Vec::new();
+    let any_unquoted = fragments.iter().any(|fragment| !fragment.quoted);
     if policy == SubstitutionSplitPolicy::NoSplit {
         let mut bytes = Vec::new();
         let mut marker_positions = Vec::new();
         for fragment in fragments {
-            record_source_carrier_markers(fragment, bytes.len(), &mut marker_positions);
-            bytes.extend(fragment.bytes.iter().copied());
+            if any_unquoted && fragment.quoted && !fragment.ctlesc_markers {
+                for &byte in &fragment.bytes {
+                    if is_glob_protect_byte(byte) {
+                        marker_positions.push(bytes.len());
+                        bytes.push(CTLESC_MARKER_BYTE);
+                    }
+                    bytes.push(byte);
+                }
+            } else {
+                record_source_carrier_markers(fragment, bytes.len(), &mut marker_positions);
+                bytes.extend(fragment.bytes.iter().copied());
+            }
         }
         return vec![materialize_field_text(&bytes, &marker_positions)];
     }
@@ -62,6 +73,14 @@ pub(in crate::executor) fn split_expanded_fragments(
             if pending_non_whitespace && current.is_empty() {
                 pending_non_whitespace = false;
             }
+            if any_unquoted
+                && fragment.quoted
+                && !fragment.ctlesc_markers
+                && is_glob_protect_byte(*byte)
+            {
+                current_markers.push(current.len());
+                current.push(CTLESC_MARKER_BYTE);
+            }
             current.push(*byte);
         }
     }
@@ -74,6 +93,16 @@ pub(in crate::executor) fn split_expanded_fragments(
 /// The byte a live CTLESC marker occupies inside source-text fragments.
 pub(in crate::executor::substitution_metadata) const CTLESC_MARKER_BYTE: u8 =
     crate::executor::markers::CTLESC as u8;
+
+/// Bytes in a quoted capture fragment that require CTLESC protection when
+/// spliced alongside unquoted fragments (pathname expansion may run on the
+/// assembled word; rubash#5586).
+fn is_glob_protect_byte(byte: u8) -> bool {
+    matches!(
+        byte,
+        b'*' | b'?' | b'[' | b']' | b'-' | b'@' | b'+' | b'!' | b'\\'
+    )
+}
 
 /// Record the absolute positions of every live carrier-family byte of a
 /// SOURCE-TEXT fragment appended at `base_len`.

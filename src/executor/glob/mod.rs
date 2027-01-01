@@ -154,13 +154,26 @@ pub(crate) fn compound_element_glob_pattern(token: &str) -> String {
                         break;
                     }
                     out.push(crate::executor::markers::CTLESC);
-                    out.push(quoted);
+                    if quoted == crate::executor::markers::ASSIGN_EXPANSION_BACKSLASH {
+                        out.push('\\');
+                    } else {
+                        out.push(quoted);
+                    }
                 }
             }
             '"' => {
                 while let Some(quoted) = chars.next() {
                     if quoted == '"' {
                         break;
+                    }
+                    if quoted == crate::executor::markers::ASSIGN_EXPANSION_BACKSLASH {
+                        // A backslash produced by a quoted expansion inside a
+                        // compound array element arrives encoded as
+                        // ASSIGN_EXPANSION_BACKSLASH; decode it to a protected
+                        // literal backslash for pathname expansion (rubash#5586).
+                        out.push(crate::executor::markers::CTLESC);
+                        out.push('\\');
+                        continue;
                     }
                     if quoted == '\\' && matches!(chars.peek(), Some('"' | '\\' | '$' | '`' | '\n'))
                     {

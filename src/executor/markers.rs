@@ -1289,18 +1289,40 @@ pub(crate) fn protect_ifs_chars_in_span(output: &mut String, start: usize, ifs: 
 /// payload half of an escaped literal pair, which a new mark would
 /// split.
 pub(crate) fn protect_glob_chars(text: &str) -> String {
-    if !text.contains(['*', '?', '[', ']', '-', '@', '+', '!']) {
+    if !text.contains([
+        '*',
+        '?',
+        '[',
+        ']',
+        '-',
+        '@',
+        '+',
+        '!',
+        '\\',
+        ASSIGN_EXPANSION_BACKSLASH,
+        PROTECTED_BACKSLASH,
+    ]) {
         return text.to_string();
     }
     let mut output = String::with_capacity(text.len() + 4);
     let mut prev: Option<char> = None;
     for ch in text.chars() {
-        if matches!(ch, '*' | '?' | '[' | ']' | '-' | '@' | '+' | '!')
-            && !matches!(
-                prev,
-                Some(CTLESC) | Some(IFS_GLUE) | Some(LITERAL_CHAR_ESCAPE)
-            )
-        {
+        if matches!(
+            ch,
+            '*' | '?'
+                | '['
+                | ']'
+                | '-'
+                | '@'
+                | '+'
+                | '!'
+                | '\\'
+                | ASSIGN_EXPANSION_BACKSLASH
+                | PROTECTED_BACKSLASH
+        ) && !matches!(
+            prev,
+            Some(CTLESC) | Some(IFS_GLUE) | Some(LITERAL_CHAR_ESCAPE)
+        ) {
             output.push(CTLESC);
         }
         output.push(ch);

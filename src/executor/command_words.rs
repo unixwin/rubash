@@ -755,6 +755,20 @@ impl Executor {
                 );
                 &marked
             }
+            Some(raw) if !suppress_glob => {
+                // Quoted expansion sites still need QUOTED_EXPANSION_SITE marks
+                // so protect_glob_chars_in_span protects glob/backslash chars
+                // produced by quoted expansions before pathname expansion
+                // (rubash#5586). Empty IFS avoids inserting IFS_GLUE when field
+                // splitting is skipped.
+                marked = super::command_prepare::mark_quoted_ifs_from_raw(
+                    raw,
+                    expand_input,
+                    "",
+                    self.posix_mode_enabled(),
+                );
+                &marked
+            }
             _ => expand_input,
         };
         // rubash#3045: the `${var=word}` apply pass runs once in the
