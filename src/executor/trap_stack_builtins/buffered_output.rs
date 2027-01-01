@@ -523,7 +523,7 @@ impl Executor {
     /// ever attempts them — a refused /dev/tcp connect or an
     /// unservable synthetic name would otherwise let the builtin
     /// execute silently, where GNU suppresses it with status 1.
-    fn buffered_builtin_input_redirect_error(
+    pub(super) fn buffered_builtin_input_redirect_error(
         &mut self,
         cmd: &CommandNode,
     ) -> Option<std::io::Error> {
@@ -589,7 +589,7 @@ impl Executor {
     // deliberately empty no-op arms (a closed target or an fd-redirect
     // arm that already wrote simply consume the stage).
     #[allow(clippy::if_same_then_else)]
-    fn write_buffered_stdout_block(
+    pub(super) fn write_buffered_stdout_block(
         &mut self,
         cmd: &CommandNode,
         stdout: &[u8],
@@ -640,7 +640,7 @@ impl Executor {
     // clippy::if_same_then_else: see write_buffered_stdout_block — the
     // buffered-write dispatch chain uses deliberately empty no-op arms.
     #[allow(clippy::if_same_then_else)]
-    fn write_buffered_stderr_block(
+    pub(super) fn write_buffered_stderr_block(
         &mut self,
         cmd: &CommandNode,
         stderr: &[u8],
