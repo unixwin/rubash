@@ -26,7 +26,9 @@ impl Executor {
         // reading: the Err unwinds to the subshell boundary, which folds
         // it into the subshell's status (compound_exec.rs, the
         // body_result match) — the parent continues, as GNU does.
-        if (cmd.arithmetic_command.is_some() || cmd.brace_group.is_some())
+        if command_is_shell_control_structure(cmd)
+            && cmd.function_command.is_none()
+            && cmd.subshell_command.is_none()
             && !cmd.background
             && cmd.background_command.is_none()
             && cmd.pipe.is_none()
