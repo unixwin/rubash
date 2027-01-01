@@ -60,11 +60,12 @@ impl Executor {
         cmd: &CommandNode,
     ) -> Result<i32, ExecuteError> {
         let args = &cmd.words[1..];
-        // Fast path for plain `unset a [b ...]` / `unset -v a [b ...]` outside
-        // local variable scopes when every operand is a plain ASCII identifier
-        // with no special/dynamic/nameref/readonly/function hooks.
-        if self.shell_state.local_var_scopes.is_empty()
-            && self.tempenv_frame_snapshots.is_empty()
+        // Fast path for plain `unset a [b ...]` / `unset -v a [b ...]` when
+        // every operand is a plain ASCII identifier with no special/dynamic/
+        // nameref/readonly/function hooks and either outside local scopes,
+        // local to the current frame, or absent from all local scopes.
+        if self.tempenv_frame_snapshots.is_empty()
+            && self.tempenv_names.is_empty()
             && !args.is_empty()
         {
             let (variable_only, operands) = if args[0] == "-v" {
@@ -72,6 +73,7 @@ impl Executor {
             } else {
                 (false, args)
             };
+            let current_scope_idx = self.shell_state.local_var_scopes.len().checked_sub(1);
             if !operands.is_empty()
                 && (variable_only
                     || self
@@ -81,19 +83,51 @@ impl Executor {
                         .is_none_or(String::is_empty))
                 && operands.iter().all(|w| {
                     let name = w.as_str();
-                    is_plain_ascii_ident(name)
-                        && !self.unset_name_has_special_hook(name)
-                        && !is_marked_var(&self.shell_state.env_vars, NAMEREF_VARS, name)
-                        && !is_marked_var(&self.shell_state.env_vars, READONLY_VARS, name)
-                        && (variable_only || !self.shell_state.functions.contains_key(name))
+                    if !is_plain_ascii_ident(name) || self.unset_name_has_special_hook(name) {
+                        return false;
+                    }
+                    let attrs = self.shell_state.env_vars.attr_of(name);
+                    if attrs.nameref || attrs.readonly {
+                        return false;
+                    }
+                    if !variable_only && self.shell_state.functions.contains_key(name) {
+                        return false;
+                    }
+                    match current_scope_idx {
+                        None => true,
+                        Some(cur_idx) => match self.visible_local_scope_index(name) {
+                            None => true,
+                            Some(idx) => idx == cur_idx,
+                        },
+                    }
                 })
             {
                 for w in operands {
                     let name = w.as_str();
-                    self.shell_state.env_vars.remove(name);
-                    self.shell_state.variables.remove(name);
-                    crate::executor::local_helpers::unset_session_env(name);
-                    self.shell_state.env_vars.remove_unset_marks(name);
+                    let in_current_local = current_scope_idx.is_some_and(|cur_idx| {
+                        self.shell_state.local_var_scopes[cur_idx].contains_key(name)
+                    });
+                    if in_current_local {
+                        self.shell_state.env_vars.remove(name);
+                        crate::executor::local_helpers::remove_session_env(name);
+                        self.shell_state.variables.remove(name);
+                        set_var_attrs(
+                            &mut self.shell_state.env_vars,
+                            name,
+                            VarAttrs {
+                                declared_unset: true,
+                                ..VarAttrs::default()
+                            },
+                        );
+                    } else {
+                        let attrs = self.shell_state.env_vars.attr_of(name);
+                        self.shell_state.env_vars.remove(name);
+                        self.shell_state.variables.remove(name);
+                        crate::executor::local_helpers::unset_session_env(name);
+                        if attrs != VarAttrs::default() {
+                            self.shell_state.env_vars.remove_unset_marks(name);
+                        }
+                    }
                 }
                 if !cmd.redirects.is_empty() {
                     let _ = self.write_buffered_builtin_output(cmd, &[], &[]);
