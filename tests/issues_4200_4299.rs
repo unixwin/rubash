@@ -359,3 +359,6 @@ mod issue5344_prefix_rebuild_word_metadata;
 
 #[path = "issues_5000_5199/issue5558_compound_stage_builtin_dead_pipe.rs"]
 mod issue5558_compound_stage_builtin_dead_pipe;
+
+#[path = "issues_5000_5199/issue5573_delayed_producer_dead_pipe.rs"]
+mod issue5573_delayed_producer_dead_pipe;
