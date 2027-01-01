@@ -1063,6 +1063,51 @@ impl Executor {
         self.clear_input_fd_mirrors(fd);
     }
 
+    /// trap.h numbers the pseudo signals after the real ones: DEBUG_TRAP is
+    /// NSIG, then ERROR_TRAP and RETURN_TRAP.
+    fn pseudo_trap_number(&self, name: &str) -> i32 {
+        let nsig = self.shell_state.platform.signal_table().len() as i32 + 1;
+        match name {
+            "DEBUG" => nsig,
+            "ERR" => nsig + 1,
+            _ => nsig + 2,
+        }
+    }
+
+    /// Run a parsed trap action with BASH_TRAPSIG bound to `signal`, then
+    /// restore the previous value (trap.c save_bash_trapsig,
+    /// set_bash_trapsig, restore_bash_trapsig). The variable is not exported.
+    fn execute_trap_action(
+        &mut self,
+        signal: i32,
+        ast: &crate::parser::Ast,
+    ) -> Result<(), ExecuteError> {
+        // Both stores: a script assignment, or `declare -p` inside the
+        // action, leaves a typed cell that shadows the mirror.
+        let previous = self.shell_state.env_vars.get("BASH_TRAPSIG").cloned();
+        let previous_cell = self.shell_state.variables.get("BASH_TRAPSIG").cloned();
+        self.shell_state.variables.remove("BASH_TRAPSIG");
+        self.shell_state
+            .env_vars
+            .insert("BASH_TRAPSIG".to_string(), signal.to_string());
+        let result = self.with_xtrace_indirection(|executor| executor.execute_ast(ast));
+        self.shell_state.variables.remove("BASH_TRAPSIG");
+        if let Some(cell) = previous_cell {
+            let _ = self.shell_state.variables.set("BASH_TRAPSIG", cell);
+        }
+        match previous {
+            Some(value) => {
+                self.shell_state
+                    .env_vars
+                    .insert("BASH_TRAPSIG".to_string(), value);
+            }
+            None => {
+                self.shell_state.env_vars.remove("BASH_TRAPSIG");
+            }
+        }
+        result
+    }
+
     pub fn run_exit_trap(&mut self) -> Result<i32, ExecuteError> {
         self.run_exit_trap_for_status(self.exit_code)
     }
@@ -1272,7 +1317,7 @@ impl Executor {
         // parse_and_execute, so verbose echoes the action lines at read time.
         crate::script_driver::echo_verbose_input_lines(self, &action);
         let saved_exit_trap_running = std::mem::replace(&mut self.exit_trap_running, true);
-        let mut result = self.with_xtrace_indirection(|executor| executor.execute_ast(&ast));
+        let mut result = self.execute_trap_action(0, &ast);
         finish_trap_action_eof(self, trap_eof_diag, &mut result);
         self.exit_trap_running = saved_exit_trap_running;
         self.resume_alias_streamed(saved_alias_streamed);
@@ -1552,7 +1597,7 @@ impl Executor {
             crate::script_driver::echo_verbose_input_lines(self, &action);
         }
         let saved_debug_action = std::mem::replace(&mut self.debug_action_running, true);
-        let mut result = self.with_xtrace_indirection(|executor| executor.execute_ast(&ast));
+        let mut result = self.execute_trap_action(self.pseudo_trap_number("DEBUG"), &ast);
         finish_trap_action_eof(self, trap_eof_diag, &mut result);
         self.debug_action_running = saved_debug_action;
         // Cache the (re-based) AST under its spliced text for the next
@@ -1745,7 +1790,7 @@ impl Executor {
         // rubash#3320: GNU trap.c:1340,1200 runs the RETURN trap action
         // through _run_trap_internal -> parse_and_execute.
         crate::script_driver::echo_verbose_input_lines(self, &action);
-        let mut result = self.with_xtrace_indirection(|executor| executor.execute_ast(&ast));
+        let mut result = self.execute_trap_action(self.pseudo_trap_number("RETURN"), &ast);
         finish_trap_action_eof(self, trap_eof_diag, &mut result);
         self.shell_state.loop_depth = saved_loop_depth;
         self.shell_state.inherited_loop_depth = saved_inherited;
@@ -2449,30 +2494,6 @@ impl Executor {
                 "__RUBASH_SIGNAL_TRAP_DEPTH".to_string(),
                 self.shell_state.function_depth.to_string(),
             );
-            // GNU trap.c _run_trap_internal:373-385 binds BASH_TRAPSIG to the
-            // signal number of the trap being executed for the duration of
-            // the action, restoring the previous value afterwards
-            // (save_bash_trapsig/set_bash_trapsig/restore_bash_trapsig).
-            let old_bash_trapsig = self.shell_state.env_vars.get("BASH_TRAPSIG").cloned();
-            self.shell_state
-                .env_vars
-                .insert("BASH_TRAPSIG".to_string(), signal.to_string());
-            // BASH_TRAPSIG is bound unexported (bind_var_to_int attrs 0), but
-            // command substitutions run as child processes that only receive
-            // exported variables, so the trap action's $(kill -l
-            // $BASH_TRAPSIG) would otherwise see nothing. Export it for the
-            // duration of the action; this is invisible to the script.
-            let bash_trapsig_was_exported = self
-                .shell_state
-                .env_vars
-                .is_marked(EXPORTED_VARS, "BASH_TRAPSIG");
-            if !bash_trapsig_was_exported {
-                mark_env_name(
-                    &mut self.shell_state.env_vars,
-                    EXPORTED_VARS,
-                    "BASH_TRAPSIG",
-                );
-            }
             // GNU trap.c:496 runs the action through parse_and_execute
             // with the input name "trap" ("interrupt trap" for SIGINT):
             // parser_error's prolog becomes `<script>: trap: line N:`.
@@ -2542,7 +2563,7 @@ impl Executor {
             // rubash#3320: GNU trap.c:496 runs the signal trap action
             // through parse_and_execute.
             crate::script_driver::echo_verbose_input_lines(self, &action);
-            let mut result = self.with_xtrace_indirection(|executor| executor.execute_ast(&ast));
+            let mut result = self.execute_trap_action(signal, &ast);
             finish_trap_action_eof(self, trap_eof_diag, &mut result);
             match old_trap_context {
                 Some(value) => {
@@ -2552,23 +2573,6 @@ impl Executor {
                 }
                 None => {
                     self.shell_state.env_vars.remove("__RUBASH_TRAP_CONTEXT");
-                }
-            }
-            if !bash_trapsig_was_exported {
-                unmark_env_name(
-                    &mut self.shell_state.env_vars,
-                    EXPORTED_VARS,
-                    "BASH_TRAPSIG",
-                );
-            }
-            match old_bash_trapsig {
-                Some(value) => {
-                    self.shell_state
-                        .env_vars
-                        .insert("BASH_TRAPSIG".to_string(), value);
-                }
-                None => {
-                    self.shell_state.env_vars.remove("BASH_TRAPSIG");
                 }
             }
             match old_signal_depth {
@@ -3521,7 +3525,7 @@ impl Executor {
         // rubash#3320: GNU trap.c:1324,1200 runs the ERR trap action
         // through _run_trap_internal -> parse_and_execute.
         crate::script_driver::echo_verbose_input_lines(self, &action);
-        let mut result = self.with_xtrace_indirection(|executor| executor.execute_ast(&ast));
+        let mut result = self.execute_trap_action(self.pseudo_trap_number("ERR"), &ast);
         finish_trap_action_eof(self, trap_eof_diag, &mut result);
         self.resume_alias_streamed(saved_alias_streamed);
         *self.shell_state.debug_trap_command.borrow_mut() = saved_trap_command;
@@ -3682,7 +3686,7 @@ impl Executor {
             // rubash#3320: GNU trap.c:496 runs the SIGCHLD trap action through
             // parse_and_execute, so verbose echoes the action lines at read time.
             crate::script_driver::echo_verbose_input_lines(self, &action);
-            result = self.with_xtrace_indirection(|executor| executor.execute_ast(&ast));
+            result = self.execute_trap_action(crate::signals::SIGCHLD_NUMBER, &ast);
             finish_trap_action_eof(self, trap_eof_diag, &mut result);
             if result.is_err() {
                 break;
@@ -3750,21 +3754,6 @@ impl Executor {
             "__RUBASH_SIGNAL_TRAP_DEPTH".to_string(),
             self.shell_state.function_depth.to_string(),
         );
-        let old_bash_trapsig = self.shell_state.env_vars.get("BASH_TRAPSIG").cloned();
-        self.shell_state
-            .env_vars
-            .insert("BASH_TRAPSIG".to_string(), signal.to_string());
-        let bash_trapsig_was_exported = self
-            .shell_state
-            .env_vars
-            .is_marked(EXPORTED_VARS, "BASH_TRAPSIG");
-        if !bash_trapsig_was_exported {
-            mark_env_name(
-                &mut self.shell_state.env_vars,
-                EXPORTED_VARS,
-                "BASH_TRAPSIG",
-            );
-        }
         let old_trap_context = self
             .shell_state
             .env_vars
@@ -3810,7 +3799,7 @@ impl Executor {
             trap_eof_diag = Some((close, report_line, word_pair));
         }
         crate::script_driver::echo_verbose_input_lines(self, &action);
-        let mut result = self.with_xtrace_indirection(|executor| executor.execute_ast(&ast));
+        let mut result = self.execute_trap_action(signal, &ast);
         finish_trap_action_eof(self, trap_eof_diag, &mut result);
         match old_trap_context {
             Some(value) => {
@@ -3820,23 +3809,6 @@ impl Executor {
             }
             None => {
                 self.shell_state.env_vars.remove("__RUBASH_TRAP_CONTEXT");
-            }
-        }
-        if !bash_trapsig_was_exported {
-            unmark_env_name(
-                &mut self.shell_state.env_vars,
-                EXPORTED_VARS,
-                "BASH_TRAPSIG",
-            );
-        }
-        match old_bash_trapsig {
-            Some(value) => {
-                self.shell_state
-                    .env_vars
-                    .insert("BASH_TRAPSIG".to_string(), value);
-            }
-            None => {
-                self.shell_state.env_vars.remove("BASH_TRAPSIG");
             }
         }
         match old_signal_depth {
