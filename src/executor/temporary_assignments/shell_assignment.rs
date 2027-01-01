@@ -20,6 +20,8 @@ impl Executor {
             }
         } else if let Some(done) = self.append_marks_free_scalar(base_name, &value) {
             return done;
+        } else if let Some(done) = self.append_plain_indexed_array_element(base_name, &value) {
+            return done;
         }
         // A subscript inside the operand itself (`read a[$x]`, `a[$x]=v`
         // reaching this path) is ExpandedOnce argv data; a subscript that
@@ -1059,5 +1061,127 @@ impl Executor {
             return false;
         }
         true
+    }
+
+    /// Fast path for single-element `arr+=("val")` / `arr+=('val')` / `arr+=(word)`
+    /// appends on an existing plain indexed array (no integer/case/readonly/nameref
+    /// attributes, fresh typed cell): appends directly to the canonical mirror and
+    /// typed cell without `nameref_resolution`, `rewrite_compound_element_subscripts`,
+    /// or `append_array_value` tokenizing.
+    fn append_plain_indexed_array_element(&mut self, base: &str, value: &str) -> Option<bool> {
+        let rest = value.strip_prefix(COMPOUND_ASSIGNMENT_MARKER)?;
+        let body = rest.strip_prefix('(')?.strip_suffix(')')?;
+        let elem = if let Some(inner) = body.strip_prefix('"').and_then(|b| b.strip_suffix('"')) {
+            if inner.is_empty()
+                || !inner.bytes().all(|b| {
+                    (0x20..0x7f).contains(&b) && !matches!(b, b'"' | b'\'' | b'\\' | b'$' | b'`')
+                })
+            {
+                return None;
+            }
+            inner
+        } else if let Some(inner) = body.strip_prefix('\'').and_then(|b| b.strip_suffix('\'')) {
+            if inner.is_empty()
+                || !inner
+                    .bytes()
+                    .all(|b| (0x20..0x7f).contains(&b) && !matches!(b, b'"' | b'\'' | b'\\'))
+            {
+                return None;
+            }
+            inner
+        } else {
+            if body.is_empty()
+                || !body
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'))
+                || self
+                    .shell_state
+                    .env_vars
+                    .get("IFS")
+                    .is_some_and(|ifs| ifs != " \t\n")
+            {
+                return None;
+            }
+            body
+        };
+
+        if base.contains('[')
+            || matches!(
+                base,
+                "IGNOREEOF"
+                    | "ignoreeof"
+                    | "SECONDS"
+                    | "RANDOM"
+                    | "SRANDOM"
+                    | "BASHPID"
+                    | "BASH_SUBSHELL"
+                    | "FUNCNAME"
+                    | "LINENO"
+                    | "BASH_COMMAND"
+                    | "BASH_ARGC"
+                    | "BASH_ARGV"
+                    | "BASH_LINENO"
+                    | "BASH_SOURCE"
+                    | "PIPESTATUS"
+                    | "GLOBIGNORE"
+                    | "DIRSTACK"
+                    | "GROUPS"
+                    | "BASH_REMATCH"
+                    | "BASH_VERSINFO"
+                    | "COMP_WORDS"
+                    | "MAPFILE"
+            )
+            || shell_assignment_needs_session_env(base)
+        {
+            return None;
+        }
+        let mut attrs = self.shell_state.env_vars.attr_of(base);
+        attrs.exported = false;
+        if !attrs.array {
+            return None;
+        }
+        attrs.array = false;
+        if attrs != VarAttrs::default()
+            || is_marked_var(&self.shell_state.env_vars, CAPCASE_VARS, base)
+        {
+            return None;
+        }
+        if self.shell_state.env_vars.array_cells_dirty()
+            && !self.shell_state.env_vars.cell_is_fresh(base)
+        {
+            return None;
+        }
+        let (len, max) = self.shell_state.variables.indexed_array_shape(base)?;
+        if self
+            .shell_state
+            .variables
+            .get(base)
+            .is_some_and(|v| v.readonly)
+        {
+            return None;
+        }
+        let next_idx = match max {
+            Some(m) => m.checked_add(1)?,
+            None => 0,
+        };
+        let next_usize = usize::try_from(next_idx).ok()?;
+        append_indexed_tail_segments(
+            &mut self.shell_state.env_vars,
+            base,
+            std::iter::once((next_usize, elem)),
+        )?;
+        let synced =
+            self.shell_state
+                .variables
+                .extend_indexed_element(base, next_idx, elem, len + 1);
+        debug_assert!(synced);
+        if !synced {
+            return None;
+        }
+        self.pending_scalar_assignment = false;
+        if self.shell_state.env_vars.shell_option_enabled("allexport") {
+            self.mark_exported(base);
+        }
+        Some(true)
     }
 }
