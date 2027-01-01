@@ -66,6 +66,11 @@ impl Executor {
     /// in that child without expansion, redirection or a shell interpreter.
     #[cfg(unix)]
     pub(super) fn background_constant_status(&self, command: &CommandNode) -> Option<i32> {
+        // Only the standalone shell opts into forking its own process
+        // image. Library hosts and executor clones keep the wrapper.
+        if !self.real_shell_children_apply() {
+            return None;
+        }
         let [word] = command.words.as_slice() else {
             return None;
         };
