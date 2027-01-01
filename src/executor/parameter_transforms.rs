@@ -27,17 +27,48 @@ impl Executor {
             .strip_suffix("[*]")
             .or_else(|| name.strip_suffix("[@]"))
         {
+            // Fast path for plain indexed arrays with a fresh structured cell:
+            // avoids `resolved_variable_name` allocation and `indexed_array_entries`
+            // mirror reparsing.
+            if let Some(crate::shell::ShellValue::IndexedArray(entries)) =
+                self.plain_array_cell(array_name)
+            {
+                let flags = self.variable_assignment_flags(array_name, true);
+                if entries.is_empty() {
+                    return format!("declare -{flags} {array_name}=()");
+                }
+                use std::fmt::Write as _;
+                let mut out =
+                    String::with_capacity(14 + flags.len() + array_name.len() + entries.len() * 12);
+                let _ = write!(out, "declare -{flags} {array_name}=(");
+                for (i, (index, val)) in entries.iter().enumerate() {
+                    if i > 0 {
+                        out.push(' ');
+                    }
+                    let _ = write!(out, "[{index}]=");
+                    if is_plain_double_quotable_ascii(val) {
+                        out.push('"');
+                        out.push_str(val);
+                        out.push('"');
+                    } else {
+                        out.push_str(&quote_array_value(val));
+                    }
+                }
+                out.push(')');
+                return out;
+            }
             // GNU get_var_and_type routes [@]/[*] through VT_ARRAYVAR only
             // when the variable actually is an array; a scalar variable falls
             // through to the string path, so ${VAR1[@]@A} renders the scalar
             // form (new-exp.tests new-exp15: `declare -rl VAR1`).
             let resolved = self.resolved_variable_name(array_name);
-            if let Some(resolved_name) = resolved.as_deref() {
+            if let Some(resolved_name) = resolved
+                .as_deref()
+                .filter(|name| self.parameter_is_array_variable(name))
+            {
                 // Cell type, not value text: a scalar `x='(a b c)'` must take
                 // the string path (rubash#755).
-                if self.parameter_is_array_variable(resolved_name) {
-                    return self.array_assignment_transform(resolved_name);
-                }
+                return self.array_assignment_transform(resolved_name);
             }
             return self.scalar_assignment_transform(array_name);
         }
@@ -112,15 +143,23 @@ impl Executor {
     /// a declared-unset variable keeps its attributes but loses the `=value`
     /// body. A variable with no attributes at all renders `name=value`.
     fn scalar_assignment_transform(&self, raw_name: &str) -> String {
-        let Some(name) = self.resolved_variable_name(raw_name) else {
-            return String::new();
+        let pre_attrs = self.shell_state.env_vars.attr_of(raw_name);
+        let owned_name;
+        let (name, va) = if pre_attrs.nameref {
+            let Some(resolved) = self.resolved_variable_name(raw_name) else {
+                return String::new();
+            };
+            owned_name = resolved;
+            let attrs = self.shell_state.env_vars.attr_of(owned_name.as_str());
+            (owned_name.as_str(), attrs)
+        } else {
+            (raw_name, pre_attrs)
         };
-        let name = name.as_str();
         if !is_shell_name(name) {
             return String::new();
         }
 
-        if is_marked_var(&self.shell_state.env_vars, ASSOC_VARS, name) {
+        if va.assoc {
             // GNU string_var_assignment on an assoc cell emits the full
             // var_attribute_string flag set (subst.c:8712), not just -A.
             let flags = self.variable_assignment_flags(name, true);
@@ -137,7 +176,7 @@ impl Executor {
 
         // Cell type, not value text: a scalar `x='(a b c)'` is the string
         // path, so `${x@A}` renders the scalar assignment (rubash#755).
-        if self.parameter_is_array_variable(name) {
+        if va.array || self.parameter_is_array_variable(name) {
             let flags = self.variable_assignment_flags(name, true);
             return self
                 .shell_state
@@ -195,39 +234,46 @@ impl Executor {
     /// body does not — subst.c:8652 val == NULL; with no attributes
     /// the whole expansion disappears).
     fn scalar_assignment_render(&self, name: &str, value: Option<&str>) -> String {
-        let readonly = is_marked_var(&self.shell_state.env_vars, READONLY_VARS, name);
-        let exported = is_marked_var(&self.shell_state.env_vars, EXPORTED_VARS, name);
-        let integer = is_marked_var(&self.shell_state.env_vars, INTEGER_VARS, name);
-        let trace = is_marked_var(&self.shell_state.env_vars, TRACE_VARS, name);
+        let va = self.shell_state.env_vars.attr_of(name);
         let capcase = is_marked_var(&self.shell_state.env_vars, CAPCASE_VARS, name);
-        let uppercase = is_marked_var(&self.shell_state.env_vars, UPPERCASE_VARS, name);
-        let lowercase = is_marked_var(&self.shell_state.env_vars, LOWERCASE_VARS, name);
 
         let mut flags = String::new();
-        if integer {
+        if va.integer {
             flags.push('i');
         }
-        if readonly {
+        if va.readonly {
             flags.push('r');
         }
-        if trace {
+        if va.trace {
             flags.push('t');
         }
-        if exported {
+        if va.exported {
             flags.push('x');
         }
         if capcase {
             flags.push('c');
         }
-        if lowercase {
+        if va.lowercase {
             flags.push('l');
         }
-        if uppercase {
+        if va.uppercase {
             flags.push('u');
         }
 
         match value {
             Some(value) => {
+                if flags.is_empty()
+                    && value
+                        .bytes()
+                        .all(|b| (0x20..0x7f).contains(&b) && b != b'\'')
+                {
+                    let mut out = String::with_capacity(name.len() + value.len() + 3);
+                    out.push_str(name);
+                    out.push_str("='");
+                    out.push_str(value);
+                    out.push('\'');
+                    return out;
+                }
                 let rendered = shell_reusable_quote(value);
                 if flags.is_empty() {
                     format!("{name}={rendered}")
@@ -254,35 +300,42 @@ impl Executor {
         name: &str,
         array_typed: bool,
     ) -> String {
+        let va = self.shell_state.env_vars.attr_of(name);
         let mut flags = String::new();
         if array_typed {
-            if is_marked_var(&self.shell_state.env_vars, ASSOC_VARS, name) {
+            if va.assoc {
                 flags.push('A');
             } else {
                 flags.push('a');
             }
         }
-        if is_marked_var(&self.shell_state.env_vars, INTEGER_VARS, name) {
+        if va.integer {
             flags.push('i');
         }
-        if is_marked_var(&self.shell_state.env_vars, READONLY_VARS, name) {
+        if va.readonly {
             flags.push('r');
         }
-        if is_marked_var(&self.shell_state.env_vars, TRACE_VARS, name) {
+        if va.trace {
             flags.push('t');
         }
-        if is_marked_var(&self.shell_state.env_vars, EXPORTED_VARS, name) {
+        if va.exported {
             flags.push('x');
         }
         if is_marked_var(&self.shell_state.env_vars, CAPCASE_VARS, name) {
             flags.push('c');
         }
-        if is_marked_var(&self.shell_state.env_vars, LOWERCASE_VARS, name) {
+        if va.lowercase {
             flags.push('l');
         }
-        if is_marked_var(&self.shell_state.env_vars, UPPERCASE_VARS, name) {
+        if va.uppercase {
             flags.push('u');
         }
         flags
     }
+}
+
+#[inline]
+fn is_plain_double_quotable_ascii(s: &str) -> bool {
+    s.bytes()
+        .all(|b| (0x20..0x7f).contains(&b) && !matches!(b, b'"' | b'\\' | b'$' | b'`'))
 }

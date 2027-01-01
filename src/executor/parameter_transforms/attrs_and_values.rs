@@ -47,23 +47,41 @@ impl Executor {
             .map(|base| (base, false))
             .or_else(|| name.strip_suffix("[*]").map(|base| (base, true)));
         if let Some((base, starred)) = star_suffix {
+            let count_fast = self.plain_array_cell(base).map(|cell| match cell {
+                crate::shell::ShellValue::IndexedArray(entries) => entries.len(),
+                crate::shell::ShellValue::AssociativeArray(entries) => entries.len(),
+                _ => 1,
+            });
+            if let Some(count) = count_fast {
+                let attrs = self.parameter_attribute_transform(base);
+                if count == 0 || attrs.is_empty() {
+                    return String::new();
+                }
+                let sep = if starred {
+                    self.ifs_first_char_separator()
+                } else {
+                    " ".to_string()
+                };
+                return vec![attrs; count].join(&sep);
+            }
             let resolved = self
                 .resolved_variable_name(base)
                 .unwrap_or_else(|| base.to_string());
-            let allocated = self.shell_state.env_vars.contains_key(&resolved)
-                && !is_marked_var(&self.shell_state.env_vars, DECLARED_UNSET_VARS, &resolved);
+            let va_res = self.shell_state.env_vars.attr_of(&resolved);
+            let allocated =
+                self.shell_state.env_vars.contains_key(&resolved) && !va_res.declared_unset;
             if allocated {
                 let storage = self.parameter_array_storage(&resolved);
                 let count = storage
                     .as_ref()
                     .map(|storage| {
-                        if is_marked_var(&self.shell_state.env_vars, ASSOC_VARS, &resolved) {
+                        if va_res.assoc {
                             assoc_hash_ordered_values(
                                 storage,
                                 assoc_nbuckets(&self.shell_state.env_vars, &resolved),
                             )
                             .len()
-                        } else if self.parameter_is_array_variable(&resolved) {
+                        } else if va_res.array || self.parameter_is_array_variable(&resolved) {
                             array_values(storage).len()
                         } else {
                             // Scalar base: one element (rubash#755).
@@ -83,13 +101,21 @@ impl Executor {
                 return vec![attrs; count].join(&sep);
             }
         }
-        let base_name = parse_array_subscript(name)
+        let raw_base = parse_array_subscript(name)
             .map(|(array_name, _)| array_name)
             .unwrap_or(name);
-        let Some(base_name) = self.resolved_variable_name(base_name) else {
-            return String::new();
+        let pre_attrs = self.shell_state.env_vars.attr_of(raw_base);
+        let owned_base;
+        let (base_name, va) = if pre_attrs.nameref {
+            let Some(resolved) = self.resolved_variable_name(raw_base) else {
+                return String::new();
+            };
+            owned_base = resolved;
+            let attrs = self.shell_state.env_vars.attr_of(owned_base.as_str());
+            (owned_base.as_str(), attrs)
+        } else {
+            (raw_base, pre_attrs)
         };
-        let base_name = base_name.as_str();
         if !is_shell_name(base_name) {
             return String::new();
         }
@@ -98,14 +124,14 @@ impl Executor {
         // (var_attribute_string); a name with no variable cell at all yields
         // no output (string_transform returns NULL when v == 0).
         let has_cell = self.shell_state.env_vars.contains_key(base_name)
-            || is_marked_var(&self.shell_state.env_vars, DECLARED_UNSET_VARS, base_name)
-            || is_marked_var(&self.shell_state.env_vars, READONLY_VARS, base_name)
-            || is_marked_var(&self.shell_state.env_vars, EXPORTED_VARS, base_name)
-            || is_marked_var(&self.shell_state.env_vars, INTEGER_VARS, base_name)
-            || is_marked_var(&self.shell_state.env_vars, UPPERCASE_VARS, base_name)
-            || is_marked_var(&self.shell_state.env_vars, LOWERCASE_VARS, base_name)
-            || is_marked_var(&self.shell_state.env_vars, ASSOC_VARS, base_name)
-            || is_marked_array_var(&self.shell_state.env_vars, base_name);
+            || va.declared_unset
+            || va.readonly
+            || va.exported
+            || va.integer
+            || va.uppercase
+            || va.lowercase
+            || va.assoc
+            || va.array;
         if !has_cell {
             return String::new();
         }
@@ -113,36 +139,36 @@ impl Executor {
         // GNU var_attribute_string (builtins/setattr.def:421-457) emits the
         // flags in this fixed order: a A f i n r t x c l u.
         let mut attrs = String::new();
-        if is_marked_var(&self.shell_state.env_vars, ASSOC_VARS, base_name) {
+        if va.assoc {
             attrs.push('A');
-        } else if self.parameter_is_array_variable(base_name) {
+        } else if va.array || self.parameter_is_array_variable(base_name) {
             attrs.push('a');
         }
         if self.shell_state.functions.contains_key(base_name) {
             attrs.push('f');
         }
-        if is_marked_var(&self.shell_state.env_vars, INTEGER_VARS, base_name) {
+        if va.integer {
             attrs.push('i');
         }
-        if is_marked_var(&self.shell_state.env_vars, NAMEREF_VARS, base_name) {
+        if va.nameref {
             attrs.push('n');
         }
-        if is_marked_var(&self.shell_state.env_vars, READONLY_VARS, base_name) {
+        if va.readonly {
             attrs.push('r');
         }
-        if is_marked_var(&self.shell_state.env_vars, TRACE_VARS, base_name) {
+        if va.trace {
             attrs.push('t');
         }
-        if is_marked_var(&self.shell_state.env_vars, EXPORTED_VARS, base_name) {
+        if va.exported {
             attrs.push('x');
         }
         if is_marked_var(&self.shell_state.env_vars, CAPCASE_VARS, base_name) {
             attrs.push('c');
         }
-        if is_marked_var(&self.shell_state.env_vars, LOWERCASE_VARS, base_name) {
+        if va.lowercase {
             attrs.push('l');
         }
-        if is_marked_var(&self.shell_state.env_vars, UPPERCASE_VARS, base_name) {
+        if va.uppercase {
             attrs.push('u');
         }
         attrs
@@ -174,6 +200,36 @@ impl Executor {
             .or_else(|| name.strip_suffix("[*]"));
 
         if let Some(array_name) = array_name {
+            // Fast path for plain indexed arrays with a fresh structured cell:
+            // writes directly into one buffer without `indexed_array_entries`
+            // mirror reparsing or intermediate `Vec<String>` allocations.
+            if let Some(crate::shell::ShellValue::IndexedArray(entries)) =
+                self.plain_array_cell(array_name)
+            {
+                if entries.is_empty() {
+                    return String::new();
+                }
+                use std::fmt::Write as _;
+                let mut out = String::with_capacity(entries.len() * 12);
+                for (i, (index, val)) in entries.iter().enumerate() {
+                    if i > 0 {
+                        out.push(' ');
+                    }
+                    let _ = write!(out, "{index} ");
+                    if quoted {
+                        if super::is_plain_double_quotable_ascii(val) {
+                            out.push('"');
+                            out.push_str(val);
+                            out.push('"');
+                        } else {
+                            out.push_str(&quote_array_value(val));
+                        }
+                    } else {
+                        out.push_str(val);
+                    }
+                }
+                return out;
+            }
             let Some(array_name) = self.resolved_variable_name(array_name) else {
                 return String::new();
             };
