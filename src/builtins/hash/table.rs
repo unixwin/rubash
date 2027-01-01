@@ -46,13 +46,43 @@ pub(crate) fn remove_hashed_path(env_vars: &mut VarTable, name: &str) {
 /// arm: `./NAME` (or `./<stored path>`) wins whenever that dotted form is
 /// executable (rubash#3551), and a stored `.`-leading path that resolves
 /// to `.` itself unexecutably counts as not found (rubash#1361).
+fn find_raw_hash_entry<'a>(raw: &'a str, name: &str) -> Option<(&'a str, bool)> {
+    raw.rsplit(DATA_DOLLAR).find_map(|entry| {
+        let (key, rest) = entry.split_once('=')?;
+        if key != name {
+            return None;
+        }
+        let (path, tail) = rest
+            .split_once(crate::executor::markers::HASH_ENV_FIELD_SEP)
+            .unwrap_or((rest, "0"));
+        let (_, tail) = tail
+            .split_once(crate::executor::markers::HASH_ENV_FIELD_SEP)
+            .unwrap_or((tail, "0"));
+        let (_, chkdot) = tail
+            .split_once(crate::executor::markers::HASH_ENV_FIELD_SEP)
+            .unwrap_or((tail, "0"));
+        Some((path, chkdot == "1"))
+    })
+}
+
 pub(crate) fn hashed_path<S: BuildHasher>(
     env_vars: &HashMap<String, String, S>,
     name: &str,
 ) -> Option<String> {
-    let name = crate::executor::substitution_metadata::fold_literal_char_escapes(name);
-    let (path, _, _, chkdot) = hash_table(env_vars).remove(name.as_str())?;
-    phash_search_serve(name.as_str(), &path, chkdot, env_vars)
+    let raw = env_vars.get(HASH_TABLE)?;
+    if raw.is_empty() {
+        return None;
+    }
+    let folded: std::borrow::Cow<'_, str> =
+        if crate::executor::markers::contains_decodable_transport(name) {
+            std::borrow::Cow::Owned(
+                crate::executor::substitution_metadata::fold_literal_char_escapes(name),
+            )
+        } else {
+            std::borrow::Cow::Borrowed(name)
+        };
+    let (path, chkdot) = find_raw_hash_entry(raw, folded.as_ref())?;
+    phash_search_serve(folded.as_ref(), path, chkdot, env_vars)
 }
 
 pub(crate) fn hashed_entries<S: BuildHasher>(
@@ -253,9 +283,25 @@ pub(crate) fn flush_command_hash_table(env_vars: &mut VarTable) {
 /// GNU hashlib.c:254: a hash_search hit increments times_found — every
 /// phash_search (`type`, `command -v`, exec resolution, `hash -t`) counts.
 pub(crate) fn bump_hashed_path_hit(env_vars: &mut VarTable, name: &str) {
-    let name = crate::executor::substitution_metadata::fold_literal_char_escapes(name);
+    let Some(raw) = env_vars.get(HASH_TABLE) else {
+        return;
+    };
+    if raw.is_empty() {
+        return;
+    }
+    let folded: std::borrow::Cow<'_, str> =
+        if crate::executor::markers::contains_decodable_transport(name) {
+            std::borrow::Cow::Owned(
+                crate::executor::substitution_metadata::fold_literal_char_escapes(name),
+            )
+        } else {
+            std::borrow::Cow::Borrowed(name)
+        };
+    if find_raw_hash_entry(raw, folded.as_ref()).is_none() {
+        return;
+    }
     let mut table = hash_table(env_vars);
-    if let Some((_, hits, _, _)) = table.get_mut(name.as_str()) {
+    if let Some((_, hits, _, _)) = table.get_mut(folded.as_ref()) {
         *hits += 1;
         store_hash_table(env_vars, &table);
     }
