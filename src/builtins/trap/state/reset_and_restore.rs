@@ -1,5 +1,5 @@
 use super::set_trap;
-use crate::builtins::trap::{TRAP_LIST, TRAP_PREFIX, TRAP_RESET};
+use crate::builtins::trap::{TRAP_BG_REARM, TRAP_LIST, TRAP_PREFIX, TRAP_RESET};
 use crate::shell::var_table::VarTable;
 use std::collections::{BTreeSet, HashMap};
 use std::hash::BuildHasher;
@@ -119,10 +119,33 @@ pub(crate) fn reset_for_subshell_child(env_vars: &mut VarTable) {
 /// partial when the trap fired before the body; this reset closes the
 /// window as defense-in-depth for the textual respawn.)
 pub(crate) fn reset_traps_for_background_wrapper(env_vars: &mut VarTable) {
+    let mut rearm = BTreeSet::new();
+    if crate::builtins::set::shell_option_enabled(env_vars, "functrace")
+        && crate::builtins::trap::get_trap_action(env_vars, "DEBUG")
+            .is_some_and(|action| !action.is_empty())
+    {
+        rearm.insert("DEBUG".to_string());
+    }
+    if crate::builtins::set::shell_option_enabled(env_vars, "errtrace")
+        && crate::builtins::trap::get_trap_action(env_vars, "ERR")
+            .is_some_and(|action| !action.is_empty())
+    {
+        rearm.insert("ERR".to_string());
+    }
     let mut reset = reset_trap_signals(env_vars);
     reset.insert("DEBUG".to_string());
     reset.insert("ERR".to_string());
     store_reset_traps(env_vars, reset);
+    store_bg_rearm_traps(env_vars, rearm);
+}
+
+pub(crate) fn consume_bg_rearm_trap(env_vars: &mut VarTable, signal: &str) -> bool {
+    let mut pending = bg_rearm_trap_signals(env_vars);
+    if !pending.remove(signal) {
+        return false;
+    }
+    store_bg_rearm_traps(env_vars, pending);
+    true
 }
 
 /// Record inherited caught signal traps as reset for the duration of
@@ -219,6 +242,7 @@ pub(crate) fn free_reset_trap_strings(env_vars: &mut VarTable) {
     }
     store_trap_list(env_vars, signals);
     env_vars.remove(TRAP_RESET);
+    env_vars.remove(TRAP_BG_REARM);
 }
 
 pub(super) fn reset_trap_signals<S: BuildHasher>(
@@ -236,6 +260,26 @@ pub(super) fn store_reset_traps(env_vars: &mut VarTable, signals: BTreeSet<Strin
     } else {
         env_vars.insert(
             TRAP_RESET.to_string(),
+            signals.into_iter().collect::<Vec<_>>().join(":"),
+        );
+    }
+}
+
+fn bg_rearm_trap_signals<S: BuildHasher>(
+    env_vars: &HashMap<String, String, S>,
+) -> BTreeSet<String> {
+    env_vars
+        .get(TRAP_BG_REARM)
+        .map(|value| value.split(':').map(str::to_string).collect())
+        .unwrap_or_default()
+}
+
+fn store_bg_rearm_traps(env_vars: &mut VarTable, signals: BTreeSet<String>) {
+    if signals.is_empty() {
+        env_vars.remove(TRAP_BG_REARM);
+    } else {
+        env_vars.insert(
+            TRAP_BG_REARM.to_string(),
             signals.into_iter().collect::<Vec<_>>().join(":"),
         );
     }

@@ -29,6 +29,12 @@ pub(crate) const TRAP_ORIG_IGNORES: &str = "__RUBASH_TRAP_ORIG_IGN";
 /// `pub(crate)` alongside [`TRAP_PREFIX`] for the same fast-driver gate,
 /// which skips exactly this metadata key (and [`TRAP_ORIG_IGNORES`]).
 pub(crate) const TRAP_RESET: &str = "__RUBASH_TRAP_RESET";
+/// Inherited DEBUG/ERR traps temporarily disarmed for the background
+/// wrapper prelude (rubash#2982) and pending internal re-arm before the
+/// user body runs. Consuming an entry here re-arms it without running
+/// [`free_reset_trap_strings`], keeping inherited `trap -p` listings
+/// intact until the user changes a trap.
+pub(crate) const TRAP_BG_REARM: &str = "__RUBASH_TRAP_BG_REARM";
 pub(crate) const EX_USAGE: i32 = 2;
 /// GNU's internal EX_USAGE (builtins/common.h): what trap.def returns before
 /// execute_cmd.c:4886-4888 converts it for `$?`. It exceeds EX_SHERRBASE,
@@ -216,6 +222,19 @@ where
         }
         print_usage(stderr)?;
         return Ok(EX_USAGE);
+    }
+
+    // rubash#2982: the background wrapper emits `trap <action> DEBUG/ERR`
+    // after its function prelude to re-arm inherited tracing hooks. That
+    // internal re-arm must not consume the subshell's first-change cleanup,
+    // so inherited trap listings survive until the user changes a trap.
+    if action != "-" && action != "0" && args[index..].len() == 1 {
+        if let Some(signal) = normalize_signal_for_platform(&args[index], platform) {
+            if consume_bg_rearm_trap(env_vars, &signal) {
+                set_trap(env_vars, &signal, action);
+                return Ok(0);
+            }
+        }
     }
 
     // GNU builtins/trap.def trap_builtin: SUBSHELL_RESETTRAP is honoured
@@ -491,12 +510,12 @@ mod state;
 
 pub(crate) use state::{
     active_trap_action_ref, clear_debug_trap, clear_error_trap, clear_return_trap,
-    free_reset_trap_strings, get_trap_action, get_trap_action_fast_ref, has_active_trap_action,
-    install_fork_inherited_ignore, is_hard_ignored, mark_inherited_signal_traps_reset,
-    mark_startup_ignores, maybe_restore_debug_trap, maybe_restore_error_trap,
-    maybe_restore_return_trap, remove_trap, reset_for_subshell, reset_for_subshell_child,
-    reset_traps_for_background_wrapper, seed_startup_traps, set_trap, take_exit_trap,
-    transport_inherited_ignores,
+    consume_bg_rearm_trap, free_reset_trap_strings, get_trap_action, get_trap_action_fast_ref,
+    has_active_trap_action, install_fork_inherited_ignore, is_hard_ignored,
+    mark_inherited_signal_traps_reset, mark_startup_ignores, maybe_restore_debug_trap,
+    maybe_restore_error_trap, maybe_restore_return_trap, remove_trap, reset_for_subshell,
+    reset_for_subshell_child, reset_traps_for_background_wrapper, seed_startup_traps, set_trap,
+    take_exit_trap, transport_inherited_ignores,
 };
 #[cfg(test)]
 use state::{canonicalize_orig_ignored_signals, entry_ignored_key};

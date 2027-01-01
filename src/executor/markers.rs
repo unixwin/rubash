@@ -783,6 +783,7 @@ pub(crate) const HASH_ENV_FIELD_SEP: char = SUBSCRIPT_CARRIER;
 // EXACT __RUBASH_TRANSPORT - transport-mode flag for respawned children (marker pair transport on/off)
 // EXACT __RUBASH_TRAP - trap table serialization (whole-table key)
 // EXACT __RUBASH_TRAPS - trap name set serialization
+// EXACT __RUBASH_TRAP_BG_REARM - state key (trap bg rearm) - serialized across the respawn/subshell boundary; see the owning subsystem
 // EXACT __RUBASH_TRAP_CONTEXT - state key (trap context) - serialized across the respawn/subshell boundary; see the owning subsystem
 // EXACT __RUBASH_TRAP_DEBUG - state key (trap debug) - serialized across the respawn/subshell boundary; see the owning subsystem
 // EXACT __RUBASH_TRAP_EXIT - state key (trap exit) - serialized across the respawn/subshell boundary; see the owning subsystem

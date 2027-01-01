@@ -65,3 +65,19 @@ fn inherited_err_and_return_traps_are_kept() {
         "trap -- 'y' SIGINT\n",
     );
 }
+
+#[test]
+fn background_wrapper_rearm_preserves_inherited_trap_listing() {
+    check(
+        r#"set -E; trap ':' ERR; trap 'echo P' EXIT; (trap -p EXIT) & wait"#,
+        "trap -- 'echo P' EXIT\nP\n",
+    );
+    check(
+        r#"set -T; trap ':' DEBUG; trap 'echo P' EXIT; (trap -p EXIT) & wait"#,
+        "trap -- 'echo P' EXIT\nP\n",
+    );
+    check(
+        r#"set -E; trap ':' ERR; trap 'echo P' EXIT; (trap 'y' INT; trap -p) & wait"#,
+        "trap -- 'y' SIGINT\ntrap -- ':' ERR\nP\n",
+    );
+}
