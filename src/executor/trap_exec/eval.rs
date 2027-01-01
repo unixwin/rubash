@@ -608,7 +608,7 @@ impl Executor {
         // installs them; the output half keeps its existing
         // application inside execute_eval_source and nests under
         // this binding.
-        self.with_command_input_redirects(cmd, |executor| {
+        self.with_command_input_redirects_and_numbered_heredocs(cmd, |executor| {
             executor.execute_eval_execute_arm(cmd, &source)
         })
     }

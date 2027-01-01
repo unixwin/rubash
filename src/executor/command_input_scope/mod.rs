@@ -20,6 +20,23 @@ impl Executor {
         cmd: &CommandNode,
         execute: impl FnOnce(&mut Executor) -> Result<T, ExecuteError>,
     ) -> Result<T, ExecuteError> {
+        self.with_command_input_redirects_mode(cmd, false, execute)
+    }
+
+    pub(crate) fn with_command_input_redirects_and_numbered_heredocs<T: Default>(
+        &mut self,
+        cmd: &CommandNode,
+        execute: impl FnOnce(&mut Executor) -> Result<T, ExecuteError>,
+    ) -> Result<T, ExecuteError> {
+        self.with_command_input_redirects_mode(cmd, true, execute)
+    }
+
+    fn with_command_input_redirects_mode<T: Default>(
+        &mut self,
+        cmd: &CommandNode,
+        bind_numbered_heredocs: bool,
+        execute: impl FnOnce(&mut Executor) -> Result<T, ExecuteError>,
+    ) -> Result<T, ExecuteError> {
         // rubash#4443 (mechanism 2): the note below must fire only for
         // an APPLY-stage failure. A body-produced error escaping the
         // bracket is not the compound's own do_redirections failure:
@@ -32,10 +49,11 @@ impl Executor {
         // at reader depth, evalerror_exec_depth == 1). Flag the body's
         // first dispatch so only pre-body failures mark.
         let body_dispatched = std::cell::Cell::new(false);
-        let result = self.with_command_input_redirects_scoped(cmd, |executor| {
-            body_dispatched.set(true);
-            execute(executor)
-        });
+        let result =
+            self.with_command_input_redirects_scoped(cmd, bind_numbered_heredocs, |executor| {
+                body_dispatched.set(true);
+                execute(executor)
+            });
         // rubash#2659: a failure to apply a statement compound's OWN
         // redirection list is GNU's do_redirections failure for the
         // compound itself (execute_cmd.c:854-883) — an ordinary command
@@ -67,6 +85,7 @@ impl Executor {
     fn with_command_input_redirects_scoped<T: Default>(
         &mut self,
         cmd: &CommandNode,
+        bind_numbered_heredocs: bool,
         execute: impl FnOnce(&mut Executor) -> Result<T, ExecuteError>,
     ) -> Result<T, ExecuteError> {
         // GNU redir.c do_redirection_internal (redir.c:767-955) applies a
@@ -309,13 +328,14 @@ impl Executor {
             self.unwind_dynamic_fd_pass(&bound_dynamic_fds, saved_dynamic_closes);
             return abandoned;
         }
-        let saved_numbered = match self.open_compound_numbered_input_redirects(cmd) {
-            Ok(saved) => saved,
-            Err(error) => {
-                self.unwind_dynamic_fd_pass(&bound_dynamic_fds, saved_dynamic_closes);
-                return Err(error);
-            }
-        };
+        let saved_numbered =
+            match self.open_compound_numbered_input_redirects_mode(cmd, bind_numbered_heredocs) {
+                Ok(saved) => saved,
+                Err(error) => {
+                    self.unwind_dynamic_fd_pass(&bound_dynamic_fds, saved_dynamic_closes);
+                    return Err(error);
+                }
+            };
         let saved_output = match self.open_compound_output_redirects(cmd) {
             Ok(saved) => saved,
             Err(error) => {
@@ -1199,6 +1219,14 @@ impl Executor {
         &mut self,
         cmd: &CommandNode,
     ) -> Result<Vec<SavedNumberedFd>, ExecuteError> {
+        self.open_compound_numbered_input_redirects_mode(cmd, false)
+    }
+
+    fn open_compound_numbered_input_redirects_mode(
+        &mut self,
+        cmd: &CommandNode,
+        bind_numbered_heredocs: bool,
+    ) -> Result<Vec<SavedNumberedFd>, ExecuteError> {
         // rubash#3991: the walk's undo saves are real descriptors
         // for the walk itself (see compound_list_saves_by_index):
         // capture each save slot's pre-scope state first, then the
@@ -1213,13 +1241,14 @@ impl Executor {
         for (_, slot, _) in &saves_by_index {
             self.save_compound_numbered_input_fd(&mut saved, *slot)?;
         }
-        if let Err(error) = self.open_compound_numbered_input_redirects_in(
+        if let Err(error) = self.open_compound_numbered_input_redirects_in_mode(
             cmd,
             0,
             cmd.redirects.len(),
             &mut saved,
             MoveSourceSave::GnuUndoable,
             &saves_by_index,
+            bind_numbered_heredocs,
         ) {
             // GNU undo_partial_redirects (execute_cmd.c:855 via
             // redir.c's undo list, add_undo_redirect:1326): a
@@ -1249,6 +1278,29 @@ impl Executor {
         move_source_save: MoveSourceSave,
         saves_by_index: &[(usize, u32, u32)],
     ) -> Result<(), ExecuteError> {
+        self.open_compound_numbered_input_redirects_in_mode(
+            cmd,
+            start,
+            end,
+            saved,
+            move_source_save,
+            saves_by_index,
+            false,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn open_compound_numbered_input_redirects_in_mode(
+        &mut self,
+        cmd: &CommandNode,
+        start: usize,
+        end: usize,
+        saved: &mut Vec<SavedNumberedFd>,
+        move_source_save: MoveSourceSave,
+        saves_by_index: &[(usize, u32, u32)],
+        bind_numbered_heredocs: bool,
+    ) -> Result<(), ExecuteError> {
+        let mut heredoc_cursor = 0usize;
         for (offset, redirect) in cmd.redirects[start..end].iter().enumerate() {
             // rubash#3991: materialize this entry's undo saves
             // before the entry itself binds (see
@@ -1295,6 +1347,29 @@ impl Executor {
                     std::io::ErrorKind::InvalidInput,
                     format!("{fd}: Bad file descriptor"),
                 )));
+            }
+            if bind_numbered_heredocs
+                && matches!(
+                    redirect.kind,
+                    crate::parser::RedirectKind::HereDoc | crate::parser::RedirectKind::HereString
+                )
+                && fd != 0
+            {
+                if let Some(pos) = cmd.heredoc_redirects[heredoc_cursor..]
+                    .iter()
+                    .position(|h| {
+                        h.fd == Some(fd) && (h.body.is_some() || h.body_carrier.is_some())
+                    })
+                {
+                    let h = &cmd.heredoc_redirects[heredoc_cursor + pos];
+                    heredoc_cursor += pos + 1;
+                    let body = self.expand_heredoc_redirect_text(h);
+                    self.save_compound_numbered_input_fd(saved, fd)?;
+                    self.fd_table
+                        .open_input(fd, FdReadEndpoint::text(&body), true);
+                    self.shell_state.env_vars.remove(&fd_closed_key(fd));
+                }
+                continue;
             }
             if !matches!(
                 redirect.kind,
