@@ -3,7 +3,105 @@
 use super::super::*;
 
 impl Executor {
+    /// Zero-allocation fast path for `set -u` (`nounset`) pre-scans.
+    /// Returns `true` only when `word` is guaranteed to contain no command
+    /// substitutions, no `:=`/`=` assignment side effects, and no unbound
+    /// parameters (either no `$`/backtick at all, or a single plain scalar
+    /// `$name` / `${name}` / `${#name}` / `${name:digits[:digits]}` /
+    /// `${name#/##/%/%%pat}` / `${name///pat/rep}` whose target is a set,
+    /// non-nameref, non-array scalar in `env_vars`). Any other shape returns
+    /// `false` and falls through to the full nounset walker.
+    #[inline]
+    pub(super) fn fast_word_is_bound_under_nounset(&self, word: &str) -> bool {
+        let bytes = word.as_bytes();
+        if !bytes.contains(&b'$') && !bytes.contains(&b'`') {
+            return true;
+        }
+        if bytes.contains(&b'`') {
+            return false;
+        }
+        let stripped = word
+            .strip_prefix(crate::executor::markers::QUOTED_WORD_PREFIX)
+            .or_else(|| word.strip_prefix(crate::executor::markers::STORAGE_WORD_PREFIX))
+            .unwrap_or(word);
+        let candidate = if stripped.starts_with('$') {
+            stripped
+        } else if let Some((lhs, rhs)) = stripped.split_once('=') {
+            if is_shell_name(lhs) && rhs.starts_with('$') {
+                rhs
+            } else {
+                return false;
+            }
+        } else {
+            return false;
+        };
+        let rest = &candidate[1..];
+        if rest.as_bytes().contains(&b'$') {
+            return false;
+        }
+        let Some(braced) = rest
+            .strip_prefix('{')
+            .and_then(|inner| inner.strip_suffix('}'))
+        else {
+            let name = rest
+                .strip_suffix(crate::executor::markers::PARAM_NAME_END_MARKER)
+                .unwrap_or(rest);
+            return self.fast_nounset_plain_scalar_is_bound(name);
+        };
+        if braced
+            .bytes()
+            .any(|b| matches!(b, b'{' | b'}' | b'\\' | b'\'' | b'"'))
+        {
+            return false;
+        }
+        if let Some(len_name) = braced.strip_prefix('#') {
+            return self.fast_nounset_plain_scalar_is_bound(len_name);
+        }
+        let bbytes = braced.as_bytes();
+        let mut name_end = 0usize;
+        while name_end < bbytes.len()
+            && (bbytes[name_end].is_ascii_alphanumeric() || bbytes[name_end] == b'_')
+        {
+            name_end += 1;
+        }
+        if name_end == 0 {
+            return false;
+        }
+        let name = &braced[..name_end];
+        if name_end == bbytes.len() {
+            return self.fast_nounset_plain_scalar_is_bound(name);
+        }
+        let op_rest = &braced[name_end..];
+        let op_safe = match bbytes[name_end] {
+            b':' => {
+                let spec = &op_rest[1..];
+                spec.as_bytes().first().is_some_and(u8::is_ascii_digit)
+                    && spec.bytes().all(|b| b.is_ascii_digit() || b == b':')
+            }
+            b'#' | b'%' | b'/' => !op_rest.bytes().any(|b| matches!(b, b'=' | b'[' | b']')),
+            _ => false,
+        };
+        op_safe && self.fast_nounset_plain_scalar_is_bound(name)
+    }
+
+    #[inline]
+    fn fast_nounset_plain_scalar_is_bound(&self, name: &str) -> bool {
+        if !is_shell_name(name) {
+            return false;
+        }
+        let env = &self.shell_state.env_vars;
+        let attrs = env.attr_of(name);
+        !attrs.nameref
+            && !attrs.array
+            && !attrs.assoc
+            && !attrs.declared_unset
+            && env.contains_key(name)
+    }
+
     pub(in crate::executor) fn nounset_unbound_parameter(&self, word: &str) -> Option<String> {
+        if self.fast_word_is_bound_under_nounset(word) {
+            return None;
+        }
         let mut chars = word.chars().peekable();
         while let Some(ch) = chars.next() {
             if ch == DATA_DOLLAR {
