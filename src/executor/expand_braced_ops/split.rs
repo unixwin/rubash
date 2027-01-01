@@ -36,6 +36,41 @@ fn split_once_outside_subscript_alloc<'a>(name: &'a str, op: &str) -> Option<(&'
     split_once_outside_subscript_impl(name, &op_bytes)
 }
 
+/// True when the parameter is followed directly by a pattern operator
+/// (`#` `%` `/` `^` `,` `~`). GNU ends the name at the first operator character
+/// (subst.c:9777 `parameter_brace_expand`), so any `-` `=` `+` `?` further on
+/// belongs to that operator's word: `${y#[a]-}` removes the pattern `[a]-`,
+/// it is not `${name[a]-}`.
+fn pattern_operator_follows_parameter(bytes: &[u8]) -> bool {
+    // subst.c:9843 parameter_brace_expand consumes a special parameter
+    // before looking for its operator. A lone ! is the last background PID.
+    let start = usize::from(
+        bytes.first() == Some(&b'!')
+            && bytes.get(1).is_some_and(|b| {
+                b.is_ascii_alphanumeric() || matches!(b, b'_' | b'#' | b'?' | b'@' | b'*')
+            }),
+    );
+    let run = |test: fn(&u8) -> bool| bytes[start..].iter().take_while(|&b| test(b)).count();
+    let mut end = match bytes.get(start) {
+        Some(b'@' | b'*' | b'?' | b'#' | b'-' | b'$' | b'!') => start + 1,
+        Some(b) if b.is_ascii_digit() => start + run(u8::is_ascii_digit),
+        Some(b) if b.is_ascii_alphabetic() || *b == b'_' => {
+            start + run(|b| b.is_ascii_alphanumeric() || *b == b'_')
+        }
+        _ => return false,
+    };
+    if bytes.get(end) == Some(&b'[') {
+        match crate::executor::arrays::skipsubscript_close(bytes, end) {
+            Some(close) => end = close + 1,
+            None => return false,
+        }
+    }
+    matches!(
+        bytes.get(end),
+        Some(b'#' | b'%' | b'/' | b'^' | b',' | b'~')
+    )
+}
+
 /// One-pass operator-boundary index over a braced-parameter body, answering
 /// the same "first top-level occurrence" questions the
 /// `split_once_outside_subscript*` family answers, without re-running the
@@ -152,6 +187,12 @@ impl TopLevelOpIndex {
             }
             offset += 1;
         }
+        if pattern_operator_follows_parameter(bytes) {
+            for op in PAIR_SECONDS {
+                index.first[op as usize] = NO_POS;
+            }
+            index.first_pairs = [NO_POS; 4];
+        }
         index
     }
 
@@ -188,6 +229,13 @@ impl TopLevelOpIndex {
 
 fn split_once_outside_subscript_impl<'a>(name: &'a str, op: &[u8]) -> Option<(&'a str, &'a str)> {
     let bytes = name.as_bytes();
+    let value_operator = matches!(
+        op,
+        [b'-' | b'=' | b'+' | b'?'] | [b':', b'-' | b'=' | b'+' | b'?']
+    );
+    if value_operator && pattern_operator_follows_parameter(bytes) {
+        return None;
+    }
     let mut bracket_depth = 0usize;
     let mut brace_depth = 0usize;
     let mut escaped = false;
