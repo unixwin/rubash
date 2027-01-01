@@ -592,6 +592,14 @@ fn split_top_level_pattern_operator(name: &str) -> Option<(&str, &str, PatternRe
     None
 }
 
+#[inline]
+fn is_plain_sep_byte(b: u8) -> bool {
+    matches!(
+        b,
+        b'/' | b'.' | b':' | b'-' | b'_' | b'=' | b',' | b'@' | b'+' | b';' | b' '
+    )
+}
+
 #[cfg(test)]
 mod pattern_split_equiv_tests {
     use super::*;
@@ -698,12 +706,4 @@ mod pattern_split_equiv_tests {
             );
         }
     }
-}
-
-#[inline]
-fn is_plain_sep_byte(b: u8) -> bool {
-    matches!(
-        b,
-        b'/' | b'.' | b':' | b'-' | b'_' | b'=' | b',' | b'@' | b'+' | b';' | b' '
-    )
 }
