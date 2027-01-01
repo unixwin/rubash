@@ -109,20 +109,21 @@ impl Executor {
                 &self.shell_state.cwd,
             ));
         }
-        if !self.dirstack_shadowed() {
-            if let Some(index) = name
-                .strip_prefix("DIRSTACK[")
-                .and_then(|rest| rest.strip_suffix(']'))
-                .and_then(|index| self.dirstack_subscript(index))
-            {
-                return Some(
-                    crate::builtins::pushd::stack_value(
-                        &self.shell_state.env_vars,
-                        &self.shell_state.cwd,
-                        index,
-                    )
-                    .unwrap_or_default(),
-                );
+        if let Some(rest) = name
+            .strip_prefix("DIRSTACK[")
+            .and_then(|r| r.strip_suffix(']'))
+        {
+            if !self.dirstack_shadowed() {
+                if let Some(index) = self.dirstack_subscript(rest) {
+                    return Some(
+                        crate::builtins::pushd::stack_value(
+                            &self.shell_state.env_vars,
+                            &self.shell_state.cwd,
+                            index,
+                        )
+                        .unwrap_or_default(),
+                    );
+                }
             }
         }
         // The substring form is tried BEFORE the `#`-prefix arms below:
@@ -133,8 +134,10 @@ impl Executor {
         // name before the colon, so the length forms (`${#arr[@]}`,
         // `${#?}`, `${#v}`) — none of which carry a top-level colon
         // after a bare `#` — still fall through to the arms below.
-        if let Some(((var_name, offset, length), writes)) =
-            self.parse_parameter_substring_with_writes(name)
+        if let Some(((var_name, offset, length), writes)) = name
+            .contains(':')
+            .then(|| self.parse_parameter_substring_with_writes(name))
+            .flatten()
         {
             // rubash#3649: this parse's result is the expansion, so commit
             // its offset/length arithmetic writes.
@@ -149,9 +152,14 @@ impl Executor {
                 return Some(self.groups_words().len().to_string());
             }
             // A visible array with a current cell is set: no nounset case,
-            // and no storage render just to count it.
-            if self.plain_array_cell(array_name).is_some() {
-                return Some(self.array_length(array_name).to_string());
+            // and no storage render or second lookup just to count it.
+            if let Some(cell) = self.plain_array_cell(array_name) {
+                let len = match cell {
+                    crate::shell::ShellValue::IndexedArray(entries) => entries.len(),
+                    crate::shell::ShellValue::AssociativeArray(entries) => entries.len(),
+                    _ => self.array_length(array_name),
+                };
+                return Some(len.to_string());
             }
             // Only whether the name is bound matters here; a plain array
             // answers that without cloning its storage.
@@ -266,6 +274,14 @@ impl Executor {
     }
 
     fn expand_braced_length_parameter(&self, var_name: &str) -> String {
+        if let Some(scalar_opt) = is_shell_name(var_name)
+            .then(|| self.plain_scalar_value_ref(var_name))
+            .flatten()
+        {
+            return scalar_opt
+                .map(|v| parameter_char_length(v).to_string())
+                .unwrap_or_else(|| "0".to_string());
+        }
         if matches!(var_name, "@" | "*") {
             return self.shell_state.positional_window().len().to_string();
         }
@@ -325,6 +341,31 @@ impl Executor {
             if index < 0 && !self.parameter_is_array_variable(array_name) {
                 if self.shell_state.env_vars.get(array_name).is_none() {
                     return "0".to_string();
+                }
+                self.write_diagnostic_fd2(
+                    format!("{}[{}]: bad array subscript\n", self.error_prefix(), index).as_bytes(),
+                );
+                self.shell_state.arithmetic_nonfatal_error.set(true);
+                return String::new();
+            }
+            if let Some(crate::shell::ShellValue::IndexedArray(entries)) =
+                self.plain_array_cell(array_name)
+            {
+                let resolved: Option<i64> = if index >= 0 {
+                    i64::try_from(index).ok()
+                } else {
+                    entries
+                        .keys()
+                        .next_back()
+                        .and_then(|&max| i128::from(max).checked_add(1)?.checked_add(index))
+                        .filter(|&i| i >= 0)
+                        .and_then(|i| i64::try_from(i).ok())
+                };
+                if let Some(resolved) = resolved {
+                    return entries
+                        .get(&resolved)
+                        .map(|element| parameter_char_length(element).to_string())
+                        .unwrap_or_else(|| "0".to_string());
                 }
                 self.write_diagnostic_fd2(
                     format!("{}[{}]: bad array subscript\n", self.error_prefix(), index).as_bytes(),
@@ -443,6 +484,24 @@ impl Executor {
                 }
             };
             if let Some(index) = index {
+                if let Some(crate::shell::ShellValue::IndexedArray(entries)) =
+                    self.plain_array_cell(array_name)
+                {
+                    let resolved: Option<i64> = if index >= 0 {
+                        i64::try_from(index).ok()
+                    } else {
+                        entries
+                            .keys()
+                            .next_back()
+                            .and_then(|&max| i128::from(max).checked_add(1)?.checked_add(index))
+                            .filter(|&i| i >= 0)
+                            .and_then(|i| i64::try_from(i).ok())
+                    };
+                    return resolved
+                        .and_then(|idx| entries.get(&idx))
+                        .map(|element| parameter_char_length(element).to_string())
+                        .unwrap_or_else(|| "0".to_string());
+                }
                 if let Some(value) = self.shell_state.env_vars.get(array_name) {
                     if let Some(entries) = self.shell_state.env_vars.indexed_view(array_name) {
                         if let Some(element) = resolve_indexed_subscript_in(&entries, index)
@@ -542,6 +601,13 @@ impl Executor {
 
     /// `${#name[index]}` read from the stored value of `name` itself.
     fn stored_element_length(&self, name: &str, index: usize) -> String {
+        if let Some(crate::shell::ShellValue::IndexedArray(entries)) = self.plain_array_cell(name) {
+            return i64::try_from(index)
+                .ok()
+                .and_then(|idx| entries.get(&idx))
+                .map(|element| parameter_char_length(element).to_string())
+                .unwrap_or_else(|| "0".to_string());
+        }
         self.shell_state
             .env_vars
             .indexed_view(name)
@@ -558,6 +624,15 @@ impl Executor {
     fn element_zero_length(&self, name: &str) -> String {
         if !self.is_assoc_parameter_array(name) {
             return self.stored_element_length(name, 0);
+        }
+        if let Some(crate::shell::ShellValue::AssociativeArray(entries)) =
+            self.plain_array_cell(name)
+        {
+            return entries
+                .get("0")
+                .map(|value| parameter_char_length(value))
+                .unwrap_or(0)
+                .to_string();
         }
         self.shell_state
             .env_vars
@@ -583,6 +658,14 @@ impl Executor {
         length: Option<isize>,
         at_separator: Option<&str>,
     ) -> String {
+        if let Some(scalar_opt) = is_shell_name(var_name)
+            .then(|| self.plain_scalar_value_ref(var_name))
+            .flatten()
+        {
+            return scalar_opt
+                .map(|value| parameter_substring(value, offset, length))
+                .unwrap_or_default();
+        }
         if let Some(value) = self.indirect_substring_parameter(var_name, offset, length) {
             return value;
         }
