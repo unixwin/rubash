@@ -25,16 +25,24 @@ fn write_describe_line<W: std::io::Write>(stdout: &mut W, parts: &[&[u8]]) -> st
 /// the name (no name component to re-spell) keeps its bytes as-is.
 /// The dir prefix is exact unless the PATH element itself carried
 /// transport — that residual keeps the folded display.
-fn describe_display_bytes(display: &str, folded_name: &str, name_bytes: &[u8]) -> Vec<u8> {
+fn describe_display_bytes<'a>(
+    display: &'a str,
+    folded_name: &str,
+    name_bytes: &'a [u8],
+) -> std::borrow::Cow<'a, [u8]> {
     if display == folded_name {
-        return name_bytes.to_vec();
+        return std::borrow::Cow::Borrowed(name_bytes);
+    }
+    if folded_name.as_bytes() == name_bytes {
+        return std::borrow::Cow::Borrowed(display.as_bytes());
     }
     if let Some(dir) = display.strip_suffix(folded_name) {
-        let mut out = dir.as_bytes().to_vec();
+        let mut out = Vec::with_capacity(dir.len() + name_bytes.len());
+        out.extend_from_slice(dir.as_bytes());
         out.extend_from_slice(name_bytes);
-        return out;
+        return std::borrow::Cow::Owned(out);
     }
-    display.as_bytes().to_vec()
+    std::borrow::Cow::Borrowed(display.as_bytes())
 }
 
 impl Executor {
@@ -62,10 +70,22 @@ impl Executor {
         // a genuine U+009C as UTF-8 (transport_name_spelling_bytes
         // keeps each char's provenance; with no transport it is the
         // folded name's UTF-8 bytes, i.e. today's output).
-        let name_bytes =
-            crate::executor::substitution_metadata::transport_name_spelling_bytes(name);
-        let folded_name = crate::executor::substitution_metadata::fold_literal_char_escapes(name);
-        let name = folded_name.as_str();
+        let has_transport = crate::executor::markers::contains_decodable_transport(name);
+        let name_bytes: std::borrow::Cow<'_, [u8]> = if has_transport {
+            std::borrow::Cow::Owned(
+                crate::executor::substitution_metadata::transport_name_spelling_bytes(name),
+            )
+        } else {
+            std::borrow::Cow::Borrowed(name.as_bytes())
+        };
+        let folded_name: std::borrow::Cow<'_, str> = if has_transport {
+            std::borrow::Cow::Owned(
+                crate::executor::substitution_metadata::fold_literal_char_escapes(name),
+            )
+        } else {
+            std::borrow::Cow::Borrowed(name)
+        };
+        let name = folded_name.as_ref();
         if !force_path {
             if self.alias_expansion_enabled() {
                 if let Some(alias) = self.shell_state.aliases.get(name) {

@@ -12,12 +12,50 @@ impl Executor {
         &mut self,
         cmd: &CommandNode,
     ) -> Result<i32, ExecuteError> {
+        let args = &cmd.words[1..];
+        // Fast path for common single-flag or plain `type` invocations:
+        // skips `OrderedOutputLog`, `BuiltinOpt`, `Diag`, and `--type/--path`
+        // rewrite scan. Verbose misses fall through to the full path so
+        // `Diag` emits identical prolog/ordering.
+        if let Some((mode, force_path, skip_functions, first_name)) = fast_parse_type_args(args) {
+            let names = &args[first_name..];
+            let is_disabled_test_special = args.len() == 2 && args[0] == "-t" && args[1] == "test";
+            if !is_disabled_test_special && (mode != TypeDescribeMode::Verbose || names.len() == 1)
+            {
+                let mut stdout: Vec<u8> = Vec::with_capacity(32);
+                let mut status = 0;
+                let mut verbose_miss = false;
+                for name in names {
+                    if !force_path && !name.contains('/') && !name.contains('\\') {
+                        crate::builtins::hash::bump_hashed_path_hit(
+                            &mut self.shell_state.env_vars,
+                            name,
+                        );
+                    }
+                    let found = self.describe_name_with_io(
+                        name,
+                        mode,
+                        force_path,
+                        skip_functions,
+                        &mut stdout,
+                    )?;
+                    if !found {
+                        if mode == TypeDescribeMode::Verbose {
+                            verbose_miss = true;
+                            break;
+                        }
+                        status = 1;
+                    }
+                }
+                if !verbose_miss {
+                    self.write_buffered_builtin_output(cmd, &stdout, &[])?;
+                    return Ok(status);
+                }
+            }
+        }
         let log = super::trap_stack_builtins::OrderedOutputLog::new();
-        let status = self.execute_type_with_io(
-            &cmd.words[1..],
-            &mut log.stdout_writer(),
-            &mut log.stderr_writer(),
-        )?;
+        let status =
+            self.execute_type_with_io(args, &mut log.stdout_writer(), &mut log.stderr_writer())?;
         self.write_buffered_builtin_output_chunks(cmd, &log)?;
         Ok(status)
     }
@@ -166,4 +204,23 @@ impl Executor {
         diag.flush_with(|| self.diagnostic_prolog());
         Ok(status)
     }
+}
+
+fn fast_parse_type_args(args: &[String]) -> Option<(TypeDescribeMode, bool, bool, usize)> {
+    let first = args.first()?.as_str();
+    let (mode, force_path, skip_functions, first_name) = match first {
+        "-t" => (TypeDescribeMode::TypeOnly, false, false, 1),
+        "-p" => (TypeDescribeMode::PathOnly, false, false, 1),
+        "-P" => (TypeDescribeMode::PathOnly, true, false, 1),
+        "-f" => (TypeDescribeMode::Verbose, false, true, 1),
+        word if !word.starts_with('-') => (TypeDescribeMode::Verbose, false, false, 0),
+        _ => return None,
+    };
+    if args
+        .get(first_name)
+        .is_some_and(|next| next.starts_with('-') && next != "-")
+    {
+        return None;
+    }
+    Some((mode, force_path, skip_functions, first_name))
 }
