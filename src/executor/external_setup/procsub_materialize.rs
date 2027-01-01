@@ -908,6 +908,11 @@ impl Executor {
         if forked {
             self.mark_children_of_fork(&children_before);
         }
+        // Only the ordered entries actually materialized as >(...) carry
+        // pipe semantics. Neither a quoted lookalike nor an arbitrary temp
+        // filename is evidence of a process substitution.
+        self.output_procsub_carriers
+            .extend(carrier_by_position.into_values());
         Ok((rewritten, files))
     }
 

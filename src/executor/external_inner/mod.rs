@@ -2787,6 +2787,7 @@ impl Executor {
         // right after the fork (redir.c do_redirection_internal runs in the
         // child).
         drop(process);
+        let procsub_captures = std::mem::take(&mut self.procsub_captures);
         match spawned {
             Ok(mut child) => {
                 adopt_orphan_console(child.id());
@@ -2802,6 +2803,14 @@ impl Executor {
                 for dup in parent_side_dups {
                     crate::fd::close_handle(dup);
                 }
+                // Start before feeding stdin, just like the capture below.
+                // The deferred consumer still starts at command finish.
+                let procsub_drains: Vec<_> = procsub_captures
+                    .into_iter()
+                    .map(|(mut reader, mut carrier)| {
+                        std::thread::spawn(move || std::io::copy(&mut reader, &mut carrier))
+                    })
+                    .collect();
                 // rubash#2094: when the stdio plan left a capture pipe to
                 // collect, start draining it NOW — before the stdin feed
                 // below and before the child wait. The feed is a
@@ -3096,6 +3105,11 @@ impl Executor {
                         // instead of being reported as a spawn failure.
                         Err(error) => return Err(error),
                     }
+                }
+                for drain in procsub_drains {
+                    drain.join().map_err(|_| {
+                        std::io::Error::other("process substitution drain panicked")
+                    })??;
                 }
                 // /dev/fd operands materialized as temps resolve now: write
                 // endpoints flush into their target and consumed input fds

@@ -168,7 +168,9 @@ impl Executor {
                             class = device;
                             can_r = true;
                             can_w = true;
-                        } else if procsub_pipe(&file.path, file.handle) {
+                        } else if self.output_procsub_carriers.contains(&file.path)
+                            || procsub_pipe(&file.path, file.handle)
+                        {
                             class = 'p';
                             can_w = true;
                         } else if !file.path.as_os_str().is_empty() {

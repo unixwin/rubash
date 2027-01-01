@@ -28,6 +28,9 @@ pub(in crate::executor) enum ExternalStdioSlot {
     /// A concrete open description: a redirect-opened file, a dup of an
     /// fd-table File endpoint, or a dup of a real stdio handle.
     Handle(crate::fd::RedirectFile),
+    /// A materialized >(...) binding. Keep the open description for
+    /// delivery and its path for sharing a pipe across duplicate slots.
+    Procsub(PathBuf, crate::fd::RedirectFile),
     /// A file redirect onto fd>=3 (`3>g`): the child's binding is owned by
     /// the `__RUBASH_FD_*` env-key channel in spawn_external_process, which
     /// opens the file itself — the plan must NOT open it too (a second
@@ -50,6 +53,7 @@ impl ExternalStdioSlot {
                 })
             }
             Self::Handle(file) => file.try_clone().ok().map(Self::Handle),
+            Self::Procsub(path, file) => Some(Self::Procsub(path.clone(), file.try_clone().ok()?)),
             Self::EnvChannelFile => None,
         }
     }
@@ -93,6 +97,7 @@ pub(super) struct ExternalStdioPlan {
     /// Capture generation `capture_reader`'s pipe was materialized for
     /// (meaningful only when `capture_reader` is Some).
     capture_generation: usize,
+    procsub_captures: Vec<(os_pipe::PipeReader, File)>,
     /// Fds among 1/2 whose final slot is closed (a `>&-` binding, an
     /// ambient `exec >&-`, a moved-from source): GNU redir.c
     /// r_close_this leaves them CLOSED in the child, so the spawn
@@ -236,6 +241,7 @@ impl Executor {
                     stderr,
                     capture_reader,
                     capture_generation,
+                    procsub_captures,
                     closed_fds,
                 } = plan;
                 if let Some(stdio) = stdout {
@@ -248,6 +254,7 @@ impl Executor {
                 attach_child_stdio_closes(process, &closed_fds);
                 #[cfg(not(unix))]
                 let _ = &closed_fds;
+                self.procsub_captures = procsub_captures;
                 self.external_stdio_outcome = Some(match capture_reader {
                     Some(reader) => ExternalStdioOutcome::CapturePipe(reader, capture_generation),
                     None => ExternalStdioOutcome::LiveHandles,
@@ -611,16 +618,16 @@ impl Executor {
     }
 
     /// Does this external command's spawn need the parent to drain piped
-    /// streams and route the bytes after exit? Only for shapes the stdio
-    /// planner declined AND that carry an active capture (a child writing
-    // the real stdout would leak past the capture, unixwin/niubash#93), a
+    /// streams and route the bytes after exit? Planned process substitutions
+    /// require the parent to drain to the carrier. For declined plans,
+    /// check for an active capture (a child writing
+    /// the real stdout would leak past the capture, unixwin/niubash#93), a
     /// stream one of the per-fd fallback branches piped
     /// (external_stdio_piped_fallback), or a closed fd 1/2 whose write
-    /// failure must be reported. A command the stdio plan owns never gets
-    /// here (external_stdio_outcome is Some).
+    /// failure must be reported.
     pub(in crate::executor) fn external_needs_fd_copy_capture(&self, cmd: &CommandNode) -> bool {
         if self.external_stdio_outcome.is_some() {
-            return false;
+            return !self.procsub_captures.is_empty();
         }
         self.stdout_capture.is_some()
             || crate::executor::shell_options::stdout_capture_active()

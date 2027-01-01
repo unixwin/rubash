@@ -970,6 +970,12 @@ pub struct Executor {
     /// image-replacement paths call it. Finished handles are pruned at
     /// the next spawn so a long-lived shell does not accumulate them.
     procsub_feed_handles: Vec<std::thread::JoinHandle<()>>,
+    /// Active redirect carriers only. GNU subst.c:6362 process_substitute
+    /// exposes a pipe even while we stage bytes for a deferred consumer.
+    output_procsub_carriers: std::collections::HashSet<PathBuf>,
+    /// Child-facing pipes and their already-open output carriers for
+    /// the next foreground spawn, alongside external_stdio_outcome.
+    procsub_captures: Vec<(os_pipe::PipeReader, File)>,
     /// rubash#1952: pids spawned as streamed input process
     /// substitutions (real children in background_children), mapped
     /// to whether the boundary reap has spent its one bounded grace

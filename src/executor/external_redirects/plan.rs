@@ -29,6 +29,23 @@ impl Executor {
         // bindings, exactly what a forked GNU child inherits).
         let mut slots: HashMap<u32, ExternalStdioSlot> = HashMap::new();
         let mut tracked_high_fds: HashMap<u32, ExternalStdioSlot> = HashMap::new();
+        let file_slot = |path: &std::path::Path, file| {
+            if self.output_procsub_carriers.contains(path) {
+                ExternalStdioSlot::Procsub(path.to_owned(), file)
+            } else {
+                ExternalStdioSlot::Handle(file)
+            }
+        };
+        let redirect_slot = |target: &str, file| {
+            if self.output_procsub_carriers.is_empty() {
+                return ExternalStdioSlot::Handle(file);
+            }
+            let path = crate::executor::path::shell_path_to_windows_for_write(
+                target,
+                &self.shell_state.env_vars,
+            );
+            file_slot(&path, file)
+        };
         // fds whose ambient binding a compound already REPLACED (a group's
         // open or dup — anything but the pristine default fd 1=stdout /
         // fd 2=stderr). An injected group redirect on such a fd is already
@@ -116,7 +133,7 @@ impl Executor {
                     }
                 }
                 FdWriteEndpoint::File(file_fd) => {
-                    ExternalStdioSlot::Handle(file_fd.duplicate_redirect_file()?)
+                    file_slot(&file_fd.path, file_fd.duplicate_redirect_file()?)
                 }
                 // rubash#2550: a /dev/full binding resolves through
                 // the real device wherever the platform has one (see
@@ -319,11 +336,11 @@ impl Executor {
                     else {
                         return Ok(None);
                     };
-                    let stderr = file.try_clone().ok().map(ExternalStdioSlot::Handle);
-                    let Some(stderr) = stderr else {
+                    let slot = redirect_slot(&target, file);
+                    let Some(stderr) = slot.try_clone() else {
                         return Ok(None);
                     };
-                    slots.insert(1, ExternalStdioSlot::Handle(file));
+                    slots.insert(1, slot);
                     slots.insert(2, stderr);
                 }
                 RedirectKind::ReadWrite => {
@@ -572,7 +589,7 @@ impl Executor {
                     else {
                         return Ok(None);
                     };
-                    let slot = ExternalStdioSlot::Handle(file);
+                    let slot = redirect_slot(&target, file);
                     slots.insert(fd, slot);
                 }
                 _ => unreachable!("filtered above"),
@@ -605,6 +622,8 @@ impl Executor {
                     )
                 }
             };
+        let mut procsub_captures = Vec::new();
+        let mut procsub_writers = HashMap::<PathBuf, os_pipe::PipeWriter>::new();
         let mut capture_reader = None;
         let mut capture_generation = 0usize;
         let mut capture_writer: Option<os_pipe::PipeWriter> = None;
@@ -681,6 +700,23 @@ impl Executor {
                         Some(dup_process_handle(1)?.into_stdio())
                     }
                 }
+                // execute_cmd.c:5884 execute_disk_command installs real
+                // descriptors before exec. Only the winning slots need
+                // pipes. Dups share a writer to preserve merge order.
+                ExternalStdioSlot::Procsub(path, file) => {
+                    let writer = match procsub_writers.entry(path.clone()) {
+                        std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+                        std::collections::hash_map::Entry::Vacant(entry) => {
+                            let Some(carrier) = file.as_file() else {
+                                return Ok(None);
+                            };
+                            let (reader, writer) = os_pipe::pipe()?;
+                            procsub_captures.push((reader, carrier.try_clone()?));
+                            entry.insert(writer)
+                        }
+                    };
+                    Some(Stdio::from(writer.try_clone()?))
+                }
                 ExternalStdioSlot::Handle(file) => match file.try_clone() {
                     Ok(clone) => Some(clone.into_stdio()),
                     Err(_) => return Ok(None),
@@ -728,6 +764,7 @@ impl Executor {
             stderr,
             capture_reader,
             capture_generation,
+            procsub_captures,
             closed_fds,
         }))
     }

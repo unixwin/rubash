@@ -142,7 +142,7 @@ impl Executor {
                 } else {
                     // `>&word` over a file word is r_err_and_out: the
                     // target is opened, not duplicated.
-                    self.fd_fact_mark_for_file_target(&target, false)
+                    self.fd_fact_mark_for_file_target(&target, redirect)
                 }
             }
             RedirectKind::Input | RedirectKind::ReadWrite => {
@@ -151,7 +151,7 @@ impl Executor {
                 } else if let Some(source) = dev_stdio_redirect_fd(&target) {
                     FdFactMark::DupOf(source)
                 } else {
-                    self.fd_fact_mark_for_file_target(&target, true)
+                    self.fd_fact_mark_for_file_target(&target, redirect)
                 }
             }
             RedirectKind::Output
@@ -164,7 +164,7 @@ impl Executor {
                 } else if let Some(source) = dev_stdio_redirect_fd(&target) {
                     FdFactMark::DupOf(source)
                 } else {
-                    self.fd_fact_mark_for_file_target(&target, false)
+                    self.fd_fact_mark_for_file_target(&target, redirect)
                 }
             }
         };
@@ -192,7 +192,12 @@ impl Executor {
     /// in the same marks, and otherwise the referent path — exactly
     /// what a FileFd bind stores as its endpoint path, which the
     /// evaluator stats (the procfs-symlink semantics).
-    pub(super) fn fd_fact_mark_for_file_target(&self, target: &str, input: bool) -> FdFactMark {
+    pub(super) fn fd_fact_mark_for_file_target(
+        &self,
+        target: &str,
+        redirect: &crate::parser::Redirect,
+    ) -> FdFactMark {
+        let input = redirect.is_input_side();
         if is_null_device(target)
             || crate::special_paths::is_zero_device(target)
             || crate::special_paths::is_full_device(target)
@@ -214,8 +219,11 @@ impl Executor {
         if input && target.starts_with("<(") {
             return FdFactMark::Access("prw".to_string());
         }
-        if !input && target.starts_with(">(") {
-            return FdFactMark::Access("pw".to_string());
+        // Before materialization use the same parser evidence as the
+        // redirect itself (subst.c:11370 expand_word_internal). A quoted
+        // filename can have exactly the spelling of a substitution.
+        if !input && crate::executor::external_setup::redirect_target_span_is_recorded(redirect) {
+            return FdFactMark::Access("prw".to_string());
         }
         if crate::special_paths::synthetic_proc_content(target).is_some()
             || crate::special_paths::is_synthetic_link_path(target)
@@ -230,10 +238,15 @@ impl Executor {
                 &self.shell_state.env_vars,
             ))
         } else {
-            self.session_path(crate::executor::path::shell_path_to_windows_for_write(
+            let path = crate::executor::path::shell_path_to_windows_for_write(
                 target,
                 &self.shell_state.env_vars,
-            ))
+            );
+            // Match the materializer's path before resolving a relative TMPDIR.
+            if self.output_procsub_carriers.contains(&path) {
+                return FdFactMark::Access("prw".to_string());
+            }
+            self.session_path(path)
         };
         FdFactMark::Target(native.to_string_lossy().into_owned())
     }

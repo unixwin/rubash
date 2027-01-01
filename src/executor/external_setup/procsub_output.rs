@@ -280,7 +280,7 @@ impl Executor {
     }
 
     pub(in crate::executor) fn cleanup_process_substitution_files(
-        &self,
+        &mut self,
         files: ProcessSubstitutionFiles,
     ) {
         for path in files.inputs {
@@ -289,6 +289,7 @@ impl Executor {
             let _ = fs::remove_file(path);
         }
         for output in files.outputs {
+            self.output_procsub_carriers.remove(&output.path);
             self.forget_procsub_stream(&output.path);
             let _ = fs::remove_file(output.path);
         }
