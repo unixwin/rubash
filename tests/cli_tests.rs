@@ -2548,6 +2548,34 @@ fn builtin_pipeline_head_accepts_separate_line_count_argument() {
     assert!(lines.iter().any(|line| line.starts_with("declare -x ")));
 }
 
+#[cfg(unix)]
+#[test]
+fn background_constant_builtins_keep_waitable_pids_and_function_overrides() {
+    let output = rubash_command()
+        .arg("-c")
+        .arg(
+            r#"true & a=$!
+false & b=$!
+: & c=$!
+true & d=$!
+for p in "$a" "$b" "$c" "$d"; do
+    wait "$p"
+    printf '%s ' "$?"
+done
+jobs
+true() { return 23; }
+true & wait "$!"
+printf '%s\n' "$?"
+"#,
+        )
+        .output()
+        .expect("run background builtin probe");
+
+    assert!(output.status.success());
+    assert_eq!(output.stdout, b"0 1 0 0 23\n");
+    assert!(output.stderr.is_empty());
+}
+
 #[test]
 fn wait_without_operands_returns_success_after_failed_background_job() {
     let output = rubash_command()

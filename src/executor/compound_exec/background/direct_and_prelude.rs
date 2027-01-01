@@ -61,6 +61,37 @@ impl Executor {
             || self.shell_state.aliases.contains_key(name))
     }
 
+    /// GNU execute_cmd.c:4468 execute_simple_command forks before expansion.
+    /// Only a literal, unshadowed, argument-free constant builtin can complete
+    /// in that child without expansion, redirection or a shell interpreter.
+    #[cfg(unix)]
+    pub(super) fn background_constant_status(&self, command: &CommandNode) -> Option<i32> {
+        let [word] = command.words.as_slice() else {
+            return None;
+        };
+        let status = match word.as_str() {
+            "true" => crate::builtins::colon::true_builtin(),
+            ":" => crate::builtins::colon::colon(),
+            "false" => crate::builtins::colon::false_builtin(),
+            _ => return None,
+        };
+        let state = &self.shell_state;
+        if !matches!(command.word_metadata.as_slice(), [meta] if meta.raw == *word)
+            || !Self::nofork_spawn_async_simple_shape_ok(command)
+            || !crate::executor::command_execute::hot_test_command_is_fast(command)
+            || !command.assignment_raws.is_empty()
+            || state.functions.contains_key(word)
+            || state.aliases.contains_key(word)
+            || crate::builtins::dynamic::is_loaded(word)
+            || crate::builtins::enable::is_disabled(&state.env_vars, word)
+            || state.env_vars.shell_option_enabled("monitor")
+            || !self.background_trap_rearm_source().is_empty()
+        {
+            return None;
+        }
+        Some(status)
+    }
+
     /// rubash#809: resolve a background body to a directly-spawnable external
     /// — `(program, argv)` — or None when the wrapper respawn must run.
     /// The gate is deliberately narrow: every construct the `rubash -c`

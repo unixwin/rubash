@@ -325,6 +325,28 @@ impl Executor {
         // The gate runs BEFORE any wrapper-only setup (exe resolution, env
         // block, handle duplication): a direct spawn pays none of it.
         let direct_plan = if !self.xtrace_enabled() && !captured_pipe_writer {
+            #[cfg(unix)]
+            if let Some(status) = self.background_constant_status(&background_command.command) {
+                // GNU execute_cmd.c:5461 execute_subshell_builtin_or_function
+                // exits with the builtin result (builtins/colon.def:64,71).
+                // Keep a real child for $!, signals and wait. It never reads or
+                // writes a descriptor, and _exit closes its inherited copies.
+                crate::fault_injection::maybe_inject_spawn_error()?;
+                // SAFETY: the child uses only the async-signal-safe pre-exec
+                // hook and _exit. No allocation, Rust teardown or stdio flush.
+                let pid = unsafe { libc::fork() };
+                if pid < 0 {
+                    return Err(std::io::Error::last_os_error().into());
+                }
+                if pid == 0 {
+                    let reset = crate::signals::child_pre_exec_reset_async();
+                    unsafe { libc::_exit(if reset.is_ok() { status } else { 126 }) }
+                }
+                let child = crate::fd::SpawnedChild::from_pid(pid as u32);
+                self.register_background_child(child, display_source, &background_command.command);
+                return Ok(());
+            }
+
             self.background_direct_external_command(
                 &background_command.command,
                 !consumed.is_empty() && consumed.iter().all(|entry| *entry),
@@ -1388,19 +1410,29 @@ impl Executor {
         if captured_pipe_writer {
             crate::executor::shell_options::register_background_capture_writer(pid);
         }
+        self.register_background_child(child, display_source, &background_command.command);
+        Ok(())
+    }
+
+    fn register_background_child(
+        &mut self,
+        child: crate::fd::SpawnedChild,
+        display_source: String,
+        command: &CommandNode,
+    ) {
+        let pid = child.id();
         self.background_children.insert(pid, child);
         let job_control = self.shell_state.env_vars.shell_option_enabled("monitor");
         let job_id = self.shell_state.job_table.register_process_with_stages(
             pid,
-            display_source.clone(),
+            display_source,
             true,
             async_job_pgrp(pid, job_control),
-            bash_job_stage_commands(&background_command.command),
+            bash_job_stage_commands(command),
         );
         self.shell_state.job_table.set_job_control(pid, job_control);
         self.shell_state.last_background_pid = Some(pid);
         self.notify_async_job_started(job_id, pid);
         self.exit_code = 0;
-        Ok(())
     }
 }
