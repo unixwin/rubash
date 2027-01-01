@@ -843,6 +843,14 @@ impl Executor {
             // quoted text where GNU sees plain data).
             return Ok(vec![finalize_for_list_value(expanded)]);
         }
+        // Strip bare QUOTED_NULL_MARKER carriers produced by empty quoted
+        // expansions (e.g. `p=''; for f in "$p"*.cs`) before pathname
+        // expansion and no-match fallback while keeping the field itself
+        // (wholly empty quoted values like `for f in "$p"` still bind `""`).
+        let expanded = crate::executor::markers::restore_bare_sentinels(
+            &expanded,
+            &[(crate::executor::markers::QUOTED_NULL_MARKER, "")],
+        );
         // Apply glob expansion for for-loop words. A literal-only source
         // word carries its quoting oracle in `raw`; rebuild the protected
         // pattern at this glob boundary (subst.c:4773 quote_string) rather

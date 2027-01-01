@@ -133,3 +133,23 @@ fn redirect_target_quoted_var_backslash_globs() {
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(got, (Some(0), "from-a\n".into(), String::new()));
 }
+
+#[test]
+fn empty_quoted_prefix_beside_glob_matches_without_marker_leak() {
+    let dir = setup_backslash_dir("empty-prefix");
+    let sub = dir.join(r"sub\d2");
+    let got = run_in_dir(
+        &sub,
+        r#"p=''; printf 'cmd:<%s>\n' "$p"*.cs; for f in "$p"*.cs; do printf 'for:<%s>\n' "$f"; done; for f in "$p"*.nomatch; do printf 'nomatch:<%s>\n' "$f"; done; for f in "$p"; do printf 'empty:<%s>\n' "$f"; done; cat < "$p"a*.cs"#,
+        None,
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(
+        got,
+        (
+            Some(0),
+            "cmd:<a.cs>\ncmd:<b.cs>\nfor:<a.cs>\nfor:<b.cs>\nnomatch:<*.nomatch>\nempty:<>\nfrom-a\n".into(),
+            String::new(),
+        )
+    );
+}

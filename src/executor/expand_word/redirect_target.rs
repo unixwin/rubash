@@ -475,9 +475,18 @@ impl Executor {
             } else {
                 redirect.target.as_str()
             };
-            with_pending_diagnostic_raw(&redirect.target_metadata.raw, false, || {
-                self.expand_word(expand_input)
-            })
+            let expanded =
+                with_pending_diagnostic_raw(&redirect.target_metadata.raw, false, || {
+                    self.expand_word(expand_input)
+                });
+            if needs_glob_site_marks {
+                crate::executor::markers::restore_bare_sentinels(
+                    &expanded,
+                    &[(crate::executor::markers::QUOTED_NULL_MARKER, "")],
+                )
+            } else {
+                expanded
+            }
         } else {
             self.expand_word(&redirect.target)
         };
