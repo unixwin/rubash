@@ -135,27 +135,114 @@ pub(super) fn heredoc_parameter_span_end(
     None
 }
 
-pub(in crate::executor) fn prepare_unquoted_heredoc_expansion(body: &str) -> String {
-    let mut output = String::with_capacity(body.len());
-    let mut chars = body.chars().peekable();
-    let mut command_depth = 0usize;
-    let mut single = false;
-    let mut double = false;
+/// The index after the backquote that closes the span opening at `open`.
+fn backquote_span_close(chars: &[char], open: usize) -> Option<usize> {
+    let mut index = open + 1;
+    while index < chars.len() {
+        match chars[index] {
+            '\\' => index += 1,
+            '`' => return Some(index + 1),
+            _ => {}
+        }
+        index += 1;
+    }
+    None
+}
+
+/// The index after the `)` that closes the command substitution whose `(`
+/// is at `open`. The collector gets a growing window of the body, so the
+/// cost follows the length of the substitution and not what follows it.
+fn comsub_span_close(chars: &[char], open: usize) -> Option<usize> {
+    let aliases = std::collections::HashMap::new();
+    let mut size = 64;
+    loop {
+        let end = chars.len().min(open + 1 + size);
+        let window: String = chars[open + 1..end].iter().collect();
+        let mut rest = window.chars().peekable();
+        let (_, closed) =
+            crate::executor::embedded_mutations::collect_command_substitution_source_ex(
+                &mut rest, &aliases,
+            );
+        if closed {
+            return Some(end - rest.count());
+        }
+        if end == chars.len() {
+            return None;
+        }
+        size *= 4;
+    }
+}
+
+/// Append a `$( )` or backquote span of an unquoted body to `output`
+/// untouched but for `\<newline>` pairs, which GNU removes while reading
+/// the lines (parse.y read_a_line).
+fn push_substitution_span(output: &mut String, span: &[char]) {
+    let mut chars = span.iter().copied();
     while let Some(ch) = chars.next() {
-        if ch == '$' && !single && chars.peek() == Some(&'(') {
-            chars.next();
-            output.push('$');
-            output.push('(');
-            command_depth += 1;
+        if ch != '\\' {
+            output.push(ch);
             continue;
         }
+        match chars.next() {
+            Some('\n') => {}
+            Some(next) => {
+                output.push(ch);
+                output.push(next);
+            }
+            None => output.push(ch),
+        }
+    }
+}
 
-        if command_depth > 0 {
-            match ch {
-                '\'' if !double => single = !single,
-                '"' if !single => double = !double,
-                '(' if !single && !double => command_depth += 1,
-                ')' if !single && !double => command_depth = command_depth.saturating_sub(1),
+/// GNU expands an unquoted body with Q_HERE_DOCUMENT, where a backslash
+/// quotes `$`, `` ` `` and `\` (subst.c expand_word_internal). The text of a
+/// command substitution is not part of that pass: it is extracted whole and
+/// parsed as its own command (backquotes after subst.c de_backslash).
+pub(in crate::executor) fn prepare_unquoted_heredoc_expansion(body: &str) -> String {
+    // Only backslashes are rewritten.
+    if !body.contains('\\') {
+        return body.to_string();
+    }
+    let mut output = String::with_capacity(body.len());
+    let text: Vec<char> = body.chars().collect();
+    let mut index = 0usize;
+    // After one unterminated span, every later one of its kind would scan to
+    // the end again.
+    let mut unterminated_backquote = false;
+    let mut unterminated_comsub = false;
+    while index < text.len() {
+        let ch = text[index];
+        index += 1;
+
+        if ch == '`' && !unterminated_backquote {
+            match backquote_span_close(&text, index - 1) {
+                Some(close) => {
+                    push_substitution_span(&mut output, &text[index - 1..close]);
+                    index = close;
+                    continue;
+                }
+                None => unterminated_backquote = true,
+            }
+        }
+        if ch == '$' {
+            match text.get(index) {
+                // `$$` is a parameter; a `(` after it is literal text.
+                Some('$') => {
+                    output.push_str("$$");
+                    index += 1;
+                    continue;
+                }
+                // `$((` is arithmetic, whose text the body's rules apply to.
+                Some('(') if !unterminated_comsub && text.get(index + 1) != Some(&'(') => {
+                    match comsub_span_close(&text, index) {
+                        Some(close) => {
+                            push_substitution_span(&mut output, &text[index - 1..close]);
+                            index = close;
+                            continue;
+                        }
+                        None => unterminated_comsub = true,
+                    }
+                }
                 _ => {}
             }
         }
@@ -165,27 +252,22 @@ pub(in crate::executor) fn prepare_unquoted_heredoc_expansion(body: &str) -> Str
             continue;
         }
 
-        if command_depth > 0 && single {
-            output.push('\\');
-            continue;
-        }
-
         let mut slash_count = 1usize;
-        while chars.peek() == Some(&'\\') {
-            chars.next();
+        while text.get(index) == Some(&'\\') {
+            index += 1;
             slash_count += 1;
         }
 
-        if matches!(chars.peek(), Some('\n') | Some('\r')) {
+        if matches!(text.get(index), Some('\n') | Some('\r')) {
             for _ in 0..(slash_count / 2) {
                 output.push('\\');
             }
             if slash_count % 2 == 1 {
-                if chars.peek() == Some(&'\r') {
-                    chars.next();
+                if text.get(index) == Some(&'\r') {
+                    index += 1;
                 }
-                if chars.peek() == Some(&'\n') {
-                    chars.next();
+                if text.get(index) == Some(&'\n') {
+                    index += 1;
                 }
             }
             continue;
@@ -198,13 +280,13 @@ pub(in crate::executor) fn prepare_unquoted_heredoc_expansion(body: &str) -> Str
             continue;
         }
 
-        match chars.peek().copied() {
+        match text.get(index).copied() {
             Some('$') => {
-                chars.next();
+                index += 1;
                 output.push(DATA_DOLLAR);
             }
             Some('`') => {
-                chars.next();
+                index += 1;
                 output.push(crate::executor::markers::DATA_BACKTICK);
             }
             Some('\\') => unreachable!("backslash runs are consumed above"),
