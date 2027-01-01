@@ -1042,6 +1042,10 @@ impl Executor {
         !crate::parser::word_quotes_in_raw_public(raw).is_empty()
     }
 
+    // execute_cmd.c:3975 execute_cond_node enables extglob on the
+    // expanded RHS. quote_aware_glob_rhs escapes literal parentheses
+    // (subst.c:4077 cond_expand_word), leaving groups from unquoted
+    // expansions active even alongside quoted text.
     fn quoted_conditional_pattern_status(
         &mut self,
         args: &[String],
@@ -1064,7 +1068,7 @@ impl Executor {
                     &self.shell_state.env_vars,
                     "nocasematch",
                 );
-                let matched = if raw_rhs_has_unquoted_extglob_group(&metadata[2].raw) {
+                let matched = if contains_extglob_pattern(&right_pattern) {
                     if nocasematch {
                         extglob_case_pattern_matches_nocase(&right_pattern, &left)
                     } else {
@@ -1095,7 +1099,7 @@ impl Executor {
                     &self.shell_state.env_vars,
                     "nocasematch",
                 );
-                let matched = if raw_rhs_has_unquoted_extglob_group(&metadata[2].raw) {
+                let matched = if contains_extglob_pattern(&right_pattern) {
                     if nocasematch {
                         extglob_case_pattern_matches_nocase(&right_pattern, &left)
                     } else {

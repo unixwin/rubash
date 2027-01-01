@@ -11,7 +11,7 @@ pub(crate) const DEFAULT_COMP_WORDBREAKS: &str = " \t\n\"'@><=;|&(:";
 /// startup (or the user rebound), falling back to the GNU default.
 pub(crate) fn comp_wordbreaks<S: BuildHasher>(env_vars: &HashMap<String, String, S>) -> String {
     match env_vars.get("COMP_WORDBREAKS") {
-        Some(value) if !value.is_empty() => value.clone(),
+        Some(value) => value.clone(),
         _ => DEFAULT_COMP_WORDBREAKS.to_string(),
     }
 }

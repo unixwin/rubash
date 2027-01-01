@@ -188,18 +188,17 @@ impl Executor {
     /// direct assignment would shadow it on expansion (verified:
     /// `BASH_COMPAT=99; shopt -s compat44; echo $BASH_COMPAT` printed 99
     /// while `declare -p` showed 44). Re-sync the rebound name after every
-    /// shopt invocation (the unset_arrays dual-store precedent); a missing
-    /// typed cell needs nothing (expansion falls back to the mirror).
+    /// shopt invocation. The hostcomplete hook similarly updates
+    /// COMP_WORDBREAKS (bashline.c:378 enable_hostname_completion).
     pub(in crate::executor) fn sync_shopt_rebound_var(&mut self) {
-        if self.shell_state.variables.get("BASH_COMPAT").is_none() {
-            return;
-        }
-        if let Some(value) = self.shell_state.env_vars.get("BASH_COMPAT").cloned() {
-            if let Some(variable) = self.shell_state.variables.get_mut("BASH_COMPAT") {
-                variable.value = crate::shell::ShellValue::Scalar(value);
+        for name in ["BASH_COMPAT", "COMP_WORDBREAKS"] {
+            if let Some(variable) = self.shell_state.variables.get_mut(name) {
+                if let Some(value) = self.shell_state.env_vars.get(name) {
+                    variable.value = crate::shell::ShellValue::Scalar(value.clone());
+                } else {
+                    self.shell_state.variables.remove(name);
+                }
             }
-        } else {
-            self.shell_state.variables.remove("BASH_COMPAT");
         }
     }
 
@@ -274,7 +273,6 @@ fn is_fast_shopt_option(name: &str) -> bool {
             | "histappend"
             | "histreedit"
             | "histverify"
-            | "hostcomplete"
             | "huponexit"
             | "inherit_errexit"
             | "interactive_comments"

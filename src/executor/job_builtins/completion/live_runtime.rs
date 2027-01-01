@@ -166,6 +166,25 @@ impl Executor {
         line: &str,
         cursor: usize,
     ) -> Option<crate::builtins::complete::CompgenDynamic> {
+        // pcomplete.c:1492 gen_progcomp_completions and :1553
+        // programmable_completions retry a loader on status 124, but
+        // never call the very same spec twice in succession.
+        let mut last = None;
+        for _ in 0..=32 {
+            match self.completion_dynamic_attempt(line, cursor, last.as_ref()) {
+                Ok(result) => return result,
+                Err(identity) => last = Some(identity),
+            }
+        }
+        None
+    }
+
+    fn completion_dynamic_attempt(
+        &mut self,
+        line: &str,
+        cursor: usize,
+        last: Option<&std::sync::Arc<()>>,
+    ) -> Result<Option<crate::builtins::complete::CompgenDynamic>, std::sync::Arc<()>> {
         let split = crate::builtins::complete::split_for_completion(
             line,
             cursor,
@@ -174,7 +193,7 @@ impl Executor {
         let (words, cur_idx, cur_word) =
             (split.words.clone(), split.cur_idx, split.cur_word.clone());
         let wordbreaks = crate::builtins::complete::comp_wordbreaks(&self.shell_state.env_vars);
-        let (spec, rebuilt) = crate::builtins::complete::resolve_compspec_with_rebuild(
+        let Some((spec, rebuilt)) = crate::builtins::complete::resolve_compspec_with_rebuild(
             &self.shell_state.completion_specs,
             &words,
             cur_idx,
@@ -183,10 +202,15 @@ impl Executor {
             &split.segment_line,
             split.segment_point,
             &wordbreaks,
-        )?;
+        ) else {
+            return Ok(None);
+        };
+        if last.is_some_and(|prev| std::sync::Arc::ptr_eq(prev, &spec.identity)) {
+            return Ok(None);
+        }
         let spec = spec.clone();
         if spec.funcname.is_none() && spec.command.is_none() && spec.words.is_none() {
-            return None;
+            return Ok(None);
         }
         // rubash#2610: when an alias hop governed, GNU restarts the
         // lookup on the rebuilt line, so the generators bind the
@@ -260,7 +284,7 @@ impl Executor {
         // niubash#1147: same fd feed as the compgen arm.
         dynamic.open_fds = self.open_fds();
         if let Some(funcname) = spec.funcname.as_deref() {
-            dynamic.function_candidates = self.run_completion_function_live(
+            let Some(candidates) = self.run_completion_function_live(
                 funcname,
                 &bind_line,
                 bind_point,
@@ -269,7 +293,12 @@ impl Executor {
                 &cmd_name,
                 &cur_word,
                 &prev_word,
-            );
+            ) else {
+                *self.shell_state.pcomp_curcs.borrow_mut() = saved_curcs;
+                *self.shell_state.pcomp_curcmd.borrow_mut() = saved_curcmd;
+                return Err(spec.identity);
+            };
+            dynamic.function_candidates = candidates;
         }
         if let Some(command) = spec.command.as_deref() {
             dynamic.command_candidates = self.run_completion_command_live(
@@ -313,6 +342,6 @@ impl Executor {
         // pcomplete.c:1530-1531: restore the enclosing completion context.
         *self.shell_state.pcomp_curcs.borrow_mut() = saved_curcs;
         *self.shell_state.pcomp_curcmd.borrow_mut() = saved_curcmd;
-        Some(dynamic)
+        Ok(Some(dynamic))
     }
 }

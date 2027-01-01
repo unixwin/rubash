@@ -4,6 +4,9 @@ use super::*;
 /// complete_builtin builds it at lines 468-478).
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Compspec {
+    // complete.def:468 creates one spec shared by all operands. Keep
+    // its identity across clones and in-place compopt changes for 124.
+    pub(crate) identity: std::sync::Arc<()>,
     pub(crate) actions: u64,
     pub(crate) options: u64,
     pub(crate) globpat: Option<String>,
@@ -18,6 +21,7 @@ pub(crate) struct Compspec {
 impl Compspec {
     pub(crate) fn from_parsed(p: &ParsedCompletionOptions) -> Self {
         Compspec {
+            identity: Default::default(),
             actions: p.actions,
             options: p.options,
             globpat: p.globpat.clone(),
