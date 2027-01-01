@@ -159,6 +159,39 @@ fn infinite_producer_terminates_with_brace_group_tail_redirect() {
 }
 
 #[test]
+fn redirected_group_or_list_feeds_compgen() {
+    let s = Scratch::new("compgen");
+    // bash-completion's IP helper, without depending on host interfaces.
+    let (out, err, rc) = run(
+        &s,
+        r#"input=$({ printf '%s\n' 127.0.0.1 || echo fallback; } 2>/dev/null | cat)
+_result=()
+compgen -V _result -X '' -W '$input'
+printf '%d <%s>\n' "$?" "${_result[*]}""#,
+    );
+    assert_eq!(rc, 0, "stderr: {err}");
+    assert_eq!(out, "0 <127.0.0.1>\n");
+    assert_eq!(err, "");
+}
+
+#[test]
+fn redirected_group_and_list_preserves_streams_and_status() {
+    let s = Scratch::new("and-list");
+    let (out, err, rc) = run(
+        &s,
+        r#"{ echo diagnostic >&2 && echo visible && false; } 2>err.txt | cat
+echo "ps=${PIPESTATUS[*]}""#,
+    );
+    assert_eq!(rc, 0, "stderr: {err}");
+    assert_eq!(out, "visible\nps=1 0\n");
+    assert_eq!(err, "");
+    assert_eq!(
+        fs::read_to_string(s.path().join("err.txt")).unwrap(),
+        "diagnostic\n"
+    );
+}
+
+#[test]
 fn pipestatus_reports_the_sigpipe_shaped_producer() {
     let s = Scratch::new("ps");
     let (out, err, rc) = run(
