@@ -147,7 +147,7 @@ pub(crate) fn replace_process_image(
     // rubash#3311: the image inherits the shell's descriptor table as
     // do_redirections left it (exec.def:231 shell_execve) — the fd >= 3
     // pins and transport keys the executor collected.
-    setup.apply(&mut process);
+    setup.apply(&mut process, clean_env);
     // rubash#1175 (redirected forms): the dispatcher resolved the fd
     // table's live bindings (ambient `exec >log`, group redirects) to
     // real OS descriptors; Command::exec dup2's them onto 0/1/2 in the

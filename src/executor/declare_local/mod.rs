@@ -1416,6 +1416,10 @@ impl Executor {
             // abort already raised; GNU discards the rest of the list.
             Err(()) => return Ok(1),
         };
+        // GNU arrayfunc.c:1376-1388 array_expand_index sets failure before
+        // DISCARD. A quoted compound operand still binds its partial array,
+        // but that successful bind must not overwrite the index failure.
+        let index_failed = self.evalerror_pending.get();
         let mut written_hints = declare_written_operand_hints(&written_args, &args);
         // GNU variables.c:2920-2944 make_variable_value: an evalexp failure
         // on an integer assignment (no ASS_NOLONGJMP here — that flag is
@@ -2120,7 +2124,7 @@ impl Executor {
         }
         // The evalerror DISCARD makes the command fail (GNU $? = 1) even
         // when the surviving prefix operands all bound cleanly.
-        if arith_eval_failure.is_some() {
+        if index_failed || arith_eval_failure.is_some() {
             return result.map(|_| 1);
         }
         // rubash#2424: a failed DIRSTACK door bind fails the declare
