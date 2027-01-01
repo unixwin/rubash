@@ -231,6 +231,12 @@ impl Executor {
         self.errexit_suppressed_terminal.set(false);
     }
 
+    /// unixwin/niubash#1520: restore the prior suppressed-terminal record when
+    /// an outermost reader unit turns out to be empty (blank/comment-only).
+    pub(crate) fn set_errexit_suppressed_terminal(&mut self, value: bool) {
+        self.errexit_suppressed_terminal.set(value);
+    }
+
     /// Q6 arm B: record that the current unit ended in a signal
     /// discard (see Executor::unit_signal_discard).
     pub fn note_unit_signal_discard(&mut self) {

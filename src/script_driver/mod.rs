@@ -2940,9 +2940,13 @@ pub(super) fn run_source_impl(
     // Nested units must not clear it: a suppressed failure recorded
     // earlier in the enclosing unit (e.g. the `false` of
     // `false && eval 'true'`) is still that unit's terminal fact.
-    if !source_run_prior {
+    let restore_suppressed_if_empty = if !source_run_prior {
+        let prev = executor.errexit_suppressed_terminal();
         executor.clear_errexit_suppressed_terminal();
-    }
+        prev
+    } else {
+        false
+    };
     executor.source_run_active.set(true);
     let status = run_source_impl_inner(
         executor,
@@ -2954,6 +2958,7 @@ pub(super) fn run_source_impl(
         pre_lexed,
         suppress_unclosed_diagnostic,
         !source_run_prior,
+        restore_suppressed_if_empty,
         noncounting_newlines,
     );
     // rubash#2680: a unit that ended in a parse error has that error's
@@ -2996,6 +3001,7 @@ fn run_source_impl_inner(
     pre_lexed: Option<Vec<Token>>,
     suppress_unclosed_diagnostic: bool,
     root_span_outermost: bool,
+    restore_suppressed_if_empty: bool,
     noncounting_newlines: &[usize],
 ) -> i32 {
     let saved_unit_source = executor
@@ -3012,6 +3018,7 @@ fn run_source_impl_inner(
         pre_lexed,
         suppress_unclosed_diagnostic,
         root_span_outermost,
+        restore_suppressed_if_empty,
         noncounting_newlines,
     );
     executor
@@ -3033,6 +3040,7 @@ fn run_source_impl_inner_body(
     pre_lexed: Option<Vec<Token>>,
     suppress_unclosed_diagnostic: bool,
     root_span_outermost: bool,
+    restore_suppressed_if_empty: bool,
     noncounting_newlines: &[usize],
 ) -> i32 {
     // WP-8 (debugger design 5.1): take the file identity the
@@ -3924,6 +3932,15 @@ fn run_source_impl_inner_body(
     // unit's execution keep their own lines.
     if root_span_outermost && executor.root_line_span_run_armed.get() {
         apply_respawn_root_line_spans(executor, &mut ast.commands);
+    }
+
+    // unixwin/niubash#1520: an empty reader unit (comment-only or blank line)
+    // executes zero commands and returns the previous unit's $? unchanged.
+    // Restore the prior suppressed-terminal mark so the grouped driver's
+    // errexit check does not treat that stale $? as a fresh unsuppressed
+    // failure.
+    if ast.commands.is_empty() && restore_suppressed_if_empty {
+        executor.set_errexit_suppressed_terminal(true);
     }
 
     let saved_final_frame = executor.exec_replace_final_frame.get();
