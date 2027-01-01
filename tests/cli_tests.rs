@@ -3040,6 +3040,58 @@ fn c_command_appends_stdout_to_null_device_without_creating_path() {
     assert_eq!(String::from_utf8_lossy(&output.stderr), "");
 }
 
+// GNU builtins/read.def:907-915: a failed read preserves the destination.
+// Give the child a real write-only fd 0, outside its redirection machinery.
+#[cfg(unix)]
+#[test]
+fn read_inherited_write_only_stdin_reports_once_and_preserves_value() {
+    let path = Path::new("target").join(format!("read-stdin-{}", std::process::id()));
+    let input = fs::File::create(&path).unwrap();
+    fs::remove_file(&path).unwrap();
+    for (command, fd) in [
+        ("read v", 0),
+        ("read -u 0 v", 0),
+        ("exec 8<&0; read -u 8 v", 8),
+        ("read -a v", 0),
+    ] {
+        let output = rubash_command()
+            .arg("-c")
+            .arg(format!("v=kept\n{command}\necho \"$?:$v\""))
+            .stdin(input.try_clone().unwrap())
+            .output()
+            .expect("run rubash");
+        assert!(output.status.success(), "{command}");
+        assert_eq!(output.stdout, b"1:kept\n", "{command}");
+        assert_eq!(
+            cli_normalized_text(&output.stderr),
+            format!("bash: line 2: read: {fd}: read error: Bad file descriptor\n"),
+            "{command}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn read_inherited_read_write_stdin_eof_is_quiet() {
+    let path = Path::new("target").join(format!("read-stdin-eof-{}", std::process::id()));
+    let input = fs::File::options()
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .open(&path)
+        .unwrap();
+    fs::remove_file(&path).unwrap();
+    let output = rubash_command()
+        .arg("-c")
+        .arg("v=kept\nread v\necho \"$?:$v\"")
+        .stdin(input)
+        .output()
+        .expect("run rubash");
+    assert!(output.status.success());
+    assert_eq!(output.stdout, b"1:\n");
+    assert!(output.stderr.is_empty());
+}
+
 #[test]
 fn c_command_read_closed_stdin_reports_bad_fd() {
     let output = rubash_command()

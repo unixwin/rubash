@@ -495,7 +495,13 @@ impl Executor {
                         }
                     }
                 }
-                let buf = crate::fd::read_some(stdin_handle, 1).ok()?;
+                let buf = match crate::fd::read_some(stdin_handle, 1) {
+                    Ok(buf) => buf,
+                    Err(error) => {
+                        self.record_stdin_read_error(error);
+                        return None;
+                    }
+                };
                 if buf.is_empty() {
                     eof = true;
                     break;

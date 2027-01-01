@@ -1,6 +1,17 @@
 use super::*;
 
 impl Executor {
+    // GNU builtins/read.def:907-915: a failed syscall ends the read before
+    // assignment. Interrupts and deadlines have their own status paths.
+    pub(in crate::executor) fn record_stdin_read_error(&mut self, error: std::io::Error) {
+        if !matches!(
+            error.kind(),
+            std::io::ErrorKind::Interrupted | std::io::ErrorKind::TimedOut
+        ) {
+            self.fd_table.read_error = Some(crate::posix_errors::message(&error));
+        }
+    }
+
     /// Transports for a descriptor that is a dup of the process stdin
     /// (`exec 8<&0` then `read -u 8` / `read <&8`): POSIX dup shares fd 0's
     /// open file description, so the copy is served exactly like an fd 0
@@ -33,11 +44,11 @@ impl Executor {
             return Some(line);
         }
         // niubash#684: the inherited transport already delivered fd 0's
-        // EOF verdict — the raw fallback reader would only re-block on
+        // EOF or hard error — the raw fallback reader would only re-block on
         // the same descriptor and swallow the next input line as a
         // record GNU never assigns (read.def:767/:949 end the builtin
         // at the first EOF).
-        if self.read_process_stdin_eof {
+        if self.read_process_stdin_eof || self.fd_table.read_error.is_some() {
             return None;
         }
         match read_stdin_until(
@@ -72,7 +83,10 @@ impl Executor {
                 self.read_timed_out |= timed_out;
                 Some(line)
             }
-            Err(_) => None,
+            Err(error) => {
+                self.record_stdin_read_error(error);
+                None
+            }
         }
     }
 

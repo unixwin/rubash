@@ -40,6 +40,23 @@ fn is_valid_read_name(
 }
 
 impl Executor {
+    // GNU builtins/read.def:907-915 read_builtin: diagnose once, before
+    // either scalar or array assignment, using the shell-visible fd.
+    fn finish_read_io_error(
+        &mut self,
+        cmd: &CommandNode,
+        stderr: &mut Vec<u8>,
+        fd: u32,
+        message: &str,
+    ) -> i32 {
+        let _ = writeln!(
+            stderr,
+            "{}read: {fd}: read error: {message}",
+            self.diagnostic_prefix()
+        );
+        self.finish_read_error(cmd, stderr, 1)
+    }
+
     pub(in crate::executor) fn execute_read(&mut self, cmd: &CommandNode) -> i32 {
         // GNU redir.c do_redirections opens EVERY redirection before
         // the builtin runs: output targets are created/truncated and a
@@ -2529,6 +2546,9 @@ impl Executor {
                     1
                 };
             }
+            if let Some(message) = self.fd_table.read_error.take() {
+                return self.finish_read_io_error(cmd, &mut stderr, read_fd.unwrap_or(0), &message);
+            }
             let read_eof = self.take_read_eof_no_delimiter();
             // GNU read.def assign_vars (post-read): the -a target is
             // located through builtins/common.c:988
@@ -2728,47 +2748,9 @@ impl Executor {
                 let _ = self.take_read_interrupted_signal();
                 1
             } else if self.fd_table.read_error.is_some() {
-                // GNU read.def:911: a hard read(2) failure (EISDIR when
-                // the input descriptor names a directory) is reported as
-                // `read: <fd>: read error: <strerror>` and the builtin
-                // fails — it is not plain EOF (rubash#1495). The fd-table
-                // reader recorded the strerror text; the closed-fd arm
-                // below is the EBADF special case of the same shape.
-                let message = self.fd_table.read_error.take().unwrap_or_default();
-                let fd = read_fd.unwrap_or(0);
-                // A hard read error binds NOTHING (read.def:911) —
-                // the same rule the EBADF arm below follows
-                // (rubash#1477): only the -i prefill text is bound,
-                // exactly as the readline path would have presented
-                // it. Binding "" here made `read -u 3 v` on a
-                // directory fd clear a pre-existing v (GNU keeps it).
-                let assign_status = if initial_text.is_some() {
-                    {
-                        let mut diag =
-                            crate::executor::builtin_diag::Diag::new(read_row, &mut stderr);
-                        self.assign_read_scalar_names(
-                            &scalar_names,
-                            initial_text.as_deref().unwrap_or(""),
-                            raw,
-                            &mut diag,
-                        )
-                    }
-                } else {
-                    0
-                };
-                if assign_status != 0 {
-                    return self.finish_read_error(cmd, &stderr, assign_status);
-                }
-                let _ = writeln!(
-                    &mut stderr,
-                    "{}read: {fd}: read error: {message}",
-                    self.diagnostic_prefix()
-                );
-                if initial_text.is_none() {
-                    self.finish_read_error(cmd, &stderr, 1)
-                } else {
-                    0
-                }
+                // Leave the variables untouched. Report the error together
+                // with any failure from the raw stdin fallback below.
+                1
             } else if command_closes_stdin(cmd) || self.fd_table.is_closed(0) {
                 // GNU builtins/read.def: an OS-level read error (EBADF
                 // here) is not an EOF — read.def:911 reports it and the
@@ -3037,7 +3019,10 @@ impl Executor {
                             0
                         }
                     }
-                    Err(_) => 1,
+                    Err(error) => {
+                        self.record_stdin_read_error(error);
+                        1
+                    }
                 }
             };
             // GNU read.def: an interrupted read returns 128+SIGINT and
@@ -3057,6 +3042,8 @@ impl Executor {
                 128 + signal
             } else if self.take_read_timed_out() {
                 142
+            } else if let Some(message) = self.fd_table.read_error.take() {
+                return self.finish_read_io_error(cmd, &mut stderr, read_fd.unwrap_or(0), &message);
             } else {
                 status
             };

@@ -43,6 +43,7 @@ impl Executor {
         // niubash#684: same reset discipline for the process-stdin EOF
         // verdict — it describes THIS acquisition only.
         self.read_process_stdin_eof = false;
+        self.fd_table.read_error = None;
         // read.def check_read_timeout runs at the top of every read-loop
         // iteration — including before the first byte — so a deadline that
         // already expired during setup reports timeout even on buffered
@@ -1219,12 +1220,12 @@ impl Executor {
         // niubash#684: the fd-0 probe above already routed an
         // InheritedProcessStdin endpoint through the inherited reader
         // (read_virtual_fd_stdin), and it delivered the descriptor's
-        // EOF verdict. The mirror → inherited chain below would ask the
+        // EOF or hard error. The mirror → inherited chain would ask the
         // SAME descriptor a second time — re-blocking and consuming the
         // next input line as a record — where GNU reads one descriptor
         // once (read.def:294) and ends the builtin at its EOF
         // (read.def:767, :949).
-        if self.read_process_stdin_eof {
+        if self.read_process_stdin_eof || self.fd_table.read_error.is_some() {
             return None;
         }
 
