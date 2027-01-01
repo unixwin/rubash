@@ -329,6 +329,16 @@ impl Executor {
         }
 
         let destination_word = &effective[effective.len() - 1];
+        // A live pipe has no filesystem node for the in-process copy.
+        // Let the external child open the installed descriptor, as in
+        // GNU execute_cmd.c:5771 execute_disk_command.
+        #[cfg(unix)]
+        if crate::executor::dev_fd_operands::dev_operand_fd(destination_word).is_some_and(|fd| {
+            self.command_scoped_procsub_fds.contains(&fd)
+                && self.fd_table.write_endpoint(fd).is_some()
+        }) {
+            return Ok(false);
+        }
         let destination_native =
             shell_path_to_windows(destination_word, &self.shell_state.env_vars);
         let destination_joined = self.session_path(destination_native.clone());

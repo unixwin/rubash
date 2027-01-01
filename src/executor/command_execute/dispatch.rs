@@ -28,13 +28,13 @@ impl Executor {
         if self.suppress_errexit == 0 {
             self.errexit_suppressed_terminal.set(false);
         }
-        // rubash#545 (cell 2): the command owns every input-procsub fd its
+        // rubash#545 (cell 2): the command owns every procsub fd its
         // words materialize — expansion registers them into the scoped vec
         // and the close below runs at the command's very end, giving the
         // `/dev/fd/N` word form GNU's per-command lifetime (GNU closes a
         // command's process-substitution fds when the command finishes;
         // `a=(<(echo p9)); cat "${a[0]}"` then reports `No such file`).
-        let procsub_fd_base = self.command_scoped_procsub_input_fds.len();
+        let procsub_fd_base = self.command_scoped_procsub_fds.len();
         // rubash#1646: watermark for this command's varredir_close
         // records — drained at the command's end below, when GNU's
         // undo_redirections would close them.
@@ -53,7 +53,7 @@ impl Executor {
         {
             self.shell_state.history_comment_char_armed = true;
         }
-        self.close_command_scoped_procsub_input_fds_from(procsub_fd_base);
+        self.close_command_scoped_procsub_fds_from(procsub_fd_base);
         self.drain_deferred_varredir_closes(varredir_close_base);
         // rubash#4131: retire this command's unadopted preopened
         // redirect handles at the same boundary (see

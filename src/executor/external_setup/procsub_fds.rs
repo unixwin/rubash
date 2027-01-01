@@ -51,7 +51,7 @@ impl Executor {
         fd
     }
 
-    /// The fd a word-form input process substitution binds.
+    /// The fd a process substitution binds.
     /// move_to_high_fd (general.c:681) is dup2-backed in GNU — it scans
     /// downward from maxfd-1 via fcntl F_GETFD and dup2()s into the
     /// first free slot — a different mechanism from the fcntl F_DUPFD
@@ -179,7 +179,7 @@ impl Executor {
         let fd = self.allocate_process_substitution_word_fd();
         self.fd_table
             .open_input(fd, FdReadEndpoint::File(file_fd), true);
-        self.command_scoped_procsub_input_fds.push(fd);
+        self.command_scoped_procsub_fds.push(fd);
         format!("/dev/fd/{fd}")
     }
 
@@ -238,19 +238,39 @@ impl Executor {
         if let Some(timing) = timing {
             self.fd_table.set_input_timing(fd, timing);
         }
-        self.command_scoped_procsub_input_fds.push(fd);
+        self.command_scoped_procsub_fds.push(fd);
         format!("/dev/fd/{fd}")
     }
 
-    /// rubash#545 (cell 2): close the input-procsub word fds the command
+    /// rubash#545 (cell 2): close the procsub fds the command
     /// created (every fd recorded at or after `base`). GNU closes a
     /// command's process-substitution fds and reaps its processes when the
     /// command ends (subst.c process_substitute bookkeeping), so a stored
     /// `/dev/fd/N` string names a dead path afterwards.
-    pub(in crate::executor) fn close_command_scoped_procsub_input_fds_from(&mut self, base: usize) {
-        for fd in self.command_scoped_procsub_input_fds.drain(base..) {
+    pub(in crate::executor) fn close_command_scoped_procsub_fds_from(&mut self, base: usize) {
+        for fd in self.command_scoped_procsub_fds.drain(base..) {
             self.fd_table.entries.remove(&fd);
         }
+    }
+
+    /// GNU subst.c:6362 process_substitute, open_for_read_in_child=1.
+    /// The write end is command-scoped, like the read end of <(...).
+    /// Keep both OS handles close-on-exec until explicitly installed.
+    pub(super) fn output_procsub_pipe(&mut self) -> Result<(PathBuf, File), ExecuteError> {
+        let (read, write) = std::io::pipe()?;
+        let fd = self.allocate_process_substitution_word_fd();
+        let path = PathBuf::from(format!("/dev/fd/{fd}"));
+        let writer = crate::fd::handle_to_file(crate::fd::into_handle(write));
+        self.fd_table.open_output(
+            fd,
+            FdWriteEndpoint::File(FileFd::from_file(writer, path.clone())),
+            true,
+        );
+        self.command_scoped_procsub_fds.push(fd);
+        Ok((
+            path,
+            crate::fd::handle_to_file(crate::fd::into_handle(read)),
+        ))
     }
 
     /// The word form of a materialized output process substitution

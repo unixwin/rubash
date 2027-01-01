@@ -76,6 +76,11 @@ impl Executor {
             }
             merge_index += 1;
         }
+        let forked = self.runs_as_disk_command(&rewritten.words);
+        // GNU subst.c:6362 process_substitute starts the reader before
+        // execute_disk_command or exec.def:99 exec_builtin can replace
+        // the shell image. A redirect-only exec keeps its persistent fd.
+        let live = cfg!(unix) && (forked || exec_has_program_operand(&rewritten.words));
         for word_index in 0..rewritten.words.len() {
             // Keyed lookup, never positional: word_metadata carries no
             // entry for a process-substitution word (its record lives in
@@ -137,6 +142,7 @@ impl Executor {
                         &mut rewritten.words[word_index],
                         &mut files,
                         cmd_line,
+                        live,
                     )?;
                 }
             } else {
@@ -145,13 +151,13 @@ impl Executor {
                     substitutions,
                     &mut files,
                     cmd_line,
+                    live,
                 )?;
             }
         }
         // GNU forks an external command before do_redirections
         // (execute_cmd.c:5771 execute_disk_command), so from here on its
         // substitutions are not children of the shell.
-        let forked = self.runs_as_disk_command(&rewritten.words);
         files.forked_after_outputs = forked.then_some(files.outputs.len());
         let children_before = self.child_pids();
         // rubash#2195/#2196: redirect-derived substitutions are
@@ -401,8 +407,9 @@ impl Executor {
                 .redirect_out
                 .as_ref()
                 .map(|redirect| redirect.target.clone());
-            let path = self.empty_process_substitution_temp()?;
-            let display_path = shell_display_path(&path.to_string_lossy());
+            let output = self.prepare_output_procsub(source, cmd_line, live)?;
+            let carrier = output.path.clone();
+            let display_path = shell_display_path(&carrier.to_string_lossy());
             if let Some(redirect) = &mut rewritten.redirect_out {
                 let old_target = redirect.target.clone();
                 redirect.target = display_path.clone();
@@ -413,13 +420,7 @@ impl Executor {
                 redirect.target = display_path;
                 redirect_target_rewrites.push((old_target, redirect.target.clone()));
             }
-            let carrier = path.clone();
-            files.outputs.push(OutputProcessSubstitution {
-                path,
-                source,
-                line: cmd_line,
-                spawn_plan: ProcsubSpawnPlan::default(),
-            });
+            files.outputs.push(output);
             if let Some(position) = combined_target.as_deref().and_then(|target| {
                 find_redirect_position(
                     None,
@@ -443,8 +444,9 @@ impl Executor {
                 .append
                 .as_ref()
                 .map(|redirect| redirect.target.clone());
-            let path = self.empty_process_substitution_temp()?;
-            let display_path = shell_display_path(&path.to_string_lossy());
+            let output = self.prepare_output_procsub(source, cmd_line, live)?;
+            let carrier = output.path.clone();
+            let display_path = shell_display_path(&carrier.to_string_lossy());
             if let Some(redirect) = &mut rewritten.append {
                 let old_target = redirect.target.clone();
                 redirect.target = display_path.clone();
@@ -455,13 +457,7 @@ impl Executor {
                 redirect.target = display_path;
                 redirect_target_rewrites.push((old_target, redirect.target.clone()));
             }
-            let carrier = path.clone();
-            files.outputs.push(OutputProcessSubstitution {
-                path,
-                source,
-                line: cmd_line,
-                spawn_plan: ProcsubSpawnPlan::default(),
-            });
+            files.outputs.push(output);
             if let Some(position) = combined_target.as_deref().and_then(|target| {
                 find_redirect_position(
                     None,
@@ -487,17 +483,12 @@ impl Executor {
                     .filter(|_| redirect_target_span_is_recorded(redirect))
                 {
                     let source = source.to_string();
-                    let path = self.empty_process_substitution_temp()?;
+                    let output = self.prepare_output_procsub(source, cmd_line, live)?;
+                    let carrier = output.path.clone();
                     let old_target = redirect.target.clone();
-                    redirect.target = shell_display_path(&path.to_string_lossy());
+                    redirect.target = shell_display_path(&carrier.to_string_lossy());
                     redirect_target_rewrites.push((old_target.clone(), redirect.target.clone()));
-                    let carrier = path.clone();
-                    files.outputs.push(OutputProcessSubstitution {
-                        path,
-                        source,
-                        line: cmd_line,
-                        spawn_plan: ProcsubSpawnPlan::default(),
-                    });
+                    files.outputs.push(output);
                     if let Some(position) = find_redirect_position(
                         redirect.fd,
                         false,
@@ -531,17 +522,12 @@ impl Executor {
                     .filter(|_| redirect_target_span_is_recorded(redirect))
                 {
                     let source = source.to_string();
-                    let path = self.empty_process_substitution_temp()?;
+                    let output = self.prepare_output_procsub(source, cmd_line, live)?;
+                    let carrier = output.path.clone();
                     let old_target = redirect.target.clone();
-                    redirect.target = shell_display_path(&path.to_string_lossy());
+                    redirect.target = shell_display_path(&carrier.to_string_lossy());
                     redirect_target_rewrites.push((old_target.clone(), redirect.target.clone()));
-                    let carrier = path.clone();
-                    files.outputs.push(OutputProcessSubstitution {
-                        path,
-                        source,
-                        line: cmd_line,
-                        spawn_plan: ProcsubSpawnPlan::default(),
-                    });
+                    files.outputs.push(output);
                     if let Some(position) = find_redirect_position(
                         redirect.fd,
                         false,
@@ -572,17 +558,12 @@ impl Executor {
                     .filter(|_| redirect_target_span_is_recorded(redirect))
                 {
                     let source = source.to_string();
-                    let path = self.empty_process_substitution_temp()?;
+                    let output = self.prepare_output_procsub(source, cmd_line, live)?;
+                    let carrier = output.path.clone();
                     let old_target = redirect.target.clone();
-                    redirect.target = shell_display_path(&path.to_string_lossy());
+                    redirect.target = shell_display_path(&carrier.to_string_lossy());
                     redirect_target_rewrites.push((old_target.clone(), redirect.target.clone()));
-                    let carrier = path.clone();
-                    files.outputs.push(OutputProcessSubstitution {
-                        path,
-                        source,
-                        line: cmd_line,
-                        spawn_plan: ProcsubSpawnPlan::default(),
-                    });
+                    files.outputs.push(output);
                     if let Some(position) = find_redirect_position(
                         redirect.fd,
                         false,
@@ -645,17 +626,12 @@ impl Executor {
                     .filter(|_| redirect_target_span_is_recorded(redirect))
                 {
                     let source = source.to_string();
-                    let path = self.empty_process_substitution_temp()?;
+                    let output = self.prepare_output_procsub(source, cmd_line, live)?;
+                    let carrier = output.path.clone();
                     let old_target = redirect.target.clone();
-                    redirect.target = shell_display_path(&path.to_string_lossy());
+                    redirect.target = shell_display_path(&carrier.to_string_lossy());
                     redirect_target_rewrites.push((old_target.clone(), redirect.target.clone()));
-                    let carrier = path.clone();
-                    files.outputs.push(OutputProcessSubstitution {
-                        path,
-                        source,
-                        line: cmd_line,
-                        spawn_plan: ProcsubSpawnPlan::default(),
-                    });
+                    files.outputs.push(output);
                     if let Some(position) = find_redirect_position(
                         redirect.fd,
                         false,
@@ -746,18 +722,14 @@ impl Executor {
                     redirect.fd.unwrap_or(1),
                 )
             };
-            let path = self.empty_process_substitution_temp()?;
+            let output = self.prepare_output_procsub(source, cmd_line, live)?;
+            let path = output.path.clone();
             rewritten.redirects[position].target = shell_display_path(&path.to_string_lossy());
             redirect_target_rewrites.push((
                 old_target.clone(),
                 rewritten.redirects[position].target.clone(),
             ));
-            files.outputs.push(OutputProcessSubstitution {
-                path: path.clone(),
-                source,
-                line: cmd_line,
-                spawn_plan: ProcsubSpawnPlan::default(),
-            });
+            files.outputs.push(output);
             materialized_positions.push((files.outputs.len() - 1, position, path.clone()));
             materialized_by_fd_target.push((effective_fd, old_target, path));
         }
@@ -905,6 +877,25 @@ impl Executor {
             );
             files.outputs[*output_index].spawn_plan = plan;
         }
+        if live && !files.outputs.is_empty() {
+            // A redirect consumer in execute_disk_command's fork
+            // cannot change the parent shell's $! (unlike a word).
+            let last_async = (
+                self.shell_state.last_background_pid,
+                self.shell_state.last_procsub_pid,
+            );
+            let started = files
+                .outputs
+                .drain(..)
+                .try_for_each(|output| self.start_output_procsub(output));
+            if forked {
+                (
+                    self.shell_state.last_background_pid,
+                    self.shell_state.last_procsub_pid,
+                ) = last_async;
+            }
+            started?;
+        }
         if forked {
             self.mark_children_of_fork(&children_before);
         }
@@ -931,11 +922,70 @@ impl Executor {
         })
     }
 
+    // Word consumers start immediately. Redirect consumers keep their
+    // read end until the ordered redirect prefix has been resolved.
+    fn prepare_output_procsub(
+        &mut self,
+        source: String,
+        line: Option<usize>,
+        live: bool,
+    ) -> Result<OutputProcessSubstitution, ExecuteError> {
+        let (path, reader) = if live {
+            let (path, read) = self.output_procsub_pipe()?;
+            (path, Some(read))
+        } else {
+            (self.empty_process_substitution_temp()?, None)
+        };
+        Ok(OutputProcessSubstitution {
+            path,
+            reader,
+            source,
+            line,
+            spawn_plan: ProcsubSpawnPlan::default(),
+        })
+    }
+
+    fn start_output_procsub(
+        &mut self,
+        output: OutputProcessSubstitution,
+    ) -> Result<(), ExecuteError> {
+        self.spawn_output_process_substitution_child(
+            &output.source,
+            Vec::new(),
+            output.line,
+            &output.spawn_plan,
+            ProcsubLiveStdio {
+                stdin: output.reader,
+                ..Default::default()
+            },
+        )
+    }
+
+    fn materialize_output_word(
+        &mut self,
+        source: String,
+        files: &mut ProcessSubstitutionFiles,
+        line: Option<usize>,
+        live: bool,
+    ) -> Result<String, ExecuteError> {
+        let output = self.prepare_output_procsub(source, line, live)?;
+        if live {
+            let word = output.path.to_string_lossy().into_owned();
+            self.start_output_procsub(output)?;
+            Ok(word)
+        } else {
+            let word = self.process_substitution_output_fd_word(&output.path);
+            files.outputs.push(output);
+            Ok(word)
+        }
+    }
+
     fn materialize_standalone_process_substitution_word(
         &mut self,
         word: &mut String,
         files: &mut ProcessSubstitutionFiles,
         line: Option<usize>,
+        live: bool,
     ) -> Result<(), ExecuteError> {
         if let Some(source) = word
             .strip_prefix("<(")
@@ -961,15 +1011,7 @@ impl Executor {
             .strip_prefix(">(")
             .and_then(|word| word.strip_suffix(')'))
         {
-            let source = source.to_string();
-            let path = self.empty_process_substitution_temp()?;
-            *word = self.process_substitution_output_fd_word(&path);
-            files.outputs.push(OutputProcessSubstitution {
-                path,
-                source,
-                line,
-                spawn_plan: ProcsubSpawnPlan::default(),
-            });
+            *word = self.materialize_output_word(source.to_string(), files, line, live)?;
         }
         Ok(())
     }
@@ -980,6 +1022,7 @@ impl Executor {
         substitutions: Vec<crate::parser::ProcessSubstitution>,
         files: &mut ProcessSubstitutionFiles,
         line: Option<usize>,
+        live: bool,
     ) -> Result<(), ExecuteError> {
         // rubash#3353: the recorded `target` is the RAW span spelling.
         // Word expansion rewrites the span interior before this runs —
@@ -1017,14 +1060,8 @@ impl Executor {
                 }
             };
             if substitution.output {
-                let path = self.empty_process_substitution_temp()?;
-                files.outputs.push(OutputProcessSubstitution {
-                    path: path.clone(),
-                    source: substitution.source,
-                    line,
-                    spawn_plan: ProcsubSpawnPlan::default(),
-                });
-                let display_path = self.process_substitution_output_fd_word(&path);
+                let display_path =
+                    self.materialize_output_word(substitution.source, files, line, live)?;
                 *word = word.replacen(&splice_target, &display_path, 1);
             } else {
                 // rubash#1952: stream first (see

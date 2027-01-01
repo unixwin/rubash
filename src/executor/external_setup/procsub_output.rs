@@ -53,7 +53,8 @@ impl Executor {
                 if let Some(pipe) = live_pipes.get_mut(&output.path) {
                     if let Some(read) = pipe.read.take() {
                         if let Ok(sink) = pipe.write.try_clone() {
-                            live.stdin = Some((read, sink));
+                            live.stdin = Some(read);
+                            live.feed_sink = Some(sink);
                         } else {
                             // The snapshot feed has nowhere to go; fall
                             // back to the snapshot-fed stdin pipe below
@@ -132,6 +133,7 @@ impl Executor {
             self.execute_output_process_substitution(
                 &OutputProcessSubstitution {
                     path,
+                    reader: None,
                     source,
                     line,
                     spawn_plan: ProcsubSpawnPlan::default(),

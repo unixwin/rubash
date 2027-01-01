@@ -317,6 +317,10 @@ impl Executor {
         self.pipeline_stdin_consumed.set(None);
         self.pipeline_stdin_rewritten.replace(None);
         let stdin_rewrites = self.shell_state.env_vars.stdin_rewrites();
+        // execute_pipeline (execute_cmd.c:2620) forks each stage. Its
+        // process-substitution descriptors must die with the stage,
+        // even when there is no enclosing simple-command scope.
+        let procsub_base = self.command_scoped_procsub_fds.len();
         let result = if command_has_pipeline_process_substitution(command) {
             // The substitution child inherits the stage's stdin — the
             // upstream pipe — so expose the captured input while the
@@ -424,6 +428,7 @@ impl Executor {
                 stdin_is_pipe,
             )
         };
+        self.close_command_scoped_procsub_fds_from(procsub_base);
         self.pipeline_stage_word_memo.replace(saved_stage_word_memo);
         // Restore the parent's job table (rubash#1349 swap above).
         if let Some(saved) = saved_job_table {

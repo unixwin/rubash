@@ -100,6 +100,85 @@ fn temp_seed(content: &str) -> String {
     path.to_string_lossy().replace('\\', "/")
 }
 
+#[cfg(unix)]
+#[test]
+fn output_procsub_external_operand_is_a_pipe() {
+    let output = run(r#"/bin/sh -c 'test -p "$1" && echo "$1"' sh >(cat)"#);
+    assert_eq!(output.stderr, b"");
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(output.stdout, b"/dev/fd/63\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn output_procsub_first_read_precedes_producer_exit() {
+    // The producer only sends the second line after the reader acknowledges
+    // the first. Bound the wait so a deferred consumer fails without hanging.
+    for redirect in ["", "> "] {
+        let ack = temp_seed("");
+        let output = run(&format!(
+            r#"/bin/sh -c '
+                if [ -n "$2" ]; then exec >"$2"; fi
+                echo first
+                n=0
+                until test -s "$1"; do
+                    n=$((n+1))
+                    test "$n" -lt 200 || exit 42
+                    sleep 0.01
+                done
+                echo last
+                exit 23
+            ' sh '{ack}' {redirect}>(read line; echo "$line" > '{ack}'; cat; echo eof; exit 7)"#
+        ));
+        let first = std::fs::read(&ack).unwrap();
+        std::fs::remove_file(ack).unwrap();
+        assert_eq!(output.stderr, b"", "{redirect:?}");
+        assert_eq!(output.status.code(), Some(23), "{redirect:?}");
+        assert_eq!(first, b"first\n");
+        assert_eq!(output.stdout, b"last\neof\n");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn output_procsub_pipeline_releases_writer_before_wait() {
+    let mut child = crate::rubash_command()
+        .arg("-c")
+        .arg(r#"echo x | /bin/sh -c 'test -p "$1" && cat >"$1"' sh >(cat); wait"#)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("run rubash");
+    if !crate::wait_for_child_exit(&mut child, Duration::from_secs(5)) {
+        let _ = child.kill();
+        let _ = child.wait();
+        panic!("wait blocked on a pipeline writer");
+    }
+    let output = child.wait_with_output().unwrap();
+    assert_eq!(output.stderr, b"");
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(output.stdout, b"x\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn output_procsub_cp_from_pipe_and_file() {
+    let seed = temp_seed("x\n");
+    for cmd in [
+        "/usr/bin/cp <(echo x) >(cat)".to_owned(),
+        "exec /usr/bin/cp <(echo x) >(cat)".to_owned(),
+        "exec /usr/bin/cp <(echo x) /dev/stdout > >(cat)".to_owned(),
+        "cp <(echo x) >(cat)".to_owned(),
+        format!("cp '{seed}' >(cat)"),
+    ] {
+        let output = run(&cmd);
+        assert_eq!(output.stderr, b"", "{cmd}");
+        assert_eq!(output.status.code(), Some(0), "{cmd}");
+        assert_eq!(output.stdout, b"x\n", "{cmd}");
+    }
+    std::fs::remove_file(seed).unwrap();
+}
+
 #[test]
 fn dev_stdin_operand_obeys_command_input_redirect() {
     // redir.c do_redirections binds the command's own `<file` before the

@@ -2,8 +2,9 @@ use super::super::*;
 
 impl Executor {
     /// Spawn the `>(body)` consumer detached, the stand-in for GNU's
-    /// process_substitute fork. `input` is the bytes the owning command
-    /// wrote into the temp carrier; they stream to the child's fd 0 over an
+    /// process_substitute fork. For a direct pipe, fd 0 is already wired
+    /// and there is no feed thread. Otherwise `input` is what the command
+    /// wrote into the temp carrier. It streams to the child's fd 0 over an
     /// OS pipe from a writer thread, so a slow reader paces the writer
     /// exactly like GNU's pipe. Registration matches `cmd &` minus the job
     /// listing (GNU parks procsub children on a separate list — jobs.c
@@ -11,7 +12,7 @@ impl Executor {
     /// `background_children` so `wait $!` and a bare `wait` reap it, and $!
     /// names the real child pid (subst.c:6478 procsub_add -> last_procsub_pid
     /// -> last_made_pid via execute_cmd.c).
-    pub(super) fn spawn_output_process_substitution_child(
+    pub(in crate::executor::external_setup) fn spawn_output_process_substitution_child(
         &mut self,
         body: &str,
         input: Vec<u8>,
@@ -204,6 +205,12 @@ impl Executor {
         let mut spawn_fds: Vec<(u32, ProcsubSpawnFd)> = spawn_plan.fds.clone();
         for (fd, entry) in &self.fd_table.entries {
             if *fd < 3 || entry.closed || spawn_plan.get(*fd).is_some() {
+                continue;
+            }
+            // subst.c:6577 process_substitute closes the parent's writer.
+            // Do not pass our own or sibling staging writers through the
+            // ambient fd transport. Explicit prefix dups travel in the plan.
+            if entry.write.is_some() && self.command_scoped_procsub_fds.contains(fd) {
                 continue;
             }
             let disposition = self.ambient_procsub_spawn_fd(*fd);
@@ -401,10 +408,7 @@ impl Executor {
         // rubash#2234: a linked reader/writer overrides the plan stdio
         // with the live pipe ends (see ProcsubLiveStdio); anything
         // unlinked keeps the #2195 plan delivery below.
-        let (stdin_stdio, feed_sink) = match live.stdin {
-            Some((read, sink)) => (Stdio::from(read), Some(sink)),
-            None => (Stdio::piped(), None),
-        };
+        let stdin_stdio = live.stdin.map_or_else(Stdio::piped, Stdio::from);
         // rubash#4129: GNU's process_substitute fork (subst.c:6362)
         // inherits the shell's whole ambient fd table — the spawn plan
         // (rubash#2195) only records the consuming command's own
@@ -499,7 +503,7 @@ impl Executor {
         // bytes ride the feed sink (a dup of the live pipe write end)
         // instead, so the reader sees its carrier bytes first and the
         // writer's live output after them.
-        let feed_target: Option<Box<dyn std::io::Write + Send>> = match feed_sink {
+        let feed_target: Option<Box<dyn std::io::Write + Send>> = match live.feed_sink {
             Some(sink) => Some(Box::new(sink)),
             None => child.stdin.take().map(|stdin| Box::new(stdin) as _),
         };

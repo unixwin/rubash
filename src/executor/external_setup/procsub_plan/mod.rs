@@ -130,6 +130,18 @@ enum ProcsubPlanMode {
 }
 
 impl Executor {
+    // Inherit the prefix's live writer (including through a later dup)
+    // instead of trying to append-open its virtual /dev/fd/N spelling.
+    fn procsub_prefix_writer(&self, path: &std::path::Path) -> ProcsubSpawnFd {
+        if let Some(fd) = path
+            .to_str()
+            .and_then(crate::executor::dev_fd_operands::dev_operand_fd)
+        {
+            return self.ambient_procsub_spawn_fd(fd);
+        }
+        ProcsubSpawnFd::CarrierWrite(path.to_owned())
+    }
+
     /// rubash#2195: compute a redirect-derived `>(...)` consumer's
     /// spawn plan from the redirect entries preceding its own in
     /// the ordered list — the fd state do_redirections
@@ -181,8 +193,8 @@ impl Executor {
                 crate::parser::RedirectKind::CombinedOutput
                 | crate::parser::RedirectKind::CombinedAppend => {
                     if let Some(carrier) = carrier_by_position.get(&index) {
-                        set(&mut plan, 1, ProcsubSpawnFd::CarrierWrite(carrier.clone()));
-                        set(&mut plan, 2, ProcsubSpawnFd::CarrierWrite(carrier.clone()));
+                        set(&mut plan, 1, self.procsub_prefix_writer(carrier));
+                        set(&mut plan, 2, self.procsub_prefix_writer(carrier));
                     } else {
                         let mode =
                             if matches!(redirect.kind, crate::parser::RedirectKind::CombinedAppend)
@@ -227,7 +239,7 @@ impl Executor {
                         continue;
                     }
                     if let Some(carrier) = carrier_by_position.get(&index) {
-                        set(&mut plan, fd, ProcsubSpawnFd::CarrierWrite(carrier.clone()));
+                        set(&mut plan, fd, self.procsub_prefix_writer(carrier));
                     } else {
                         let mode = if matches!(redirect.kind, crate::parser::RedirectKind::Append) {
                             ProcsubPlanMode::WriteAppend

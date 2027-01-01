@@ -166,10 +166,13 @@ pub(in crate::executor) struct OwnBindingFold {
 #[derive(Debug)]
 struct OutputProcessSubstitution {
     path: PathBuf,
+    /// Direct pipe reader until the redirect prefix plan is ready.
+    /// Deferred substitutions instead use a temporary file at `path`.
+    reader: Option<File>,
     source: String,
     /// Line of the command that constructed the substitution, captured
-    /// at materialization time. The body runs later (at finish, in a
-    /// spawned child), when the shell's current line has moved on, so
+    /// at materialization time. Deferred bodies can run at finish,
+    /// when the shell's current line has moved on, so
     /// the construction line must ride along — GNU's process_substitute
     /// fork (subst.c:6362) inherits the parent's line_number at fork
     /// time (rubash#1184 f4).
@@ -202,11 +205,10 @@ struct OutputProcessSubstitution {
 /// are linked; anything else keeps the file-append delivery.
 #[derive(Default)]
 struct ProcsubLiveStdio {
-    /// Live pipe read end for the child's fd 0, plus the snapshot
-    /// feed sink: the feed thread writes this consumer's carrier
-    /// snapshot into the sink (a dup of the pipe write end) instead
-    /// of the child's stdin pipe.
-    stdin: Option<(std::fs::File, std::fs::File)>,
+    /// A direct producer owns the writer. Only a deferred, linked
+    /// consumer also needs a sink for its carrier snapshot.
+    stdin: Option<std::fs::File>,
+    feed_sink: Option<std::fs::File>,
     /// Live pipe write end for the child's fd 1.
     stdout: Option<std::fs::File>,
     /// Live pipe write end for the child's fd 2.
@@ -271,6 +273,14 @@ fn procsub_dup_mirror_carrier(
         .iter()
         .find(|(fd, target, _)| *fd == source_fd && target == &field.target)
         .map(|(_, _, carrier)| carrier.clone())
+}
+
+/// exec.def:99 exec_builtin retains redirects only without a command.
+/// A dynamic fd word is part of the redirect, not a program name.
+fn exec_has_program_operand(words: &[String]) -> bool {
+    matches!(words, [name, args @ ..] if name == "exec"
+        && !matches!(args, [fd] if dynamic_fd_word(fd).is_some())
+        && crate::builtins::exec::replaces_shell(args))
 }
 
 fn exec_keeps_output_process_substitution(words: &[String], redirect: &Redirect) -> bool {
@@ -367,6 +377,7 @@ pub(in crate::executor) fn command_needs_process_substitution_materialization(
     // Persistent fd-prefixed output substitutions are opened by the exec
     // builtin and must retain their backing file across later commands.
     if cmd.words.first().map(String::as_str) == Some("exec")
+        && !(cfg!(unix) && exec_has_program_operand(&cmd.words))
         && cmd.redirects.iter().any(|redirect| {
             matches!(
                 redirect.kind,
