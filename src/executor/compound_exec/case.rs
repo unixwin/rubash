@@ -705,6 +705,80 @@ impl Executor {
         self.pure_arith_value(body).map(|value| value.to_string())
     }
 
+    /// Fast path for a `case` subject that is a plain scalar variable
+    /// reference (`$var`, `"$var"`, `${var}`, `"${var}"`) with no process
+    /// substitutions, resolving directly from `env_vars` when `var` is a set,
+    /// non-computed, non-nameref, non-array scalar without internal markers.
+    /// Any unset variable (`set -u`), computed variable, nameref, array, or
+    /// complex word returns `None` to fall through to the full pipeline.
+    fn pure_scalar_case_word(&self, case_command: &CaseCommand) -> Option<String> {
+        if !case_command.word_metadata.process_substitutions.is_empty() {
+            return None;
+        }
+        let raw = case_command.word_metadata.raw.as_str();
+        let text = if raw.is_empty() {
+            case_command.word.as_str()
+        } else {
+            raw
+        };
+        let inner = if text.starts_with('"') {
+            text.strip_prefix('"')?.strip_suffix('"')?
+        } else {
+            text
+        };
+        let rest = inner.strip_prefix('$')?;
+        let name = if let Some(braced) = rest.strip_prefix('{') {
+            braced.strip_suffix('}')?
+        } else {
+            rest
+        };
+        let bytes = name.as_bytes();
+        if bytes.is_empty()
+            || !(bytes[0].is_ascii_alphabetic() || bytes[0] == b'_')
+            || !bytes[1..]
+                .iter()
+                .all(|&b| b.is_ascii_alphanumeric() || b == b'_')
+        {
+            return None;
+        }
+        if name.starts_with("BASH")
+            || name.starts_with("COMP_")
+            || matches!(
+                name,
+                "_" | "SECONDS"
+                    | "EPOCHSECONDS"
+                    | "EPOCHREALTIME"
+                    | "RANDOM"
+                    | "SRANDOM"
+                    | "FUNCNAME"
+                    | "GROUPS"
+                    | "LINENO"
+                    | "SHELLOPTS"
+                    | "PIPESTATUS"
+                    | "HISTCMD"
+                    | "DIRSTACK"
+                    | "OPTIND"
+                    | "OPTARG"
+                    | "PWD"
+                    | "OLDPWD"
+            )
+        {
+            return None;
+        }
+        let attrs = self.shell_state.env_vars.attr_of(name);
+        if attrs.nameref || attrs.array || attrs.assoc || attrs.declared_unset {
+            return None;
+        }
+        let value = self.shell_state.env_vars.get(name)?;
+        if value
+            .bytes()
+            .any(|b| (b < 0x20 && !matches!(b, b'\t' | b'\n' | b'\r')) || b == 0xEE)
+        {
+            return None;
+        }
+        Some(value.clone())
+    }
+
     pub(in crate::executor) fn execute_case_command(
         &mut self,
         case_command: &CaseCommand,
@@ -775,86 +849,91 @@ impl Executor {
         // another fatal expansion error) in it raises the FORCE_EOF
         // class before any clause is tested (rubash#1130) — the
         // simple-command pre-scan never sees the subject.
-        {
-            // rubash#4416: the scan adjudicates the COOKED word — the
-            // lexer's quote/escape carriers — exactly like a
-            // simple-command word; the raw spelling is display context
-            // only. Scanning the raw source made `'$x'` and `\$x` live
-            // references and raised a false nounset FATAL under set -u.
-            let raw = (!case_command.word_metadata.raw.is_empty())
-                .then_some(case_command.word_metadata.raw.as_str());
-            if let Some(error) =
-                self.parameter_expansion_error_in_word_isolated_with_raw(&case_command.word, raw)
+        let word_owned = if let Some(fast_word) = self.pure_scalar_case_word(case_command) {
+            fast_word
+        } else {
             {
-                return self.raise_word_expansion_error(error);
+                // rubash#4416: the scan adjudicates the COOKED word — the
+                // lexer's quote/escape carriers — exactly like a
+                // simple-command word; the raw spelling is display context
+                // only. Scanning the raw source made `'$x'` and `\$x` live
+                // references and raised a false nounset FATAL under set -u.
+                let raw = (!case_command.word_metadata.raw.is_empty())
+                    .then_some(case_command.word_metadata.raw.as_str());
+                if let Some(error) = self
+                    .parameter_expansion_error_in_word_isolated_with_raw(&case_command.word, raw)
+                {
+                    return self.raise_word_expansion_error(error);
+                }
             }
-        }
-        // GNU execute_cmd.c:3695-3699: the case word is expanded by
-        // expand_word_leave_quoted and then passed through dequote_string —
-        // every single-quoted span is literal data (subst.c:11882-11886
-        // never consults the command-substitution scanner inside '...'), and
-        // only unquoted segments go through the full expansion pipeline.
-        // The raw token text carries those span boundaries; the lexer's word
-        // value has them stripped, which made `case 'a'\''`b`'` re-execute
-        // `b` as a live substitution (rubash#153). Walk the raw text like
-        // the pattern side (quote_aware_case_pattern) but without the
-        // glob-literal escaping, which belongs to the pattern domain only.
-        //
-        // rubash#4007: materialize the word's process substitutions from the
-        // PARSER's quote-aware scan of the raw word
-        // (word_metadata.process_substitutions), splicing each produced
-        // `/dev/fd/N` into the text BEFORE expansion — the same vehicle the
-        // case-pattern side and the for/select list words use
-        // (materialize_for_list_process_substitutions, rubash#2390). GNU
-        // expand_word_internal's '<'/'>' arms (subst.c:11365-11391) fire
-        // only while scanning the parser word itself, never on an expansion
-        // RESULT: a `<(`/`>(` carried in a variable's value is data. The
-        // cooked-text rescan expand_case_word used to run after expansion
-        // executed `v='x >(touch PWNED) y'; case "$v" in ...` — the value's
-        // literal text — and likewise materialized `"<(...)"` spans that
-        // were quoted data at the source level.
-        let word_substitutions = &case_command.word_metadata.process_substitutions;
-        let word = if let Some(value) = self.pure_arithmetic_case_word(case_command) {
-            value
-        } else if case_command.word_metadata.raw.is_empty()
-            || case_command.word_metadata.raw == case_command.word
-        {
-            if word_substitutions.is_empty() {
-                self.expand_case_word(&case_command.word)
+            // GNU execute_cmd.c:3695-3699: the case word is expanded by
+            // expand_word_leave_quoted and then passed through dequote_string —
+            // every single-quoted span is literal data (subst.c:11882-11886
+            // never consults the command-substitution scanner inside '...'), and
+            // only unquoted segments go through the full expansion pipeline.
+            // The raw token text carries those span boundaries; the lexer's word
+            // value has them stripped, which made `case 'a'\''`b`'` re-execute
+            // `b` as a live substitution (rubash#153). Walk the raw text like
+            // the pattern side (quote_aware_case_pattern) but without the
+            // glob-literal escaping, which belongs to the pattern domain only.
+            //
+            // rubash#4007: materialize the word's process substitutions from the
+            // PARSER's quote-aware scan of the raw word
+            // (word_metadata.process_substitutions), splicing each produced
+            // `/dev/fd/N` into the text BEFORE expansion — the same vehicle the
+            // case-pattern side and the for/select list words use
+            // (materialize_for_list_process_substitutions, rubash#2390). GNU
+            // expand_word_internal's '<'/'>' arms (subst.c:11365-11391) fire
+            // only while scanning the parser word itself, never on an expansion
+            // RESULT: a `<(`/`>(` carried in a variable's value is data. The
+            // cooked-text rescan expand_case_word used to run after expansion
+            // executed `v='x >(touch PWNED) y'; case "$v" in ...` — the value's
+            // literal text — and likewise materialized `"<(...)"` spans that
+            // were quoted data at the source level.
+            let word_substitutions = &case_command.word_metadata.process_substitutions;
+            let expanded = if let Some(value) = self.pure_arithmetic_case_word(case_command) {
+                value
+            } else if case_command.word_metadata.raw.is_empty()
+                || case_command.word_metadata.raw == case_command.word
+            {
+                if word_substitutions.is_empty() {
+                    self.expand_case_word(&case_command.word)
+                } else {
+                    let materialized = self
+                        .materialize_for_list_process_substitutions(
+                            &case_command.word,
+                            word_substitutions,
+                        )
+                        .unwrap_or_else(|_| case_command.word.clone());
+                    self.expand_case_word(&materialized)
+                }
             } else {
-                let materialized = self
-                    .materialize_for_list_process_substitutions(
-                        &case_command.word,
+                let raw = if word_substitutions.is_empty() {
+                    case_command.word_metadata.raw.clone()
+                } else {
+                    self.materialize_for_list_process_substitutions(
+                        &case_command.word_metadata.raw,
                         word_substitutions,
                     )
-                    .unwrap_or_else(|_| case_command.word.clone());
-                self.expand_case_word(&materialized)
-            }
-        } else {
-            let raw = if word_substitutions.is_empty() {
-                case_command.word_metadata.raw.clone()
-            } else {
-                self.materialize_for_list_process_substitutions(
-                    &case_command.word_metadata.raw,
-                    word_substitutions,
-                )
-                .unwrap_or_else(|_| case_command.word_metadata.raw.clone())
+                    .unwrap_or_else(|_| case_command.word_metadata.raw.clone())
+                };
+                quote_aware_case_word(&raw, |segment| self.expand_case_word(segment))
             };
-            quote_aware_case_word(&raw, |segment| self.expand_case_word(segment))
+            // GNU: the case word's command substitution recorded its status in
+            // last_command_exit_value (subst.c command_substitute), and the case
+            // command itself commits no status until a clause body finishes — so
+            // $? inside the first body command still sees the substitution's
+            // status (issue #485: `case $(false) in "") echo $?;; esac` prints 1).
+            // Commit the word-expansion overlay to the real status here; the
+            // clause body's execute_ast_inner clears the overlay at its node
+            // boundary, which would otherwise lose it.
+            if let Some(status) = self.word_expansion_comsub_exit.take() {
+                self.exit_code = status;
+            }
+            self.abandon_on_arithmetic_expansion_error()?;
+            expanded
         };
-        let word = tilde_expand::strip_assignment_quote_marker(&word);
-        // GNU: the case word's command substitution recorded its status in
-        // last_command_exit_value (subst.c command_substitute), and the case
-        // command itself commits no status until a clause body finishes — so
-        // $? inside the first body command still sees the substitution's
-        // status (issue #485: `case $(false) in "") echo $?;; esac` prints 1).
-        // Commit the word-expansion overlay to the real status here; the
-        // clause body's execute_ast_inner clears the overlay at its node
-        // boundary, which would otherwise lose it.
-        if let Some(status) = self.word_expansion_comsub_exit.take() {
-            self.exit_code = status;
-        }
-        self.abandon_on_arithmetic_expansion_error()?;
+        let word = tilde_expand::strip_assignment_quote_marker(&word_owned);
         let nocasematch =
             crate::builtins::shopt::option_enabled(&self.shell_state.env_vars, "nocasematch");
         let mut fall_through = false;
@@ -891,6 +970,9 @@ impl Executor {
                     }
                     if !nocasematch && is_static_ascii_case_literal(pattern) {
                         return word == pattern.text;
+                    }
+                    if !nocasematch && is_static_ascii_star_glob(pattern) {
+                        return match_ascii_star_glob(&pattern.text, word);
                     }
                     if pattern.text.contains('$') || pattern.text.contains('`') {
                         let raw = (!pattern.raw_text.is_empty()).then_some(pattern.raw_text.as_str());
@@ -1697,6 +1779,70 @@ fn is_static_ascii_case_literal(pattern: &crate::parser::CasePattern) -> bool {
                         | b'+'
                 )
         })
+}
+
+/// Static ASCII pattern containing only safe literal bytes and `*` wildcards
+/// (no `?`, `[...]`, extglob `(`, quotes, escapes, or expansions). Because `*`
+/// matches any sequence of bytes and all other bytes are plain ASCII literals,
+/// byte-slice matching is exact even on non-ASCII subjects and avoids pattern
+/// expansion and `Vec<char>` staging.
+fn is_static_ascii_star_glob(pattern: &crate::parser::CasePattern) -> bool {
+    !pattern.has_extglob
+        && pattern.operator_metadata.is_empty()
+        && (pattern.raw_text.is_empty() || pattern.raw_text == pattern.text)
+        && !pattern.text.is_empty()
+        && pattern.text.bytes().all(|b| {
+            b.is_ascii()
+                && b >= 0x20
+                && !matches!(
+                    b,
+                    b'?' | b'['
+                        | b']'
+                        | b'\\'
+                        | b'$'
+                        | b'`'
+                        | b'\''
+                        | b'"'
+                        | b'~'
+                        | b'('
+                        | b')'
+                        | b'@'
+                        | b'!'
+                        | b'+'
+                )
+        })
+}
+
+fn match_ascii_star_glob(pat: &str, text: &str) -> bool {
+    let Some(first_star) = pat.as_bytes().iter().position(|&b| b == b'*') else {
+        return text == pat;
+    };
+    let prefix = &pat[..first_star];
+    let Some(mut rest) = text.strip_prefix(prefix) else {
+        return false;
+    };
+    let tail = &pat[first_star + 1..];
+    if tail.is_empty() {
+        return true;
+    }
+    let Some(last_star_rel) = tail.as_bytes().iter().rposition(|&b| b == b'*') else {
+        return rest.ends_with(tail);
+    };
+    let suffix = &tail[last_star_rel + 1..];
+    let Some(trimmed) = rest.strip_suffix(suffix) else {
+        return false;
+    };
+    rest = trimmed;
+    for seg in tail[..last_star_rel].split('*') {
+        if seg.is_empty() {
+            continue;
+        }
+        let Some(pos) = rest.find(seg) else {
+            return false;
+        };
+        rest = &rest[pos + seg.len()..];
+    }
+    true
 }
 
 #[cfg(test)]
