@@ -1622,6 +1622,36 @@ fn malformed_heredoc_reports_offending_source_line() {
 }
 
 #[test]
+#[cfg(unix)]
+fn background_constant_builtins_keep_distinct_waitable_pids() {
+    // GNU execute_cmd.c:4550,5562 and jobs.c:wait_for_single_pid.
+    let output = crate::rubash_command()
+        .arg("-c")
+        .arg(
+            r#"
+            true & p=$!; : & q=$!; false & r=$!
+            [[ $p != "$q" && $r != "$q" && $p != "$r" ]] || exit 2
+            wait "$p" "$q" "$r"; echo "last=$?"
+            jobs
+            wait "$p"; a=$?; wait "$q"; b=$?; wait "$r"; c=$?
+            echo "saved=$a,$b,$c"
+            true() { return 19; }
+            true & wait "$!"; echo "shadow=$?"
+            false "$(echo expanded >&2)" & wait "$!"; echo "argument=$?"
+        "#,
+        )
+        .output()
+        .expect("run async builtin probe");
+
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(
+        output.stdout,
+        b"last=1\nsaved=0,0,1\nshadow=19\nargument=1\n"
+    );
+    assert_eq!(output.stderr, b"expanded\n");
+}
+
+#[test]
 fn grouped_background_trap_receives_kill_from_parent() {
     let output = crate::rubash_command()
         .arg("-c")

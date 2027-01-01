@@ -61,6 +61,38 @@ impl Executor {
             || self.shell_state.aliases.contains_key(name))
     }
 
+    /// GNU builtins/colon.def:64,71. Only a single literal word with
+    /// no expansion, redirection, trace or trap work can finish by status
+    /// alone. Monitored jobs keep the wrapper's process-group setup.
+    #[cfg(unix)]
+    pub(super) fn background_constant_status(&self, cmd: &CommandNode) -> Option<i32> {
+        let [name] = cmd.words.as_slice() else {
+            return None;
+        };
+        let status = match name.as_str() {
+            ":" | "true" => crate::builtins::colon::SUCCESS,
+            "false" => crate::builtins::colon::FAILURE,
+            _ => return None,
+        };
+        let state = &self.shell_state;
+        if !Self::nofork_spawn_simple_shape_ok(cmd, true)
+            || Self::command_has_expandable_structure(cmd)
+            || !matches!(cmd.word_metadata.as_slice(), [word] if word.raw == *name)
+            || state.functions.contains_key(name)
+            || state.aliases.contains_key(name)
+            || crate::builtins::dynamic::is_loaded(name)
+            || crate::builtins::enable::is_disabled(&state.env_vars, name)
+            || state.env_vars.shell_option_enabled("monitor")
+            || self.xtrace_enabled()
+            || self.debugger_session_here()
+            || crate::builtins::trap::get_trap_action(&state.env_vars, "DEBUG").is_some()
+            || !self.nofork_spawn_traps_allow()
+        {
+            return None;
+        }
+        Some(status)
+    }
+
     /// rubash#809: resolve a background body to a directly-spawnable external
     /// — `(program, argv)` — or None when the wrapper respawn must run.
     /// The gate is deliberately narrow: every construct the `rubash -c`
