@@ -242,10 +242,8 @@ impl Executor {
         None
     }
 
-    /// Zero-allocation fast path for simple leaf `[[ -n w ]]`, `[[ -z w ]]`,
-    /// and unquoted `[[ lhs ==/=/!= rhs ]]` when operands are plain ASCII
-    /// literals or plain set scalar `$NAME` variables, skipping `raw_entries`
-    /// cloning, `CONDITIONAL_ARG_RAWS` push/pop, and multi-pass scans.
+    /// Skip raw argument cloning and structural scans for simple leaf
+    /// string tests and literal file tests.
     fn try_fast_plain_conditional_command(
         &self,
         command: &crate::parser::ConditionalCommand,
@@ -256,6 +254,18 @@ impl Executor {
             _ => args,
         };
         match trimmed {
+            // GNU execute_cmd.c:4024 execute_cond_node expands the operand
+            // before cond_test. For an unchanged literal, use the same
+            // file predicate as test::execute. Special paths and unsupported
+            // operators decline there and keep the full evaluator.
+            [op, path]
+                if is_conditional_file_unary(op)
+                    && command.arg_metadata.get(1)?.raw == *path
+                    && super::assignment_helpers::is_expand_fast_literal_word(path) =>
+            {
+                crate::builtins::test::fast_test_eval(&[op, path], &self.shell_state.env_vars)
+                    .map(|passed| i32::from(!passed))
+            }
             [op, operand] if op == "-n" || op == "-z" => {
                 let value = self.cond_fast_plain_word(operand)?;
                 let is_empty = value.is_empty();
@@ -2674,6 +2684,17 @@ mod cond_zero_alloc_equiv_tests {
             new_status, old_status,
             "mismatch for setup={setup:?} cond={cond_script:?}"
         );
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn literal_file_tests_match_full_evaluation() {
+        for cond in ["[[ -d . ]]", "[[ -f . ]]", "[[ -e / ]]", "[[ -s . ]]"] {
+            assert_cond_matches_legacy("", cond, true);
+        }
+        for cond in [r#"[[ -d "$dir" ]]"#, "[[ -e /dev/null ]]", "[[ -O . ]]"] {
+            assert_cond_matches_legacy("dir=.", cond, false);
+        }
     }
 
     #[test]

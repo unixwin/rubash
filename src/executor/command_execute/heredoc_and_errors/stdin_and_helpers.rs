@@ -356,6 +356,26 @@ mod bare_test_fastpath_tests {
     use crate::parser::parse;
 
     #[test]
+    fn connected_test_leaves_keep_their_status_and_last_argument() {
+        for (script, status, last) in [
+            ("test $i -lt 5 && :", 0, "5"),
+            ("[ $i -eq 5 ] || :", 1, "]"),
+        ] {
+            let ast = parse(&tokenize(script));
+            let list = ast.commands[0].and_or_list.as_ref().unwrap();
+            let leaf = &list.commands[0];
+            let mut exec = Executor::new();
+            exec.shell_state.env_vars.insert("i".into(), "3".into());
+            assert!(leaf.and_or.is_some());
+            exec.execute_bare_hot_test_command(leaf)
+                .expect("connected leaf should use the bare test path")
+                .unwrap();
+            assert_eq!(exec.last_exit_code(), status);
+            assert_eq!(exec.shell_state.env_vars.get("_").unwrap(), last);
+        }
+    }
+
+    #[test]
     fn extended_bare_test_shapes_hit_fastpath_and_match_slow_path() {
         let cases = [
             r#"[ "$s" = "abc" ]"#,

@@ -39,6 +39,15 @@ pub(in crate::executor) fn is_literal_stdout_redirect(redirect: &Redirect) -> bo
 }
 
 pub(in crate::executor) fn hot_test_command_is_fast(cmd: &CommandNode) -> bool {
+    cmd.and_or.is_none() && simple_test_operand(cmd)
+}
+
+// GNU execute_cmd.c:2943 execute_connection sets CMD_IGNORE_RETURN on
+// the left operand, then executes it normally. Our list walker owns that
+// suppression and the short circuit. A connector on a test leaf doesn't
+// change builtin dispatch; the list node itself must still be excluded.
+// Keep the stricter standalone check above for command and loop plans.
+fn simple_test_operand(cmd: &CommandNode) -> bool {
     cmd.assignments.is_empty()
         && cmd.compound_assignments.is_empty()
         && cmd.array_element_assignments.is_empty()
@@ -57,7 +66,6 @@ pub(in crate::executor) fn hot_test_command_is_fast(cmd: &CommandNode) -> bool {
         && !cmd.background
         && cmd.pipe.is_none()
         && cmd.pipeline_command.is_none()
-        && cmd.and_or.is_none()
         && cmd.and_or_list.is_none()
         && !cmd.inverted
         && cmd.inverted_command.is_none()
@@ -126,7 +134,7 @@ impl Executor {
                     || !cmd.word_metadata[nwords - 1]
                         .process_substitutions
                         .is_empty()))
-            || !hot_test_command_is_fast(cmd)
+            || !simple_test_operand(cmd)
             || Self::command_has_expandable_structure(cmd)
             || (self.alias_expansion_enabled() && self.shell_state.aliases.contains_key(word0))
             || self.shell_state.env_vars.shell_option_enabled("xtrace")
@@ -309,7 +317,7 @@ impl Executor {
             "test" => false,
             _ => return None,
         };
-        if !hot_test_command_is_fast(cmd)
+        if !simple_test_operand(cmd)
             || self.shell_state.env_vars.shell_option_enabled("xtrace")
             || crate::builtins::enable::is_disabled(&self.shell_state.env_vars, word)
             || self.shell_state.functions.contains_key(word)

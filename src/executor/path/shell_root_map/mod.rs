@@ -1,5 +1,6 @@
 #[allow(unused_imports)]
 use super::command_spawn::*;
+#[cfg(windows)]
 use super::windows_argv::*;
 use super::*;
 
@@ -592,6 +593,10 @@ pub(crate) fn shell_path_to_windows_for_lookup<S: BuildHasher>(
     env_vars: &HashMap<String, String, S>,
 ) -> PathBuf {
     let mapped = shell_path_to_windows(path, env_vars);
+    // Only Windows probes alternate extensions. On Unix the candidate
+    // is either a copy of mapped or None, so is_file() adds a redundant
+    // stat for both the operand and its PWD before test.c:330 filecomp.
+    #[cfg(windows)]
     if let Some(found) = executable_candidate(&mapped, env_vars) {
         return found;
     }
