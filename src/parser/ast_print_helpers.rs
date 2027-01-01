@@ -148,6 +148,32 @@ pub(crate) fn heredoc_redirect_info(
     }
 }
 
+/// The redirections of a function definition with the here-document bodies
+/// gathered for them (GNU keeps the body on the REDIRECT node itself).
+#[derive(Clone, Debug, Default)]
+pub struct DefRedirects {
+    pub list: Vec<Redirect>,
+    /// One entry per `RedirectKind::HereDoc` of `list`, in order.
+    pub heredocs: Vec<HereDocRedirect>,
+}
+
+/// A function without definition redirections.
+pub static NO_DEF_REDIRECTS: DefRedirects = DefRedirects {
+    list: Vec::new(),
+    heredocs: Vec::new(),
+};
+
+impl DefRedirects {
+    pub fn is_empty(&self) -> bool {
+        self.list.is_empty()
+    }
+}
+
+/// The delimiter is the quote-removed word, not its carrier value.
+fn heredoc_delimiter_text(info: &HereDocRedirect) -> String {
+    crate::lexer::dequote_heredoc_delimiter(&info.delimiter_metadata.raw)
+}
+
 pub(crate) fn heredoc_header(info: &HereDocRedirect) -> String {
     let mut prefix = String::new();
     if let Some(var) = &info.fd_var {
@@ -156,25 +182,27 @@ pub(crate) fn heredoc_header(info: &HereDocRedirect) -> String {
         prefix.push_str(&format!("{fd}"));
     }
     let dash = if info.strip_tabs { "-" } else { "" };
+    let delimiter = heredoc_delimiter_text(info);
     if info.quoted_delimiter {
-        format!("{prefix}<<{dash}'{}'", info.delimiter)
+        // print_cmd.c print_heredoc_header: sh_single_quote.
+        format!("{prefix}<<{dash}'{}'", delimiter.replace('\'', "'\\''"))
     } else {
-        format!("{prefix}<<{dash}{}", info.delimiter)
+        format!("{prefix}<<{dash}{delimiter}")
     }
 }
 
-pub(crate) fn heredoc_body_text(cmd: &CommandNode, info: &HereDocRedirect) -> String {
+pub(crate) fn heredoc_body_text(fallback: Option<&str>, info: &HereDocRedirect) -> String {
     let body = info
         .body
         .clone()
-        .or_else(|| cmd.heredoc.clone())
+        .or_else(|| fallback.map(str::to_string))
         .unwrap_or_default();
     let body = body
         .strip_prefix(crate::lexer::QUOTED_HEREDOC_MARKER)
         .unwrap_or(&body)
         .to_string();
     // print_heredoc_body prints the stored body word plus the delimiter.
-    format!("{}{}", body, info.delimiter)
+    format!("{}{}", body, heredoc_delimiter_text(info))
 }
 
 /// Reconstruct the printed form of an assignment value. The lexer stores a

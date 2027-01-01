@@ -32,7 +32,9 @@ use ast_print_helpers::{classify_cond_token, CondToken};
 pub(crate) use ast_print_helpers::{
     heredoc_body_text, heredoc_header, heredoc_redirect_info, print_redirection_text,
 };
-pub use ast_print_helpers::{pretty_print_input, PrettyPrintOutcome};
+pub use ast_print_helpers::{
+    pretty_print_input, DefRedirects, PrettyPrintOutcome, NO_DEF_REDIRECTS,
+};
 
 const INDENTATION_AMOUNT: i32 = 4;
 
@@ -65,7 +67,7 @@ struct Printer {
 /// Render `name () { body }` the way `declare -f` / `type NAME` print it
 /// (named_function_string with FUNC_MULTILINE, no trailing newline).
 pub fn multiline_function_def_text(name: &str, body: &[CommandNode]) -> String {
-    multiline_function_def_text_with(name, body, None, &[])
+    multiline_function_def_text_with(name, body, None, &Default::default())
 }
 
 /// named_function_string port with the function-definition metadata: the
@@ -76,7 +78,7 @@ pub fn multiline_function_def_text_with(
     name: &str,
     body: &[CommandNode],
     body_kind: Option<crate::parser::FunctionBodyKind>,
-    def_redirects: &[Redirect],
+    def_redirects: &DefRedirects,
 ) -> String {
     multiline_function_def_text_inner(name, body, body_kind, def_redirects, false)
 }
@@ -92,7 +94,7 @@ pub fn multiline_function_listing_text(
     name: &str,
     body: &[CommandNode],
     body_kind: Option<crate::parser::FunctionBodyKind>,
-    def_redirects: &[Redirect],
+    def_redirects: &DefRedirects,
 ) -> String {
     multiline_function_def_text_inner(name, body, body_kind, def_redirects, true)
 }
@@ -101,7 +103,7 @@ fn multiline_function_def_text_inner(
     name: &str,
     body: &[CommandNode],
     body_kind: Option<crate::parser::FunctionBodyKind>,
-    def_redirects: &[Redirect],
+    def_redirects: &DefRedirects,
     listing_form: bool,
 ) -> String {
     let mut printer = Printer::new();
@@ -131,7 +133,7 @@ fn multiline_function_def_text_inner(
         printer.cprintf(" )");
         if !def_redirects.is_empty() {
             printer.cprintf(" ");
-            printer.print_redirect_slice(def_redirects);
+            printer.print_def_redirects(def_redirects);
         }
         printer.was_heredoc = false;
     } else {
@@ -145,7 +147,7 @@ fn multiline_function_def_text_inner(
             printer.newline("}");
         } else {
             printer.newline("} ");
-            printer.print_redirect_slice(def_redirects);
+            printer.print_def_redirects(def_redirects);
         }
     } else {
         printer.newline("}");
@@ -155,8 +157,8 @@ fn multiline_function_def_text_inner(
 
 /// Redirects of a command node in printed order (the Printer's
 /// collect_redirects logic exposed for the exportstr roundtrip).
-pub fn collected_redirects(cmd: &CommandNode) -> Vec<Redirect> {
-    Printer::new().collect_redirects(cmd)
+pub fn collected_redirects(cmd: &CommandNode) -> DefRedirects {
+    Printer::new().definition_redirects(cmd)
 }
 
 /// named_function_string(NULL, command, 0) — the exportstr value form
@@ -168,7 +170,7 @@ pub fn collected_redirects(cmd: &CommandNode) -> Vec<Redirect> {
 /// multiline form `declare -f` prints (rubash#2500). The definition's
 /// redirections print after the closing brace (`newline("} ")`),
 /// print_cmd.c:1452-1458.
-pub fn exported_function_string(body: &[CommandNode], def_redirects: &[Redirect]) -> String {
+pub fn exported_function_string(body: &[CommandNode], def_redirects: &DefRedirects) -> String {
     let mut printer = Printer::new();
     // name == NULL: no `name ` prefix and no `function ` fallback — the
     // env name carries the function name.
@@ -186,16 +188,16 @@ pub fn exported_function_string(body: &[CommandNode], def_redirects: &[Redirect]
         printer.newline("}");
     } else {
         printer.newline("} ");
-        printer.print_redirect_slice(def_redirects);
+        printer.print_def_redirects(def_redirects);
     }
     printer.out
 }
 
 /// Render a redirect list the way print_redirection_list does (headers only
 /// for heredocs; the exportstr cannot carry deferred bodies inline).
-pub fn redirect_list_text(redirects: &[Redirect]) -> String {
+pub fn redirect_list_text(redirects: &DefRedirects) -> String {
     let mut printer = Printer::new();
-    printer.print_redirect_slice(redirects);
+    printer.print_def_redirects(redirects);
     printer.out
 }
 

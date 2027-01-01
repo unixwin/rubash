@@ -19,8 +19,8 @@ impl Executor {
             name,
             body,
             info.and_then(|info| info.body_kind),
-            info.map(|info| info.def_redirects.as_slice())
-                .unwrap_or(&[]),
+            info.map(|info| &info.def_redirects)
+                .unwrap_or(&Default::default()),
         );
         writeln!(stdout, "{text}")?;
         Ok(())

@@ -380,8 +380,8 @@ impl Executor {
             name,
             body,
             info.and_then(|info| info.body_kind),
-            info.map(|info| info.def_redirects.as_slice())
-                .unwrap_or(&[]),
+            info.map(|info| &info.def_redirects)
+                .unwrap_or(&Default::default()),
         );
         writeln!(stdout, "{text}")?;
         // GNU setattr.def show_var_attributes: the definition prints
@@ -406,8 +406,8 @@ impl Executor {
                 .shell_state
                 .function_def_infos
                 .get(&name)
-                .map(|info| info.def_redirects.as_slice())
-                .unwrap_or(&[]);
+                .map(|info| &info.def_redirects)
+                .unwrap_or(&crate::parser::ast_print::NO_DEF_REDIRECTS);
             pairs.push((
                 exported_function_env_name(&name),
                 crate::executor::function_body::function_export_value(body, def_redirects),

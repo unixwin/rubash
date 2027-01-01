@@ -491,7 +491,7 @@ pub(crate) type FunctionBody = Rc<function_body::FunctionAst>;
 #[derive(Clone, Debug, Default)]
 pub(crate) struct FunctionDefInfo {
     pub body_kind: Option<crate::parser::FunctionBodyKind>,
-    pub def_redirects: Vec<crate::parser::Redirect>,
+    pub def_redirects: crate::parser::ast_print::DefRedirects,
 }
 
 #[derive(Clone, Debug)]
