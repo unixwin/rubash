@@ -4,13 +4,25 @@ use super::*;
 use crate::executor::markers::DATA_DOLLAR;
 
 /// Borrowed twin of [`NamerefResolution`] that walks nameref chains directly
-/// over `env_vars` without heap-allocating intermediate or final target names.
+/// over live or saved cells without allocating intermediate target names.
 pub(in crate::executor) enum NamerefResolutionRef<'a> {
     NotNameref,
     Target(&'a str),
     Unresolved,
     Circular,
     MaxDepth,
+}
+
+impl NamerefResolutionRef<'_> {
+    fn into_owned(self) -> NamerefResolution {
+        match self {
+            NamerefResolutionRef::NotNameref => NamerefResolution::NotNameref,
+            NamerefResolutionRef::Target(target) => NamerefResolution::Target(target.to_owned()),
+            NamerefResolutionRef::Unresolved => NamerefResolution::Unresolved,
+            NamerefResolutionRef::Circular => NamerefResolution::Circular,
+            NamerefResolutionRef::MaxDepth => NamerefResolution::MaxDepth,
+        }
+    }
 }
 
 /// GNU sh_modcase CASE_CAPITALIZE (lib/sh/casemod.c, driven from
@@ -197,6 +209,73 @@ impl Executor {
         &'a self,
         name: &'a str,
     ) -> NamerefResolutionRef<'a> {
+        Self::walk_nameref(name, |current| {
+            let vars = &self.shell_state.env_vars;
+            vars.attr_of(current)
+                .nameref
+                .then(|| vars.get(current).map_or("", String::as_str))
+        })
+    }
+
+    /// GNU variables.c:3225 bind_variable and :2133 find_variable_nameref_context
+    /// follow a local nameref from its own frame outwards. A global operand
+    /// uses find_global_variable (:2305), which follows the ordinary read path.
+    pub(in crate::executor) fn nameref_for_bind(
+        &self,
+        name: &str,
+    ) -> (NamerefResolution, Option<(usize, VarAttrs)>) {
+        let state = &self.shell_state;
+        if !state.env_vars.attr_of(name).nameref {
+            return (NamerefResolution::NotNameref, None);
+        }
+        let scopes = &state.local_var_scopes;
+        if self.visible_local_scope_index(name).is_none() {
+            return (self.nameref_resolution(name), None);
+        }
+        let mut limit = scopes.len();
+        let mut saved = None;
+        let resolution = Self::walk_nameref(name, |current| {
+            // The first younger frame that localized this name saved the
+            // binding visible at the limit. Without a shadow it is live.
+            saved = (limit..scopes.len())
+                .find(|&i| scopes[i].contains_key(current))
+                .map(|i| {
+                    (
+                        i,
+                        state.local_attr_scopes[i]
+                            .get(current)
+                            .copied()
+                            .unwrap_or_default(),
+                    )
+                });
+            let (attrs, cell) = match saved {
+                Some((i, attrs)) => (attrs, scopes[i][current].as_deref()),
+                None => (
+                    state.env_vars.attr_of(current),
+                    state.env_vars.get(current).map(String::as_str),
+                ),
+            };
+            if !attrs.nameref {
+                return None;
+            }
+            limit = scopes[..limit]
+                .iter()
+                .rposition(|scope| scope.contains_key(current))
+                .map_or(0, |i| i + 1);
+            Some(cell.unwrap_or_default())
+        });
+        match resolution {
+            NamerefResolutionRef::Target(target) => {
+                (NamerefResolution::Target(target.to_owned()), saved)
+            }
+            _ => (resolution.into_owned(), None),
+        }
+    }
+
+    fn walk_nameref<'a>(
+        name: &'a str,
+        mut cell: impl FnMut(&str) -> Option<&'a str>,
+    ) -> NamerefResolutionRef<'a> {
         // GNU variables.c:2011-2047 find_variable_nameref: level counts the
         // hops; level > NAMEREF_MAX (8, variables.h:181) reports
         // "maximum nameref depth exceeded" (MaxDepth here). A chain is only
@@ -204,21 +283,18 @@ impl Executor {
         // starting one (v == orig) or the one we just came from
         // (v == oldv); cycles that do not pass through orig keep looping
         // until the depth limit fires.
-        if !self.shell_state.env_vars.attr_of(name).nameref {
-            return NamerefResolutionRef::NotNameref;
-        }
-        let mut current: &'a str = name;
+        let mut current = name;
         for level in 1..=9 {
-            if !self.shell_state.env_vars.attr_of(current).nameref {
-                return NamerefResolutionRef::Target(current);
-            }
+            let Some(target) = cell(current) else {
+                return if level == 1 {
+                    NamerefResolutionRef::NotNameref
+                } else {
+                    NamerefResolutionRef::Target(current)
+                };
+            };
             if level > 8 {
                 return NamerefResolutionRef::MaxDepth;
             }
-            let Some(target) = self.shell_state.env_vars.get(current) else {
-                // Marked nameref with no cell entry at all.
-                return NamerefResolutionRef::Unresolved;
-            };
             if target.is_empty()
                 || (!is_shell_name(target) && parse_array_subscript(target).is_none())
             {
@@ -231,19 +307,13 @@ impl Executor {
             if target == name || target == current {
                 return NamerefResolutionRef::Circular;
             }
-            current = target.as_str();
+            current = target;
         }
         NamerefResolutionRef::MaxDepth
     }
 
     pub(in crate::executor) fn nameref_resolution(&self, name: &str) -> NamerefResolution {
-        match self.nameref_resolution_ref(name) {
-            NamerefResolutionRef::NotNameref => NamerefResolution::NotNameref,
-            NamerefResolutionRef::Target(target) => NamerefResolution::Target(target.to_owned()),
-            NamerefResolutionRef::Unresolved => NamerefResolution::Unresolved,
-            NamerefResolutionRef::Circular => NamerefResolution::Circular,
-            NamerefResolutionRef::MaxDepth => NamerefResolution::MaxDepth,
-        }
+        self.nameref_resolution_ref(name).into_owned()
     }
 
     /// GNU variables.c:2182 find_variable_nameref_for_create: returns the
@@ -375,9 +445,51 @@ impl Executor {
                     .copied()
                     .map(|attrs| (index, attrs))
             });
-        if let Some((scope_index, attrs)) =
-            saved_attrs.filter(|(_, attrs)| attrs.array || attrs.assoc)
-        {
+        if let Some((index, attrs)) = saved_attrs.filter(|(_, attrs)| attrs.array || attrs.assoc) {
+            self.assign_saved_nameref(fallback, index, attrs, value, append);
+            return;
+        }
+        let mut variable = match self.circular_fallback_value(name) {
+            Some(existing) => crate::shell::Variable::scalar(existing),
+            None => crate::shell::Variable::scalar(String::new()),
+        };
+        let scalar = if append {
+            let existing = self.circular_fallback_value(name).unwrap_or_default();
+            format!("{existing}{value}")
+        } else {
+            value.clone()
+        };
+        variable.value = crate::shell::ShellValue::Scalar(scalar.clone());
+        let mut wrote_snapshot = false;
+        for typed_scope in &mut self.shell_state.local_typed_scopes {
+            if typed_scope.contains_key(&fallback) {
+                typed_scope.insert(fallback.clone(), Some(variable.clone()));
+                wrote_snapshot = true;
+                break;
+            }
+        }
+        for scope in &mut self.shell_state.local_var_scopes {
+            if scope.contains_key(&fallback) {
+                scope.insert(fallback.clone(), Some(scalar));
+                break;
+            }
+        }
+        if !wrote_snapshot {
+            let _ = self.shell_state.variables.set(fallback, variable);
+        }
+    }
+
+    /// Update the saved binding in place. Evaluating an integer RHS must
+    /// still see the callee's locals, so never swap the target into env_vars.
+    pub(in crate::executor) fn assign_saved_nameref(
+        &mut self,
+        fallback: String,
+        scope_index: usize,
+        attrs: VarAttrs,
+        value: String,
+        append: bool,
+    ) -> bool {
+        if attrs.array || attrs.assoc {
             let saved = self.shell_state.local_var_scopes[scope_index]
                 .get(&fallback)
                 .cloned()
@@ -476,61 +588,49 @@ impl Executor {
                 .flatten()
                 .unwrap_or_else(|| crate::shell::Variable::scalar(String::new()));
             typed_var.value = typed_value;
-            // The typed scopes parallel the var scopes frame for frame;
-            // fall back to the first scope holding the name, like the
-            // scalar path below does.
-            let mut wrote_typed = false;
-            if let Some(typed_scope) = self.shell_state.local_typed_scopes.get_mut(scope_index) {
-                if typed_scope.contains_key(&fallback) {
-                    typed_scope.insert(fallback.clone(), Some(typed_var.clone()));
-                    wrote_typed = true;
-                }
-            }
-            if !wrote_typed {
-                for typed_scope in &mut self.shell_state.local_typed_scopes {
-                    if typed_scope.contains_key(&fallback) {
-                        typed_scope.insert(fallback.clone(), Some(typed_var.clone()));
-                        wrote_typed = true;
-                        break;
-                    }
-                }
-            }
-            if !wrote_typed {
-                if let Some(typed_scope) = self.shell_state.local_typed_scopes.get_mut(scope_index)
-                {
-                    typed_scope.insert(fallback.clone(), Some(typed_var));
-                }
-            }
-            return;
-        }
-        let mut variable = match self.circular_fallback_value(name) {
-            Some(existing) => crate::shell::Variable::scalar(existing),
-            None => crate::shell::Variable::scalar(String::new()),
-        };
-        let scalar = if append {
-            let existing = self.circular_fallback_value(name).unwrap_or_default();
-            format!("{existing}{value}")
+            // Typed scopes parallel the value scopes frame for frame.
+            self.shell_state.local_typed_scopes[scope_index]
+                .insert(fallback.clone(), Some(typed_var));
         } else {
-            value.clone()
-        };
-        variable.value = crate::shell::ShellValue::Scalar(scalar.clone());
-        let mut wrote_snapshot = false;
-        for typed_scope in &mut self.shell_state.local_typed_scopes {
-            if typed_scope.contains_key(&fallback) {
-                typed_scope.insert(fallback.clone(), Some(variable.clone()));
-                wrote_snapshot = true;
-                break;
-            }
+            let current = self.shell_state.local_var_scopes[scope_index][&fallback]
+                .as_deref()
+                .unwrap_or_default();
+            let scalar = if attrs.integer {
+                let current = current.to_owned();
+                let Some(number) =
+                    self.integer_bind_value(append.then_some(current.as_str()), &value)
+                else {
+                    return false;
+                };
+                number
+            } else {
+                let value = if append {
+                    append_scalar_value(current, &value)
+                } else {
+                    value
+                };
+                if attrs.uppercase {
+                    crate::locale::simple_uppercase(&value)
+                } else if attrs.lowercase {
+                    crate::locale::simple_lowercase(&value)
+                } else {
+                    value
+                }
+            };
+            let typed = self.shell_state.local_typed_scopes[scope_index]
+                .entry(fallback.clone())
+                .or_default()
+                .get_or_insert_with(|| crate::shell::Variable::scalar(String::new()));
+            typed.value = crate::shell::ShellValue::Scalar(scalar.clone());
+            self.shell_state.local_var_scopes[scope_index].insert(fallback.clone(), Some(scalar));
         }
-        for scope in &mut self.shell_state.local_var_scopes {
-            if scope.contains_key(&fallback) {
-                scope.insert(fallback.clone(), Some(scalar));
-                break;
-            }
-        }
-        if !wrote_snapshot {
-            let _ = self.shell_state.variables.set(fallback, variable);
-        }
+        let saved = self.shell_state.local_attr_scopes[scope_index]
+            .entry(fallback)
+            .or_default();
+        saved.declared_unset = false;
+        saved.exported |= self.shell_state.env_vars.shell_option_enabled("allexport");
+        self.pending_scalar_assignment = false;
+        true
     }
 
     /// Zero-allocation read for a plain scalar variable (`Some(Some(s))` when

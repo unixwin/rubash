@@ -4,6 +4,23 @@ use super::*;
 mod scalar_append;
 
 impl Executor {
+    // GNU variables.c:2905 make_variable_value evaluates the previous
+    // integer first for += and adds with intmax_t wrapping.
+    pub(in crate::executor) fn integer_bind_value(
+        &mut self,
+        previous: Option<&str>,
+        value: &str,
+    ) -> Option<String> {
+        let Some(current) = previous else {
+            return self
+                .eval_integer_assignment_checked(value)
+                .map(|n| n.to_string());
+        };
+        let lhs = self.eval_integer_assignment_checked(current)?;
+        let rhs = self.eval_integer_assignment_checked(value)?;
+        Some(crate::executor::arithmetic::intmax_append_sum(lhs, rhs).to_string())
+    }
+
     pub(super) fn apply_shell_assignment_inner(
         &mut self,
         name: &str,
@@ -25,7 +42,14 @@ impl Executor {
         // reaching this path) is ExpandedOnce argv data; a subscript that
         // arrives via a nameref cell is raw stored text GNU expands at bind
         // time.
-        let (target_name, subscript_from_operand) = match self.nameref_resolution(base_name) {
+        // Compound assignments use arrayfunc.c:454 find_or_make_array_variable,
+        // while scalar assignments go through variables.c:3225 bind_variable.
+        let (resolution, saved) = if value.starts_with(COMPOUND_ASSIGNMENT_MARKER) {
+            (self.nameref_resolution(base_name), None)
+        } else {
+            self.nameref_for_bind(base_name)
+        };
+        let (target_name, subscript_from_operand) = match resolution {
             NamerefResolution::Target(target) => (target, false),
             NamerefResolution::Circular => {
                 // GNU bind_variable -> find_variable_nameref_context: the
@@ -269,15 +293,18 @@ impl Executor {
                 }
             }
         }
-        if is_marked_var(
-            &self.shell_state.env_vars,
-            "__RUBASH_READONLY_VARS",
-            base_name,
-        ) {
+        let attrs = saved.map_or_else(
+            || self.shell_state.env_vars.attr_of(base_name),
+            |(_, attrs)| attrs,
+        );
+        if attrs.readonly {
             let line = format!("{}{}: readonly variable\n", self.error_prefix(), base_name);
             self.emit_assignment_diag_for(diag.as_deref_mut(), line);
             self.exit_code = 1;
             return false;
+        }
+        if let Some((index, attrs)) = saved {
+            return self.assign_saved_nameref(target_name, index, attrs, value, append);
         }
         if base_name == "OPTIND" && !append {
             self.shell_state.env_vars.remove("__RUBASH_GETOPTS_OFFSET");
@@ -719,13 +746,10 @@ impl Executor {
                 // INT64_MAX instead of storing the out-of-range i128
                 // decimal (rubash#3782).
                 let current = current.to_string();
-                let Some(current) = self.eval_integer_assignment_checked(&current) else {
+                let Some(sum) = self.integer_bind_value(Some(&current), &value) else {
                     return false;
                 };
-                let Some(value) = self.eval_integer_assignment_checked(&value) else {
-                    return false;
-                };
-                crate::executor::arithmetic::intmax_append_sum(current, value).to_string()
+                sum
             } else {
                 append_scalar_value(current, &value)
             }

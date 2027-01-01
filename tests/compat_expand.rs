@@ -40,6 +40,9 @@ mod assign_prefix_subshell_regressions;
 #[path = "compat_expand/assignment_chain_regressions.rs"]
 mod assignment_chain_regressions;
 
+#[path = "compat_expand/nameref_scope_regressions.rs"]
+mod nameref_scope_regressions;
+
 #[path = "compat_expand/assignment_quote_roundtrip_regressions.rs"]
 mod assignment_quote_roundtrip_regressions;
 
