@@ -142,6 +142,109 @@ impl Executor {
             }
             return Ok(0);
         }
+        // Fast path for read-only alias listings (`alias`, `alias -p`) and
+        // queries (`alias name...`) where every queried name exists: skips
+        // eager `diagnostic_prolog()`, `OrderedOutputLog`, `BuiltinOpt`,
+        // unnecessary `bump_alias_generation()`, and `record_alias_definition_lines()`.
+        let is_list_all = args.is_empty() || (args.len() == 1 && args[0] == "-p");
+        let is_all_existing_queries = !is_list_all
+            && args.iter().all(|arg| {
+                (!arg.starts_with('-') || arg == "-")
+                    && !arg.contains('=')
+                    && self.shell_state.aliases.contains_key(arg.as_str())
+            });
+        if is_list_all || is_all_existing_queries {
+            let no_redirects = cmd.redirects.is_empty()
+                && cmd.redirect_in.is_none()
+                && cmd.redirect_out.is_none()
+                && cmd.append.is_none()
+                && cmd.redirect_err.is_none()
+                && cmd.redirect_err_append.is_none()
+                && cmd.heredoc.is_none()
+                && cmd.heredoc_body.is_none()
+                && cmd.here_string.is_none()
+                && cmd.here_string_carrier.is_none()
+                && cmd.heredoc_redirects.is_empty();
+            #[cfg(any(test, debug_assertions))]
+            let write_fault_armed = crate::fault_injection::write_fault_armed();
+            #[cfg(not(any(test, debug_assertions)))]
+            let write_fault_armed = false;
+            let direct_default_stdout = !write_fault_armed
+                && no_redirects
+                && match self.fd_table.entries.get(&1) {
+                    None => true,
+                    Some(entry) => {
+                        !entry.closed
+                            && matches!(
+                                entry.write.as_ref(),
+                                Some(
+                                    crate::executor::fd_table::FdWriteEndpoint::Stdout
+                                        | crate::executor::fd_table::FdWriteEndpoint::File(_)
+                                )
+                            )
+                    }
+                };
+            let fast_path = if direct_default_stdout {
+                None
+            } else {
+                self.classify_buffered_stdout_fast_path(cmd)
+            };
+            if matches!(
+                fast_path,
+                Some(super::trap_stack_builtins::BufferedStdoutFastPath::DevNull)
+            ) {
+                self.last_builtin_write_failed.set(false);
+                return Ok(0);
+            }
+            let pflag = args.len() == 1 && args[0] == "-p";
+            let include_prefix = pflag || !self.posix_mode_enabled();
+            let mut stdout = Vec::with_capacity(64);
+            if is_list_all {
+                crate::builtins::alias::print_aliases(
+                    &self.shell_state.aliases,
+                    &mut stdout,
+                    include_prefix,
+                )?;
+            } else {
+                for arg in args {
+                    if let Some(alias) = self.shell_state.aliases.get(arg.as_str()) {
+                        crate::builtins::alias::print_alias(
+                            arg,
+                            alias,
+                            &mut stdout,
+                            include_prefix,
+                        )?;
+                    }
+                }
+            }
+            if direct_default_stdout {
+                if stdout.is_empty() {
+                    self.last_builtin_write_failed.set(false);
+                    return Ok(0);
+                }
+                match self.write_default_stdout(&stdout) {
+                    Ok(()) => {
+                        self.last_builtin_write_failed.set(false);
+                        return Ok(0);
+                    }
+                    Err(ExecuteError::BrokenPipe) => return Err(ExecuteError::BrokenPipe),
+                    Err(_) => {}
+                }
+            } else if let Some(super::trap_stack_builtins::BufferedStdoutFastPath::DupFile(
+                file_fd,
+            )) = fast_path
+            {
+                if stdout.is_empty() || crate::fd::write_all(file_fd.handle, &stdout).is_ok() {
+                    self.last_builtin_write_failed.set(false);
+                    return Ok(0);
+                }
+            }
+            self.write_buffered_builtin_output(cmd, &stdout, &[])?;
+            if self.take_builtin_write_failed() {
+                return Ok(1);
+            }
+            return Ok(0);
+        }
         // rubash#4677: preserve operand-order interleaving between `not found`
         // diagnostics on stderr and alias definitions on stdout when merged
         // (`2>&1`), matching GNU builtins/alias.def (cf. rubash#3408).
