@@ -55,6 +55,31 @@ fn text(bytes: &[u8]) -> String {
 }
 
 #[test]
+fn literal_fd_operations_preserve_order_and_expand_word_operands_once() {
+    let dir = scratch_dir("literal-fd");
+    let out = run_in(
+        &dir,
+        r#"exec 7>&1
+           printf 'swap\n' 3>&1 1>&2 2>&3 3>&-
+           exec 8>&7-
+           printf 'moved\n' >&8
+           exec 8>&-
+           n=0
+           printf 'expanded\n' >&$((++n))
+           printf 'n=%d\n' "$n"
+           fd=2
+           printf 'variable\n' >&"$fd"
+           exec 6<<<'input'
+           read -r line 0<&6
+           exec 6<&-
+           printf '%s\n' "$line""#,
+    );
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(out.stdout, b"moved\nexpanded\nn=1\ninput\n");
+    assert_eq!(out.stderr, b"swap\nvariable\n");
+}
+
+#[test]
 fn literal_stdout_keeps_open_order_and_expansion_effects() {
     let dir = scratch_dir("literal-stdout");
     let out = run_in(
