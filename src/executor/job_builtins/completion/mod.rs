@@ -351,6 +351,7 @@ impl Executor {
         // compgen (GNU gen_wordlist_matches jumps out of the generation);
         // recorded here and honored just before the execute call.
         let mut wordlist_error: Option<String> = None;
+        let mut assignment = None;
         // rubash#1798: the fd table saved while the compgen command's
         // own stdio redirects are bound as the resolution frame (see
         // the will_run branch below); restored after the final output.
@@ -479,6 +480,7 @@ impl Executor {
                             Err(error) => wordlist_error = Some(error),
                         }
                     }
+                    assignment = parsed.varname.map(|name| (name, Vec::new()));
                     dynamic = Some(resolved);
                 }
             }
@@ -498,7 +500,7 @@ impl Executor {
             // rubash#1569: compgen -e/-v/-A candidates adjudicate
             // names bound by this command's own tempenv frame.
             let underlay = self.tempenv_listing_underlay();
-            crate::builtins::complete::execute_compgen_with_dynamic(
+            crate::builtins::complete::execute_compgen(
                 &cmd.words[1..],
                 &self.shell_state.env_vars,
                 &self.shell_state.aliases,
@@ -507,7 +509,14 @@ impl Executor {
                 &diagnostic_prefix,
                 dynamic,
                 &underlay,
-                &mut stdout,
+                |value| {
+                    if let Some((_, values)) = &mut assignment {
+                        values.push(value);
+                        Ok(())
+                    } else {
+                        writeln!(stdout, "{value}")
+                    }
+                },
                 &mut stderr,
             )
         } else {
@@ -533,22 +542,9 @@ impl Executor {
                 return Err(error.into());
             }
         };
-        if matches!(
-            builtin,
-            crate::builtins::complete::CompletionBuiltin::Compgen
-        ) {
-            // compgen -V varname (complete.def:761-770): store the matches in
-            // the indexed array VARNAME instead of printing them; the builtin
-            // still fails (1) when nothing matched.
-            if let Some(varname) = crate::builtins::complete::compgen_varname(&cmd.words[1..]) {
-                if status == 0 {
-                    let values = String::from_utf8_lossy(&stdout)
-                        .lines()
-                        .map(str::to_string)
-                        .collect();
-                    store_indexed_array_state(&mut self.shell_state, &varname, values);
-                }
-                stdout.clear();
+        if let Some((varname, values)) = assignment {
+            if status == 0 {
+                store_indexed_array_state(&mut self.shell_state, &varname, values);
             }
         }
         if let Some(saved) = framed_fd_table.take() {

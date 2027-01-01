@@ -156,11 +156,40 @@ pub fn prompt_display_width(line: &str) -> usize {
     width
 }
 
+/// Readline display.c:808 rl_redisplay (single-row branch, 1172-1187)
+/// and complete.c:859 fnprint. Keep the original bytes in the edit
+/// buffer. Only the terminal sees ^J, ^? and the other caret pairs.
+/// Tabs in the edit line retain their terminal tab-stop behavior.
+pub(crate) fn display_text(text: &str, listing: bool) -> std::borrow::Cow<'_, str> {
+    let caret = |c: char| c.is_ascii_control() && (listing || c != '\t');
+    if !text.chars().any(caret) {
+        return text.into();
+    }
+    let mut out = String::with_capacity(text.len() + 4);
+    for c in text.chars() {
+        if caret(c) {
+            out.push('^');
+            out.push(if c == '\x7f' {
+                '?'
+            } else {
+                (c as u8 | 0x40) as char
+            });
+        } else {
+            out.push(c);
+        }
+    }
+    out.into()
+}
+
+fn edit_width(text: &str) -> usize {
+    display_text(text, false).chars().map(char_width).sum()
+}
+
 /// GNU Readline display.c:3015 _rl_move_cursor_relative backs up by
 /// display columns, not bytes, after printing past the edit point.
 #[cfg(unix)]
 pub(crate) fn back_over(text: &str) -> String {
-    "\x08".repeat(text.chars().map(char_width).sum())
+    "\x08".repeat(edit_width(text))
 }
 
 /// The per-keystroke repaint (readline.c rl_redisplay, reduced): CR to the
@@ -168,15 +197,11 @@ pub(crate) fn back_over(text: &str) -> String {
 /// the cursor at the edit point. The caller prints the full prompt once per
 /// read; this only refreshes the shared last line.
 pub fn redraw_line(prompt_tail: &str, buffer: &str, cursor: usize) -> String {
-    let col = prompt_display_width(prompt_tail)
-        + buffer[..cursor.min(buffer.len())]
-            .chars()
-            .map(char_width)
-            .sum::<usize>();
+    let col = prompt_display_width(prompt_tail) + edit_width(&buffer[..cursor.min(buffer.len())]);
     let mut out = String::with_capacity(prompt_tail.len() + buffer.len() + 24);
     out.push('\r');
     out.push_str(prompt_tail);
-    out.push_str(buffer);
+    out.push_str(&display_text(buffer, false));
     out.push_str("\x1b[K");
     out.push('\r');
     if col > 0 {

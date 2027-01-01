@@ -8,7 +8,7 @@ use crate::executor::path::{
 };
 
 use super::{
-    completion_filter_excludes, shell_builtin_names, CompletionBuiltin, ParsedCompletionOptions,
+    completion_filter_excludes, shell_builtin_names, ParsedCompletionOptions,
     ReadlineCompletionSettings,
 };
 
@@ -18,7 +18,6 @@ pub(super) use shell_and_command::{
     alias_completion_candidates, array_variable_completion_candidates,
     command_completion_candidates, exported_variable_completion_candidates,
     function_completion_candidates, job_completion_candidates, variable_completion_candidates,
-    write_compgen_matches,
 };
 
 /// bashline.c:2236-2275 command_word_completion_function uses the sorted
@@ -91,42 +90,6 @@ pub(super) fn completion_filter_matches_out(
         return false;
     };
     completion_filter_excludes(filter_pattern, candidate, extglob)
-}
-
-/// The -V varname of a compgen invocation, derived with the same option scan
-/// as parse_completion_options (the identifier itself is validated there).
-pub(crate) fn compgen_varname(args: &[String]) -> Option<String> {
-    let mut index = 0;
-    while let Some(arg) = args.get(index) {
-        if arg == "--" {
-            return None;
-        }
-        if !arg.starts_with('-') || arg == "-" {
-            return None;
-        }
-        let mut chars = arg[1..].chars().peekable();
-        while let Some(option) = chars.next() {
-            if CompletionBuiltin::Compgen.flag_options().contains(option) {
-                continue;
-            }
-            if CompletionBuiltin::Compgen.arg_options().contains(option) {
-                let inline = chars.peek().is_some();
-                let value = if inline {
-                    chars.collect::<String>()
-                } else {
-                    index += 1;
-                    args.get(index)?.clone()
-                };
-                if option == 'V' {
-                    return Some(value);
-                }
-                break;
-            }
-            return None;
-        }
-        index += 1;
-    }
-    None
 }
 
 #[derive(Clone, Copy)]

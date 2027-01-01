@@ -4599,7 +4599,9 @@ pub fn run_interactive_stdin(executor: &mut Executor) -> i32 {
                                     frame.push_str(&display);
                                     frame.push_str(eol);
                                     frame.push_str(&prompt_tail);
-                                    frame.push_str(&st.buffer);
+                                    frame.push_str(&crate::console_readline::display_text(
+                                        &st.buffer, false,
+                                    ));
                                     frame.push_str(&crate::console_readline::back_over(
                                         &st.buffer[st.cursor..],
                                     ));
@@ -5941,26 +5943,6 @@ fn insert_quoted_completion(
     true
 }
 
-/// The display form of one match (display.c's fnprint): control
-/// characters print in caret notation (^G, ^J, ^?) instead of
-/// reaching the terminal raw, where they would ring bells, move
-/// the cursor, or inject line breaks into the repainted prompt.
-fn completion_display_form(text: &str) -> String {
-    if !text.chars().any(char::is_control) {
-        return text.to_string();
-    }
-    let mut out = String::with_capacity(text.len() + 4);
-    for c in text.chars() {
-        if c.is_control() {
-            out.push('^');
-            out.push(char::from_u32((c as u32) ^ 0x40).unwrap_or('?'));
-        } else {
-            out.push(c);
-        }
-    }
-    out
-}
-
 /// The line terminator the match-list display is joined and wrapped
 /// with: the bytes GNU readline puts on the wire. Every listed line
 /// ends in `rl_crlf()` (lib/readline/complete.c:1594
@@ -6042,7 +6024,7 @@ fn format_completion_display(
             if is_dir && !rendered.ends_with('/') {
                 rendered.push('/');
             }
-            completion_display_form(&rendered)
+            crate::console_readline::display_text(&rendered, true).into_owned()
         })
         .collect();
     let width = match display_width {
@@ -6834,7 +6816,8 @@ fn tty_redraw(
                 && st.buffer[..pc] == prev_buffer[..pc]
                 && st.buffer[st.cursor..] == prev_buffer[pc..];
             if append_at_point {
-                let mut frame = st.buffer[pc..].to_string();
+                let mut frame =
+                    crate::console_readline::display_text(&st.buffer[pc..], false).into_owned();
                 frame.push_str(&crate::console_readline::back_over(&st.buffer[st.cursor..]));
                 frame
             } else {

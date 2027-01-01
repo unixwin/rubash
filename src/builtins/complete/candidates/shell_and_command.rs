@@ -1,6 +1,5 @@
 use std::collections::{BTreeSet, HashMap};
 use std::hash::BuildHasher;
-use std::io::{self, Write};
 use std::sync::{Mutex, OnceLock};
 
 use crate::api::capabilities::{Candidate, CandidateKind};
@@ -13,7 +12,6 @@ use crate::executor::types::{ARRAY_VARS, ASSOC_VARS, DECLARED_UNSET_VARS, EXPORT
 
 use super::super::{
     compgen_command_builtin_names, shell_keyword_names, valid_identifier, JobCandidate,
-    ParsedCompletionOptions, EXECUTION_FAILURE, EXECUTION_SUCCESS,
 };
 
 pub(in crate::builtins::complete) fn variable_completion_candidates(
@@ -312,36 +310,4 @@ fn path_command_completion_candidates<S: BuildHasher>(
         cache.candidates = candidates.clone();
     }
     candidates
-}
-
-pub(in crate::builtins::complete) fn write_compgen_matches<'a, I, E>(
-    candidates: I,
-    parsed: &ParsedCompletionOptions,
-    stdout: &mut E,
-) -> io::Result<i32>
-where
-    I: IntoIterator<Item = &'a str>,
-    E: Write,
-{
-    // Selection (word prefix, -X filter, dirnames/plusdirs) already ran in
-    // execute_compgen following gen_compspec_completions' order; this is the
-    // print stage: strlist_prefix_suffix wrapping plus one line per match.
-    let mut kept = 0usize;
-    for candidate in candidates {
-        kept += 1;
-        writeln!(
-            stdout,
-            "{}{}{}",
-            parsed.prefix.as_deref().unwrap_or_default(),
-            candidate,
-            parsed.suffix.as_deref().unwrap_or_default()
-        )?;
-    }
-    // compgen_builtin: rval is EXECUTION_SUCCESS only when the final list is
-    // non-empty (complete.def:762-777).
-    Ok(if kept > 0 {
-        EXECUTION_SUCCESS
-    } else {
-        EXECUTION_FAILURE
-    })
 }
