@@ -129,7 +129,7 @@ pub fn tilde_prefix_split<'a, S: BuildHasher>(
 /// take CTLESC (the glob layer's carrier).
 pub fn protect_tilde_prefix(value: &str, ifs: &str) -> String {
     let protected = crate::executor::markers::protect_ifs_chars(value, ifs);
-    if !protected.contains(['*', '?', '[']) {
+    if !protected.contains(['*', '?', '[', '\\']) {
         return protected;
     }
     let mut output = String::with_capacity(protected.len() + 4);
@@ -143,7 +143,7 @@ pub fn protect_tilde_prefix(value: &str, ifs: &str) -> String {
         // A glue-preceded char is already spoken for: the splitter
         // consumes the glue on this char, and a CTLESC behind it
         // would reach the field as data.
-        if matches!(ch, '*' | '?' | '[') && !prev_glued {
+        if matches!(ch, '*' | '?' | '[' | '\\') && !prev_glued {
             output.push(crate::executor::markers::CTLESC);
         }
         prev_glued = false;

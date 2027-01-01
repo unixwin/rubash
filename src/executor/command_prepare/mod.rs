@@ -4254,6 +4254,23 @@ impl Executor {
                 marked_word = marked;
                 &marked_word
             }
+        } else if !word.starts_with(STORAGE_WORD_PREFIX)
+            && !word.starts_with(crate::executor::markers::QUOTED_WORD_PREFIX)
+            && raw.is_some_and(|raw| {
+                raw_has_ifs_quote_bytes(raw)
+                    && !raw_word_suppresses_pathname_expansion(
+                        Some(raw),
+                        cmd.word_metadata.get(index),
+                    )
+            })
+        {
+            // rubash#5586: a word with only quoted expansions and an unquoted
+            // glob (e.g. `"$dir/"*.cs`) skips IFS splitting, so it still needs
+            // QUOTED_EXPANSION_SITE marks for protect_glob_chars_in_span to
+            // CTLESC-protect glob/backslash chars from the quoted expansion.
+            let raw = raw.expect("checked above");
+            marked_word = mark_quoted_ifs_from_raw(raw, word, "", self.posix_mode_enabled());
+            &marked_word
         } else {
             word
         };

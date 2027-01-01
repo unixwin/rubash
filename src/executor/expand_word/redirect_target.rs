@@ -454,9 +454,39 @@ impl Executor {
                 ),
             }
         } else if !redirect.target_metadata.raw.is_empty() {
-            with_pending_diagnostic_raw(&redirect.target_metadata.raw, false, || {
-                self.expand_word(&redirect.target)
-            })
+            let needs_glob_site_marks = !redirect.target.starts_with(STORAGE_WORD_PREFIX)
+                && !redirect
+                    .target
+                    .starts_with(crate::executor::markers::QUOTED_WORD_PREFIX)
+                && raw.contains(['\'', '"', '\\'])
+                && !super::command_prepare::raw_word_suppresses_pathname_expansion(
+                    Some(raw),
+                    Some(&redirect.target_metadata),
+                );
+            let marked;
+            let expand_input = if needs_glob_site_marks {
+                marked = super::command_prepare::mark_quoted_ifs_from_raw(
+                    raw,
+                    &redirect.target,
+                    "",
+                    self.posix_mode_enabled(),
+                );
+                marked.as_str()
+            } else {
+                redirect.target.as_str()
+            };
+            let expanded =
+                with_pending_diagnostic_raw(&redirect.target_metadata.raw, false, || {
+                    self.expand_word(expand_input)
+                });
+            if needs_glob_site_marks {
+                crate::executor::markers::restore_bare_sentinels(
+                    &expanded,
+                    &[(crate::executor::markers::QUOTED_NULL_MARKER, "")],
+                )
+            } else {
+                expanded
+            }
         } else {
             self.expand_word(&redirect.target)
         };
