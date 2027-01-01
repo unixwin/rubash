@@ -103,14 +103,34 @@ fn search_denied_error() -> io::Error {
 /// adjudicates. The check is a no-op on Windows (no unix
 /// permission-bit semantics there).
 pub(crate) fn probe_directory_for_chdir(path: &Path) -> io::Result<PathBuf> {
-    let resolved = canonicalize_native(path)?;
-    if !resolved.is_dir() {
-        return Err(not_a_directory_error());
+    probe_directory_verdict(path, canonicalize_native(path))
+}
+
+/// The probe's adjudication, split from the canonicalize call so a
+/// test can force canonicalize's verdict (rubash#5637).
+fn probe_directory_verdict(
+    path: &Path,
+    canon: io::Result<PathBuf>,
+) -> io::Result<PathBuf> {
+    match canon {
+        Ok(resolved) => {
+            if !resolved.is_dir() {
+                return Err(not_a_directory_error());
+            }
+            if !directory_has_search_permission(&resolved) {
+                return Err(search_denied_error());
+            }
+            Ok(resolved)
+        }
+        Err(error) => probe_directory_verbatim(path, error),
     }
-    if !directory_has_search_permission(&resolved) {
-        return Err(search_denied_error());
-    }
-    Ok(resolved)
+}
+
+/// rubash#5637: the adjudication for a target whose canonicalize
+/// failed. For now realpath's error stands as the verdict — the
+/// defect the pins below are written against.
+fn probe_directory_verbatim(_path: &Path, error: io::Error) -> io::Result<PathBuf> {
+    Err(error)
 }
 
 /// The canonical PWD display form: always the POSIX `/<drive>/…` spelling
@@ -263,5 +283,133 @@ fn invocation_path_is_absolute(name: &str) -> bool {
             || (bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':')
     } else {
         bytes.first() == Some(&b'/')
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A scratch directory under the system temp dir, removed on drop.
+    struct ScratchDir(PathBuf);
+
+    impl ScratchDir {
+        fn new(tag: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!(
+                "rubash-probe-verdict-{tag}-{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_nanos())
+                    .unwrap_or(0)
+            ));
+            std::fs::create_dir_all(&dir).expect("scratch dir");
+            ScratchDir(dir)
+        }
+    }
+
+    impl Drop for ScratchDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// realpath's verdict on the iSH fakefs (rubash#5637): ENOENT
+    /// for a directory that exists. Forced here, since a conforming
+    /// filesystem never disagrees with its own traversal this way.
+    #[cfg(unix)]
+    fn forced_canon_failure() -> io::Result<PathBuf> {
+        Err(io::Error::from_raw_os_error(libc::ENOENT))
+    }
+
+    /// rubash#5637 fail-first pin: canonicalize reports ENOENT for
+    /// a directory that exists and can be entered. The verdict must
+    /// come from the traversal, not from realpath: the move succeeds
+    /// and yields the target's textual absolute spelling.
+    #[cfg(unix)]
+    #[test]
+    fn canon_failure_enters_existing_directory() {
+        let scratch = ScratchDir::new("enter");
+        let target = scratch.0.join("sub");
+        std::fs::create_dir(&target).expect("target dir");
+        let got = probe_directory_verdict(&target, forced_canon_failure())
+            .expect("cd into an existing directory must survive a realpath failure");
+        assert_eq!(got, target);
+    }
+
+    /// rubash#5637 + rubash#3788: the fallback must not reopen the
+    /// false-success hole — a directory without the search bit is
+    /// refused with EACCES even when canonicalize failed first.
+    #[cfg(unix)]
+    #[test]
+    fn canon_failure_still_refuses_unsearchable_directory() {
+        use std::os::unix::fs::PermissionsExt;
+        let scratch = ScratchDir::new("noexec");
+        let target = scratch.0.join("locked");
+        std::fs::create_dir(&target).expect("target dir");
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o000))
+            .expect("chmod 000");
+        if directory_has_search_permission(&target) {
+            // Root (or an ACL) bypasses the bits: the kernel would
+            // let the chdir through, so EACCES is not the verdict
+            // to pin here.
+            std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755))
+                .expect("chmod restore");
+            return;
+        }
+        let error = probe_directory_verdict(&target, forced_canon_failure())
+            .expect_err("an unsearchable directory must be refused");
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755))
+            .expect("chmod restore");
+        assert_eq!(error.raw_os_error(), Some(libc::EACCES));
+    }
+
+    /// rubash#5637: a target that does not exist still fails, with
+    /// the traversal's ENOENT — the fallback is not a success arm.
+    #[cfg(unix)]
+    #[test]
+    fn canon_failure_missing_directory_still_fails() {
+        let scratch = ScratchDir::new("missing");
+        let target = scratch.0.join("gone");
+        let error = probe_directory_verdict(&target, forced_canon_failure())
+            .expect_err("a missing directory must fail");
+        assert_eq!(error.raw_os_error(), Some(libc::ENOENT));
+    }
+
+    /// rubash#5637: a regular file is ENOTDIR to chdir; the
+    /// fallback reports the traversal's verdict, not realpath's.
+    #[cfg(unix)]
+    #[test]
+    fn canon_failure_file_target_is_enotdir() {
+        let scratch = ScratchDir::new("file");
+        let target = scratch.0.join("plain");
+        std::fs::write(&target, b"x").expect("file");
+        let error = probe_directory_verdict(&target, forced_canon_failure())
+            .expect_err("a file target must fail");
+        assert_eq!(error.raw_os_error(), Some(libc::ENOTDIR));
+    }
+
+    /// rubash#5637: a `..`-bearing spelling that reaches the
+    /// fallback is stored in its folded textual form — the session
+    /// cwd field never carries raw dot components out of the probe.
+    #[cfg(unix)]
+    #[test]
+    fn canon_failure_folds_dotdot_spelling() {
+        let scratch = ScratchDir::new("fold");
+        let sub = scratch.0.join("sub");
+        std::fs::create_dir(&sub).expect("sub dir");
+        let spelling = sub.join("..").join("sub");
+        let got = probe_directory_verdict(&spelling, forced_canon_failure())
+            .expect("the folded spelling names the same directory");
+        assert_eq!(got, sub);
+    }
+
+    /// The canonicalize-success arm is unchanged (rubash#3788's
+    /// probe): a real directory probes to its canonical form.
+    #[test]
+    fn canon_success_still_probes() {
+        let scratch = ScratchDir::new("main");
+        let got = probe_directory_for_chdir(&scratch.0).expect("probe a real directory");
+        assert_eq!(got, canonicalize_native(&scratch.0).expect("canonicalize"));
     }
 }
