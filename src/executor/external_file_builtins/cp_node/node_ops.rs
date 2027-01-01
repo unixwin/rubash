@@ -386,7 +386,6 @@ impl CpNode {
         }
     }
 
-    #[cfg(unix)]
     pub(in crate::executor) fn open_read(&self) -> io::Result<File> {
         match &self.root {
             CpRoot::Plain(_) => File::open(self.eff_path()),

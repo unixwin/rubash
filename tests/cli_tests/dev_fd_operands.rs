@@ -101,6 +101,53 @@ fn temp_seed(content: &str) -> String {
 }
 
 #[test]
+fn cp_between_process_substitutions() {
+    let output = run("cp <(echo x) >(cat)");
+    assert_eq!(output.stderr, b"");
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(output.stdout, b"x\n");
+}
+
+#[test]
+fn cp_file_to_process_substitution() {
+    let source = temp_seed("x\n");
+    let output = run(&format!("cp '{source}' >(cat)"));
+    std::fs::remove_file(source).unwrap();
+    assert_eq!(output.stderr, b"");
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(output.stdout, b"x\n");
+}
+
+#[test]
+fn cp_process_substitution_preserves_bytes_and_copy_status() {
+    let output = run(r"cp <(printf 'a\000\377b') >(cat; echo eof; exit 7)");
+    assert_eq!(output.stderr, b"");
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(output.stdout, b"a\x00\xffbeof\n");
+}
+
+#[test]
+fn cp_process_substitution_keeps_other_writers() {
+    let output = run(
+        "exec 8> >(cat; echo eof); echo a >&8; cp <(echo x) /dev/fd/8; echo y >&8; exec 8>&-; wait",
+    );
+    assert_eq!(output.stderr, b"");
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(output.stdout, b"a\nx\ny\neof\n");
+}
+
+#[test]
+fn cp_failed_source_still_closes_process_substitution() {
+    let output = run("cp /dev/fd/8 >(cat; echo eof) 8<&-");
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.stdout, b"eof\n");
+    assert_eq!(
+        output.stderr,
+        b"cp: cannot stat '/dev/fd/8': No such file or directory\n"
+    );
+}
+
+#[test]
 fn dev_stdin_operand_obeys_command_input_redirect() {
     // redir.c do_redirections binds the command's own `<file` before the
     // operand opens /dev/stdin — GNU reads the file, not the pipeline.

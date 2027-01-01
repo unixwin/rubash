@@ -286,6 +286,7 @@ impl Executor {
 
         // With -t DIR every operand is a source copied into DIR, so the
         // directory becomes the trailing destination operand.
+        let directory_required = target_dir.is_some() || operands.len() > 2;
         let effective: Vec<String> = match target_dir {
             Some(dir) if !operands.is_empty() => {
                 let mut all = operands.clone();
@@ -329,6 +330,18 @@ impl Executor {
         }
 
         let destination_word = &effective[effective.len() - 1];
+        // GNU subst.c:6362 process_substitute hands cp the write end of
+        // a pipe. The displayed /dev/fd/N need not exist in this process.
+        // Append through the binding so earlier writes survive, and leave
+        // consumer startup and EOF to the existing procsub cleanup.
+        let procsub = matches!(
+            crate::executor::dev_fd_operands::dev_operand_fd(destination_word)
+                .and_then(|fd| self.fd_table.write_endpoint(fd)),
+            Some(FdWriteEndpoint::ProcessSubstitution { .. })
+        );
+        if procsub && (directory_required || recursive || remove_dest || update_only) {
+            return Ok(false);
+        }
         let destination_native =
             shell_path_to_windows(destination_word, &self.shell_state.env_vars);
         let destination_joined = self.session_path(destination_native.clone());
@@ -378,6 +391,9 @@ impl Executor {
             // creates or truncates the target as an empty file (basename
             // "null" when the destination is a directory).
             if crate::executor::path::is_shell_null_device(source_word) {
+                if procsub {
+                    continue;
+                }
                 let name = source_word
                     .replace('\\', "/")
                     .rsplit('/')
@@ -481,7 +497,7 @@ impl Executor {
                 if let Some(fd) = crate::executor::dev_fd_operands::dev_operand_fd(&source_word) {
                     match self.dev_fd_operand_bytes(fd) {
                         Some(bytes) => {
-                            let (target, target_display) = if destination.is_dir() {
+                            let (target, target_display) = if !procsub && destination.is_dir() {
                                 let leaf = source_word
                                     .replace('\\', "/")
                                     .rsplit('/')
@@ -495,7 +511,13 @@ impl Executor {
                             } else {
                                 (destination.clone(), destination_word.clone())
                             };
-                            match target.write_bytes(&bytes) {
+                            let result = if procsub {
+                                self.open_output_fd_append(destination_word)
+                                    .and_then(|sink| sink.write_all(&bytes))
+                            } else {
+                                target.write_bytes(&bytes)
+                            };
+                            match result {
                                 Ok(()) => {
                                     if verbose {
                                         let _ = writeln!(
@@ -528,7 +550,7 @@ impl Executor {
                     }
                     continue;
                 }
-                let (target, target_display) = if destination.is_dir() {
+                let (target, target_display) = if !procsub && destination.is_dir() {
                     let Some(name) = source.file_name() else {
                         let _ = writeln!(
                             stderr,
@@ -574,7 +596,7 @@ impl Executor {
                     status = 1;
                     continue;
                 }
-                if target.exists() {
+                if procsub || target.exists() {
                     if no_clobber {
                         continue;
                     }
@@ -600,24 +622,45 @@ impl Executor {
                 // file` / `cannot create directory` naming THAT node —
                 // and a failed tree child does not stop its siblings
                 // (rubash#3635). The Err is already reported.
-                let result = if source.is_dir() {
+                let result = if procsub {
+                    let mut input = match source.open_read() {
+                        Ok(input) => input,
+                        Err(error) => {
+                            status = 1;
+                            let _ = writeln!(
+                                stderr,
+                                "cp: cannot open '{}' for reading: {}",
+                                source_word,
+                                crate::posix_errors::message(&error)
+                            );
+                            continue;
+                        }
+                    };
+                    self.open_output_fd_append(destination_word)
+                        .and_then(|mut sink| io::copy(&mut input, &mut sink).map(|_| ()))
+                        .inspect_err(|error| {
+                            let _ = writeln!(
+                                stderr,
+                                "cp: cannot create regular file '{}': {}",
+                                destination_word,
+                                crate::posix_errors::message(error)
+                            );
+                        })
+                } else if source.is_dir() {
                     cp_copy_tree(&source, &target, 0, preserve, &mut link_map, &mut stderr)
                 } else {
                     cp_copy_file(&source, &target, preserve, &mut link_map, &mut stderr)
                 };
                 match result {
                     Ok(_) => {
-                        if preserve.mode || preserve.times {
-                            // Tree copies apply preservation per node
-                            // inside cp_copy_tree; a plain file copy is
-                            // stamped here (niubash#533).
-                            if !source.is_dir() {
+                        // Tree copies apply preservation per node inside
+                        // cp_copy_tree. A stream has no metadata to stamp.
+                        if !procsub && !source.is_dir() {
+                            if preserve.mode || preserve.times {
                                 cp_apply_preserved(&source, &target, preserve.mode, preserve.times);
+                            } else {
+                                cp_set_modified_now(&target);
                             }
-                        } else if !source.is_dir() {
-                            cp_set_modified_now(&target);
-                        }
-                        if !source.is_dir() {
                             cp_apply_preserved_attributes(&source, &target, preserve);
                         }
                         if verbose {
