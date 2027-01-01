@@ -124,6 +124,9 @@ impl Executor {
         &self,
         word: &str,
     ) -> (Option<String>, Vec<String>) {
+        if self.fast_word_is_bound_under_nounset(word) {
+            return (None, Vec::new());
+        }
         let chars: Vec<char> = word.chars().collect();
         let mut comsubs = Vec::new();
         let mut index = 0usize;
