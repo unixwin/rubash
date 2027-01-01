@@ -124,7 +124,12 @@ impl Executor {
                         self.shell_state.env_vars.remove(name);
                         self.shell_state.variables.remove(name);
                         crate::executor::local_helpers::unset_session_env(name);
-                        if attrs != VarAttrs::default() {
+                        if attrs != VarAttrs::default()
+                            || self
+                                .shell_state
+                                .env_vars
+                                .is_marked(crate::executor::types::ASSOC_128_VARS, name)
+                        {
                             self.shell_state.env_vars.remove_unset_marks(name);
                         }
                     }
