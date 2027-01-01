@@ -127,7 +127,7 @@ src/executor/compound_exec/case.rs | L1 | \\u\{0*E317\} | test data: expected va
 src/executor/compound_exec/case.rs | L2 | \\u\{0*11\} | test data: expected values / probe inputs spelled with marker literals in test code
 src/executor/compound_exec/case.rs | L2 | \\u\{0*17\} | test data: expected values / probe inputs spelled with marker literals in test code
 src/executor/compound_exec/case.rs | L2 | \\u\{0*18\} | test data: expected values / probe inputs spelled with marker literals in test code
-src/executor/conditional.rs | L2 | \\u\{0*14\} | test data: expected values / probe inputs spelled with marker literals in test code
+src/executor/conditional/tests.rs | L2 | \\u\{0*14\} | test data: expected values / probe inputs spelled with marker literals in test code
 src/executor/conditional.rs | L3 | replace:DATA_BACKSLASH | owner restore chain: input is engine-encoded word/storage text where a bare carrier is always protocol (user data arrives E400-paired or raw-byte-paired), so the bare strip cannot fold data
 src/executor/conditional/pattern.rs | L1 | \\u\{0*E000\} | test data: expected values / probe inputs spelled with marker literals in test code
 src/executor/conditional/pattern.rs | L1 | \\u\{0*E012\} | test data: expected values / probe inputs spelled with marker literals in test code
