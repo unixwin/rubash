@@ -130,7 +130,40 @@ fn planned_files(cmd: &CommandNode) -> Option<PlannedFiles> {
         }
         _ => return None,
     };
-    Some(PlannedFiles { fd, dup_stderr })
+    Some(PlannedFiles::Direct { fd, dup_stderr })
+}
+
+/// GNU execute_cmd.c:4617 expands argv separately from the ordered opens
+/// at :5606. For literal output lists we can reuse argv and the unmodified
+/// redirects. No word can require a process substitution or assignment
+/// merge (subst.c:11229 expand_word_internal). Check the mirrors too.
+fn literal_output_list(cmd: &CommandNode) -> bool {
+    cmd.words
+        .iter()
+        .all(|word| assignment_helpers::is_expand_fast_literal_word(word))
+        && cmd
+            .redirects
+            .iter()
+            .chain(
+                [
+                    cmd.redirect_out.as_deref(),
+                    cmd.append.as_deref(),
+                    cmd.redirect_err.as_deref(),
+                    cmd.redirect_err_append.as_deref(),
+                ]
+                .into_iter()
+                .flatten(),
+            )
+            .all(|r| {
+                r.is_output_side()
+                    && r.fd_var.is_none()
+                    && !support_names::is_injected_group_redirect(r)
+                    && r.target_metadata.process_substitutions.is_empty()
+                    && r.target_metadata.raw == r.target
+                    && assignment_helpers::is_expand_fast_literal_word(
+                        r.target.strip_prefix('&').unwrap_or(&r.target),
+                    )
+            })
 }
 
 /// The redirect fields of a node, set aside while its builtin runs.
@@ -177,20 +210,26 @@ impl Executor {
     }
 
     /// `None` unless the node is a literal command word plus arguments:
-    /// no redirect, prefix assignment, substitution record or connector.
+    /// no prefix assignment, substitution record or connector.
     fn simple_command_plan(cmd: &CommandNode, expanded: &CommandNode) -> Option<SimpleCommandPlan> {
         let word = cmd.words.first()?;
         let files = if cmd.redirects.is_empty() {
             None
         } else {
-            let files = planned_files(cmd)?;
-            let target = &cmd.redirects[0];
-            if !output_only_builtin(word)
-                || static_word_text(&target.target_metadata.raw).as_ref() != Some(&target.target)
-            {
+            if !output_only_builtin(word) {
                 return None;
             }
-            Some(files)
+            if let Some(files) = planned_files(cmd) {
+                let target = &cmd.redirects[0];
+                if static_word_text(&target.target_metadata.raw).as_ref() != Some(&target.target) {
+                    return None;
+                }
+                Some(files)
+            } else if literal_output_list(cmd) {
+                Some(PlannedFiles::Ordered)
+            } else {
+                return None;
+            }
         };
         // Everything below judges the command without its redirects.
         let stripped = files.map(|_| {
@@ -231,13 +270,16 @@ impl Executor {
                 .all(|(metadata, word)| static_word_text(&metadata.raw).as_ref() == Some(word));
         let prepared = same_in_every_state.then(|| {
             let mut prepared = expanded.clone();
-            take_redirects(&mut prepared);
+            if files != Some(PlannedFiles::Ordered) {
+                take_redirects(&mut prepared);
+            }
             Box::new(prepared)
         });
         Some(SimpleCommandPlan {
             builtin: short_path_builtin(word),
             expanded: prepared.filter(|prepared| {
-                Self::expansion_needs_no_general_step(prepared, short_path_builtin(word))
+                files == Some(PlannedFiles::Ordered)
+                    || Self::expansion_needs_no_general_step(prepared, short_path_builtin(word))
             }),
             files,
         })
@@ -274,6 +316,20 @@ impl Executor {
         // firing, and a redirect can be spliced into a node the same way.
         let unchanged = match plan.files {
             None => command_execute::hot_test_command_is_fast(cmd),
+            Some(PlannedFiles::Ordered) => {
+                cmd.redirects == expanded.redirects
+                    && cmd.redirect_out == expanded.redirect_out
+                    && cmd.append == expanded.append
+                    && cmd.redirect_err == expanded.redirect_err
+                    && cmd.redirect_err_append == expanded.redirect_err_append
+                    && cmd.redirect_in.is_none()
+                    && cmd.heredoc.is_none()
+                    && cmd.heredoc_body.is_none()
+                    && cmd.heredoc_delimiter.is_none()
+                    && cmd.heredoc_redirects.is_empty()
+                    && cmd.here_string.is_none()
+                    && cmd.here_string_carrier.is_none()
+            }
             Some(files) => planned_files(cmd) == Some(files),
         };
         if expanded.line != cmd.line || !unchanged {
@@ -346,7 +402,7 @@ impl Executor {
             let route = self.expanded_simple_command(cmd, expanded)?;
             return Some(self.execute_short_dispatch(expanded, route));
         };
-        if planned_files(expanded) != Some(files) {
+        if files == PlannedFiles::Ordered || planned_files(expanded) != Some(files) {
             return None;
         }
         // The verdicts below are about the command without its redirects.
@@ -360,9 +416,9 @@ impl Executor {
         result
     }
 
-    /// One open, lent to fd 1/2 around the builtin. `None`, with nothing
-    /// created or written, sends the command down the general path: that
-    /// path owns every diagnostic and every special target.
+    /// Ordered plans keep the normal redirect walk. Direct plans lend one
+    /// open to fd 1/2 around the builtin. Returning `None` leaves the
+    /// command untouched for the general path.
     pub(in crate::executor) fn execute_short_files(
         &mut self,
         cmd: &CommandNode,
@@ -373,11 +429,12 @@ impl Executor {
         if !matches!(route, ShortDispatch::Builtin) {
             return None;
         }
+        let PlannedFiles::Direct { fd, dup_stderr } = files else {
+            return Some(self.execute_short_dispatch(expanded, route));
+        };
         let endpoint = FdWriteEndpoint::File(self.open_planned_file(cmd.redirects.first()?)?);
-        let dup = files
-            .dup_stderr
-            .then(|| self.fd_table.lend_output(2, endpoint.clone()));
-        let lent = [Some(self.fd_table.lend_output(files.fd, endpoint)), dup];
+        let dup = dup_stderr.then(|| self.fd_table.lend_output(2, endpoint.clone()));
+        let lent = [Some(self.fd_table.lend_output(fd, endpoint)), dup];
         Some(self.run_short_dispatch(cmd, expanded, route, lent))
     }
 
@@ -442,11 +499,16 @@ impl Executor {
             .borrow_mut()
             .replace(word.clone());
         *self.shell_state.expansion_command_name.borrow_mut() = enclosing_name;
-        let function_result = match route {
+        let result = match route {
             ShortDispatch::Function => self.execute_function_command_invocation(cmd),
+            // Only Ordered plans retain redirects. Recheck every fd, open
+            // and error on every run (GNU redir.c:237 do_redirections).
+            ShortDispatch::Builtin if !cmd.redirects.is_empty() => {
+                Some(self.execute_materialized_command(cmd, ProcessSubstitutionFiles::default()))
+            }
             ShortDispatch::Builtin => None,
         };
-        let dispatch_result = match function_result {
+        let dispatch_result = match result {
             Some(result) => result,
             None => self.dispatch_admitted_builtin(node, cmd, word, lent),
         };
@@ -659,6 +721,39 @@ mod tests {
                     .plan()
                     .is_some_and(|plan| plan.files.is_some());
             assert_eq!(planned, admitted, "{source}");
+        }
+    }
+
+    #[test]
+    fn ordered_output_plans_keep_the_redirects_and_recheck_the_node() {
+        for source in [
+            "echo a &>/dev/null",
+            "echo a 2>&1 >/dev/null",
+            "echo a >&- >/dev/null",
+            "echo a 3>&1 >/dev/null",
+        ] {
+            let mut ast = parsed(source);
+            let cmd = &mut ast.commands[0];
+            let mut executor = Executor::new();
+            for _ in 0..3 {
+                executor.execute_command(cmd).unwrap();
+            }
+            let (prepared, _) = executor.static_simple_command(cmd).expect(source);
+            assert_eq!(prepared.redirects, cmd.redirects, "{source}");
+            cmd.redirects[0].fd = Some(9);
+            assert!(executor.static_simple_command(cmd).is_none(), "{source}");
+        }
+        for source in [
+            "echo a &>$file",
+            "echo a 2>&$fd >/dev/null",
+            "echo a {fd}>out",
+            "echo a > >(cat)",
+            "echo a <in >out",
+        ] {
+            assert!(
+                !literal_output_list(&parsed(source).commands[0]),
+                "{source}"
+            );
         }
     }
 

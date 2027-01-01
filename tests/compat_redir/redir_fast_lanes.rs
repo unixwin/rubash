@@ -55,6 +55,36 @@ fn text(bytes: &[u8]) -> String {
 }
 
 #[test]
+fn repeated_literal_redirects_observe_close_and_rebind() {
+    let dir = scratch_dir("ordered-rebind");
+    let out = run_in(
+        &dir,
+        r#"exec 8>first
+           for ((i=0;i<5;i++)); do
+               if ((i == 3)); then exec 8>&-; fi
+               if ((i == 4)); then exec 8>second; fi
+               echo hit 2>>errors >&8
+               echo status=$?
+           done
+           exec 8>&-"#,
+    );
+    assert!(out.status.success());
+    assert_eq!(
+        out.stdout,
+        b"status=0\nstatus=0\nstatus=0\nstatus=1\nstatus=0\n"
+    );
+    assert!(out.stderr.is_empty());
+    assert_eq!(
+        std::fs::read(dir.join("first")).unwrap(),
+        b"hit\nhit\nhit\n"
+    );
+    assert_eq!(std::fs::read(dir.join("second")).unwrap(), b"hit\n");
+    let errors = std::fs::read_to_string(dir.join("errors")).unwrap();
+    assert_eq!(errors.lines().count(), 1);
+    assert!(errors.ends_with("8: Bad file descriptor\n"), "{errors}");
+}
+
+#[test]
 fn literal_stdout_keeps_open_order_and_expansion_effects() {
     let dir = scratch_dir("literal-stdout");
     let out = run_in(

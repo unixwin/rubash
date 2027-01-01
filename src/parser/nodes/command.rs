@@ -23,17 +23,16 @@ pub(crate) struct SimpleCommandPlan {
     /// The expansion, when it is the same in every shell state. Boxed so a
     /// plan without one stays two words.
     pub(crate) expanded: Option<Box<CommandNode>>,
-    /// The node's redirect list, when the short path can realize it;
-    /// `expanded` then carries no redirect.
+    /// How to apply the redirects when reusing the expansion.
     pub(crate) files: Option<PlannedFiles>,
 }
 
-/// `>f`, `>>f`, `>|f` or `2>f` with a literal target, optionally followed
-/// by `2>&1` when the file is on fd 1.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct PlannedFiles {
-    pub(crate) fd: u32,
-    pub(crate) dup_stderr: bool,
+pub(crate) enum PlannedFiles {
+    /// Lend one file to the builtin. The prepared node has no redirects.
+    Direct { fd: u32, dup_stderr: bool },
+    /// Keep the list on the prepared node for the normal ordered walk.
+    Ordered,
 }
 
 impl CachedCommandText {
