@@ -13,30 +13,30 @@ use std::hash::BuildHasher;
 pub(super) struct EditState {
     pub(super) buffer: String,
     pub(super) cursor: usize,
-    history_index: Option<usize>,
-    saved_line: String,
-    isearch: Option<ISearchState>,
-    quoted_insert: bool,
+    pub(super) history_index: Option<usize>,
+    pub(super) saved_line: String,
+    pub(super) isearch: Option<ISearchState>,
+    pub(super) quoted_insert: bool,
     /// 0 = none, 1 = ESC seen, 2 = CSI (\x1b[) or SS3 (\x1bO) introducer
     /// seen — the next char carries the final byte of the sequence. A
     /// state machine rather than stream lookahead because the raw console
     /// path feeds one key event at a time.
-    esc_stage: u8,
+    pub(super) esc_stage: u8,
     /// rubash#1722: chars accumulated toward a multi-char key sequence
     /// registered through `bind` (readline's sub-sequence walk in
     /// _rl_dispatch, lib/readline/readline.c:873 _rl_dispatch). Empty
     /// whenever no partial sequence is in flight.
-    pending_keyseq: String,
+    pub(super) pending_keyseq: String,
     /// rubash#1722: the region mark (readline's rl_mark), set by the
     /// set-mark function binding; `None` until first set. Byte offset.
-    mark: Option<usize>,
+    pub(super) mark: Option<usize>,
     /// rubash#1722: decoded bind-registry table for the active keymap
     /// family, cached against the registry generation
     /// (Executor::bind_registry_generation) so per-keystroke dispatch
     /// does not re-decode every written keyseq.
     // nested aggregate named by its use sites; an alias would only restate it
     #[allow(clippy::type_complexity)]
-    bind_cache: Option<(u64, Vec<(Vec<char>, crate::shell::bind_registry::BindKind)>)>,
+    pub(super) bind_cache: Option<(u64, Vec<(Vec<char>, crate::shell::bind_registry::BindKind)>)>,
     /// rubash#2905: a completion attempt's match-list display, staged
     /// for the reader loop: the loops write it (ahead of the repaint
     /// of the edited line) on the key that produced it, then it is
@@ -49,7 +49,7 @@ pub(super) struct EditState {
     /// (readline's "list on the second consecutive TAB" state —
     /// complete.c's completion state across rl_complete calls).
     /// Cleared by any non-completion key.
-    completion_tabbed: bool,
+    pub(super) completion_tabbed: bool,
 }
 
 /// What one edit character did to the [`EditState`] (readline's
