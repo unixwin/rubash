@@ -11,6 +11,82 @@ struct ArrayExtent {
     max_index: Option<usize>,
 }
 
+#[inline]
+fn fast_safe_scalar_result(val: &str, quoted: bool) -> Option<String> {
+    if quoted && val.is_empty() {
+        return None;
+    }
+    if !val.bytes().all(|b| {
+        b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.' | b'+' | b'/' | b':' | b',')
+    }) {
+        return None;
+    }
+    Some(val.to_string())
+}
+
+#[inline]
+fn is_fast_trim_pattern(pat: &str) -> bool {
+    pat.bytes().all(|b| {
+        (0x20..0x7F).contains(&b)
+            && !matches!(
+                b,
+                b'?' | b'['
+                    | b']'
+                    | b'\\'
+                    | b'$'
+                    | b'`'
+                    | b'\''
+                    | b'"'
+                    | b'~'
+                    | b'('
+                    | b')'
+                    | b'@'
+                    | b'!'
+                    | b'+'
+                    | b'{'
+                    | b'}'
+            )
+    })
+}
+
+#[inline]
+fn is_fast_literal_pat(pat: &str) -> bool {
+    pat.bytes().all(|b| {
+        (0x20..0x7F).contains(&b)
+            && !matches!(
+                b,
+                b'*' | b'?'
+                    | b'['
+                    | b']'
+                    | b'\\'
+                    | b'$'
+                    | b'`'
+                    | b'\''
+                    | b'"'
+                    | b'~'
+                    | b'('
+                    | b')'
+                    | b'@'
+                    | b'!'
+                    | b'+'
+                    | b'{'
+                    | b'}'
+                    | b'/'
+            )
+    })
+}
+
+#[inline]
+fn is_fast_literal_rep(rep: &str) -> bool {
+    rep.bytes().all(|b| {
+        (0x20..0x7F).contains(&b)
+            && !matches!(
+                b,
+                b'&' | b'\\' | b'$' | b'`' | b'\'' | b'"' | b'~' | b'{' | b'}'
+            )
+    })
+}
+
 impl Executor {
     pub(in crate::executor) fn is_brace_expand_enabled(&self) -> bool {
         self.shell_state
@@ -39,9 +115,57 @@ impl Executor {
         None
     }
 
-    /// Fast lane for whole-word `$name`, `${name}`, and `${#name}` (unquoted or
-    /// double-quoted via `QUOTED_WORD_PREFIX` / `STORAGE_WORD_PREFIX`) on plain
-    /// scalar variables. Skips `SubXpassFrame`, `WordCtxGuard`,
+    #[inline]
+    fn fast_plain_scalar_value(&self, name: &str) -> Option<&str> {
+        if !is_shell_name(name) {
+            return None;
+        }
+        // Pure name check: never invoke `dynamic_parameter_value` here,
+        // because dynamic getters like `RANDOM`/`SRANDOM` advance state and
+        // `SECONDS`/`GROUPS` materialize cells on read.
+        if name.starts_with("BASH")
+            || name.starts_with("COMP_")
+            || matches!(
+                name,
+                "SECONDS"
+                    | "EPOCHSECONDS"
+                    | "EPOCHREALTIME"
+                    | "RANDOM"
+                    | "SRANDOM"
+                    | "FUNCNAME"
+                    | "GROUPS"
+                    | "LINENO"
+                    | "SHELLOPTS"
+                    | "PIPESTATUS"
+                    | "HISTCMD"
+                    | "DIRSTACK"
+                    | "_"
+            )
+        {
+            return None;
+        }
+        let env = &self.shell_state.env_vars;
+        if !matches!(
+            env.get("IFS").map(String::as_str),
+            None | Some(" \t\n") | Some("")
+        ) {
+            return None;
+        }
+        let attrs = env.attr_of(name);
+        if attrs.nameref || attrs.array || attrs.assoc || attrs.declared_unset {
+            return None;
+        }
+        // Returning `None` for unset variables preserves `set -u` (`nounset`)
+        // diagnostics on the full pipeline while allowing set scalars to take
+        // the fast lane even when `nounset` is active.
+        env.get(name).map(String::as_str)
+    }
+
+    /// Fast lane for whole-word `$name`, `${name}`, `${#name}`,
+    /// `${name:off[:len]}`, `${name#pat}`/`${name##pat}`/`${name%pat}`/`${name%%pat}`,
+    /// and `${name/pat/rep}`/`${name//pat/rep}` (unquoted or double-quoted via
+    /// `QUOTED_WORD_PREFIX` / `STORAGE_WORD_PREFIX`) on plain ASCII scalar
+    /// variables. Skips `SubXpassFrame`, `WordCtxGuard`,
     /// `apply_parameter_assignment_expansions_in_word`, and the full walker.
     #[inline]
     fn fast_plain_var_word(&self, word: &str) -> Option<String> {
@@ -54,83 +178,164 @@ impl Executor {
                 (false, word)
             };
         let body = stripped.strip_prefix('$')?;
-        let (is_len, name) = if let Some(braced) = body
+        let Some(braced) = body
             .strip_prefix('{')
             .and_then(|rest| rest.strip_suffix('}'))
-        {
-            if let Some(len_name) = braced.strip_prefix('#') {
-                (true, len_name)
-            } else {
-                (false, braced)
-            }
-        } else {
+        else {
             let name = body
                 .strip_suffix(crate::executor::markers::PARAM_NAME_END_MARKER)
                 .unwrap_or(body);
-            (false, name)
+            let val = self.fast_plain_scalar_value(name)?;
+            return fast_safe_scalar_result(val, quoted);
         };
-        if !is_shell_name(name) {
-            return None;
-        }
-        let env = &self.shell_state.env_vars;
-        if !matches!(
-            env.get("IFS").map(String::as_str),
-            None | Some(" \t\n") | Some("")
-        ) {
-            return None;
-        }
-        if env.shell_option_enabled("nounset")
-            || is_marked_var(env, NAMEREF_VARS, name)
-            || is_marked_var(env, ARRAY_VARS, name)
-            || is_marked_var(env, ASSOC_VARS, name)
-            || is_marked_var(env, DECLARED_UNSET_VARS, name)
-            // Pure name check: never invoke `dynamic_parameter_value` here,
-            // because dynamic getters like `RANDOM`/`SRANDOM` advance state and
-            // `SECONDS`/`GROUPS` materialize cells on read.
-            || matches!(
-                name,
-                "SECONDS"
-                    | "EPOCHSECONDS"
-                    | "EPOCHREALTIME"
-                    | "BASH_MONOSECONDS"
-                    | "RANDOM"
-                    | "SRANDOM"
-                    | "BASHPID"
-                    | "BASH_SUBSHELL"
-                    | "BASH_ARGV0"
-                    | "FUNCNAME"
-                    | "BASH_SOURCE"
-                    | "BASH_LINENO"
-                    | "BASH_ARGV"
-                    | "BASH_ARGC"
-                    | "GROUPS"
-                    | "LINENO"
-                    | "BASH_COMMAND"
-                    | "SHELLOPTS"
-                    | "BASHOPTS"
-                    | "PIPESTATUS"
-                    | "HISTCMD"
-                    | "_"
-            )
-        {
-            return None;
-        }
-        let val = env.get(name).map(String::as_str)?;
-        if is_len {
+
+        // 1. `${#name}` length fast path.
+        if let Some(len_name) = braced.strip_prefix('#') {
+            let val = self.fast_plain_scalar_value(len_name)?;
             if !val.bytes().all(|b| (0x20..0x7F).contains(&b)) {
                 return None;
             }
             return Some(val.len().to_string());
         }
-        if quoted && val.is_empty() {
+
+        // 2. Scan the leading identifier prefix to dispatch plain `${name}` vs
+        //    simple braced operators (`:`, `#`, `%`, `/`) without extra passes.
+        let bytes = braced.as_bytes();
+        let mut name_end = 0usize;
+        while name_end < bytes.len()
+            && (bytes[name_end].is_ascii_alphanumeric() || bytes[name_end] == b'_')
+        {
+            name_end += 1;
+        }
+        if name_end == 0 {
             return None;
         }
-        if !val.bytes().all(|b| {
-            b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.' | b'+' | b'/' | b':' | b',')
-        }) {
-            return None;
+        let name = &braced[..name_end];
+        if name_end == bytes.len() {
+            let val = self.fast_plain_scalar_value(name)?;
+            return fast_safe_scalar_result(val, quoted);
         }
-        Some(val.to_string())
+
+        let op_rest = &braced[name_end..];
+        match bytes[name_end] {
+            // 3. `${name:off}` / `${name:off:len}` with non-negative ASCII integer literals.
+            b':' => {
+                let spec = &op_rest[1..];
+                if !spec.as_bytes().first().is_some_and(u8::is_ascii_digit) {
+                    return None;
+                }
+                let (off_s, len_opt) = match spec.split_once(':') {
+                    Some((o, l)) => {
+                        if l.is_empty() || !l.bytes().all(|b| b.is_ascii_digit()) {
+                            return None;
+                        }
+                        (o, Some(l.parse::<usize>().ok()?))
+                    }
+                    None => (spec, None),
+                };
+                if off_s.is_empty() || !off_s.bytes().all(|b| b.is_ascii_digit()) {
+                    return None;
+                }
+                let off = off_s.parse::<usize>().ok()?;
+                let val = self.fast_plain_scalar_value(name)?;
+                if !val.bytes().all(|b| (0x20..0x7F).contains(&b)) {
+                    return None;
+                }
+                let start = off.min(val.len());
+                let end = match len_opt {
+                    Some(l) => start.saturating_add(l).min(val.len()),
+                    None => val.len(),
+                };
+                fast_safe_scalar_result(&val[start..end], quoted)
+            }
+            // 4. `${name#pat}` / `${name##pat}` / `${name%pat}` / `${name%%pat}`.
+            b'#' | b'%' => {
+                if crate::builtins::shopt::option_enabled(&self.shell_state.env_vars, "nocasematch")
+                {
+                    return None;
+                }
+                let is_prefix = bytes[name_end] == b'#';
+                let (longest, pat) = if is_prefix {
+                    if let Some(p) = op_rest.strip_prefix("##") {
+                        (true, p)
+                    } else {
+                        (false, &op_rest[1..])
+                    }
+                } else if let Some(p) = op_rest.strip_prefix("%%") {
+                    (true, p)
+                } else {
+                    (false, &op_rest[1..])
+                };
+                if pat.is_empty() || !is_fast_trim_pattern(pat) {
+                    return None;
+                }
+                let val = self.fast_plain_scalar_value(name)?;
+                if !val.bytes().all(|b| (0x20..0x7F).contains(&b)) {
+                    return None;
+                }
+                let trimmed = if !pat.as_bytes().contains(&b'*') {
+                    if is_prefix {
+                        val.strip_prefix(pat).unwrap_or(val)
+                    } else {
+                        val.strip_suffix(pat).unwrap_or(val)
+                    }
+                } else if is_prefix {
+                    let lit = pat.strip_prefix('*')?;
+                    if lit.is_empty() || lit.as_bytes().contains(&b'*') {
+                        return None;
+                    }
+                    if longest {
+                        val.rfind(lit).map_or(val, |pos| &val[pos + lit.len()..])
+                    } else {
+                        val.find(lit).map_or(val, |pos| &val[pos + lit.len()..])
+                    }
+                } else {
+                    let lit = pat.strip_suffix('*')?;
+                    if lit.is_empty() || lit.as_bytes().contains(&b'*') {
+                        return None;
+                    }
+                    if longest {
+                        val.find(lit).map_or(val, |pos| &val[..pos])
+                    } else {
+                        val.rfind(lit).map_or(val, |pos| &val[..pos])
+                    }
+                };
+                fast_safe_scalar_result(trimmed, quoted)
+            }
+            // 5. `${name/pat/rep}` / `${name//pat/rep}` plain ASCII literal replace.
+            b'/' => {
+                if crate::builtins::shopt::option_enabled(&self.shell_state.env_vars, "nocasematch")
+                {
+                    return None;
+                }
+                let (replace_all, body) = if let Some(rest) = op_rest.strip_prefix("//") {
+                    (true, rest)
+                } else {
+                    (false, &op_rest[1..])
+                };
+                if body.starts_with(['#', '%', '/']) {
+                    return None;
+                }
+                let (pat, rep) = match body.split_once('/') {
+                    Some((p, r)) => (p, r),
+                    None => (body, ""),
+                };
+                if pat.is_empty() || !is_fast_literal_pat(pat) || !is_fast_literal_rep(rep) {
+                    return None;
+                }
+                let val = self.fast_plain_scalar_value(name)?;
+                if !val.bytes().all(|b| (0x20..0x7F).contains(&b)) {
+                    return None;
+                }
+                let replaced = if replace_all {
+                    val.replace(pat, rep)
+                } else {
+                    val.replacen(pat, rep, 1)
+                };
+                fast_safe_scalar_result(&replaced, quoted)
+            }
+            _ => None,
+        }
     }
 
     pub(in crate::executor) fn expand_word_mut_with_context(
