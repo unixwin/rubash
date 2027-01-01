@@ -126,6 +126,19 @@ impl Executor {
             return Ok(1);
         }
 
+        // GNU jobs.c:3843 start_job rejects a job that finished before
+        // fg claimed it. Leave the row and its status for jobs and wait.
+        if self
+            .shell_state
+            .job_table
+            .jobs
+            .get(&job_id)
+            .is_some_and(|job| job.state == crate::jobs::ProcessState::Completed)
+        {
+            writeln!(stderr, "{}fg: job has terminated", self.diagnostic_prefix())?;
+            return Ok(1);
+        }
+
         if !self.background_children.contains_key(&pid)
             && !self
                 .shell_state

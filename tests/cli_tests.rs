@@ -2548,6 +2548,62 @@ fn builtin_pipeline_head_accepts_separate_line_count_argument() {
     assert!(lines.iter().any(|line| line.starts_with("declare -x ")));
 }
 
+#[cfg(unix)]
+#[test]
+fn foreground_rejects_completed_builtin_and_leaves_it_for_jobs() {
+    // GNU jobs.c:3843 start_job. Synchronize on the reap so this tests
+    // the completed case even when the parent runs first after fork.
+    let output = rubash_command()
+        .arg("-c")
+        .arg(
+            r#"set -m
+true & p=$!
+for ((i=0; i<1000; i++)); do kill -0 "$p" 2>/dev/null || break; done
+fg %1
+echo "fg=$?"
+jobs
+wait
+echo "wait=$?"
+jobs"#,
+        )
+        .output()
+        .expect("foreground completed builtin");
+
+    assert!(output.status.success());
+    assert_eq!(
+        output.stdout,
+        b"fg=1\n[1]+  Done                       true\nwait=0\n"
+    );
+    assert_eq!(
+        cli_normalized_text(&output.stderr),
+        "bash: line 4: fg: job has terminated\n"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn background_constant_builtins_keep_wait_status_and_shell_dispatch() {
+    let output = rubash_command()
+        .arg("-c")
+        .arg(
+            r#"true & wait "$!"; echo "true=$?"
+false & wait "$!"; echo "false=$?"
+: & wait "$!"; echo "colon=$?"
+true() { return 7; }
+true & wait "$!"; echo "function=$?"
+false "$(echo expanded >&2)" & wait "$!"; echo "arg=$?""#,
+        )
+        .output()
+        .expect("wait for background builtins");
+
+    assert!(output.status.success());
+    assert_eq!(
+        output.stdout,
+        b"true=0\nfalse=1\ncolon=0\nfunction=7\narg=1\n"
+    );
+    assert_eq!(output.stderr, b"expanded\n");
+}
+
 #[test]
 fn wait_without_operands_returns_success_after_failed_background_job() {
     let output = rubash_command()

@@ -1,5 +1,7 @@
 mod direct_and_prelude;
 
+use direct_and_prelude::DirectBackground;
+
 use super::control_flow::parameter_expansion_assigns;
 use super::transport::{
     respawn_source_needs_file, rubash_spawn_inherited_state, test_rubash_binary_from_current_exe,
@@ -325,14 +327,21 @@ impl Executor {
         // The gate runs BEFORE any wrapper-only setup (exe resolution, env
         // block, handle duplication): a direct spawn pays none of it.
         let direct_plan = if !self.xtrace_enabled() && !captured_pipe_writer {
-            self.background_direct_external_command(
+            self.background_direct_command(
                 &background_command.command,
                 !consumed.is_empty() && consumed.iter().all(|entry| *entry),
             )
         } else {
             None
         };
-        if let Some((program, argv)) = direct_plan {
+        #[cfg(unix)]
+        if let Some(DirectBackground::BuiltinStatus(status)) = direct_plan {
+            let monitor = self.shell_state.env_vars.shell_option_enabled("monitor");
+            let child = direct_and_prelude::fork_status_builtin(status, monitor)?;
+            self.register_background_child(child, display_source, &background_command.command);
+            return Ok(());
+        }
+        if let Some(DirectBackground::External(program, argv)) = direct_plan {
             // rubash#2442: the async child is an execute_disk_command
             // spawn like any other (execute_cmd.c:5810 resolution,
             // 6133 execve) — its execve filename comes from the shared
@@ -346,6 +355,7 @@ impl Executor {
                 &program,
                 &self.shell_state.env_vars,
             );
+            #[cfg(unix)]
             let job_control = self.shell_state.env_vars.shell_option_enabled("monitor");
             // rubash#2925: on unix the direct spawn is a raw fork, not
             // `Command::spawn` — the spawn's error-pipe sync blocks the
@@ -432,38 +442,16 @@ impl Executor {
                 crate::fault_injection::spawn_command(&mut process)
                     .map(crate::fd::SpawnedChild::from)
             };
-            match spawned {
-                Ok(child) => {
-                    let pid = child.id();
-                    adopt_orphan_console(pid);
-                    self.background_children.insert(pid, child);
-                    // rubash#2241: parent half of the grouping
-                    // (GNU jobs.c:2455) — the recorded pgrp in
-                    // async_job_pgrp already assumed this group exists.
-                    #[cfg(unix)]
-                    if job_control {
-                        crate::signals::group_spawned_child(pid);
-                    }
-                    let job_id = self.shell_state.job_table.register_process_with_stages(
-                        pid,
-                        display_source.clone(),
-                        true,
-                        async_job_pgrp(pid, job_control),
-                        bash_job_stage_commands(&background_command.command),
-                    );
-                    self.shell_state.job_table.set_job_control(pid, job_control);
-                    self.shell_state.last_background_pid = Some(pid);
-                    self.notify_async_job_started(job_id, pid);
-                    // GNU expands the async simple command's words in the
-                    // exec'd child; no substitution status may leak into the
-                    // parent's bands (the next command must see the state it
-                    // had before).
-                    self.last_command_substitution_status.set(None);
-                    self.exit_code = 0;
-                    return Ok(());
-                }
-                Err(error) => return Err(error.into()),
+            let child = spawned?;
+            adopt_orphan_console(child.id());
+            #[cfg(unix)]
+            if job_control {
+                crate::signals::group_spawned_child(child.id());
             }
+            self.register_background_child(child, display_source, &background_command.command);
+            // Substitutions in the async command belong to the child.
+            self.last_command_substitution_status.set(None);
+            return Ok(());
         }
         // rubash#4474: GNU's async path does not wrap a body that IS a
         // pipeline in a second subshell — execute_async_command forks each
@@ -1388,19 +1376,29 @@ impl Executor {
         if captured_pipe_writer {
             crate::executor::shell_options::register_background_capture_writer(pid);
         }
+        self.register_background_child(child, display_source, &background_command.command);
+        Ok(())
+    }
+
+    fn register_background_child(
+        &mut self,
+        child: crate::fd::SpawnedChild,
+        display_source: String,
+        command: &CommandNode,
+    ) {
+        let pid = child.id();
         self.background_children.insert(pid, child);
         let job_control = self.shell_state.env_vars.shell_option_enabled("monitor");
         let job_id = self.shell_state.job_table.register_process_with_stages(
             pid,
-            display_source.clone(),
+            display_source,
             true,
             async_job_pgrp(pid, job_control),
-            bash_job_stage_commands(&background_command.command),
+            bash_job_stage_commands(command),
         );
         self.shell_state.job_table.set_job_control(pid, job_control);
         self.shell_state.last_background_pid = Some(pid);
         self.notify_async_job_started(job_id, pid);
         self.exit_code = 0;
-        Ok(())
     }
 }

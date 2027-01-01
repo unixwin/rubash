@@ -3,6 +3,38 @@
 use super::*;
 use crate::executor::function_body::function_export_value;
 
+pub(super) enum DirectBackground {
+    External(std::path::PathBuf, Vec<String>),
+    #[cfg(unix)]
+    BuiltinStatus(i32),
+}
+
+#[cfg(unix)]
+pub(super) fn fork_status_builtin(
+    status: i32,
+    monitor: bool,
+) -> std::io::Result<crate::fd::SpawnedChild> {
+    crate::fault_injection::maybe_inject_spawn_error()?;
+    // SAFETY: only the same signal-safe hooks as spawn_async_direct and
+    // _exit in the child. No allocation, locks or Rust destructors.
+    let pid = unsafe { libc::fork() };
+    if pid < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    if pid == 0 {
+        let setup = if monitor {
+            crate::signals::child_pre_exec_reset_grouped()
+        } else {
+            crate::signals::child_pre_exec_reset_async()
+        };
+        unsafe { libc::_exit(if setup.is_ok() { status } else { 126 }) };
+    }
+    if monitor {
+        crate::signals::group_spawned_child(pid as u32);
+    }
+    Ok(crate::fd::SpawnedChild::from_pid(pid as u32))
+}
+
 impl Executor {
     /// rubash#1035: whether GNU would EXECUTE the background body as a fresh
     /// process image (as opposed to running it in-process in the forked
@@ -61,19 +93,19 @@ impl Executor {
             || self.shell_state.aliases.contains_key(name))
     }
 
-    /// rubash#809: resolve a background body to a directly-spawnable external
-    /// — `(program, argv)` — or None when the wrapper respawn must run.
+    /// rubash#809: resolve a background body for direct execution, or
+    /// return None when the wrapper respawn must run.
     /// The gate is deliberately narrow: every construct the `rubash -c`
     /// wrapper exists to carry (compound semantics, assignment tempenv,
     /// redirection application, substitution execution, fd>=3 forwarding,
     /// restricted-shell rejection, alias/function/builtin dispatch, script
     /// fallback, capture plumbing) falls back to the wrapper, whose behavior
     /// is unchanged.
-    pub(super) fn background_direct_external_command(
+    pub(super) fn background_direct_command(
         &mut self,
         command: &CommandNode,
         redirects_fully_consumed: bool,
-    ) -> Option<(std::path::PathBuf, Vec<String>)> {
+    ) -> Option<DirectBackground> {
         // A restricted shell refuses command names carrying `/' before any
         // dispatch (execute_prepared_command -> restricted_command_error,
         // pipeline_exec.rs:3564). The wrapper keeps that rejection exactly
@@ -178,6 +210,37 @@ impl Executor {
         }
         if command.words.is_empty() {
             return None;
+        }
+        // GNU execute_cmd.c:4468 execute_simple_command forks for &, then
+        // :5461 execute_subshell_builtin_or_function exits with the builtin
+        // status. For a lone literal constant builtin (colon.def:64,71)
+        // the child has no I/O or expansion to perform. Keep the wrapper
+        // for redirects, overridden names and inherited DEBUG/ERR traps.
+        #[cfg(unix)]
+        if !redirect_fields_present && command.words.len() == 1 {
+            use crate::executor::command_registry::{primary_dispatch_slot, PrimarySlot};
+            let name = &command.words[0];
+            let status = match primary_dispatch_slot(name) {
+                Some(PrimarySlot::Colon | PrimarySlot::True) => {
+                    Some(crate::builtins::colon::SUCCESS)
+                }
+                Some(PrimarySlot::False) => Some(crate::builtins::colon::FAILURE),
+                _ => None,
+            };
+            if let Some(status) = status {
+                if command
+                    .word_metadata
+                    .first()
+                    .is_some_and(|word| word.raw == *name)
+                    && !self.shell_state.functions.contains_key(name)
+                    && !self.shell_state.aliases.contains_key(name)
+                    && !crate::builtins::enable::is_disabled(&self.shell_state.env_vars, name)
+                    && !crate::builtins::dynamic::is_loaded(name)
+                    && self.background_trap_rearm_source().is_empty()
+                {
+                    return Some(DirectBackground::BuiltinStatus(status));
+                }
+            }
         }
         // rubash#809 CR F2-R2: the fatal parameter pre-scan lives on the
         // dispatch path (command_execute.rs -> validate_command_parameter_
@@ -284,7 +347,7 @@ impl Executor {
         if crate::executor::proc_operands::args_name_synthetic_proc(&expanded.words) {
             return None;
         }
-        Some((program, expanded.words))
+        Some(DirectBackground::External(program, expanded.words))
     }
 
     pub(super) fn background_command_source(&self, prelude: &str, command: &CommandNode) -> String {
