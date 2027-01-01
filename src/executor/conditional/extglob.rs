@@ -159,14 +159,14 @@ pub(in crate::executor) fn extglob_matches_at_with_case(
             return match op {
                 '@' => {
                     // Exactly one occurrence
-                    extglob_try_inner_lengths_with_case(inner, word, w, 1, nocase, |len| {
+                    extglob_try_inner_lengths_with_case(inner, word, w, nocase, |len| {
                         extglob_matches_at_with_case(pattern, rest, word, w + len, nocase)
                     })
                 }
                 '?' => {
                     // Zero or one
                     extglob_matches_at_with_case(pattern, rest, word, w, nocase)
-                        || extglob_try_inner_lengths_with_case(inner, word, w, 1, nocase, |len| {
+                        || extglob_try_inner_lengths_with_case(inner, word, w, nocase, |len| {
                             extglob_matches_at_with_case(pattern, rest, word, w + len, nocase)
                         })
                 }
@@ -176,7 +176,7 @@ pub(in crate::executor) fn extglob_matches_at_with_case(
                 }
                 '+' => {
                     // One or more
-                    extglob_try_inner_lengths_with_case(inner, word, w, 1, nocase, |len| {
+                    extglob_try_inner_lengths_with_case(inner, word, w, nocase, |len| {
                         extglob_match_star_at_with_case(inner, pattern, rest, word, w + len, nocase)
                     })
                 }
@@ -197,14 +197,14 @@ pub(in crate::executor) fn extglob_matches_at_with_case(
     }
 }
 
-/// Try matching inner pattern against word[w..w+len] for all valid lengths >= min_len,
-/// calling `found` with the matched length. Returns true if any succeeds.
+/// Try matching inner pattern against word[w..w+len] for all lengths, the
+/// empty one included (GNU sm_loop.c:839,876 EXTMATCH: `srest = s`), calling
+/// `found` with the matched length. Returns true if any succeeds.
 /// The inner pattern may contain `|` for alternation (e.g., `a|b`).
 pub(in crate::executor) fn extglob_try_inner_lengths_with_case<F: Fn(usize) -> bool>(
     inner: &[char],
     word: &[char],
     w: usize,
-    min_len: usize,
     nocase: bool,
     found: F,
 ) -> bool {
@@ -212,12 +212,11 @@ pub(in crate::executor) fn extglob_try_inner_lengths_with_case<F: Fn(usize) -> b
     any_extglob_alternative(inner, |alt| {
         if is_plain_extglob_literal(alt) {
             let len = alt.len();
-            return len >= min_len
-                && len <= remaining
+            return len <= remaining
                 && plain_literal_matches(alt, &word[w..w + len], nocase)
                 && found(len);
         }
-        for len in min_len..=remaining {
+        for len in 0..=remaining {
             let slice = &word[w..w + len];
             if extglob_matches_at_with_case(alt, 0, slice, 0, nocase) && found(len) {
                 return true;

@@ -784,10 +784,7 @@ fn extglob_match_literal_with_case(
         return w == word.len();
     }
     match pattern[p] {
-        '*' => {
-            extglob_matches_at_with_case(pattern, p + 1, word, w, nocase)
-                || (w < word.len() && extglob_matches_at_with_case(pattern, p, word, w + 1, nocase))
-        }
+        '*' => extglob_match_wildcard_run(pattern, p, word, w, nocase),
         '?' => w < word.len() && extglob_matches_at_with_case(pattern, p + 1, word, w + 1, nocase),
         '[' => {
             if let Some((matched, next)) =
@@ -1274,7 +1271,67 @@ fn posix_class_matches(class: &str, candidate: char) -> bool {
         _ => false,
     }
 }
-use super::extglob::extglob_matches_at_with_case;
+use super::extglob::{extglob_group_end, extglob_matches_at_with_case};
+
+/// The `*` arm of GNU lib/glob/sm_loop.c:140 GMATCH under FNM_EXTMATCH, for a
+/// `*` that does not itself open a group.
+fn extglob_match_wildcard_run(
+    pattern: &[char],
+    p: usize,
+    word: &[char],
+    mut w: usize,
+    nocase: bool,
+) -> bool {
+    let group_end = |i: usize| {
+        (pattern.get(i + 1) == Some(&'('))
+            .then(|| extglob_group_end(pattern, i + 1))
+            .flatten()
+    };
+    let rest_matches =
+        |i: usize, w: usize| extglob_matches_at_with_case(pattern, i, word, w, nocase);
+    // sm_loop.c:170-228: the whole run of `*`/`?` is taken at once. Each plain
+    // `?` consumes a character; a `?(..)` or `*(..)` group is tried here and
+    // skipped when it does not lead to a match.
+    let mut i = p + 1;
+    while i < pattern.len() && matches!(pattern[i], '*' | '?') {
+        match group_end(i) {
+            Some(end) => {
+                let found = if pattern[i] == '?' {
+                    rest_matches(i, w)
+                } else {
+                    (w..word.len()).any(|n| rest_matches(i, n))
+                };
+                if found {
+                    return true;
+                }
+                i = end + 1;
+            }
+            None => {
+                if pattern[i] == '?' {
+                    if w == word.len() {
+                        return false;
+                    }
+                    w += 1;
+                }
+                i += 1;
+            }
+        }
+    }
+    if i == pattern.len() {
+        return true;
+    }
+    if matches!(pattern[i], '@' | '+' | '!') && group_end(i).is_some() {
+        // sm_loop.c:255-261: with the string used up, a `!(..)` here matches
+        // (EXTMATCH is re-entered one character early, compares literally,
+        // fails, and the failure is inverted). sm_loop.c:293 otherwise never
+        // tries the end of the string, so `*@()` does not match `a`.
+        if pattern[i] == '!' && w == word.len() {
+            return true;
+        }
+        return (w..word.len()).any(|n| rest_matches(i, n));
+    }
+    (w..=word.len()).any(|n| rest_matches(i, n))
+}
 
 #[cfg(test)]
 mod tests {
