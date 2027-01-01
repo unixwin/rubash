@@ -1318,6 +1318,12 @@ pub struct Executor {
     pub(crate) debug_syntax_unit_file: Option<String>,
     return_trap_running: bool,
     signal_trap_running: bool,
+    /// trap.c:328 run_pending_traps runs no traps from inside a SIGWINCH
+    /// trap while another SIGWINCH is pending; every other signal nests.
+    winch_trap_running: bool,
+    /// trap.c:328 run_pending_traps and jobs.c run_sigchld_trap: the CHLD
+    /// trap is never re-entered; other signals still nest inside it.
+    sigchld_trap_running: bool,
     /// The last value written to the session environment's
     /// __RUBASH_CURRENT_LINE carrier (None = never written by this
     /// executor; rubash#4205 moved the carrier off the OS environment

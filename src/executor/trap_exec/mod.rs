@@ -2198,7 +2198,7 @@ impl Executor {
         // dispositions, a `trap` in the body installs fresh ones
         // (builtins/trap.def), and the pending TERM dispatches at the next
         // execute_cmd.c:643 run_pending_traps before the body scope ends.
-        if self.signal_trap_running {
+        if self.winch_trap_running {
             return Ok(());
         }
         if !self.comsub_drain_permit.get() {
@@ -2294,6 +2294,12 @@ impl Executor {
                 );
             }
         }
+        // GNU trap.c:328 run_pending_traps walks pending_traps[] in signal
+        // number order and tests each slot with `if`, so a signal delivered
+        // more than once before this boundary runs its action once (SIGCHLD
+        // keeps its count, one per child).
+        queue.sort_by_key(|entry| entry.0);
+        queue.dedup_by(|a, b| a.0 == b.0 && a.0 != crate::signals::SIGCHLD_NUMBER);
         for (signal, stale_check, sender_status, layer_addressed) in queue {
             // Stale registry flag from a disposition flip (trap cleared while
             // a delivery raced): a signal the kernel no longer routes here
@@ -2305,6 +2311,9 @@ impl Executor {
             let Some(signal_name) = signal_trap_name(signal) else {
                 continue;
             };
+            if signal == crate::signals::SIGCHLD_NUMBER && self.sigchld_trap_running {
+                continue;
+            }
             let action =
                 crate::builtins::trap::get_trap_action(&self.shell_state.env_vars, &signal_name);
             if layer_addressed && action.is_none() {
@@ -2435,7 +2444,12 @@ impl Executor {
             }
 
             let saved_exit = self.exit_code;
-            self.signal_trap_running = true;
+            // Traps nest: a signal raised inside the action, this one
+            // included, runs at the action's next command boundary.
+            let outer_signal_trap = std::mem::replace(&mut self.signal_trap_running, true);
+            self.winch_trap_running = signal_name == "SIGWINCH";
+            let outer_sigchld_trap = self.sigchld_trap_running;
+            self.sigchld_trap_running |= signal == crate::signals::SIGCHLD_NUMBER;
             let old_signal_status = self.shell_state.env_vars.insert(
                 "__RUBASH_SIGNAL_TRAP_STATUS".to_string(),
                 saved_exit.to_string(),
@@ -2595,7 +2609,9 @@ impl Executor {
                         .remove("__RUBASH_SIGNAL_TRAP_STATUS");
                 }
             }
-            self.signal_trap_running = false;
+            self.signal_trap_running = outer_signal_trap;
+            self.winch_trap_running = false;
+            self.sigchld_trap_running = outer_sigchld_trap;
             // GNU trap.c:496 (parse_and_execute inside _run_trap_internal)
             // contains a syntax error in the action: the diagnostic
             // stands, the action yields its failure, and the shell goes
@@ -3604,12 +3620,12 @@ impl Executor {
     /// reaped background subshell, two background sleeps, and the
     /// foreground sleep).
     pub(crate) fn run_sigchld_trap_for_reaped_child(&mut self) -> Result<(), ExecuteError> {
-        if self.signal_trap_running {
-            // A child death notification arrived while the SIGCHLD trap
-            // action is already running: queue it, and the outermost run
-            // re-executes the action once per pending notification (bash
-            // delivers one SIGCHLD per reaped child; trap.tests expects
-            // three catches for three background jobs).
+        if self.sigchld_trap_running {
+            // jobs.c waitchld queue_sigchld_trap: a child reaped while the
+            // CHLD trap runs is only counted. trap.c:328 run_pending_traps
+            // leaves pending_traps[SIGCHLD] alone in that state, so the
+            // count runs together with the next child reaped outside it.
+            // Inside any other trap the action runs at once.
             self.sigchld_notifications_pending
                 .set(self.sigchld_notifications_pending.get() + 1);
             return Ok(());
@@ -3626,7 +3642,10 @@ impl Executor {
             return Ok(());
         }
         let saved_exit = self.exit_code;
-        self.signal_trap_running = true;
+        // trap.c run_pending_traps: run_sigchld_trap (pending_traps[SIGCHLD]).
+        let mut runs = 1 + self.sigchld_notifications_pending.replace(0);
+        self.sigchld_trap_running = true;
+        let outer_signal_trap = std::mem::replace(&mut self.signal_trap_running, true);
         // rubash#3328: the action text is the diagnostic source for
         // every re-parse in the loop below (same shape as the
         // EXIT-trap site): the bare parse() re-serialized the echo line.
@@ -3687,13 +3706,13 @@ impl Executor {
             if result.is_err() {
                 break;
             }
-            if self.sigchld_notifications_pending.get() == 0 {
+            runs -= 1;
+            if runs == 0 {
                 break;
             }
-            self.sigchld_notifications_pending
-                .set(self.sigchld_notifications_pending.get() - 1);
         }
-        self.signal_trap_running = false;
+        self.sigchld_trap_running = false;
+        self.signal_trap_running = outer_signal_trap;
         match result {
             Ok(()) => self.exit_code = saved_exit,
             Err(error) => return Err(error),
