@@ -257,8 +257,11 @@ impl Executor {
         let mut function_status = 0;
         if !variable_only {
             for (_, name) in &names {
+                // GNU variables.c:3959 makunbound retains an invisible local.
+                // It still blocks function fallback (builtins/set.def:943).
                 let variable_exists = self.shell_state.env_vars.contains_key(*name)
-                    || self.shell_state.variables.get(name).is_some();
+                    || self.shell_state.variables.get(name).is_some()
+                    || is_marked_var(&self.shell_state.env_vars, DECLARED_UNSET_VARS, name);
                 if !function_only && variable_exists {
                     continue;
                 }

@@ -45,6 +45,9 @@ mod shift_count_edge_regressions;
 #[path = "compat_builtins/type_p_flag_regressions.rs"]
 mod type_p_flag_regressions;
 
+#[path = "compat_builtins/unset_function_regressions.rs"]
+mod unset_function_regressions;
+
 #[path = "compat_redir_pipeline/case_command_head_bash_command_regressions.rs"]
 mod case_command_head_bash_command_regressions;
 
