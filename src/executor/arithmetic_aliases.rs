@@ -870,20 +870,16 @@ impl Executor {
 
     fn fast_let_write_existing_scalar_i64(&mut self, name: &str, value: i64) -> Option<()> {
         use std::fmt::Write as _;
-        match self.shell_state.variables.get_mut(name) {
-            Some(v) => {
-                if v.readonly {
-                    return None;
-                }
-                match &mut v.value {
-                    crate::shell::ShellValue::Scalar(cur) => {
-                        cur.clear();
-                        let _ = write!(cur, "{value}");
-                    }
-                    _ => return None,
-                }
+        let v = self.shell_state.variables.get_mut(name)?;
+        if v.readonly {
+            return None;
+        }
+        match &mut v.value {
+            crate::shell::ShellValue::Scalar(cur) => {
+                cur.clear();
+                let _ = write!(cur, "{value}");
             }
-            None => return None,
+            _ => return None,
         }
         if let Some(ecur) = self.shell_state.env_vars.get_mut(name) {
             ecur.clear();
