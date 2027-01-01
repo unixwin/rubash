@@ -45,6 +45,14 @@
 use std::io::Write;
 use std::process::{Command, Stdio};
 
+// GNU shell.c:1547 start_debugger clears extdebug and warns on a missing
+// starter. Supply a successful, inert starter for these argument-stack
+// tests. The CLI suite separately pins the missing-starter diagnostics.
+const STARTER: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/bashdb/empty-starter.inc"
+);
+
 fn run_args(script: &str, extra_args: &[&str]) -> (String, String, i32) {
     run_leading(&[], script, extra_args)
 }
@@ -59,7 +67,8 @@ fn run_leading(leading: &[&str], script: &str, extra_args: &[&str]) -> (String, 
     for arg in extra_args {
         cmd.arg(arg);
     }
-    cmd.env("LC_ALL", "C.UTF-8")
+    cmd.env("BASHDB_START_FILE", STARTER)
+        .env("LC_ALL", "C.UTF-8")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -76,6 +85,7 @@ fn run_stdin_script(script: &str, extra_args: &[&str]) -> (String, String, i32) 
     let mut child = Command::new(rubash)
         .arg("-O")
         .arg("extdebug")
+        .env("BASHDB_START_FILE", STARTER)
         .arg("-s")
         .args(extra_args)
         .env("LC_ALL", "C.UTF-8")
@@ -107,6 +117,7 @@ fn run_script_file(script_text: &str, extra_args: &[&str]) -> (String, String, i
     let output = Command::new(rubash)
         .arg("-O")
         .arg("extdebug")
+        .env("BASHDB_START_FILE", STARTER)
         .arg(&path)
         .args(extra_args)
         .env("LC_ALL", "C.UTF-8")

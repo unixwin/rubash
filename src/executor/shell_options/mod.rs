@@ -95,12 +95,9 @@ impl Executor {
             }
 
             if arg == "-" {
+                // GNU set.def:698-714: '-' is +xv followed by the end of options.
+                flag_updates.push(('+', "xv".to_string()));
                 self.apply_set_flag_updates(&flag_updates);
-                crate::builtins::set::set_shell_option(
-                    &mut self.shell_state.env_vars,
-                    "xtrace",
-                    false,
-                );
                 if index + 1 < args.len() {
                     self.shell_state.dollar_vars_changed_by_set = true;
                     self.set_positional_params(args[index + 1..].to_vec());
@@ -116,13 +113,8 @@ impl Executor {
             };
 
             let flags = &arg[1..];
-            if flags.is_empty() {
-                self.apply_set_flag_updates(&flag_updates);
-                self.shell_state.dollar_vars_changed_by_set = true;
-                self.set_positional_params(args[index + 1..].to_vec());
-                return true;
-            }
-
+            // A lone '+' has zero flags. Keep scanning, and only assign
+            // parameters for a real operand or '--' (set.def:716-785).
             if flags == "o" {
                 let Some(option_name) = args.get(index + 1) else {
                     return false;

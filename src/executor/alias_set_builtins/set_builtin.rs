@@ -297,9 +297,6 @@ fn set_words_write_monitor(args: &[String]) -> bool {
         let Some(body) = word.strip_prefix('-').or_else(|| word.strip_prefix('+')) else {
             break;
         };
-        if body.is_empty() {
-            break;
-        }
         if body == "o" {
             if args.get(index + 1).map(String::as_str) == Some("monitor") {
                 return true;

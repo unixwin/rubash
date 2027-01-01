@@ -49,6 +49,18 @@ fn set_option_inner(
     } else {
         enabled
     };
+    // GNU shopt.def:611 set_shellopts_after_change and :461 toggle_shopts.
+    // The set flag owns both spellings. A shopt write publishes both lists,
+    // while the POSIX walk assigns the flag without publishing either.
+    if name == "interactive_comments" {
+        crate::builtins::set::set_shell_option_deferred(env_vars, "interactive-comments", enabled);
+        if rebind_bashopts {
+            crate::builtins::set::rebind_shellopts(env_vars);
+            let value = bashopts_value(env_vars);
+            env_vars.insert("BASHOPTS".to_string(), value);
+        }
+        return None;
+    }
     // rubash#131: keep the parse-time extglob gate in step with the runtime
     // shopt (GNU builtins/shopt.def updates extglob_flag; reset_parser
     // parse.y:3502 propagates it into the parser's extended_glob). Later

@@ -21,6 +21,8 @@ mod dev_fd_operands;
 mod examples;
 #[path = "cli_tests/fd_redirects.rs"]
 mod fd_redirects;
+#[path = "cli_tests/invocation_t93.rs"]
+mod invocation_t93;
 #[path = "cli_tests/process_substitution.rs"]
 mod process_substitution;
 #[path = "cli_tests/scripts.rs"]

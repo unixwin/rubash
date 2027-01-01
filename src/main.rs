@@ -10,9 +10,8 @@ use main_cli::{
 };
 mod main_startup;
 use main_startup::{
-    apply_interactive_alias_default, run_command_string_with_init, run_internal_pipeline_utility,
-    run_internal_procsub_body, run_no_script_with_init, run_script_file_with_init,
-    run_stdin_script_with_init,
+    run_command_string_with_init, run_internal_pipeline_utility, run_internal_procsub_body,
+    run_no_script_with_init, run_script_file_with_init, run_stdin_script_with_init, InputOptions,
 };
 
 use rubash::executor::Executor;
@@ -346,7 +345,7 @@ fn run_main() -> i32 {
         print_identity_report();
         return 0;
     }
-    let mut executor = Executor::new_process_exit();
+    let mut executor = Executor::new_process_exit_for_args(args.get(1..).unwrap_or_default());
     // startup21: the process-exit executor's Drop skips the process-env
     // restore and the signal-mailbox unregister — a dying process's
     // environment is unobservable, and stale markers self-heal in
@@ -476,7 +475,7 @@ fn run_main() -> i32 {
         // either way (shell.c:787-790 read_from_stdin). The stdin-script vs
         // interactive-reader split inside run_no_script_with_init mirrors the
         // same C: a non-tty stdin stays the script driver (shell.c:780-786).
-        run_no_script_with_init(&mut executor, None, None)
+        run_no_script_with_init(&mut executor, None, InputOptions::default())
     };
     report_runtime_parse_cache_stats(&executor);
     code
@@ -972,7 +971,7 @@ fn run_args(
     // the command string (`bash -c -l 'echo hi'`) keep being parsed as
     // options below, so remember that a command string is still owed.
     let mut pending_command = false;
-    let mut alias_expansion_override = None;
+    let mut input_options = InputOptions::default();
     // shell.c parse_short_options: `-s` only marks read_from_stdin and the
     // argv scan continues, so options AFTER `-s` (`bash -s -r`) still apply
     // and non-option words become positional parameters ($1, $2, ...; $0
@@ -1000,6 +999,9 @@ fn run_args(
                         return 2;
                     }
                     let enabled = args[index] == "-o";
+                    if matches!(option.as_str(), "vi" | "emacs") {
+                        input_options.save_editor(executor);
+                    }
                     // posix flips (with the set_posix_mode walk) live in
                     // set::set_shell_option.
                     executor.set_shell_option(option, enabled);
@@ -1077,7 +1079,14 @@ fn run_args(
             }
             (false, "-O") | (false, "+O") => {
                 if let Some(option) = args.get(index + 1) {
-                    if !executor.set_shopt_option(option, args[index] == "-O") {
+                    // GNU shopt.def:764 set_login_shell ignores the requested
+                    // value. Later -l also updates the shadow via mark_login_shell.
+                    let enabled = if option == "login_shell" {
+                        own_login_shell()
+                    } else {
+                        args[index] == "-O"
+                    };
+                    if !executor.set_shopt_option(option, enabled) {
                         // GNU shell.c:2118-2125 (run_shopt_alist) ->
                         // shopt.def:457 (shopt_error -> builtin_error):
                         // builtin_error_prolog (builtins/common.c:82-95)
@@ -1100,11 +1109,15 @@ fn run_args(
                     // without pushing a frame. See
                     // mark_bash_argv_initialized for why this lives at
                     // the arming sites, not inside set_shopt_option.
-                    if option == "extdebug" && args[index] == "-O" {
-                        executor.mark_bash_argv_initialized();
+                    if option == "extdebug" {
+                        // shopt.def:213 and shell.c:257 share debugging_mode.
+                        executor.set_env("__RUBASH_DEBUGGER_MODE", if enabled { "1" } else { "0" });
+                        if enabled {
+                            executor.mark_bash_argv_initialized();
+                        }
                     }
                     if option == "expand_aliases" {
-                        alias_expansion_override = Some(args[index] == "-O");
+                        input_options.expand_aliases = Some(args[index] == "-O");
                     }
                     index += 2;
                 } else {
@@ -1245,7 +1258,7 @@ fn run_args(
                         }
                     }
                     executor.set_env("__RUBASH_IS_C", "1");
-                    apply_interactive_alias_default(executor, alias_expansion_override);
+                    input_options.apply(executor);
                     return run_command_string_with_init(executor, script, init_file.as_deref());
                 }
                 // shell.c: a non-option word after `-s` is a positional
@@ -1274,7 +1287,7 @@ fn run_args(
                     executor.set_env("__RUBASH_SCRIPT_NAME", script);
                     return run_pretty_print(executor, script);
                 }
-                apply_interactive_alias_default(executor, alias_expansion_override);
+                input_options.apply(executor);
                 if profile_mode {
                     // rubash#815: the profiler session wraps the script-file
                     // driver. Reports go to --profile-output (or the process
@@ -1331,11 +1344,7 @@ fn run_args(
         // rubash#3909: bind_args latch (shell.c:1504-1529) — see the
         // `-c` arm above.
         executor.latch_bash_argv_after_startup_bind();
-        return run_stdin_script_with_init(
-            executor,
-            init_file.as_deref(),
-            alias_expansion_override,
-        );
+        return run_stdin_script_with_init(executor, init_file.as_deref(), input_options);
     }
 
     // shell.c:1830-1842 init_interactive: when -i is set, the shell
@@ -1343,7 +1352,7 @@ fn run_args(
     // prepare_interactive_history now runs inside run_no_script_with_init
     // (after the init file, matching shell.c:799-811 ordering) so the -c /
     // script / -s paths share it (rubash#151).
-    run_no_script_with_init(executor, init_file.as_deref(), alias_expansion_override)
+    run_no_script_with_init(executor, init_file.as_deref(), input_options)
 }
 
 #[cfg(test)]

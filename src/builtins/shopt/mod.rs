@@ -91,6 +91,7 @@ fn bashopts_from_bits<S: BuildHasher>(env_vars: &HashMap<String, String, S>, bit
             "xpg_echo" => xpg_echo_enabled(),
             "checkhash" => checkhash_enabled(),
             "sourcepath" => sourcepath_enabled(),
+            "interactive_comments" => option_enabled(env_vars, name),
             "restricted_shell" => {
                 crate::builtins::set::shell_option_enabled(env_vars, "restricted")
             }
@@ -569,6 +570,10 @@ pub(crate) fn option_enabled<S: BuildHasher>(
         "xpg_echo" => xpg_echo_enabled(),
         "checkhash" => checkhash_enabled(),
         "sourcepath" => sourcepath_enabled(),
+        // set.def:213 and shopt.def:237 point at the same C variable.
+        "interactive_comments" => {
+            crate::builtins::set::shell_option_enabled(env_vars, "interactive-comments")
+        }
         // rubash#2576: GNU builtins/shopt.def:750-757 set_restricted_shell
         // — the variable is a VIEW of the invocation state
         // (shell_is_restricted(shell_name): rbash argv[0] or -r), never

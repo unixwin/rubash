@@ -292,7 +292,7 @@ where
         );
     }
 
-    let Some(source_path) = invocation.resolve_path(executor) else {
+    let Some((source_path, filename)) = invocation.resolve_path(executor) else {
         if invocation.path.is_some() || posix_plain_name_lookup(executor, filename) {
             // GNU builtins/source.def registers two builtins over this one
             // implementation — `source` (source.def:23) and `.`
@@ -401,7 +401,8 @@ where
         &source,
         invocation.args,
         redirect_cmd,
-        Some(filename),
+        // source.def:220 -> evalfile.c:253 push_source uses the found name.
+        Some(&filename),
     )
 }
 

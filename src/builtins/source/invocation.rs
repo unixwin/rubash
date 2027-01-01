@@ -64,7 +64,9 @@ impl<'a> SourceInvocation<'a> {
         })
     }
 
-    pub(super) fn resolve_path(&self, executor: &Executor) -> Option<PathBuf> {
+    /// The filesystem path is anchored at the session cwd. The source
+    /// frame keeps the spelling returned by find_in_path_element instead.
+    pub(super) fn resolve_path(&self, executor: &Executor) -> Option<(PathBuf, String)> {
         // The filename is finalized here: GNU source.def searches and
         // opens the name's raw bytes, so a stored E400 pair folds
         // before the PATH search and the cwd probe (rubash#3076).
@@ -101,7 +103,9 @@ impl<'a> SourceInvocation<'a> {
         } else {
             executor.session_cwd().join(source_path)
         };
-        source_path.exists().then_some(source_path)
+        source_path
+            .exists()
+            .then_some((source_path, folded_filename.to_string()))
     }
 }
 
@@ -120,7 +124,11 @@ fn should_search_source_path(executor: &Executor, filename: &str) -> bool {
         && executor.get_env("PATH").is_some()
 }
 
-fn source_path_search(path: &str, filename: &str, executor: &Executor) -> Option<PathBuf> {
+fn source_path_search(
+    path: &str,
+    filename: &str,
+    executor: &Executor,
+) -> Option<(PathBuf, String)> {
     // The PATH separator is platform-specific: Windows uses ';' with
     // drive-letter colons, POSIX uses ':'.  split_shell_path understands
     // both, so it must be used here instead of a raw `path.split(':')`.
@@ -144,7 +152,15 @@ fn source_path_search(path: &str, filename: &str, executor: &Executor) -> Option
         };
 
         if candidate.is_file() {
-            return Some(candidate);
+            // GNU findcmd.c:322,553: an empty component denotes ".";
+            // a relative hit stays relative, including an explicit "./".
+            let recorded = if path.is_empty() {
+                filename.to_string()
+            } else {
+                let dir = if entry.is_empty() { "." } else { &entry };
+                format!("{}/{filename}", dir.strip_suffix('/').unwrap_or(dir))
+            };
+            return Some((candidate, recorded));
         }
     }
 

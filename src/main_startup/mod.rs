@@ -486,16 +486,40 @@ fn apply_interactive_history_defaults(executor: &mut Executor) {
     }
 }
 
-pub(super) fn apply_interactive_alias_default(executor: &mut Executor, explicit: Option<bool>) {
-    if executor.get_env("__RUBASH_INTERACTIVE") == Some("1") {
-        executor.set_shopt_option("expand_aliases", explicit.unwrap_or(true));
+#[derive(Default)]
+pub(super) struct InputOptions {
+    pub(super) expand_aliases: Option<bool>,
+    imported_editor: Option<[bool; 2]>,
+}
+
+impl InputOptions {
+    const EDITORS: [&'static str; 2] = ["emacs", "vi"];
+
+    pub(super) fn save_editor(&mut self, executor: &Executor) {
+        self.imported_editor
+            .get_or_insert_with(|| Self::EDITORS.map(|name| executor.shell_option_enabled(name)));
+    }
+
+    pub(super) fn apply(self, executor: &mut Executor) {
+        if executor.get_env("__RUBASH_INTERACTIVE") == Some("1") {
+            executor.set_shopt_option("expand_aliases", self.expand_aliases.unwrap_or(true));
+        } else if let Some(imported) = self.imported_editor {
+            // GNU shell.c:1845 init_noninteractive disables editing AFTER
+            // the CLI listings, BEFORE shell_initialize imports SHELLOPTS.
+            // Rubash imports first, so undo only the command-line choices.
+            for (name, enabled) in Self::EDITORS.into_iter().zip(imported) {
+                if executor.shell_option_enabled(name) != enabled {
+                    executor.set_shell_option(name, enabled);
+                }
+            }
+        }
     }
 }
 
 pub(super) fn run_no_script_with_init(
     executor: &mut Executor,
     init_file: Option<&str>,
-    alias_expansion_override: Option<bool>,
+    input_options: InputOptions,
 ) -> i32 {
     // GNU shell.c:541-547: `forced_interactive (-i) || (no -c command and
     // no --wordexp and (no remaining operands or -s) and isatty(stdin) and
@@ -515,7 +539,7 @@ pub(super) fn run_no_script_with_init(
             executor.set_env("__RUBASH_INTERACTIVE", "1");
         }
     }
-    apply_interactive_alias_default(executor, alias_expansion_override);
+    input_options.apply(executor);
     executor.inherit_process_stdin();
     apply_startup_job_control(executor);
     if executor.get_env("__RUBASH_INTERACTIVE") == Some("1") {
@@ -568,7 +592,7 @@ pub(super) fn run_no_script_with_init(
 pub(super) fn run_stdin_script_with_init(
     executor: &mut Executor,
     init_file: Option<&str>,
-    alias_expansion_override: Option<bool>,
+    input_options: InputOptions,
 ) -> i32 {
     // GNU shell.c:541-547: the interactive test's second arm is
     // `(arg_index == argc) || read_from_stdin`; `-s` sets read_from_stdin,
@@ -584,7 +608,7 @@ pub(super) fn run_stdin_script_with_init(
             executor.set_env("__RUBASH_INTERACTIVE", "1");
         }
     }
-    apply_interactive_alias_default(executor, alias_expansion_override);
+    input_options.apply(executor);
     executor.inherit_process_stdin();
     // Same ordering as the script-file path: shell.c:1969
     // initialize_job_control precedes stdin reader setup, and shell.c:547 +

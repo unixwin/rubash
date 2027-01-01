@@ -351,7 +351,13 @@ where
 
     let mut index = 0;
     while let Some(arg) = args.get(index) {
-        if *arg == "--" || *arg == "-" {
+        if *arg == "-" {
+            // GNU set_builtin (set.def:698-714): end scanning with +xv.
+            apply_short_set_flag_deferred(env_vars, 'x', false);
+            apply_short_set_flag(env_vars, 'v', false);
+            return Ok(EXECUTION_SUCCESS);
+        }
+        if *arg == "--" {
             return Ok(EXECUTION_SUCCESS);
         }
 
@@ -360,10 +366,6 @@ where
         };
 
         let options = &arg[1..];
-        if options.is_empty() {
-            return Ok(EXECUTION_SUCCESS);
-        }
-
         let chars = options.chars();
         for option in chars {
             if option == 'o' {

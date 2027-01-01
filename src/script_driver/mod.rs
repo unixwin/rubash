@@ -6975,6 +6975,7 @@ pub fn run_stdin_script(executor: &mut Executor) -> i32 {
     let mut input = String::new();
     let mut pending = String::new();
     let mut pending_heredocs: Vec<(String, bool)> = Vec::new();
+    let mut history_group = Vec::new();
     // Scan state for `pending`: a quote/substitution left open by one
     // stdin line keeps suppressing `<<` on the continuation lines, so it
     // lives as long as the pending group (rubash#3962).
@@ -7043,6 +7044,12 @@ pub fn run_stdin_script(executor: &mut Executor) -> i32 {
         }
         next_line += input.matches('\n').count().max(1);
         pending.push_str(&input);
+        // parse.y:2661 shell_getc preprocesses ordinary lines only.
+        // read_secondary_line (:2323) takes heredoc bodies literally.
+        if executor.shell_option_enabled("history") {
+            let text = input.strip_suffix('\n').unwrap_or(&input);
+            history_group.push((text.to_string(), !pending_heredocs.is_empty()));
+        }
         if let Some((delimiter, strip_tabs)) = pending_heredocs.first() {
             let candidate = input.trim_end_matches(['\r', '\n']);
             let candidate = if *strip_tabs {
@@ -7065,25 +7072,8 @@ pub fn run_stdin_script(executor: &mut Executor) -> i32 {
             continue;
         }
 
-        // bashhist.c maybe_add_history gates recording on
-        // remember_on_history — the `history' set option, which defaults
-        // OFF for a non-interactive shell. This driver is the
-        // non-interactive stdin path, so input lines enter the history
-        // list only after `set -o history' (or `-o history' at startup)
-        // turns the option on (rubash#1629).
-        record_stdin_group_if_armed(executor, &pending);
-
-        // eval.c:178: one current_command_number increment per command
-        // list read happens in the execute_ast walk; no driver increment
-        // here (`\#` in ${var@P} reads it).
-        let status = run_source_with_line_offset(
-            executor,
-            &pending,
-            false,
-            pending_start_line.saturating_sub(1),
-            None,
-            None,
-        );
+        let status = run_stdin_group(executor, &pending, &history_group, pending_start_line);
+        history_group.clear();
         // GNU evalstring.c parse_and_execute leaves the group's status in
         // last_command_exit_value for the reader to exit with — the
         // run_source* conversion returns it, but the read-time parse-error
@@ -7137,17 +7127,7 @@ pub fn run_stdin_script(executor: &mut Executor) -> i32 {
     if !pending.trim().is_empty() {
         // Final list gathered at EOF (e.g. no trailing newline) — still
         // one reader_loop iteration (eval.c:178); the walk increments it.
-        // The final group is read too, so the same read-time recording
-        // applies before it executes (rubash#1668).
-        record_stdin_group_if_armed(executor, &pending);
-        let status = run_source_with_line_offset(
-            executor,
-            &pending,
-            false,
-            pending_start_line.saturating_sub(1),
-            None,
-            None,
-        );
+        let status = run_stdin_group(executor, &pending, &history_group, pending_start_line);
         // Same group-status commit as the loop body above (rubash#508).
         executor.set_last_exit_code(status);
         let parse_error = executor.take_parse_error();
@@ -7184,36 +7164,38 @@ pub fn run_stdin_script(executor: &mut Executor) -> i32 {
     finish_shell(executor, status, interactive)
 }
 
-/// bashhist.c maybe_add_history gates recording on remember_on_history
-/// — the `history' set option, which defaults OFF for a non-interactive
-/// shell. This driver is the non-interactive stdin path, so an input
-/// group enters the history list only when the option is on at read
-/// time (after `set -o history', or `-o history' at startup). The list
-/// is created on demand under the history builtin's rule: this driver
-/// installs no session up front, so without the on-demand step every
-/// line between `set -o history' and the first `history' builtin was
-/// silently dropped (rubash#1629, #1668).
-fn record_stdin_group_if_armed(executor: &mut Executor, pending: &str) {
-    if executor.get_env("__RUBASH_SETOPT_history") != Some("1") {
-        return;
+/// Use the same session and expand-before-record ordering as file input
+/// (bashhist.c:562 pre_process_line). Preserve the unbuffered stdin cursor
+/// and the ordinary path when recording is off or the host owns history.
+fn run_stdin_group(
+    executor: &mut Executor,
+    pending: &str,
+    group: &[(String, bool)],
+    start_line: usize,
+) -> i32 {
+    if !group.is_empty() {
+        if let Some(session) = executor.ensure_session_history() {
+            return run_history_group(
+                executor,
+                &session,
+                group,
+                start_line,
+                None,
+                false,
+                None,
+                None,
+                pending.ends_with('\n'),
+            );
+        }
     }
-    let Some(session) = executor.ensure_session_history() else {
-        return;
-    };
-    let trimmed = pending.trim_end();
-    if trimmed.is_empty() {
-        return;
-    }
-    let control = executor.get_env("HISTCONTROL").unwrap_or_default();
-    let ignore = executor.get_env("HISTIGNORE").unwrap_or_default();
-    let histsize = SessionHistory::size_limit(executor.get_env("HISTSIZE"));
-    // readline/history.c hist_inittime: the stamp an entry takes is
-    // armed by the first HISTTIMEFORMAT bind (rubash#3392).
-    let comment_char_armed = executor.shell_state.history_comment_char_armed
-        || executor.get_env("HISTTIMEFORMAT").is_some();
-    session
-        .borrow_mut()
-        .record(trimmed, control, ignore, histsize, comment_char_armed);
+    run_source_with_line_offset(
+        executor,
+        pending,
+        false,
+        start_line.saturating_sub(1),
+        None,
+        None,
+    )
 }
 
 /// Whether a finish pass's stream-end duties write the engine

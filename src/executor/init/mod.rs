@@ -134,7 +134,7 @@ pub(crate) fn parent_process_id() -> Option<u32> {
 
 impl Executor {
     pub fn new() -> Self {
-        Self::new_inner(false)
+        Self::new_inner(false, &[])
     }
 
     /// startup21: the process's outermost executor, dropped immediately
@@ -144,10 +144,15 @@ impl Executor {
     /// process-exit executor skips (nothing can observe a dying process's
     /// environment), so the extra full-map clone per spawn was pure cost.
     pub fn new_process_exit() -> Self {
-        Self::new_inner(true)
+        Self::new_process_exit_for_args(&[])
     }
 
-    fn new_inner(process_exit: bool) -> Self {
+    /// Standalone startup, with the option words available before import.
+    pub fn new_process_exit_for_args(args: &[String]) -> Self {
+        Self::new_inner(true, args)
+    }
+
+    fn new_inner(process_exit: bool, args: &[String]) -> Self {
         // rubash#4331: drop the inherit flag on the process's own std
         // handles before anything in this constructor (or later) can
         // spawn a child that would receive stray copies of them.
@@ -877,6 +882,28 @@ impl Executor {
                     (field, anchor)
                 }
             };
+        // GNU shell.c:1981 shell_initialize guards initialize_shell_options
+        // and initialize_bashopts with the parsed privilege flag. Keep the
+        // imported bindings (and their export marks), but replay no names.
+        // Use the invocation parser so script arguments never count as flags.
+        if !internal_respawn
+            && !args.is_empty()
+            && (env_vars.contains_key("SHELLOPTS") || env_vars.contains_key("BASHOPTS"))
+            && crate::invocation::ShellInvocation::parse(args).is_ok_and(|invocation| {
+                invocation
+                    .shell_flags
+                    .iter()
+                    .rev()
+                    .find(|(name, _)| name == "privileged")
+                    .is_some_and(|(_, enabled)| *enabled)
+            })
+        {
+            for name in ["SHELLOPTS", "BASHOPTS"] {
+                if let Some(value) = env_vars.get_mut(name) {
+                    value.clear();
+                }
+            }
+        }
         let startup_logical_cwd = Self::initialize_fresh_shell_env_vars(
             &mut env_vars,
             &birth_cwd,

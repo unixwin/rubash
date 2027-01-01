@@ -419,8 +419,18 @@ impl Executor {
         recreate: bool,
         stdout: &mut W,
     ) -> std::io::Result<()> {
+        // shell.c:933 lists options before init_noninteractive disables
+        // Readline. Its initial mode is emacs (readline.c:122). An explicit
+        // editor selection writes both cells, and +o emacs writes its own
+        // off cell (set.def:422-451). Keep this default local to the listing.
+        let mut options = self.shell_state.env_vars.clone();
+        if self.get_env("__RUBASH_NO_EDITING") != Some("1") {
+            options
+                .entry("__RUBASH_SETOPT_emacs".to_string())
+                .or_insert_with(|| "1".to_string());
+        }
         crate::builtins::set::print_shell_options(
-            &self.shell_state.env_vars,
+            &options,
             recreate,
             crate::builtins::set::SET_O_PRINT_WIDTH,
             stdout,

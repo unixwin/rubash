@@ -103,6 +103,10 @@ pub(super) fn start_debugger(executor: &mut Executor) {
             let name = driver_error_name(executor);
             eprintln!("{name}: {}: No such file or directory", candidates[0]);
             eprintln!("{name}: warning: cannot start debugger; debugging mode disabled");
+            // shell.c:1560-1565 start_debugger drops debugging_mode,
+            // resets both trace flags and republishes both option lists.
+            executor.set_env("__RUBASH_DEBUGGER_MODE", "0");
+            executor.set_shopt_option("extdebug", false);
         }
     }
 }
