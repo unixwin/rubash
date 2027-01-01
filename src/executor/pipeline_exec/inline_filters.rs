@@ -735,11 +735,10 @@ pub(super) fn fold_trivial_group_stderr(command: CommandNode) -> CommandNode {
         return command;
     }
     let inner = &group.body[0];
-    if inner.brace_group.is_some()
-        || inner.subshell
-        || inner.subshell_command.is_some()
-        || command_is_compound_pipeline_stage(inner)
-    {
+    // One node can be a whole connection (&&, ||, or a pipeline).
+    // GNU execute_cmd.c:1104-1113 runs the group's complete body with
+    // its redirects in force. Only a simple command can replace it.
+    if inner.subshell || !inner.is_simple_command_kind() {
         return command;
     }
     let mut folded = inner.clone();

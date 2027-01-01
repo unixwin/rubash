@@ -274,10 +274,11 @@ fn list_path_candidates<S: BuildHasher>(
     let physical_dir = anchor_at_session_cwd(shell_path_to_windows(search_dir, env_vars), env_vars);
     let typed_part = word.rsplit(['/', '\\']).next().unwrap_or(word);
     let read_entries = |dir: &std::path::Path| {
-        // Only these explicit path prefixes can select the special names.
+        // Readline matches a nonempty filename component against all
+        // entries, including . and .., even without a directory prefix.
         // Other completions, the PATH walker and glob keep their usual reader.
         #[cfg(target_os = "linux")]
-        if !display_prefix.is_empty() && matches!(typed_part, "." | "..") {
+        if matches!(typed_part, "." | "..") {
             return explicit_dot_entries(dir);
         }
         shell_directory_entries_in(dir)

@@ -176,27 +176,35 @@ fn issue2905_compgen_command_path_preserves_explicit_dot_order() {
         }
         entries
     };
-    let expected = |prefix: &str, exclude: &[&str]| {
+    let expected = |dir: &str, prefix: &str, exclude: &[&str]| {
         names
             .iter()
             .map(String::as_str)
             .filter(|name| name.starts_with(prefix) && !exclude.contains(name))
-            .map(|name| format!("bin/{name}\n"))
+            .map(|name| format!("{dir}{name}\n"))
             .collect::<String>()
     };
-    let commands = expected(".", &[".data"]);
-    let dirs = expected(".", &[".cmd", ".data"]);
-    for (action, output) in [
-        ("-c -- bin/.", commands.clone()),
-        ("-c -o plusdirs -- bin/.", commands + &dirs),
-        ("-c -- bin/..", expected("..", &[])),
-        ("-c -- bin/", expected("", &[".", "..", ".data"])),
-        ("-f -- bin/.", expected(".", &[])),
-        ("-d -- bin/.", dirs),
+    let commands = expected("bin/", ".", &[".data"]);
+    let dirs = expected("bin/", ".", &[".cmd", ".data"]);
+    for (cwd, action, output) in [
+        (&root, "-c -- bin/.", commands.clone()),
+        (&root, "-c -o plusdirs -- bin/.", commands + &dirs),
+        (&root, "-c -- bin/..", expected("bin/", "..", &[])),
+        (
+            &root,
+            "-c -- bin/",
+            expected("bin/", "", &[".", "..", ".data"]),
+        ),
+        (&root, "-f -- bin/.", expected("bin/", ".", &[])),
+        (&root, "-d -- bin/.", dirs),
+        (&bin, "-f -- .", expected("", ".", &[])),
+        (&bin, "-d -- .", expected("", ".", &[".cmd", ".data"])),
+        (&bin, "-f -- ..", expected("", "..", &[])),
+        (&bin, "-d -- ..", expected("", "..", &[])),
     ] {
         let out = Command::new(env!("CARGO_BIN_EXE_rubash"))
             .args(["--noprofile", "--norc", "-c", &format!("compgen {action}")])
-            .current_dir(&root)
+            .current_dir(cwd)
             .env("LC_ALL", "C")
             .env_remove("BASH_ENV")
             .output()

@@ -1,5 +1,41 @@
 # Issue Suite DIFF Analysis
 
+## C153 — bash-completion 2.18.0 candidate mismatches (UNVERIFIED-BY-CAPTAIN)
+
+The Linux PTY run used upstream `b80d38cce5645fb98acd4eba857843fdf66be570`,
+GNU Bash 5.3.20 from `third_party/bash`, and the repository relay with
+`RELAY_EDITOR=rubash`. All eight cases below failed on `305f14c0`, passed
+on GNU and matched GNU in the focused branch run.
+
+| Upstream case | Divergence and fix |
+| --- | --- |
+| TestIp test_options and test_monitor | A lone group node could contain a whole OR list. Preserve the redirected list so the help parser receives stderr. The option count rose from 1 to 27 and monitor words from 2 to 15. |
+| TestInotifywait test_5 | Honor `shopt -u hostcomplete` in `COMP_WORDBREAKS` so all six names keep the leading `@`. |
+| TestUnitCompgenFiledir test_29_dotdot, f and f2 | Read the Linux dot entries for bare components too, restoring `../` ahead of the three other matches. |
+| TestInstallpkg test_3 | Sort raw names before marking directories. Of the 52 names, only `ssh/` and `ssh-copy-id/` had traded places. |
+| TestUnitCommandOffset test_3, cmd7 l | Copy backslash and LF within a single command match, keep array elements whole and display LF as `^J`. |
+| TestUnitCompgenKnownHosts test_basic, user@-c-True | Let an empty extended glob alternative match before applying the prefix and suffix. This filters the empty host that produced `user@:`. |
+
+The unmodified upstream suite ran with eight pytest workers, fresh homes
+and 24×240 PTYs. Of 2,248 distinct cases, main passed 1,707, failed 53 and
+errored on 2. The branch passed 1,732, failed 28 and errored on the same 2.
+Both include 5 XPASS in passes and exclude 466 skips and 20 XFAIL. This
+main sample differs from C151's 1,715/1,763. All 28 fail-to-pass transitions
+passed the GNU control. The counts are raw and include order effects.
+
+The three pass-to-fail transitions were `TestUnitCompgenVariables.test_hash_prefix`,
+`TestUnitInitialize.test_redirect[&>]` and `TestUnitInitialize.test_redirect_3[2>]`.
+Running just these IDs failed all three on both builds in three paired runs.
+Running each entire file in order passed all three on both builds in three
+paired runs. No branch-only loss reproduced. For a concrete dependency,
+`test_redirect_2` installs a class-scoped completion for `cmd1` that
+`test_redirect_3` does not request itself. On both builds, running
+`test_redirect_2[>]` first changed `test_redirect_3[>]` from fail to pass.
+
+The cloud workspace keeps the per-case lists, verdicts and paired reruns
+under `target/issue-suites/results/c153/`. This check covers the Linux
+bash-completion suite only.
+
 ## 2026-10-15 Issue #615 Test/Platform Slice
 
 ### Review follow-up: strict fixture gate and production fixes

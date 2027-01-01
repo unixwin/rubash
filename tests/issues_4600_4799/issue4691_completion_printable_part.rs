@@ -86,6 +86,25 @@ with tempfile.TemporaryDirectory() as td:
     )
     lines3 = [l.strip() for l in out3.splitlines() if l.strip()]
     assert "xz/a" in lines3 and "xz/b" in lines3, repr(out3)
+
+    # Readline sorts raw matches before appending directory marks.
+    for name in ("box", "box-d"):
+        os.mkdir(os.path.join(td, name))
+    out4 = run_probe(
+        "bind 'set show-all-if-ambiguous on'; bind 'set completion-display-width 0'; "
+        "_d() { COMPREPLY=(box-d box); compopt -o filenames; }; complete -F _d xd",
+        "xd b",
+        td,
+    )
+    assert [s for s in out4.splitlines() if s.startswith("box")] == ["box/", "box-d/"], repr(out4)
+
+    # A control character in a single insertion is painted just like a list entry.
+    out5 = run_probe(
+        r"_l() { COMPREPLY=($'line\\\ntwo'); }; complete -F _l xl",
+        "xl line",
+        td,
+    )
+    assert r"\^Jtwo" in out5, repr(out5)
 "#;
     let out = std::process::Command::new("python3")
         .arg("-c")

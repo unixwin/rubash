@@ -489,6 +489,7 @@ impl Executor {
             // builtin fails, like the aborted GNU generation.
             let _ = writeln!(stderr, "{diagnostic_prefix}compgen: {error}");
         }
+        let mut array_result = None;
         let status = match if wordlist_error.is_some() {
             Ok(1)
         } else if matches!(
@@ -497,7 +498,14 @@ impl Executor {
         ) {
             // rubash#1569: compgen -e/-v/-A candidates adjudicate
             // names bound by this command's own tempenv frame.
+            use crate::builtins::complete::{compgen_varname, CompgenOutput};
             let underlay = self.tempenv_listing_underlay();
+            let output = if let Some(name) = compgen_varname(&cmd.words[1..]) {
+                let (_, values) = array_result.insert((name, Vec::new()));
+                CompgenOutput::Array(values)
+            } else {
+                CompgenOutput::Stream(&mut stdout)
+            };
             crate::builtins::complete::execute_compgen_with_dynamic(
                 &cmd.words[1..],
                 &self.shell_state.env_vars,
@@ -507,7 +515,7 @@ impl Executor {
                 &diagnostic_prefix,
                 dynamic,
                 &underlay,
-                &mut stdout,
+                output,
                 &mut stderr,
             )
         } else {
@@ -533,23 +541,8 @@ impl Executor {
                 return Err(error.into());
             }
         };
-        if matches!(
-            builtin,
-            crate::builtins::complete::CompletionBuiltin::Compgen
-        ) {
-            // compgen -V varname (complete.def:761-770): store the matches in
-            // the indexed array VARNAME instead of printing them; the builtin
-            // still fails (1) when nothing matched.
-            if let Some(varname) = crate::builtins::complete::compgen_varname(&cmd.words[1..]) {
-                if status == 0 {
-                    let values = String::from_utf8_lossy(&stdout)
-                        .lines()
-                        .map(str::to_string)
-                        .collect();
-                    store_indexed_array_state(&mut self.shell_state, &varname, values);
-                }
-                stdout.clear();
-            }
+        if let (0, Some((name, values))) = (status, array_result) {
+            store_indexed_array_state(&mut self.shell_state, &name, values);
         }
         if let Some(saved) = framed_fd_table.take() {
             // rubash#1798: framed mode — the matches (and any residue)
