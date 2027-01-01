@@ -10,6 +10,23 @@ impl Executor {
     /// the dollar-star rule (verified against GNU 5.3.20: `x=${@@K}`
     /// with IFS=: renders `'a b':'c'`, while the same expansion inside
     /// double quotes renders `'a b' 'c'`).
+    /// Returns a fresh structured indexed array cell only when no key was
+    /// clamped to `i64::MAX` (subscripts `> i64::MAX` clamp in the structured
+    /// cell, so fall back to the string mirror to preserve exact indices).
+    pub(super) fn plain_unclamped_indexed_cell(
+        &self,
+        name: &str,
+    ) -> Option<&std::collections::BTreeMap<i64, String>> {
+        match self.plain_array_cell(name) {
+            Some(crate::shell::ShellValue::IndexedArray(entries))
+                if entries.keys().next_back() != Some(&i64::MAX) =>
+            {
+                Some(entries)
+            }
+            _ => None,
+        }
+    }
+
     pub(in crate::executor) fn positional_transform_separator(&self, name: &str) -> String {
         if name == "*" || self.inside_assignment_rhs.get() {
             self.ifs_first_char_separator()
@@ -47,10 +64,15 @@ impl Executor {
             .map(|base| (base, false))
             .or_else(|| name.strip_suffix("[*]").map(|base| (base, true)));
         if let Some((base, starred)) = star_suffix {
-            let count_fast = self.plain_array_cell(base).map(|cell| match cell {
-                crate::shell::ShellValue::IndexedArray(entries) => entries.len(),
-                crate::shell::ShellValue::AssociativeArray(entries) => entries.len(),
-                _ => 1,
+            let count_fast = self.plain_array_cell(base).and_then(|cell| match cell {
+                crate::shell::ShellValue::IndexedArray(entries)
+                    if entries.keys().next_back() != Some(&i64::MAX) =>
+                {
+                    Some(entries.len())
+                }
+                crate::shell::ShellValue::IndexedArray(_) => None,
+                crate::shell::ShellValue::AssociativeArray(entries) => Some(entries.len()),
+                _ => Some(1),
             });
             if let Some(count) = count_fast {
                 let attrs = self.parameter_attribute_transform(base);
@@ -203,9 +225,7 @@ impl Executor {
             // Fast path for plain indexed arrays with a fresh structured cell:
             // writes directly into one buffer without `indexed_array_entries`
             // mirror reparsing or intermediate `Vec<String>` allocations.
-            if let Some(crate::shell::ShellValue::IndexedArray(entries)) =
-                self.plain_array_cell(array_name)
-            {
+            if let Some(entries) = self.plain_unclamped_indexed_cell(array_name) {
                 if entries.is_empty() {
                     return String::new();
                 }

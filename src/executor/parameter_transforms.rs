@@ -30,9 +30,7 @@ impl Executor {
             // Fast path for plain indexed arrays with a fresh structured cell:
             // avoids `resolved_variable_name` allocation and `indexed_array_entries`
             // mirror reparsing.
-            if let Some(crate::shell::ShellValue::IndexedArray(entries)) =
-                self.plain_array_cell(array_name)
-            {
+            if let Some(entries) = self.plain_unclamped_indexed_cell(array_name) {
                 let flags = self.variable_assignment_flags(array_name, true);
                 if entries.is_empty() {
                     return format!("declare -{flags} {array_name}=()");
