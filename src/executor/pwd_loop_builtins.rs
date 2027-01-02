@@ -12,7 +12,7 @@ fn parse_fast_positive_loop_count(word: &str) -> Option<usize> {
         if !b.is_ascii_digit() {
             return None;
         }
-        acc = acc * 10 + usize::from(b - b'0');
+        acc = acc.checked_mul(10)?.checked_add(usize::from(b - b'0'))?;
     }
     (acc > 0).then_some(acc)
 }
