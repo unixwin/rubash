@@ -1,6 +1,8 @@
 //! In-process signal routing queues and RAII route guards.
 
-use super::{LAYER_SIGNALS, LAYER_SIGNALS_PENDING, PENDING_ANY};
+#[cfg(unix)]
+use super::PENDING_ANY;
+use super::{LAYER_SIGNALS, LAYER_SIGNALS_PENDING};
 #[cfg(unix)]
 use crate::signals::dispositions::kernel_signals;
 

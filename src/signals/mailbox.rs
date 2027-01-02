@@ -10,11 +10,14 @@ use std::io;
 
 #[path = "mailbox_routes.rs"]
 mod mailbox_routes;
+#[cfg(unix)]
 pub(crate) use mailbox_routes::{
-    ancestor_route_active, arm_ancestor_route, arm_ancestor_sender_status, arm_direct_child_route,
-    direct_child_route_active, drop_layer_addressed_signals_at_depth,
-    layer_addressed_signals_pending, note_adjudicated_signal_death, queue_ancestor_signal,
-    queue_layer_addressed_signal, take_adjudicated_signal_death, take_ancestor_signals,
+    ancestor_route_active, arm_ancestor_route, arm_ancestor_sender_status,
+    direct_child_route_active, queue_ancestor_signal, take_ancestor_signals,
+};
+pub(crate) use mailbox_routes::{
+    arm_direct_child_route, drop_layer_addressed_signals_at_depth, layer_addressed_signals_pending,
+    note_adjudicated_signal_death, queue_layer_addressed_signal, take_adjudicated_signal_death,
     take_layer_addressed_signals,
 };
 
