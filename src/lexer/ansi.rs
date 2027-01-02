@@ -137,8 +137,46 @@ pub(crate) fn tag_literal_source_span(span: &str) -> String {
     out
 }
 
+fn decode_ansi_c_simple_fast(value: &str) -> Option<String> {
+    let mut output = String::with_capacity(value.len());
+    let mut rest = value;
+    while let Some(pos) = rest.as_bytes().iter().position(|&b| b == b'\\' || b == 0) {
+        if rest.as_bytes()[pos] == 0 {
+            return None;
+        }
+        output.push_str(&rest[..pos]);
+        let after = rest.as_bytes().get(pos + 1).copied()?;
+        let decoded = match after {
+            b'a' => '\x07',
+            b'b' => '\x08',
+            b'n' => '\n',
+            b'r' => '\r',
+            b't' => '\t',
+            b'v' => '\x0b',
+            b'\\' => '\\',
+            b'\'' => '\'',
+            b'"' => '"',
+            b'?' => '?',
+            _ => return None,
+        };
+        output.push(decoded);
+        rest = &rest[pos + 2..];
+    }
+    output.push_str(rest);
+    Some(output)
+}
+
 pub(crate) fn decode_ansi_c_quoted(value: &str) -> String {
-    let mut output = String::new();
+    if !value.as_bytes().contains(&b'\\') {
+        return match value.as_bytes().iter().position(|&b| b == 0) {
+            Some(nul) => value[..nul].to_string(),
+            None => value.to_string(),
+        };
+    }
+    if let Some(decoded) = decode_ansi_c_simple_fast(value) {
+        return decoded;
+    }
+    let mut output = String::with_capacity(value.len());
     let mut chars = value.chars().peekable();
     // Buffer for consecutive raw bytes >= 0x80 emitted by octal/hex escapes.
     // GNU ansicstr (lib/sh/strtrans.c:130 `c &= 0xFF; *r++ = c;`) stores each
