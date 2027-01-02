@@ -81,10 +81,24 @@ pub(crate) fn shell_pattern_matches(pattern: &str, word: &str) -> bool {
 }
 
 impl Executor {
-    pub(super) fn execute_conditional_command(
+    /// GNU execute_cmd.c:854 applies the command's redirects before
+    /// cm_cond. Both the ordinary and materialized dispatch paths must
+    /// expose those bindings to sh_stat-style fd alias tests, even when
+    /// the descriptor table still holds the parent's stdout.
+    pub(super) fn evaluate_redirected_conditional(
         &mut self,
+        cmd: &crate::parser::CommandNode,
         command: &crate::parser::ConditionalCommand,
     ) -> i32 {
+        let saved = self
+            .current_conditional_redirects
+            .replace(cmd.redirects.clone());
+        let status = self.execute_conditional_command(command);
+        self.current_conditional_redirects = saved;
+        status
+    }
+
+    fn execute_conditional_command(&mut self, command: &crate::parser::ConditionalCommand) -> i32 {
         let numeric = match command.args.as_slice() {
             [left, op, right, end] if end == "]]" && is_conditional_numeric_op(op) => {
                 Some((left, op, right))

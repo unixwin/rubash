@@ -3,6 +3,32 @@ mod targets;
 
 use super::*;
 
+/// One child-facing pipe per output substitution, shared by stdio
+/// and inherited numbered aliases of the same open description.
+#[derive(Debug, Default)]
+pub(super) struct ProcsubCaptures {
+    writers: HashMap<PathBuf, os_pipe::PipeWriter>,
+    pub(super) drains: Vec<(os_pipe::PipeReader, File)>,
+}
+
+impl ProcsubCaptures {
+    pub(super) fn writer(
+        &mut self,
+        path: &std::path::Path,
+        carrier: impl FnOnce() -> std::io::Result<File>,
+    ) -> std::io::Result<&os_pipe::PipeWriter> {
+        use std::collections::hash_map::Entry;
+        Ok(match self.writers.entry(path.to_owned()) {
+            Entry::Occupied(entry) => entry.into_mut(),
+            Entry::Vacant(entry) => {
+                let (reader, writer) = os_pipe::pipe()?;
+                self.drains.push((reader, carrier()?));
+                entry.insert(writer)
+            }
+        })
+    }
+}
+
 /// One resolved child-stdio endpoint for an external command's fd 1/2,
 /// produced by the ordered walk in [`Executor::plan_external_stdio`].
 /// Values follow POSIX dup2 semantics: cloning a slot duplicates the SAME
@@ -97,7 +123,7 @@ pub(super) struct ExternalStdioPlan {
     /// Capture generation `capture_reader`'s pipe was materialized for
     /// (meaningful only when `capture_reader` is Some).
     capture_generation: usize,
-    procsub_captures: Vec<(os_pipe::PipeReader, File)>,
+    procsub_captures: ProcsubCaptures,
     /// Fds among 1/2 whose final slot is closed (a `>&-` binding, an
     /// ambient `exec >&-`, a moved-from source): GNU redir.c
     /// r_close_this leaves them CLOSED in the child, so the spawn
@@ -626,8 +652,11 @@ impl Executor {
     /// (external_stdio_piped_fallback), or a closed fd 1/2 whose write
     /// failure must be reported.
     pub(in crate::executor) fn external_needs_fd_copy_capture(&self, cmd: &CommandNode) -> bool {
+        if !self.procsub_captures.drains.is_empty() {
+            return true;
+        }
         if self.external_stdio_outcome.is_some() {
-            return !self.procsub_captures.is_empty();
+            return false;
         }
         self.stdout_capture.is_some()
             || crate::executor::shell_options::stdout_capture_active()

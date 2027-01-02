@@ -5,6 +5,35 @@ use super::fd_setup::*;
 use super::*;
 
 impl Executor {
+    /// GNU execute_cmd.c:5606 installs a function's redirects before
+    /// its body. An exec in that body inherits the pipe at its numbered
+    /// slot (redir.c:1017 dup2), even when stdio goes elsewhere.
+    #[cfg(unix)]
+    pub(super) fn pin_inherited_procsub_writers(
+        &mut self,
+        plan: &mut FdPinPlan,
+    ) -> std::io::Result<()> {
+        use std::os::fd::AsRawFd;
+
+        if self.output_procsub_carriers.is_empty() {
+            return Ok(());
+        }
+        for (source, slot) in &mut plan.pins {
+            let Some(FdWriteEndpoint::File(file)) = self.fd_table.write_endpoint(*slot) else {
+                continue;
+            };
+            // Only replace an actual ambient pin. A child-local open,
+            // close or dup has already superseded that inherited binding.
+            if *source == file.handle && self.output_procsub_carriers.contains(&file.path) {
+                let writer = self.procsub_captures.writer(&file.path, || {
+                    file.duplicate_redirect_file().map(|carrier| carrier.0)
+                })?;
+                *source = writer.as_raw_fd();
+            }
+        }
+        Ok(())
+    }
+
     /// rubash#2255: deliver a command's fd bindings to a hand-built
     /// child process — the segment of spawn_external_process that
     /// (1) stamps every fd-table entry >= 3 through the __RUBASH_FD_*

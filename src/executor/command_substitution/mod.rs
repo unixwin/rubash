@@ -1721,7 +1721,7 @@ impl Executor {
             subshell_process_saves: Vec::new(),
             procsub_feed_handles: Vec::new(),
             output_procsub_carriers: self.output_procsub_carriers.clone(),
-            procsub_captures: Vec::new(),
+            procsub_captures: Default::default(),
             procsub_stream_children: HashMap::new(),
             forked_procsub_children: Default::default(),
             pending_job_completions: Vec::new(),

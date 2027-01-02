@@ -622,8 +622,7 @@ impl Executor {
                     )
                 }
             };
-        let mut procsub_captures = Vec::new();
-        let mut procsub_writers = HashMap::<PathBuf, os_pipe::PipeWriter>::new();
+        let mut procsub_captures = ProcsubCaptures::default();
         let mut capture_reader = None;
         let mut capture_generation = 0usize;
         let mut capture_writer: Option<os_pipe::PipeWriter> = None;
@@ -704,17 +703,10 @@ impl Executor {
                 // descriptors before exec. Only the winning slots need
                 // pipes. Dups share a writer to preserve merge order.
                 ExternalStdioSlot::Procsub(path, file) => {
-                    let writer = match procsub_writers.entry(path.clone()) {
-                        std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
-                        std::collections::hash_map::Entry::Vacant(entry) => {
-                            let Some(carrier) = file.as_file() else {
-                                return Ok(None);
-                            };
-                            let (reader, writer) = os_pipe::pipe()?;
-                            procsub_captures.push((reader, carrier.try_clone()?));
-                            entry.insert(writer)
-                        }
+                    let Some(carrier) = file.as_file() else {
+                        return Ok(None);
                     };
+                    let writer = procsub_captures.writer(path, || carrier.try_clone())?;
                     Some(Stdio::from(writer.try_clone()?))
                 }
                 ExternalStdioSlot::Handle(file) => match file.try_clone() {

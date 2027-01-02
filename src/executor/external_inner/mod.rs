@@ -2577,19 +2577,26 @@ impl Executor {
         // descriptor channel and never touch the environment, so
         // descriptors GNU's fork would keep crossing still cross —
         // env -i clears the environment, not the descriptor table.
-        let parent_side_dups = if env_cleared {
-            let mut scratch = std::process::Command::new("rubash-envi-fd-delivery");
-            let delivery = self.collect_external_fd_delivery(
-                cmd,
-                &mut scratch,
-                None,
-                preopened.as_deref_mut(),
-            );
-            delivery.pins.register(&mut process);
-            delivery.parent_side_dups
+        let mut scratch;
+        let stamps = if env_cleared {
+            scratch = Command::new("rubash-envi-fd-delivery");
+            &mut scratch
         } else {
-            self.apply_external_fd_delivery(cmd, &mut process, None, preopened.as_deref_mut())
+            &mut process
         };
+        #[cfg_attr(not(unix), allow(unused_mut))]
+        let mut delivery =
+            self.collect_external_fd_delivery(cmd, stamps, None, preopened.as_deref_mut());
+        let parent_side_dups = delivery.parent_side_dups;
+        #[cfg(unix)]
+        if let Err(error) = self.pin_inherited_procsub_writers(&mut delivery.pins) {
+            for dup in parent_side_dups {
+                crate::fd::close_handle(dup);
+            }
+            self.procsub_captures = Default::default();
+            return Err(error.into());
+        }
+        delivery.pins.register(&mut process);
         // rubash#2398: the job-control channel (see job_control_wait)
         // claims a plain interactive foreground spawn end to end —
         // the child leads its own process group (pre_exec below), the
@@ -2787,7 +2794,9 @@ impl Executor {
         // right after the fork (redir.c do_redirection_internal runs in the
         // child).
         drop(process);
-        let procsub_captures = std::mem::take(&mut self.procsub_captures);
+        // Drop the parent's numbered and stdio writers before waiting
+        // for EOF, including on a failed spawn.
+        let procsub_captures = std::mem::take(&mut self.procsub_captures).drains;
         match spawned {
             Ok(mut child) => {
                 adopt_orphan_console(child.id());

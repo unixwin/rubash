@@ -355,7 +355,7 @@ impl Executor {
                         if !self.error_trap_running {
                             self.err_trap_line.set(cmd.line);
                         }
-                        self.exit_code = self.execute_conditional_command(command);
+                        self.exit_code = self.evaluate_redirected_conditional(cmd, command);
                         // rubash#1177: same `=~` nounset-fatal conversion
                         // as the with-redirects path.
                         if let Some(result) = self.take_conditional_nounset_fatal() {

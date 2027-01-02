@@ -632,6 +632,10 @@ impl Executor {
                 &no_input_streams,
                 false,
             );
+            // GNU subst.c:6362 process_substitute supplies the same pipe
+            // for a compound redirect as for a simple command. Keep its
+            // identity through the entire body, including nested spawns.
+            self.output_procsub_carriers.insert(path.clone());
             compound_outputs.push(CompoundOutputProcsub {
                 path,
                 source,
@@ -703,6 +707,7 @@ impl Executor {
         let mut error = None;
         for index in order {
             let output = &outputs[index];
+            self.output_procsub_carriers.remove(&output.path);
             let carrier = shell_display_path(&output.path.to_string_lossy());
             self.procsub_carrier_memo
                 .borrow_mut()

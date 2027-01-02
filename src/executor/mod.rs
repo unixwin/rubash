@@ -975,7 +975,7 @@ pub struct Executor {
     output_procsub_carriers: std::collections::HashSet<PathBuf>,
     /// Child-facing pipes and their already-open output carriers for
     /// the next foreground spawn, alongside external_stdio_outcome.
-    procsub_captures: Vec<(os_pipe::PipeReader, File)>,
+    procsub_captures: external_redirects::ProcsubCaptures,
     /// rubash#1952: pids spawned as streamed input process
     /// substitutions (real children in background_children), mapped
     /// to whether the boundary reap has spent its one bounded grace
@@ -1135,14 +1135,8 @@ pub struct Executor {
     /// carrier (the same finish the simple-command path gives output
     /// process substitutions).
     conditional_output_procsubs: Vec<(std::path::PathBuf, String, Option<usize>)>,
-    /// rubash#2131: the redirection list of the `[[ ]]` command
-    /// currently evaluating, stashed by
-    /// execute_conditional_command_with_redirects for the fd-alias
-    /// sync's own-redirect overlay: `[[ ]]` binds only its fds 1/2
-    /// (bind_conditional_stdio_redirects), so its fd-0 binding never
-    /// reaches the fd table, and the evaluator runs through no
-    /// CommandNode the sync could read the list from. Saved and
-    /// restored around the evaluation like the fd 1/2 entries.
+    /// The current [[ ]] command's own redirects for the fd-alias
+    /// overlay. Scoped by evaluate_redirected_conditional on both paths.
     current_conditional_redirects: Option<Vec<crate::parser::Redirect>>,
     pending_scalar_assignment: bool,
     suppress_errexit: usize,

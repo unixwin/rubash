@@ -100,3 +100,64 @@ fn relative_tmpdir_preserves_pipe_identity() {
         b"pipe\n",
     );
 }
+
+#[test]
+fn brace_group_tests_the_redirected_stdout() {
+    check(
+        "{ [ -p /dev/stdout ] && echo pipe || echo notpipe; } > >(cat)",
+        b"pipe\n",
+    );
+}
+
+#[test]
+fn conditional_sees_own_pipe_then_restores_regular_stdout() {
+    // Command::output() normally supplies a pipe, masking a stale
+    // /dev/stdout lookup. The parent must supply a regular file.
+    let path = std::env::temp_dir().join(format!("rubash-cond-stdout-{}", std::process::id()));
+    let out = Command::new(env!("CARGO_BIN_EXE_rubash"))
+        .args([
+            "-c",
+            r#"[[ -p /dev/stdout ]] > >(cat) && echo pipe || echo notpipe
+            [[ -f /dev/stdout ]] && echo restored"#,
+        ])
+        .stdout(std::fs::File::create(&path).unwrap())
+        .output()
+        .unwrap();
+    let bytes = std::fs::read(&path).unwrap();
+    std::fs::remove_file(path).unwrap();
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert!(out.stderr.is_empty(), "{out:?}");
+    assert_eq!(bytes, b"pipe\nrestored\n");
+}
+
+#[test]
+fn external_inherits_function_numbered_pipe() {
+    check(
+        "f() { /bin/sh -c 'test -p /dev/fd/3 && echo pipe || echo notpipe'; }; f 3> >(cat)",
+        b"pipe\n",
+    );
+}
+
+#[test]
+fn external_numbered_pipe_shares_stdio_and_delivers_writes_in_order() {
+    check(
+        r#"f() { /bin/sh -c 'test /dev/fd/3 -ef /dev/stdout && echo shared
+            echo payload >&3
+            echo end'; }
+        f 3> >(cat) >&3"#,
+        b"shared\npayload\nend\n",
+    );
+}
+
+#[test]
+fn external_local_file_overrides_only_its_own_numbered_pipe() {
+    check(
+        r#"f() {
+            /bin/sh -c 'test -f /dev/fd/3 && echo file >&3' 3>regular
+            cat regular
+            /bin/sh -c 'test -p /dev/fd/3 && echo pipe >&3'
+        }
+        f 3> >(cat)"#,
+        b"file\npipe\n",
+    );
+}
