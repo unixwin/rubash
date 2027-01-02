@@ -158,16 +158,32 @@ impl MapfileRecordPuller {
 /// (split_mapfile_input): NUL bytes truncate the segment unless NUL
 /// is itself the delimiter, then bytes convert via the same locale
 /// boundary the whole-input path uses.
-pub(in crate::executor::mapfile_helpers::record_source) fn finish_mapfile_record(
-    mut raw: Vec<u8>,
+pub(in crate::executor::mapfile_helpers::record_source) fn finish_mapfile_record_slice(
+    raw: &[u8],
     delimiter: u8,
 ) -> String {
-    if delimiter != 0 {
-        if let Some(pos) = raw.iter().position(|byte| *byte == 0) {
-            raw.truncate(pos);
+    let slice = if delimiter != 0 {
+        match raw.iter().position(|&byte| byte == 0) {
+            Some(pos) => &raw[..pos],
+            None => raw,
         }
+    } else {
+        raw
+    };
+    let plain = !slice
+        .iter()
+        .any(|&b| crate::lexer::ansi::is_assignment_carrier_byte(u32::from(b)) || b == 0xEE);
+    if let Some(text) = plain.then(|| std::str::from_utf8(slice).ok()).flatten() {
+        return text.to_string();
     }
-    bytes_to_shell_text(&raw)
+    bytes_to_shell_text(slice)
+}
+
+pub(in crate::executor::mapfile_helpers::record_source) fn finish_mapfile_record(
+    raw: Vec<u8>,
+    delimiter: u8,
+) -> String {
+    finish_mapfile_record_slice(&raw, delimiter)
 }
 
 #[cfg(test)]
