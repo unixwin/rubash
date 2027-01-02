@@ -10,6 +10,50 @@ enum PreHelpOutcome {
     Abort(i32),
 }
 
+#[inline]
+fn command_has_redirects(cmd: &CommandNode) -> bool {
+    !cmd.redirects.is_empty()
+        || cmd.redirect_in.is_some()
+        || cmd.redirect_out.is_some()
+        || cmd.append.is_some()
+        || cmd.redirect_err.is_some()
+        || cmd.redirect_err_append.is_some()
+        || cmd.heredoc.is_some()
+        || cmd.heredoc_body.is_some()
+        || cmd.heredoc_delimiter.is_some()
+        || !cmd.heredoc_redirects.is_empty()
+        || cmd.here_string.is_some()
+        || cmd.here_string_carrier.is_some()
+}
+
+#[inline]
+fn builtin_skips_assignment_command_name(word: &str) -> bool {
+    matches!(
+        word,
+        "true"
+            | "false"
+            | ":"
+            | "["
+            | "test"
+            | "unset"
+            | "shift"
+            | "return"
+            | "break"
+            | "continue"
+            | "echo"
+            | "pwd"
+            | "shopt"
+            | "dirs"
+            | "pushd"
+            | "popd"
+            | "type"
+            | "hash"
+            | "umask"
+            | "alias"
+            | "unalias"
+    )
+}
+
 impl Executor {
     pub(in crate::executor) fn execute_materialized_command(
         &mut self,
@@ -18,18 +62,34 @@ impl Executor {
         process_substitution_files: ProcessSubstitutionFiles,
     ) -> Result<(), ExecuteError> {
         let _t = super::exec_profile::PhaseTimer::new(&super::exec_profile::P_MATCMD);
-        let standalone_assignments = cmd.words.is_empty() && !cmd.assignments.is_empty();
-        let keep_temporary_assignments = self.keeps_temporary_assignments(cmd);
+        let has_assignments = !cmd.assignments.is_empty();
+        let has_redirects = command_has_redirects(cmd);
+        let standalone_assignments = cmd.words.is_empty() && has_assignments;
+        let skip_tempenv_frame = !has_assignments && self.tempenv_marks.is_empty();
+        let keep_temporary_assignments = has_assignments && self.keeps_temporary_assignments(cmd);
         // GNU execute_cmd.c: this_command_name is the command word for the
         // duration of the command — including its leading tempenv
         // assignments — so assignment diagnostics carry the command segment
         // (`FOO=x getopts ...` reports under `getopts:`). A command with no
         // words is a bare assignment list and reports no command segment.
-        let previous_command_name = std::mem::replace(
-            &mut self.assignment_command_name,
-            cmd.words.first().cloned(),
-        );
-        if self.posix_function_declare_prefix_assignments_are_local(cmd) {
+        // Skip the per-command String clone for builtins that never emit
+        // assignment diagnostics directly when there are no prefix assignments
+        // and no enclosing assignment command name to save.
+        let previous_command_name = if !has_assignments
+            && self.assignment_command_name.is_none()
+            && cmd
+                .words
+                .first()
+                .is_some_and(|word| builtin_skips_assignment_command_name(word))
+        {
+            None
+        } else {
+            std::mem::replace(
+                &mut self.assignment_command_name,
+                cmd.words.first().cloned(),
+            )
+        };
+        if has_assignments && self.posix_function_declare_prefix_assignments_are_local(cmd) {
             self.save_assignment_local_names(&cmd.assignments);
         }
         // rubash#2718: a command with NO command word binds its
@@ -62,18 +122,22 @@ impl Executor {
                 return Err(ExecuteError::ExitCode(code));
             }
         }
-        if !standalone_assignments {
+        if !standalone_assignments && has_redirects && has_assignments {
             self.preexpand_redirect_targets(cmd);
         }
         let assignment_raws = (cmd.assignment_raws.len() == cmd.assignments.len())
             .then_some(cmd.assignment_raws.as_slice());
-        let temporary_assignments = if standalone_assignments {
+        let temporary_assignments = if standalone_assignments || skip_tempenv_frame {
             // rubash#2718: the standalone bindings were already applied
             // above, ahead of the reject gate (GNU binds a null
             // command's assignments during word expansion, before
             // do_redirections expands the redirect words). The failure
             // adjudication (subst.c:13177-13182's DISCARD jump, the
             // posix FORCE_EOF) rode that early apply.
+            // When `skip_tempenv_frame` holds (`cmd.assignments.is_empty()` and
+            // no enclosing tempenv frame exists), omit the empty frame push/pop
+            // pair so plain commands avoid pushing empty HashMaps/HashSets and
+            // keep `tempenv_frame_snapshots` empty for downstream fast paths.
             Vec::new()
         } else {
             // rubash#1692: GNU binds a simple command's tempenv only
@@ -185,21 +249,34 @@ impl Executor {
             }
         }
 
-        // rubash#2121: classify the apply funnel so the reject gate
-        // settles superseded net output entries only where the funnel
-        // itself would lose them.
-        let settle_superseded_net_outputs =
-            self.superseded_net_output_settlement_applies(cmd, false);
-        // rubash#4043: the gate's undo-save registration must share the
-        // command's RX_UNDOABLE verdict (see move_walk_is_undoable /
-        // fd_var_walk_undoable, redir.c:1296 add_undo_redirect), so a
-        // saturated save slot reports GNU's
-        // `redirection error: cannot duplicate fd: Too many open files`
-        // (redir.c:1310 sys_error on a failed save dup) ahead of the
-        // per-entry line.
-        let undoable_walk = self.fd_var_walk_undoable(cmd);
-        let redirect_rejection =
-            self.reject_invalid_redirects(cmd, settle_superseded_net_outputs, undoable_walk)?;
+        let redirect_rejection = if has_redirects {
+            // rubash#2121: classify the apply funnel so the reject gate
+            // settles superseded net output entries only where the funnel
+            // itself would lose them.
+            let settle_superseded_net_outputs =
+                self.superseded_net_output_settlement_applies(cmd, false);
+            // rubash#4043: the gate's undo-save registration must share the
+            // command's RX_UNDOABLE verdict (see move_walk_is_undoable /
+            // fd_var_walk_undoable, redir.c:1296 add_undo_redirect), so a
+            // saturated save slot reports GNU's
+            // `redirection error: cannot duplicate fd: Too many open files`
+            // (redir.c:1310 sys_error on a failed save dup) ahead of the
+            // per-entry line.
+            let undoable_walk = self.fd_var_walk_undoable(cmd);
+            self.reject_invalid_redirects(cmd, settle_superseded_net_outputs, undoable_walk)?
+        } else {
+            // Preserve rubash#3828/#3875 generation-scoped retirement of stale
+            // preopened redirect handles without constructing redirect gate maps.
+            if !self.preopened_pending_preserved_once.replace(false)
+                && !self.pending_preopened_redirects.borrow().is_empty()
+            {
+                let generation = self.preopened_generation.get();
+                self.pending_preopened_redirects
+                    .borrow_mut()
+                    .retain(|_, (_, _, parked_generation)| *parked_generation == generation);
+            }
+            None
+        };
         let mut skip_command = redirect_rejection.is_some();
         if redirect_rejection == Some(super::redirection::RedirectRejection::FatalNounset) {
             // rubash#535: an unbound variable in a redirect word is a fatal
@@ -263,12 +340,16 @@ impl Executor {
         // already closed, and execute_external's own undo cannot
         // see these local snapshots — the replay below restores
         // them exactly once.
-        let in_process_dispatch = !redirect_rejected
-            && cmd.words.first().is_some_and(|word| {
+        let in_process_close_snapshots = if !redirect_rejected
+            && !self.fd_var_pending_closes.is_empty()
+        {
+            let in_process_dispatch = cmd.words.first().is_some_and(|word| {
                 is_shell_builtin_name(word) || self.function_name_for_command_word(word).is_some()
             });
-        let in_process_close_snapshots =
-            self.apply_fd_var_closes_for_in_process(in_process_dispatch);
+            self.apply_fd_var_closes_for_in_process(in_process_dispatch)
+        } else {
+            Vec::new()
+        };
         // rubash#2692: set when the builtin redirect pregate below
         // refuses the dispatch; adjudicated beside the #2082 gate
         // conversion further down.
@@ -278,6 +359,8 @@ impl Executor {
                 let _ = self.apply_dynamic_fd_var_redirects(cmd, false, true)?;
             }
             Ok(())
+        } else if !has_redirects {
+            self.execute_prepared_command(cmd)
         } else {
             // rubash#2124: GNU redir.c do_redirections opens a winning
             // /dev/tcp|udp input redirect before the body runs, for
@@ -412,7 +495,11 @@ impl Executor {
             self.set_pipestatus([status]);
         }
         self.finish_process_substitutions(process_substitution_files)?;
-        self.finish_assignment_output_process_substitutions_for_command(cmd)?;
+        if !self.assignment_input_process_substitution_files.is_empty()
+            || !self.assignment_output_process_substitutions.is_empty()
+        {
+            self.finish_assignment_output_process_substitutions_for_command(cmd)?;
+        }
         if cmd.background && result.is_ok() {
             self.shell_state.last_background_pid = Some(std::process::id());
             self.exit_code = 0;
@@ -441,7 +528,9 @@ impl Executor {
         } else {
             std::collections::HashMap::new()
         };
-        if !keep_temporary_assignments {
+        if skip_tempenv_frame {
+            // Matching no-op for the skipped empty tempenv frame above.
+        } else if !keep_temporary_assignments {
             self.restore_temporary_assignments(temporary_assignments);
         } else if Self::attribute_builtin_absorbs_named_tempenv(cmd)
             && !(self.posix_mode_enabled()
