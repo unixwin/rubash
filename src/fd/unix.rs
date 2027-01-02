@@ -1448,6 +1448,45 @@ impl From<std::process::Child> for SpawnedChild {
     }
 }
 
+/// Close the gaps between retained descriptors without changing their
+/// CLOEXEC bits. GNU execute_cmd.c:377 close_fd_bitmap likewise closes
+/// only selected descriptors before exec (execute_disk_command at :5868).
+///
+/// # Safety
+/// Only call in the fork child after stdio setup. The caller must supply
+/// a sorted keep list and must not use any other fd above 2 afterwards.
+pub(crate) unsafe fn close_child_fds_except(keep: &[RawFd], fallback_max: RawFd) {
+    // Use unsigned endpoints so even the largest RawFd has a successor.
+    let close_gap = |first: u32, last: u32| {
+        // Use the syscall directly to support older libcs. Flags zero
+        // closes immediately, just like the individual close calls.
+        #[cfg(target_os = "linux")]
+        if unsafe { libc::syscall(libc::SYS_close_range, first, last, 0u32) } == 0 {
+            return;
+        }
+
+        // Old kernels, syscall filters and other Unix targets retain
+        // the original inclusive bound. No allocation or locks here.
+        for fd in first..=last.min(fallback_max as u32) {
+            unsafe { libc::close(fd as RawFd) };
+        }
+    };
+
+    let mut first = 3u32;
+    for &fd in keep {
+        if fd < 3 || (fd as u32) < first {
+            continue;
+        }
+        let fd = fd as u32;
+        if first < fd {
+            close_gap(first, fd - 1);
+        }
+        first = fd + 1;
+    }
+    // Include descriptors outside the shell's table on supporting kernels.
+    close_gap(first, u32::MAX);
+}
+
 /// Spawn with exactly the whitelisted fd numbers visible to the child.
 /// Unix translation of the HANDLE_LIST whitelist: between fork and exec,
 /// dup2 each spec fd onto its own number, then close everything else.
@@ -1532,11 +1571,8 @@ pub fn spawn_whitelisted(spec: &WhitelistedSpawn) -> std::io::Result<SpawnedChil
     cmd.stdin(unsafe { Stdio::from_raw_fd(dup_for_child(spec.std_handles[0])?) });
     cmd.stdout(unsafe { Stdio::from_raw_fd(dup_for_child(spec.std_handles[1])?) });
     cmd.stderr(unsafe { Stdio::from_raw_fd(dup_for_child(spec.std_handles[2])?) });
-    // extra_handles: the Windows side maps "handle value == child fd number",
-    // and the __RUBASH_FD_HANDLE_{fd} env keys the child replays its fd table
-    // from carry those numbers, so each extra must arrive AT ITS OWN NUMBER:
-    // dup2(fd, fd) between fork and exec pins the number and clears CLOEXEC
-    // (the inheritable-duplicate effect).
+    // The child's __RUBASH_FD_HANDLE_{fd} keys name these exact numbers.
+    // The parent has already made the transport duplicates inheritable.
     let extras = spec.extra_handles.clone();
     let new_process_group = spec.new_process_group;
     // rubash#3917 (round 5, follow-up): the whitelist contract above
@@ -1549,20 +1585,12 @@ pub fn spawn_whitelisted(spec: &WhitelistedSpawn) -> std::io::Result<SpawnedChil
     // Handler wish (kill.rs install), its ends land on the lowest free
     // fds — fd 3 once the close above freed it — and, being non-CLOEXEC,
     // survive execve into the child because this spawn never closed
-    // them. Highest fd the close loop must cover: every fd the parent
-    // holds, floored at 1024 (the spawn_async_direct floor).
-    let mut max_fd: libc::c_int = 1024;
-    for &extra in &extras {
-        max_fd = max_fd.max(extra);
-    }
-    // The cwd anchor is spent by the fchdir pre_exec above (registered
-    // first, so it runs first); keep it out of the close loop as
-    // belt-and-braces against hook ordering. It is a high directory fd
-    // (#3640 move_to_high_fd), not a user-visible low number.
-    let anchor_fd = spec.cwd_anchor_fd;
-    if let Some(anchor) = anchor_fd {
-        max_fd = max_fd.max(anchor);
-    }
+    // them. Sort the keep list before fork so pre_exec can close whole
+    // gaps. As before, leave the cwd anchor to CLOEXEC after fchdir.
+    let mut keep = extras.clone();
+    keep.extend(spec.cwd_anchor_fd);
+    keep.sort_unstable();
+    let max_fd = keep.last().copied().unwrap_or(0).max(1024);
     // rubash#3219: if the composed spawn env carries emulated-limit
     // cells (a fork region's recorded ulimit pairs ride the spawn env
     // for child shells), the child is born with those pairs applied —
@@ -1572,31 +1600,12 @@ pub fn spawn_whitelisted(spec: &WhitelistedSpawn) -> std::io::Result<SpawnedChil
         use std::os::unix::process::CommandExt;
         cmd.pre_exec(move || {
             for &fd in &extras {
-                // The child keeps these at their own numbers; dup2 onto self
-                // clears CLOEXEC, which is the inheritable-duplicate effect.
+                // A self-dup validates the fd without changing CLOEXEC.
                 if libc::dup2(fd, fd) < 0 {
                     return Err(std::io::Error::last_os_error());
                 }
             }
-            // Close everything else above fd 2: stdio (0,1,2) was already
-            // arranged by std before pre_exec, the extras above were just
-            // pinned to their numbers, and the cwd anchor is excluded (see
-            // above). Every other inherited descriptor — the signal
-            // self-pipe included — dies here, so the child's startup
-            // adoption can only see what the parent's table stamped.
-            // Async-signal-safe: close(2) only, no allocation (the keep
-            // check is a linear scan of the already-moved extras).
-            for fd in 3..=max_fd {
-                if extras.contains(&fd) {
-                    continue;
-                }
-                if Some(fd) == anchor_fd {
-                    continue;
-                }
-                // The whole pre_exec closure body is one unsafe block,
-                // so close() needs no nested unsafe of its own.
-                libc::close(fd);
-            }
+            close_child_fds_except(&keep, max_fd);
             // GNU's forked children restore the entry signal dispositions
             // between fork and exec (trap.c:1489 restore_original_signals,
             // rubash#229): a policy/trap ignore in the shell must not make
@@ -1973,6 +1982,38 @@ mod tests {
         let buf = read_some(rfd, 64).unwrap();
         assert!(buf.is_empty());
         close_handle(rfd);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn spawn_whitelisted_closes_gaps_and_preserves_cloexec() {
+        use std::os::fd::{AsRawFd, OwnedFd};
+
+        // Interleave inheritable keepers and unwanted fds. One
+        // retained fd is CLOEXEC and must disappear at exec anyway.
+        let fds: [OwnedFd; 6] = std::array::from_fn(|_| {
+            let fd = duplicate_handle_inheritable(1).unwrap();
+            unsafe { OwnedFd::from_raw_fd(fd) }
+        });
+        let [before, a, between, b, cloexec, after] = fds.each_ref().map(AsRawFd::as_raw_fd);
+        set_inheritable(cloexec, false).unwrap();
+        let probe = format!(
+            "cd /proc/self/fd && test -e {a} && test -e {b} && \
+             test ! -e {before} && test ! -e {between} && \
+             test ! -e {after} && test ! -e {cloexec}"
+        );
+        let mut child = spawn_whitelisted(&WhitelistedSpawn {
+            program: "/bin/sh".into(),
+            args: vec!["-c".into(), probe],
+            env: Vec::new(),
+            std_handles: [0, 1, 2],
+            extra_handles: vec![b, cloexec, a, b],
+            cwd: None,
+            cwd_anchor_fd: None,
+            new_process_group: false,
+        })
+        .unwrap();
+        assert!(child.wait().unwrap().success());
     }
 
     #[test]

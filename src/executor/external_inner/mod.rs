@@ -2329,10 +2329,9 @@ impl Executor {
     /// after fork the child makes async-signal-safe calls only
     /// (`chdir`/`open`/`dup2`/`close`/`signal`/`setpgid`/`execve`/
     /// `write`/`_exit`) and never allocates, locks, or touches Rust
-    /// heap state. The fd-closing loop covers every fd the parent
-    /// holds (fd table + pre-fork dups), floored at 1024 for
-    /// Rust-internal descriptors outside the table; `libc` 0.2.186
-    /// exposes no `close_range`, so the loop is the portable form.
+    /// heap state. The child closes non-stdio fds with close_range
+    /// where available. The portable close loop covers the fd table,
+    /// pre-fork dups and cwd anchor, floored at 1024 for internal fds.
     ///
     /// Execve failure (a TOCTOU race — the gate resolved the program
     /// microseconds earlier) is diagnosed by the child itself with
@@ -2425,7 +2424,7 @@ impl Executor {
             }
         }
 
-        // Highest fd the child must close: every fd the parent holds
+        // Portable close fallback: every fd the parent holds
         // (fd table + pre-fork dups), floored at 1024.
         let mut max_fd: libc::c_int = 1024;
         if let Some(highest) = self.fd_table.entries.keys().max() {

@@ -97,10 +97,9 @@ pub(in crate::executor::external_inner) unsafe fn raw_fork_async_child(
             unsafe { libc::dup2(source, target as libc::c_int) };
         }
     }
-    // GNU close_fd_bitmap: nothing above fd 2 survives into the exec.
-    for fd in 3..=max_fd {
-        unsafe { libc::close(fd) };
-    }
+    // The direct spawn gate sends jobs with live user fds to the wrapper.
+    // Both the cwd anchor and any stdio sources have now been consumed.
+    unsafe { crate::fd::close_child_fds_except(&[], max_fd) };
     // rubash#2925: align the child's fork-to-ignore latency with GNU's
     // measured ~2 ms (strace 2026-11-07: GNU's child installs
     // SIGINT->IGN at +1.98 ms, its parent's kill lands at +0.37 ms).
