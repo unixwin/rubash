@@ -1,4 +1,61 @@
 use super::*;
+use std::borrow::Cow;
+
+/// Plain non-negative ASCII decimal literal (`0` or `[1-9][0-9]*`, <= 18 digits)
+/// that both arithmetic evaluation and Rust parse identically without base-0
+/// octal ambiguity or variable/expansion side effects.
+#[inline]
+fn fast_plain_decimal_subscript(subscript: &str) -> Option<i128> {
+    let bytes = subscript.as_bytes();
+    if bytes.is_empty() || bytes.len() > 18 {
+        return None;
+    }
+    if bytes[0] == b'0' {
+        return (bytes.len() == 1).then_some(0);
+    }
+    let mut acc: i128 = 0;
+    for &b in bytes {
+        if !b.is_ascii_digit() {
+            return None;
+        }
+        acc = acc * 10 + i128::from(b - b'0');
+    }
+    Some(acc)
+}
+
+/// Non-empty associative subscript containing only safe literal key bytes
+/// (no quotes, backslashes, expansions, globs, or tilde) so deferred
+/// `quote_remove_ansi_c_spans` + `resolve_array_subscript` is an identity op.
+#[inline]
+fn is_plain_literal_assoc_subscript(subscript: &str) -> bool {
+    !subscript.is_empty()
+        && subscript
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'))
+}
+
+/// Fast split for plain `name[sub]` operands without nested brackets, quotes,
+/// backslashes, or backticks. Falls back to `parse_array_subscript` otherwise.
+#[inline]
+fn fast_plain_array_subscript(name: &str) -> Option<(&str, &str)> {
+    let bytes = name.as_bytes();
+    if bytes.last() != Some(&b']') {
+        return None;
+    }
+    let open = bytes.iter().position(|&b| b == b'[')?;
+    let base = &name[..open];
+    if !is_shell_name(base) {
+        return None;
+    }
+    let sub = &name[open + 1..bytes.len() - 1];
+    if sub
+        .bytes()
+        .any(|b| matches!(b, b'[' | b']' | b'\'' | b'"' | b'\\' | b'`'))
+    {
+        return None;
+    }
+    Some((base, sub))
+}
 
 impl Executor {
     /// GNU variables.c:2051-2075 find_variable_last_nameref (as used by
@@ -127,10 +184,15 @@ impl Executor {
         // backtick keys here exactly as it did on the direct path (#3493).
         // Split verbatim when oneword, falling back to the quote-aware
         // scan exactly as unset_array_element's oneword arm does.
+        let open = name.find('[')?;
+        let candidate_base = &name[..open];
+        if !is_marked_var(&self.shell_state.env_vars, NAMEREF_VARS, candidate_base) {
+            return None;
+        }
         let (base, subscript) = (if oneword {
             split_oneword_array_subscript(name).or_else(|| parse_array_subscript(name))
         } else {
-            parse_array_subscript(name)
+            fast_plain_array_subscript(name).or_else(|| parse_array_subscript(name))
         })?;
         if !is_marked_var(&self.shell_state.env_vars, NAMEREF_VARS, base) {
             return None;
@@ -370,14 +432,17 @@ impl Executor {
         if state.env_vars.array_cells_dirty() && !state.env_vars.cell_is_fresh(name) {
             return false;
         }
-        let Some((count, max)) = state.variables.indexed_array_shape(name) else {
+        let Some(crate::shell::ShellValue::IndexedArray(entries)) =
+            state.variables.get(name).map(|variable| &variable.value)
+        else {
             return false;
         };
+        let count = entries.len();
         // A negative subscript counts back from one past the maximum index.
         let resolved = if index >= 0 {
             index
         } else {
-            match max {
+            match entries.keys().next_back().copied() {
                 Some(max) => i128::from(max) + 1 + index,
                 None => return false,
             }
@@ -385,7 +450,7 @@ impl Executor {
         let (Ok(typed), Ok(position)) = (i64::try_from(resolved), usize::try_from(resolved)) else {
             return false;
         };
-        let Some(element) = state.variables.indexed_element(name, typed) else {
+        let Some(element) = entries.get(&typed) else {
             // Nothing is bound there; on a canonical string a rewrite would
             // change nothing either.
             return state.env_vars.is_canonical_array(name) && resolved >= 0;
@@ -436,9 +501,10 @@ impl Executor {
         let (array_name, subscript) = (if oneword {
             split_oneword_array_subscript(name)
                 .filter(|(base, _)| is_marked_var(&self.shell_state.env_vars, ASSOC_VARS, base))
+                .or_else(|| fast_plain_array_subscript(name))
                 .or_else(|| parse_array_subscript(name))
         } else {
-            parse_array_subscript(name)
+            fast_plain_array_subscript(name).or_else(|| parse_array_subscript(name))
         })?;
         // rubash#3573: GNU variables.c:3839 — an unbound dynamic
         // variable's element unset is a silent no-op; the owner table
@@ -503,7 +569,8 @@ impl Executor {
             return Some(0);
         }
 
-        if is_marked_var(&self.shell_state.env_vars, ASSOC_VARS, array_name) {
+        let attrs = self.shell_state.env_vars.attr_of(array_name);
+        if attrs.assoc {
             // GNU arrayfunc.c:1241-1251 unbind_array_element assoc branch:
             // the operand's subscript already went through word expansion
             // once; with array_expand_once (ASS_NOEXPAND) that text is the
@@ -515,16 +582,17 @@ impl Executor {
             // content verbatim), so `unset 'A[$'"'"'x\ty'"'"']'` resolves
             // the key `$x\ty` and the `$'...'`-written cell SURVIVES
             // (rubash#847; the divergence #839 pinned as CR Nit 2).
-            let deferred =
-                crate::executor::subscript_expansion::quote_remove_ansi_c_spans(subscript);
-            let source = if arrayref {
+            let key: Cow<'_, str> = if is_plain_literal_assoc_subscript(subscript) {
+                Cow::Borrowed(subscript)
+            } else if arrayref {
                 // VA_NOEXPAND: akey = sub verbatim (arrayfunc.c:1166) — the
                 // `'`/`"` inside `dict["$k"]` already dequoted to data.
-                SubscriptSource::Protected(subscript)
+                Cow::Owned(self.resolve_array_subscript(SubscriptSource::Protected(subscript)))
             } else {
-                SubscriptSource::ExpandedOnce(&deferred)
+                let deferred =
+                    crate::executor::subscript_expansion::quote_remove_ansi_c_spans(subscript);
+                Cow::Owned(self.resolve_array_subscript(SubscriptSource::ExpandedOnce(&deferred)))
             };
-            let key = self.resolve_array_subscript(source);
             if !arrayref && key.is_empty() && !subscript.is_empty() {
                 // GNU arrayfunc.c:1160-1178 unbind_array_element: a
                 // non-verbatim assoc subscript whose deferred expansion
@@ -546,7 +614,7 @@ impl Executor {
             let current = self.shell_state.env_vars.get(array_name).cloned()?;
             let mut entries = assoc_entries(&current);
             let before = entries.len();
-            entries.retain(|(entry_key, _)| *entry_key != key);
+            entries.retain(|(entry_key, _)| entry_key.as_str() != key.as_ref());
             // Typed-cell sync (assoc read fast path): the retained entries
             // are the post-unset unique-key list, so sync the structured
             // cell from the same list instead of leaving it shadowing the
@@ -562,7 +630,7 @@ impl Executor {
             return Some(0);
         }
 
-        if is_marked_array_var(&self.shell_state.env_vars, array_name)
+        if attrs.array
             || self
                 .shell_state
                 .env_vars
@@ -597,25 +665,29 @@ impl Executor {
                 );
                 return Some(0);
             }
-            let index = match self.eval_indexed_subscript(if arrayref {
-                SubscriptSource::Protected(subscript)
+            let index = if let Some(plain) = fast_plain_decimal_subscript(subscript) {
+                plain
             } else {
-                SubscriptSource::ExpandedOnce(subscript)
-            }) {
-                IndexedSubscript::Index(index) => index,
-                // GNU: a literally empty `unset 'a[]'` is a silent
-                // no-op. But an expanded-to-empty subscript evaluates
-                // to 0 (arrayfunc.c:1141 unbind_array_element ->
-                // array_expand_index -> expr.c:417 evalexp -> subexpr
-                // returns 0 on empty text), so `unset 'a[$j]'` with an
-                // empty $j unsets element 0. (#1009)
-                IndexedSubscript::Empty if subscript.is_empty() => return Some(0),
-                IndexedSubscript::Empty => 0,
-                IndexedSubscript::Error => {
-                    // A nounset trap aborts with the fatal status; other
-                    // failures keep status 1 (rubash#639).
-                    self.raise_nounset_subscript_abort();
-                    return Some(1);
+                match self.eval_indexed_subscript(if arrayref {
+                    SubscriptSource::Protected(subscript)
+                } else {
+                    SubscriptSource::ExpandedOnce(subscript)
+                }) {
+                    IndexedSubscript::Index(index) => index,
+                    // GNU: a literally empty `unset 'a[]'` is a silent
+                    // no-op. But an expanded-to-empty subscript evaluates
+                    // to 0 (arrayfunc.c:1141 unbind_array_element ->
+                    // array_expand_index -> expr.c:417 evalexp -> subexpr
+                    // returns 0 on empty text), so `unset 'a[$j]'` with an
+                    // empty $j unsets element 0. (#1009)
+                    IndexedSubscript::Empty if subscript.is_empty() => return Some(0),
+                    IndexedSubscript::Empty => 0,
+                    IndexedSubscript::Error => {
+                        // A nounset trap aborts with the fatal status; other
+                        // failures keep status 1 (rubash#639).
+                        self.raise_nounset_subscript_abort();
+                        return Some(1);
+                    }
                 }
             };
             if array_name != "PIPESTATUS" && self.unset_indexed_element_in_place(array_name, index)
@@ -670,24 +742,30 @@ impl Executor {
         if subscript == "*" || subscript == "@" {
             return None;
         }
-        match self.eval_indexed_subscript(if arrayref {
-            SubscriptSource::Protected(subscript)
+        if let Some(plain) = fast_plain_decimal_subscript(subscript) {
+            if plain != 0 {
+                return None;
+            }
         } else {
-            SubscriptSource::ExpandedOnce(subscript)
-        }) {
-            IndexedSubscript::Index(0) => {}
-            IndexedSubscript::Index(_) => return None,
-            // Same expanded-to-empty rule as the element arm above:
-            // `unset 'v[$j]'` with an empty $j unsets the whole
-            // variable (subscript 0 IS the variable,
-            // arrayfunc.c:1218-1231); a literal `unset 'v[]'` is a
-            // silent no-op. (#1009)
-            IndexedSubscript::Empty if subscript.is_empty() => return Some(0),
-            IndexedSubscript::Empty => {}
-            IndexedSubscript::Error => {
-                // Same nounset-abort routing (rubash#639).
-                self.raise_nounset_subscript_abort();
-                return Some(1);
+            match self.eval_indexed_subscript(if arrayref {
+                SubscriptSource::Protected(subscript)
+            } else {
+                SubscriptSource::ExpandedOnce(subscript)
+            }) {
+                IndexedSubscript::Index(0) => {}
+                IndexedSubscript::Index(_) => return None,
+                // Same expanded-to-empty rule as the element arm above:
+                // `unset 'v[$j]'` with an empty $j unsets the whole
+                // variable (subscript 0 IS the variable,
+                // arrayfunc.c:1218-1231); a literal `unset 'v[]'` is a
+                // silent no-op. (#1009)
+                IndexedSubscript::Empty if subscript.is_empty() => return Some(0),
+                IndexedSubscript::Empty => {}
+                IndexedSubscript::Error => {
+                    // Same nounset-abort routing (rubash#639).
+                    self.raise_nounset_subscript_abort();
+                    return Some(1);
+                }
             }
         }
         if is_marked_var(&self.shell_state.env_vars, READONLY_VARS, array_name) {
