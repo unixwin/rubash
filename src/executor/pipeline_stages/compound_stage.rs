@@ -1,6 +1,30 @@
 use super::*;
 
 impl Executor {
+    /// GNU execute_cmd.c:1759-1762 execute_in_subshell: the element's child
+    /// applies the redirections first and exits with status 1, body unrun,
+    /// when one fails. This is the ordered check a simple element already
+    /// passes; it reports the first bad entry (ambiguous word, bad
+    /// descriptor, unopenable input). A list with a `{var}` entry or a
+    /// process substitution is left to the binder, which alone can resolve
+    /// the word.
+    fn element_redirects_rejected(&mut self, command: &CommandNode) -> Result<bool, ExecuteError> {
+        let bound_later = command.redirects.iter().any(|redirect| {
+            redirect.fd_var.is_some()
+                || crate::parser::raw_word_has_unquoted_process_substitution(
+                    &redirect.target_metadata.raw,
+                )
+        });
+        if command.redirects.is_empty() || bound_later {
+            return Ok(false);
+        }
+        let rejection = self.reject_invalid_redirects(command, false, false)?;
+        // The binder opens its own descriptors, so a handle parked by the
+        // check would only occupy a number.
+        self.pending_preopened_redirects.borrow_mut().clear();
+        Ok(rejection.is_some())
+    }
+
     pub(in crate::executor) fn execute_compound_pipeline_stage(
         &mut self,
         command: &CommandNode,
@@ -279,7 +303,10 @@ impl Executor {
                 crate::executor::shell_options::DEAD_PIPE_CAPACITY,
             ));
         }
-        let result = if command.brace_group.is_some() {
+        let redirects_rejected = subshell.element_redirects_rejected(command);
+        let result = if !matches!(redirects_rejected, Ok(false)) {
+            redirects_rejected.and(Err(ExecuteError::ExitCode(1)))
+        } else if command.brace_group.is_some() {
             subshell.compound_redirect_failed.set(false);
             match subshell.execute_brace_group_pipeline(command) {
                 // The group's own redirect failed (redir.c:237): the

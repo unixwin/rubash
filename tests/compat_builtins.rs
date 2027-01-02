@@ -54,6 +54,9 @@ mod cat_redirect_stream_regressions;
 #[path = "compat_redir_pipeline/d11_pipeline_squote_carrier_regressions.rs"]
 mod d11_pipeline_squote_carrier_regressions;
 
+#[path = "compat_redir_pipeline/element_redirect_check.rs"]
+mod element_redirect_check;
+
 #[path = "compat_redir_pipeline/fd0_consumption_cursor_transport_units.rs"]
 mod fd0_consumption_cursor_transport_units;
 
