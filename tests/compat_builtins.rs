@@ -81,6 +81,9 @@ mod pipeline_escaped_blank_operand_regressions;
 #[path = "compat_redir_pipeline/pipeline_stderr_redirect_streaming.rs"]
 mod pipeline_stderr_redirect_streaming;
 
+#[path = "compat_redir_pipeline/element_self_kill.rs"]
+mod element_self_kill;
+
 #[path = "compat_redir_pipeline/pipeline_streaming_regressions.rs"]
 mod pipeline_streaming_regressions;
 

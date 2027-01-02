@@ -1533,6 +1533,7 @@ impl Executor {
             // image-replacement gates live at the exec dispatcher.
             owns_process_image: true,
             emulated_child_depth: std::cell::Cell::new(0),
+            expanding_element_words: std::cell::Cell::new(false),
             source_nest_depth: 0,
             sigchld_notifications_pending: std::cell::Cell::new(0),
             pending_signal_notices: std::cell::RefCell::new(Vec::new()),

@@ -60,6 +60,17 @@ impl Executor {
         )
     }
 
+    /// `$BASHPID` as an expansion sees it. A simple pipeline element is a
+    /// process of its own (execute_cmd.c:4617 execute_simple_command forks
+    /// before it expands the words), one above the layer that runs it here;
+    /// the clone that then runs a builtin element has the same number.
+    /// `bashpid_value` stays the layer's: it is also the `$PPID` of an
+    /// external element, which replaces that process.
+    pub(in crate::executor) fn element_bashpid_value(&self) -> u32 {
+        self.bashpid_value()
+            .saturating_add(u32::from(self.expanding_element_words.get()))
+    }
+
     pub(in crate::executor) fn bash_aliases_storage(&self) -> String {
         let mut entries: Vec<_> = self
             .shell_state

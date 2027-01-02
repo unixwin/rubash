@@ -441,7 +441,7 @@ impl Executor {
             }
             "RANDOM" => Some(self.next_random_value().to_string()),
             "SRANDOM" => Some(self.next_srandom_value().to_string()),
-            "BASHPID" => Some(self.bashpid_value().to_string()),
+            "BASHPID" => Some(self.element_bashpid_value().to_string()),
             "BASH_SUBSHELL" => Some(self.shell_state.subshell_depth.get().to_string()),
             // GNU bashhist.c: HISTCMD is always defined — the history
             // number of the current command, i.e. of the most recent

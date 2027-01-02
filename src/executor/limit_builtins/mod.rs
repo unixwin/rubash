@@ -59,22 +59,24 @@ impl Executor {
     /// body with ExitCode(128+sig), the same channel `exit` uses.
     /// Anything else — trapped or ignored signals (no in-subshell trap
     /// delivery channel exists), stop/cont signals, mixed operand lists,
-    /// spawn-realized levels (depth == origin, BASHPID is the real pid),
-    /// and fork-copy executors (comsub/pipeline clones, which do not own
-    /// the flat subshell frame) — keeps the legacy path; see REPORT.
+    /// and spawn-realized levels (depth == origin, BASHPID is the real pid)
+    /// — keeps the legacy path; see REPORT. A fork-copy executor (pipeline
+    /// element, command substitution) is such a layer too: its BASHPID is
+    /// fabricated the same way, and its end is the EXIT-trap funnel, which
+    /// settles the death mark (`settle_clone_signal_death`).
     fn intercept_fake_bashpid_kill(
         &mut self,
         cmd: &CommandNode,
     ) -> Option<Result<i32, ExecuteError>> {
         let depth = self.shell_state.subshell_depth.get();
-        if depth <= self.bashpid_origin_depth || !self.owns_process_image {
+        if depth <= self.bashpid_origin_depth {
             return None;
         }
         let request = kill_request(&cmd.words[1..])?;
         if request.operands.is_empty() {
             return None;
         }
-        let fake_pid = self.bashpid_value();
+        let fake_pid = self.element_bashpid_value();
         if !request
             .operands
             .iter()

@@ -81,6 +81,13 @@ impl Executor {
         &mut self,
         command: &CommandNode,
     ) -> Vec<String> {
+        let saved = self.expanding_element_words.replace(true);
+        let fields = self.expand_stage_first_word_inner(command);
+        self.expanding_element_words.set(saved);
+        fields
+    }
+
+    fn expand_stage_first_word_inner(&mut self, command: &CommandNode) -> Vec<String> {
         let Some(name) = command.words.first() else {
             return Vec::new();
         };
@@ -126,6 +133,13 @@ impl Executor {
         &mut self,
         command: &CommandNode,
     ) -> Vec<String> {
+        let saved = self.expanding_element_words.replace(true);
+        let args = self.expand_stage_tail_words_inner(command);
+        self.expanding_element_words.set(saved);
+        args
+    }
+
+    fn expand_stage_tail_words_inner(&mut self, command: &CommandNode) -> Vec<String> {
         // GNU execute_simple_command runs pathname expansion on every
         // argument of an external command in a pipeline element, so
         // `ls *` hands ls the directory listing rather than a literal
