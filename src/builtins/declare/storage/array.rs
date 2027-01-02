@@ -1,8 +1,11 @@
 use std::collections::BTreeMap;
 
+use std::fmt::Write as _;
+
 use super::{
     eval_arith_value, eval_integer_value, parse_array_tokens, parse_array_words,
-    split_indexed_tagged_token, split_storage_words, unquote_storage_value,
+    split_indexed_tagged_token, split_storage_words, token_needs_indexed_split,
+    unquote_storage_value,
 };
 use crate::executor::glob::{pathname_expand_word, PathnameExpansion};
 use crate::executor::markers::STORAGE_WORD_PREFIX;
@@ -59,8 +62,14 @@ pub(in crate::builtins) fn append_array_value(
         .unwrap_or(0);
     let scalar_append = !value.starts_with('(');
 
+    let ifs = env_vars.get("IFS").map(String::as_str);
+    let mut cached_cwd: Option<std::path::PathBuf> = None;
     for token in parse_array_tokens(value).into_iter().flat_map(|token| {
-        split_indexed_tagged_token(&token, env_vars.get("IFS").map(String::as_str))
+        if token_needs_indexed_split(&token) {
+            split_indexed_tagged_token(&token, ifs)
+        } else {
+            vec![token]
+        }
     }) {
         // GNU arrayfunc.c:753 assign_compound_array_list: only words with
         // the W_ASSIGNMENT flag (set during parsing) are checked for
@@ -93,36 +102,44 @@ pub(in crate::builtins) fn append_array_value(
         // element 0 verbatim (see the executor-side append_array_value;
         // assign_compound_array_list runs only for parenthesized values).
         if !scalar_append && (from_field_split || !token_is_subscript_assignment(&unquoted_token)) {
-            let glob_word = if from_field_split {
-                // A field-split product's quote characters are storage
-                // serialization DATA, so the glob gate must run on the
-                // DEQUOTED field (the executor-side marker arm in
-                // executor/arrays.rs does the same
-                // unquote_storage_value-then-glob): GNU glob_expand_word_
-                // list (subst.c:13264) globs the expanded word AFTER quote
-                // removal, so `declare -a d=($x)` with x='*' stores the
-                // matches (rubash#377). Handing the raw quoted token to
-                // pathname_expand_word made every `\x10`-tagged field a
-                // literal (pathname_expand_word's leading-quote bail).
-                unquoted_token.to_string()
+            let may_glob = if from_field_split {
+                unquoted_token
+                    .bytes()
+                    .any(|b| matches!(b, b'*' | b'?' | b'[' | b'('))
             } else {
-                crate::executor::glob::compound_element_glob_pattern(token)
+                token
+                    .bytes()
+                    .any(|b| matches!(b, b'*' | b'?' | b'[' | b'('))
             };
-            match pathname_expand_word(
-                &glob_word,
-                env_vars,
-                &crate::executor::glob::env_cwd_path(env_vars),
-                &[],
-            ) {
-                PathnameExpansion::Matches(matches) => {
-                    for value in matches {
-                        entries.insert(next_index, value);
-                        next_index += 1;
+            if may_glob {
+                let glob_word = if from_field_split {
+                    // A field-split product's quote characters are storage
+                    // serialization DATA, so the glob gate must run on the
+                    // DEQUOTED field (the executor-side marker arm in
+                    // executor/arrays.rs does the same
+                    // unquote_storage_value-then-glob): GNU glob_expand_word_
+                    // list (subst.c:13264) globs the expanded word AFTER quote
+                    // removal, so `declare -a d=($x)` with x='*' stores the
+                    // matches (rubash#377). Handing the raw quoted token to
+                    // pathname_expand_word made every `\x10`-tagged field a
+                    // literal (pathname_expand_word's leading-quote bail).
+                    unquoted_token.to_string()
+                } else {
+                    crate::executor::glob::compound_element_glob_pattern(token)
+                };
+                let cwd =
+                    cached_cwd.get_or_insert_with(|| crate::executor::glob::env_cwd_path(env_vars));
+                match pathname_expand_word(&glob_word, env_vars, cwd, &[]) {
+                    PathnameExpansion::Matches(matches) => {
+                        for value in matches {
+                            entries.insert(next_index, value);
+                            next_index += 1;
+                        }
+                        continue;
                     }
-                    continue;
+                    PathnameExpansion::NoMatch => {}
+                    PathnameExpansion::Fail(pattern) => return Err(pattern),
                 }
-                PathnameExpansion::NoMatch => {}
-                PathnameExpansion::Fail(pattern) => return Err(pattern),
             }
         }
         if !scalar_append && !from_field_split {
@@ -217,12 +234,23 @@ pub(in crate::builtins) fn append_array_value(
         let quoted_token = (token.starts_with('"') && token.ends_with('"'))
             || (token.starts_with('\'') && token.ends_with('\''))
             || (token.len() >= 3 && token.starts_with("$'") && token.ends_with('\''));
-        let token = unquoted_token;
-        let unquoted_command_substitution = token.starts_with(STORAGE_WORD_PREFIX);
-        let token = token.strip_prefix(STORAGE_WORD_PREFIX).unwrap_or(&token);
-        // Same dequote_string strip for plain elements: quoted glob
-        // metacharacters keep their data, never the \x11 sentinel.
-        let token = crate::executor::markers::dequote_ctlesc_pairs(token);
+        let unquoted_command_substitution = unquoted_token.starts_with(STORAGE_WORD_PREFIX);
+        let token = if unquoted_command_substitution {
+            let stripped = unquoted_token
+                .strip_prefix(STORAGE_WORD_PREFIX)
+                .unwrap_or(&unquoted_token);
+            if stripped.as_bytes().contains(&0x11) {
+                crate::executor::markers::dequote_ctlesc_pairs(stripped)
+            } else {
+                stripped.to_string()
+            }
+        } else if unquoted_token.as_bytes().contains(&0x11) {
+            // Same dequote_string strip for plain elements: quoted glob
+            // metacharacters keep their data, never the \x11 sentinel.
+            crate::executor::markers::dequote_ctlesc_pairs(&unquoted_token)
+        } else {
+            unquoted_token
+        };
         if token.contains(char::is_whitespace) && (!quoted_token || unquoted_command_substitution) {
             for value in token.split_whitespace() {
                 entries.insert(next_index, value.to_string());
@@ -241,7 +269,7 @@ pub(in crate::builtins) fn append_array_value(
             };
             entries.insert(0, appended);
         } else {
-            entries.insert(next_index, token.to_string());
+            entries.insert(next_index, token);
             next_index += 1;
         }
     }
@@ -256,7 +284,13 @@ pub(in crate::builtins) fn append_array_value(
 }
 
 pub(in crate::builtins) fn indexed_array_entries(value: &str) -> BTreeMap<usize, String> {
+    if value.is_empty() || value == "()" {
+        return BTreeMap::new();
+    }
     if let Some(rendered) = value.strip_prefix(STORAGE_WORD_PREFIX) {
+        if rendered == "()" {
+            return BTreeMap::new();
+        }
         return rendered_array_entries(rendered);
     }
 
@@ -291,15 +325,23 @@ fn rendered_array_entries(rendered: &str) -> BTreeMap<usize, String> {
 pub(in crate::builtins) fn format_indexed_array_storage(
     entries: BTreeMap<usize, String>,
 ) -> String {
-    let mut rendered = format!("{STORAGE_WORD_PREFIX_STR}(");
+    let capacity =
+        STORAGE_WORD_PREFIX_STR.len() + 2 + entries.values().map(|v| v.len() + 7).sum::<usize>();
+    let mut rendered = String::with_capacity(capacity);
+    rendered.push_str(STORAGE_WORD_PREFIX_STR);
+    rendered.push('(');
     for (position, (index, value)) in entries.into_iter().enumerate() {
         if position > 0 {
             rendered.push(' ');
         }
-        rendered.push_str(&format!(
-            "[{index}]={}",
-            super::quote_array_element_value(&value)
-        ));
+        let _ = write!(rendered, "[{index}]=");
+        if super::is_plain_printable(&value) {
+            rendered.push('"');
+            rendered.push_str(&value);
+            rendered.push('"');
+        } else {
+            rendered.push_str(&super::quote_array_element_value(&value));
+        }
     }
     rendered.push(')');
     rendered

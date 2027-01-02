@@ -226,6 +226,12 @@ impl Iterator for StorageWordIter<'_> {
 }
 
 pub(in crate::builtins::declare) fn unquote_storage_value(value: &str) -> String {
+    if value
+        .bytes()
+        .all(|b| (0x20..=0x7e).contains(&b) && !matches!(b, b'\\' | b'\'' | b'"' | b'$'))
+    {
+        return value.to_string();
+    }
     if let Some(inner) = value
         .strip_prefix("$'")
         .and_then(|value| value.strip_suffix('\''))
@@ -382,6 +388,20 @@ fn unquote_ansi_c_storage(value: &str) -> String {
 /// (embedded_mutations expansion_ws_marked) is a split boundary for
 /// indexed arrays even though the same bytes stay glued for associative
 /// words. Empty fields drop like GNU's field splitting.
+#[inline]
+pub(in crate::builtins::declare) fn token_needs_indexed_split(token: &str) -> bool {
+    if token.is_empty() {
+        return true;
+    }
+    if token.starts_with(crate::executor::markers::ARRAY_FIELD_SPLIT_MARKER)
+        && token.len() == crate::executor::markers::ARRAY_FIELD_SPLIT_MARKER.len_utf8()
+    {
+        return true;
+    }
+    token.contains(crate::executor::markers::IFS_GLUE)
+        || token.contains(crate::executor::COMPOUND_EXPANSION_WS_TAG)
+}
+
 pub(in crate::builtins::declare) fn split_indexed_tagged_token(
     token: &str,
     ifs: Option<&str>,

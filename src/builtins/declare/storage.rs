@@ -13,7 +13,8 @@ pub(in crate::builtins) use assoc::append_assoc_value;
 pub(in crate::builtins) use assoc::{format_assoc_storage, parse_assoc_words};
 pub(super) use assoc::{quote_assoc_key, quote_assoc_storage_value};
 pub(super) use words::{
-    parse_array_tokens, split_indexed_tagged_token, split_storage_words, unquote_storage_value,
+    parse_array_tokens, split_indexed_tagged_token, split_storage_words, token_needs_indexed_split,
+    unquote_storage_value,
 };
 
 /// GNU arrayfunc.c:710-743 `assign_compound_array_list` seeds a compound

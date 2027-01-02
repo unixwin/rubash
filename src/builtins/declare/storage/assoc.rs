@@ -109,18 +109,22 @@ pub(in crate::builtins) fn append_assoc_value(
             raw.to_string()
         }
     };
-    let mut entries = parse_assoc_words(current);
+    let tokens = merge_assoc_subscript_tokens(parse_array_tokens(value));
+    let mut entries = if current.is_empty() || current == "()" {
+        Vec::with_capacity(tokens.len())
+    } else {
+        parse_assoc_words(current)
+    };
     // rubash#914 (F2): same local slot-map merge as the executor-side
     // fold — `parse_assoc_words` already folded the seed to one binding
     // per key (first slot / last value), so the map starts exact and
     // each element costs O(1) instead of a `rev().find()` rescan of the
     // accumulated entries (Θ(n²) over a large compound).
-    let mut slot_of: std::collections::HashMap<String, usize> = entries
-        .iter()
-        .enumerate()
-        .map(|(slot, (key, _))| (key.clone(), slot))
-        .collect();
-    let tokens = merge_assoc_subscript_tokens(parse_array_tokens(value));
+    let mut slot_of: std::collections::HashMap<String, usize> =
+        std::collections::HashMap::with_capacity(entries.len() + tokens.len());
+    for (slot, (key, _)) in entries.iter().enumerate() {
+        slot_of.insert(key.clone(), slot);
+    }
     // DECLARE-path mode decision (GNU declare.def routes the compound
     // operand with W_ASSIGNMENT words, unlike the plain-assignment path in
     // executor/assignment_helpers.rs): a first word that is a complete
@@ -359,7 +363,7 @@ fn assoc_token_scan_state(token: &str) -> (usize, bool, bool) {
 /// subscript or an unclosed quote so assoc pair parsing sees GNU's raw
 /// subscript/value text.
 fn merge_assoc_subscript_tokens(tokens: Vec<String>) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
+    let mut out: Vec<String> = Vec::with_capacity(tokens.len());
     for token in tokens {
         // Strip the indexed-storage word-expansion tag (\x10): the assoc
         // path neither field-splits nor globs (GNU assign_assoc_from_
@@ -388,20 +392,62 @@ fn merge_assoc_subscript_tokens(tokens: Vec<String>) -> Vec<String> {
 }
 
 pub(in crate::builtins) fn format_assoc_storage(entries: Vec<(String, String)>) -> String {
-    format!(
-        "({})",
-        entries
-            .into_iter()
-            .map(|(key, value)| {
-                format!(
-                    "[{}]={}",
-                    quote_assoc_key(&key),
-                    quote_assoc_storage_value(&value)
-                )
-            })
-            .collect::<Vec<_>>()
-            .join(" ")
-    )
+    let capacity = 2 + entries
+        .iter()
+        .map(|(k, v)| k.len() + v.len() + 6)
+        .sum::<usize>();
+    let mut out = String::with_capacity(capacity);
+    out.push('(');
+    for (idx, (key, value)) in entries.into_iter().enumerate() {
+        if idx > 0 {
+            out.push(' ');
+        }
+        out.push('[');
+        push_assoc_key(&mut out, &key);
+        out.push_str("]=");
+        push_assoc_storage_value(&mut out, &value);
+    }
+    out.push(')');
+    out
+}
+
+fn push_assoc_key(out: &mut String, key: &str) {
+    if !key.is_empty()
+        && !key
+            .chars()
+            .any(|ch| ch.is_ascii_whitespace() || matches!(ch, '\'' | '"' | '\\' | ']' | '`' | '$'))
+    {
+        out.push_str(key);
+        return;
+    }
+    push_assoc_storage_value_forced(out, key);
+}
+
+fn push_assoc_storage_value(out: &mut String, value: &str) {
+    if value.contains(['\n', '\r', '\'']) {
+        out.push_str(&super::quote_declare_value(value));
+        return;
+    }
+    if !value.is_empty()
+        && !value
+            .chars()
+            .any(|ch| ch.is_ascii_whitespace() || matches!(ch, '"' | '\\' | '`' | '$'))
+    {
+        out.push_str(value);
+        return;
+    }
+    push_assoc_storage_value_forced(out, value);
+}
+
+fn push_assoc_storage_value_forced(out: &mut String, value: &str) {
+    out.push('"');
+    for ch in value.chars() {
+        if matches!(ch, '"' | '\\' | '`' | '$') {
+            out.push('\\');
+        }
+        out.push(ch);
+    }
+    out.push('"');
 }
 
 pub(in crate::builtins::declare) fn quote_assoc_key(key: &str) -> String {
