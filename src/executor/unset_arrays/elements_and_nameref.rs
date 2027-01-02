@@ -48,9 +48,10 @@ fn fast_plain_array_subscript(name: &str) -> Option<(&str, &str)> {
         return None;
     }
     let sub = &name[open + 1..bytes.len() - 1];
-    if sub
-        .bytes()
-        .any(|b| matches!(b, b'[' | b']' | b'\'' | b'"' | b'\\' | b'`'))
+    if sub.is_empty()
+        || sub
+            .bytes()
+            .any(|b| matches!(b, b'[' | b']' | b'\'' | b'"' | b'\\' | b'`'))
     {
         return None;
     }
