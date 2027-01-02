@@ -63,6 +63,9 @@ fn short_path_builtin(word: &str) -> bool {
             | "type"
             | "pwd"
             | "cd"
+            | "pushd"
+            | "popd"
+            | "dirs"
             | "builtin"
     )
 }
@@ -91,6 +94,56 @@ fn output_only_builtin(word: &str) -> bool {
             | "alias"
             | "unalias"
             | "hash"
+            | "pushd"
+            | "popd"
+            | "dirs"
+    )
+}
+
+#[inline]
+fn builtin_skips_stdout_flush(word: &str, cmd: &CommandNode) -> bool {
+    match word {
+        "true" | "false" | ":" | "unset" | "shift" | "return" | "break" | "continue" | "let" => {
+            true
+        }
+        // `set` with arguments only sets options or positional parameters; bare
+        // `set` / `set -o` / `set +o` prints to stdout.
+        "set" => {
+            cmd.words.len() > 1
+                && !matches!(
+                    cmd.words.as_slice(),
+                    [_, flag] if flag == "-o" || flag == "+o"
+                )
+        }
+        // `shopt -q ...` suppresses all stdout output.
+        "shopt" => cmd.words[1..].iter().any(|arg| arg == "-q"),
+        _ => false,
+    }
+}
+
+#[inline]
+fn static_builtin_skips_assignment_name(word: &str) -> bool {
+    matches!(
+        word,
+        "true"
+            | "false"
+            | ":"
+            | "unset"
+            | "shift"
+            | "return"
+            | "break"
+            | "continue"
+            | "echo"
+            | "pwd"
+            | "shopt"
+            | "dirs"
+            | "pushd"
+            | "popd"
+            | "type"
+            | "hash"
+            | "umask"
+            | "alias"
+            | "unalias"
     )
 }
 
@@ -431,6 +484,41 @@ impl Executor {
         let Some(word) = cmd.words.first() else {
             return Ok(());
         };
+        // Direct fast lane for constant-status no-output builtins (`true`,
+        // `false`, `:`): avoids cloning `this_command_name` /
+        // `assignment_command_name`, pushing/popping empty tempenv frames,
+        // locking stdout to flush an empty buffer, and primary slot dispatch.
+        if matches!(route, ShortDispatch::Builtin)
+            && matches!(word.as_str(), "true" | "false" | ":")
+        {
+            self.alias_introduced_words.set(0);
+            self.record_empty_fd_var_walk();
+            self.pipeline_stage_pre_traced.set(false);
+            self.special_builtin_failed.set(false);
+            self.note_builtin_dispatch(crate::shell::BuiltinDispatchClass::Other);
+            self.shell_state.last_dispatch_was_eval_or_source = false;
+            self.exit_code = if word == "false" { 1 } else { 0 };
+            let [file, dup] = lent;
+            for borrowed in [file, dup].into_iter().flatten() {
+                self.fd_table.return_output(borrowed);
+            }
+            if !self.shell_state.procsub_adhoc_carriers.borrow().is_empty() {
+                self.finish_process_substitutions(ProcessSubstitutionFiles::default())?;
+            }
+            if !self.assignment_input_process_substitution_files.is_empty()
+                || !self.assignment_output_process_substitutions.is_empty()
+            {
+                self.finish_assignment_output_process_substitutions_for_command(cmd)?;
+            }
+            self.update_underscore_parameter(cmd);
+            let dispatch_result = if self.exit_code != 0 && self.errexit_enabled() {
+                let prev = self.assignment_command_name.clone();
+                self.simple_command_outcome(node, Ok(()), prev)
+            } else {
+                Ok(())
+            };
+            return self.finish_simple_dispatch(node, dispatch_result);
+        }
         let _this_command_name_guard = ThisCommandNameGuard {
             slot: self.shell_state.this_command_name.clone(),
         };
@@ -460,12 +548,24 @@ impl Executor {
         word: &str,
         lent: [Option<LentOutput>; 2],
     ) -> Result<(), ExecuteError> {
-        let previous_command_name = self.assignment_command_name.replace(word.to_string());
+        let previous_command_name = if self.assignment_command_name.is_none()
+            && static_builtin_skips_assignment_name(word)
+        {
+            None
+        } else {
+            self.assignment_command_name.replace(word.to_string())
+        };
         // apply_temporary_assignments for an empty list: builtins look at
-        // the innermost frame, so this command still opens its own.
-        self.tempenv_marks.push(self.tempenv_names.len());
-        self.tempenv_bound_frames.push(TempenvBoundFrame::default());
-        self.tempenv_promoted_names.clear();
+        // the innermost frame, so open an empty frame only when an enclosing
+        // tempenv frame is active; otherwise keep the stacks empty.
+        let pushed_tempenv = !self.tempenv_marks.is_empty();
+        if pushed_tempenv {
+            self.tempenv_marks.push(self.tempenv_names.len());
+            self.tempenv_bound_frames.push(TempenvBoundFrame::default());
+        }
+        if !self.tempenv_promoted_names.is_empty() {
+            self.tempenv_promoted_names.clear();
+        }
         self.pipeline_stage_pre_traced.set(false);
         self.special_builtin_failed.set(false);
         let saved_external_marker = self.external_dispatch_ran.replace(false);
@@ -481,7 +581,10 @@ impl Executor {
         if self.take_builtin_write_failed() && self.exit_code == 0 {
             self.exit_code = 1;
         }
-        super::shell_options::flush_process_stdout();
+        let lent_stdout = lent[0].is_some();
+        if !lent_stdout && !builtin_skips_stdout_flush(word, cmd) {
+            super::shell_options::flush_process_stdout();
+        }
         // Before any trap or verdict: the redirect ends with the builtin.
         // Reverse order of lending.
         let [file, dup] = lent;
@@ -492,8 +595,14 @@ impl Executor {
         if !self.shell_state.procsub_adhoc_carriers.borrow().is_empty() {
             self.finish_process_substitutions(ProcessSubstitutionFiles::default())?;
         }
-        self.finish_assignment_output_process_substitutions_for_command(cmd)?;
-        self.restore_temporary_assignments(Vec::new());
+        if !self.assignment_input_process_substitution_files.is_empty()
+            || !self.assignment_output_process_substitutions.is_empty()
+        {
+            self.finish_assignment_output_process_substitutions_for_command(cmd)?;
+        }
+        if pushed_tempenv {
+            self.restore_temporary_assignments(Vec::new());
+        }
         self.update_underscore_parameter(cmd);
         self.simple_command_outcome(node, result, previous_command_name)
     }

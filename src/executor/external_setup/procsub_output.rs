@@ -5,6 +5,17 @@ impl Executor {
         &mut self,
         files: ProcessSubstitutionFiles,
     ) -> Result<(), ExecuteError> {
+        if files.outputs.is_empty() && files.inputs.is_empty() {
+            if !self.shell_state.procsub_adhoc_carriers.borrow().is_empty() {
+                let adhoc =
+                    std::mem::take(&mut *self.shell_state.procsub_adhoc_carriers.borrow_mut());
+                for path in adhoc {
+                    self.forget_procsub_stream(&path);
+                    let _ = fs::remove_file(path);
+                }
+            }
+            return Ok(());
+        }
         // rubash#2234: pre-scan for live links — a later consumer whose
         // fd disposition is CarrierWrite naming an earlier output's
         // carrier in this same batch feeds that consumer live through a
