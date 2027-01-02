@@ -47,9 +47,9 @@ use crate::executor::builtin_table::builtin_table_row;
 use assign::{assign_declare_names, LocaleFunnelRecord};
 use attrs::{apply_declare_attrs, DeclareOptions};
 use marks::unmark_typed;
+pub(crate) use names::valid_nameref_value;
 use names::{
     check_selfref, declare_base_name, valid_array_reference, valid_declare_name, valid_identifier,
-    valid_nameref_value,
 };
 use storage::{format_array_value, format_assoc_value};
 
@@ -127,6 +127,10 @@ pub(super) fn bare_diag_line(
 /// `name[subscript]` prefix rather than the whole operand keeps the
 /// pairing valid across the executor's later value-side rewrites
 /// (integer RHS evaluation replaces the text after the `=`).
+///
+/// For an unset integer nameref, the bare name (disjoint from the
+/// element prefixes above) keys a queue of original RHS spellings.
+/// Different operands may have the same arithmetic value.
 pub(crate) type WrittenOperandHints =
     std::collections::HashMap<String, std::collections::VecDeque<String>>;
 

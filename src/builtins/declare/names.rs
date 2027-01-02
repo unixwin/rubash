@@ -17,7 +17,7 @@ pub(super) fn valid_array_reference(arg: &str) -> bool {
 
 /// GNU general.c:310 valid_nameref_value: a nameref value must be a valid
 /// identifier or (flags != 2) a valid array reference.
-pub(super) fn valid_nameref_value(value: &str) -> bool {
+pub(crate) fn valid_nameref_value(value: &str) -> bool {
     !value.is_empty() && (valid_identifier(value) || valid_array_reference(value))
 }
 

@@ -149,7 +149,8 @@ impl Executor {
             // DISCARD abort for the rest of the command list.
             let mut arith_eval_failure = None;
             if declare_args_request_integer(&args) && !declare_args_request_print(&args) {
-                let (evaluated, failure) = self.evaluate_declare_integer_assignment_args(&args);
+                let (evaluated, failure) =
+                    self.evaluate_declare_integer_assignment_args(&args, &mut written_hints);
                 args = evaluated;
                 arith_eval_failure = failure;
             }

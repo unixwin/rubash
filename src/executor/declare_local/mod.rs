@@ -1427,7 +1427,8 @@ impl Executor {
         let force_global = declare_args_force_global(&args);
         let mut arith_eval_failure = None;
         if !print_requested && declare_args_request_integer(&args) {
-            let (evaluated, failure) = self.evaluate_declare_integer_assignment_args(&args);
+            let (evaluated, failure) =
+                self.evaluate_declare_integer_assignment_args(&args, &mut written_hints);
             args = evaluated;
             arith_eval_failure = failure;
         }

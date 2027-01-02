@@ -114,6 +114,7 @@ impl Executor {
     pub(in crate::executor) fn evaluate_declare_integer_assignment_args(
         &mut self,
         args: &[String],
+        written_hints: &mut crate::builtins::declare::WrittenOperandHints,
     ) -> (Vec<String>, Option<String>) {
         let mut failure: Option<String> = None;
         let mut evaluated: Vec<String> = Vec::with_capacity(args.len());
@@ -133,26 +134,35 @@ impl Executor {
                 evaluated.push(arg.clone());
                 continue;
             }
-            // GNU variables.c bind_variable_internal: the nameref cell
-            // check runs on the RAW operand text before
-            // bind_variable_value applies the integer evaluation, so
-            // `declare -i foo=7*6` on a valueless nameref reports
-            // `` `7*6': not a valid identifier `` — not `` `42' ``
-            // (nameref12.sub:58). Only a chain that resolves keeps the
-            // early evaluation; an unusable cell (Unresolved/MaxDepth)
-            // must reach declare.rs's valid_nameref_value check raw.
-            let base = name
-                .strip_suffix('+')
-                .unwrap_or(name)
-                .split('[')
-                .next()
-                .unwrap_or(name);
-            if matches!(
-                self.nameref_resolution(base),
-                NamerefResolution::Unresolved | NamerefResolution::MaxDepth
-            ) {
-                evaluated.push(arg.clone());
-                continue;
+            // GNU variables.c:3339-3358 bind_variable_value validates the
+            // result of make_variable_value. For an unset nameref we also
+            // need the original RHS for declare.def:1033 sh_invalidid.
+            let base = name.strip_suffix('+').unwrap_or(name);
+            match self.nameref_resolution(base) {
+                NamerefResolution::Unresolved
+                    if is_marked_var(&self.shell_state.env_vars, DECLARED_UNSET_VARS, base)
+                        && !is_marked_var(&self.shell_state.env_vars, READONLY_VARS, base) =>
+                {
+                    written_hints
+                        .entry(base.to_owned())
+                        .or_default()
+                        .push_back(value.to_owned());
+                    // declare.def:848-853 rejects invalid local targets
+                    // before arithmetic. A newly created global instead
+                    // goes through bind_variable_value even for `7*6`.
+                    if self.shell_state.function_depth > 0
+                        && !declare_args_force_global(args)
+                        && !crate::builtins::declare::valid_nameref_value(value)
+                    {
+                        evaluated.push(arg.clone());
+                        continue;
+                    }
+                }
+                NamerefResolution::Unresolved | NamerefResolution::MaxDepth => {
+                    evaluated.push(arg.clone());
+                    continue;
+                }
+                _ => {}
             }
             match self.integer_assignment_eval(value) {
                 Ok(number) => evaluated.push(format!("{name}={number}")),

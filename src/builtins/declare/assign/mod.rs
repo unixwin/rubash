@@ -683,43 +683,44 @@ pub(super) fn assign_declare_names(
             status = EXECUTION_FAILURE;
             continue;
         }
-        // GNU variables.c bind_variable_internal (the invisible-nameref
-        // first clause + the visible-nameref cell validation): an
-        // assignment whose target is a nameref without a usable cell
-        // validates the value as a nameref value; an invalid one reports
-        // sh_invalidid (`` `value': not a valid identifier ``) and leaves
-        // the nameref valueless (nameref12/nameref13.sub:
-        // typeset -n foo; typeset foo=12345). This is the assignment path —
-        // the `invalid variable name for name reference` wording belongs to
-        // declare.def's `-n name=value` declaration-time check only.
+        // GNU variables.c:3339-3358 bind_variable_value checks the
+        // converted target. declare.def:1031-1041 declare_internal uses
+        // the spelling before conversion to explain a failed bind.
         if variables.is_marked(NAMEREF_VARS, var_name) {
             let current = variables.get(var_name).cloned().unwrap_or_default();
-            if !append && !valid_nameref_value(&current) {
+            if (!append || integer) && !valid_nameref_value(&current) {
+                let written = written_hints
+                    .get_mut(var_name)
+                    .and_then(|queue| queue.pop_front());
+                let raw = written.as_deref().unwrap_or(value);
+                // Direct builtin callers have no executor pre-evaluation.
+                let converted = (integer && written.is_none() && valid_nameref_value(raw))
+                    .then(|| eval_integer_value(raw, variables).to_string());
+                let value = converted.as_deref().unwrap_or(value);
                 if !valid_nameref_value(value) {
-                    // GNU declare.def:849-854: inside a function,
-                    // declare_transform_name keeps the same-context local
-                    // nameref as VAR (an empty cell fails
-                    // nameref_transform_name's valid_nameref_value check), so
-                    // the invalid value is rejected by the operand-level
-                    // nameref check -- `invalid variable name for name
-                    // reference` -- and the variable survives (nameref13.sub:
-                    // `typeset -n foo; typeset foo=12345` keeps foo).
-                    if frame_locals.iter().any(|local| local == var_name) {
+                    status = EXECUTION_FAILURE;
+                    let local = frame_locals.iter().any(|local| local == var_name);
+                    if !valid_nameref_value(raw) {
+                        if local {
+                            // declare.def:848-853 rejects a bad local target
+                            // before binding (nameref13.sub).
+                            diag.free(format_args!(
+                                "`{raw}': invalid variable name for name reference"
+                            ));
+                        } else {
+                            diag.error(DiagKind::InvalidId(raw.to_string()));
+                        }
+                    } else if integer {
+                        // Bash devel fbf370326d, declare.def:1088-1089.
                         diag.free(format_args!(
-                            "`{value}': invalid variable name for name reference"
+                            "{raw}: expands to invalid variable name for name reference"
                         ));
-                        status = EXECUTION_FAILURE;
+                    }
+                    // In 5.3.20 the global lookup created a fresh variable
+                    // for the unset cell. Only that binding is deleted.
+                    if local {
                         continue;
                     }
-                    diag.error(DiagKind::InvalidId(value.to_string()));
-                    status = EXECUTION_FAILURE;
-                    // GNU declare.def:1031-1034: when the variable was
-                    // created by THIS declare invocation — an unusable-cell
-                    // nameref reads as not-found to find_variable, so the
-                    // declare path created it fresh (created_var) — a failed
-                    // ASS_NAMEREF bind deletes the variable outright
-                    // (nameref12.sub: `declare -n x; declare x=42` leaves x
-                    // fully gone, not valueless).
                     variables.remove(var_name);
                     deleted_names.insert(var_name.to_string());
                     for marker in [
@@ -1030,6 +1031,12 @@ pub(super) fn assign_declare_names(
             slot.push_str(&value);
         } else {
             variables.insert(var_name.to_string(), value.as_ref().to_string());
+        }
+        // declare.def:441 resets created_var per operand. A later
+        // integer bind can recreate a name deleted by a failed nameref
+        // assignment and must receive its own attributes.
+        if integer && !deleted_names.is_empty() {
+            deleted_names.remove(var_name);
         }
         // rubash#3097: the funnel below reads this binding through
         // locale.rs's stored_scalar_value, which judges array-ness
