@@ -542,3 +542,53 @@ fn line_stamps_are_independent_across_boundary_rollback() {
     assert_eq!(t[CURRENT_LINE], "9");
     assert_eq!(t[START_LINE], "8");
 }
+
+#[test]
+fn write_watch_sees_every_choked_change() {
+    let writes: [fn(&mut VarTable); 6] = [
+        |t| drop(t.insert("a".to_string(), "(1 3)".to_string())),
+        |t| drop(t.remove("a")),
+        |t| t.get_mut("a").unwrap().push(' '),
+        |t| drop(t.entry("a".to_string()).and_modify(|v| v.push(' '))),
+        |t| t.retain(|_, _| true),
+        |t| {
+            // The second write must not replace the saved value.
+            t.insert("a".to_string(), "(8)".to_string());
+            t.insert("a".to_string(), "(9)".to_string());
+        },
+    ];
+    for (case, write) in writes.into_iter().enumerate() {
+        let mut t = table();
+        t.insert("a".to_string(), "(1 2)".to_string());
+        t.watch_writes("a");
+        write(&mut t);
+        assert!(!t.end_write_watch("a"), "write {case}");
+    }
+}
+
+#[test]
+fn write_watch_accepts_the_same_bytes_written_back() {
+    let mut t = table();
+    t.insert("a".to_string(), "(1 2)".to_string());
+    t.watch_writes("a");
+    t.remove("a");
+    t.insert("a".to_string(), "(1 2)".to_string());
+    assert!(t.end_write_watch("a"));
+}
+
+#[test]
+fn write_watch_ignores_other_names_and_survives_a_copy() {
+    let mut t = table();
+    t.watch_writes("a");
+    assert!(!t.end_write_watch("a"), "no value, nothing to prove");
+    t.insert("a".to_string(), "(1 2)".to_string());
+    t.watch_writes("a");
+    t.insert("b".to_string(), "x".to_string());
+    // A subshell works on a copy: its writes are not the parent's.
+    let mut child = t.clone();
+    child.insert("a".to_string(), "(9)".to_string());
+    assert!(!child.end_write_watch("a"));
+    assert!(t.end_write_watch("a"));
+    // The watch is over, as it is for an outer watch after a nested one.
+    assert!(!t.end_write_watch("a"));
+}

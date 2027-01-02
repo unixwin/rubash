@@ -371,6 +371,10 @@ pub struct VarTable {
     /// fresh when it is tracked and absent here (plus epoch equality, see
     /// below). Cleared per name by `mark_cell_synced`.
     stale: FxHashSet<String>,
+    /// Names under a write watch (see `watch_writes`): `None` until the first
+    /// write, then the value that write replaced. Empty except while a
+    /// `mapfile -C` callback runs.
+    write_watches: FxHashMap<String, Option<String>>,
     /// Per-name mirror-write epoch, bumped by every choked write to a
     /// tracked name. Lets read gates compare versions instead of only set
     /// membership (P1b/P1c).
@@ -497,6 +501,7 @@ impl Default for VarTable {
             array_cells_dirty: false,
             tracked: FxHashSet::default(),
             stale: FxHashSet::default(),
+            write_watches: FxHashMap::default(),
             mirror_epoch: FxHashMap::default(),
             synced_epoch: FxHashMap::default(),
             journal: Vec::new(),
@@ -543,6 +548,7 @@ impl Clone for VarTable {
             array_cells_dirty: self.array_cells_dirty,
             tracked: self.tracked.clone(),
             stale: self.stale.clone(),
+            write_watches: self.write_watches.clone(),
             mirror_epoch: self.mirror_epoch.clone(),
             synced_epoch: self.synced_epoch.clone(),
             journal: self.journal.clone(),
@@ -907,6 +913,13 @@ impl VarTable {
         if !self.shadowed.is_empty() {
             self.shadowed.remove(name);
         }
+        // Callers get here before they change the value, so the first write
+        // to a watched name can still save what it is about to replace.
+        if !self.write_watches.is_empty() {
+            if let Some(prior @ None) = self.write_watches.get_mut(name) {
+                *prior = self.values.get(name).cloned();
+            }
+        }
         // rubash#3232: family generations bump FIRST, before the
         // tracked-name early return — trap/option keys are never
         // tracked, but their writes must still invalidate the reconcile
@@ -1028,6 +1041,8 @@ impl VarTable {
         self.line_stamps = [None; 2];
         self.trap_generation = self.trap_generation.wrapping_add(1);
         self.setopt_generation = self.setopt_generation.wrapping_add(1);
+        // It can rewrite a watched name too: end every write watch.
+        self.write_watches.clear();
         // `retain` can drop or rewrite any key: fail safe for the plan epoch.
         crate::executor::loop_plan::bump_armed_epoch();
         self.histtimeformat_known.set(None);
@@ -1272,6 +1287,28 @@ impl VarTable {
         }
         self.parsed.get_mut().insert(name.to_string(), view);
         done
+    }
+
+    /// Start watching the value of `name`. Nothing is copied unless a write
+    /// comes: the first one saves the value it replaces.
+    pub(crate) fn watch_writes(&mut self, name: &str) {
+        if self.values.contains_key(name) {
+            self.write_watches.insert(name.to_string(), None);
+        } else {
+            self.write_watches.remove(name);
+        }
+    }
+
+    /// Stop watching `name`; true when its value is provably what it was at
+    /// `watch_writes`: never written, or written back to the same bytes.
+    /// False, which proves nothing, when the watch is gone: the name had no
+    /// value, a nested watch on it ended first, or the table was rebuilt.
+    pub(crate) fn end_write_watch(&mut self, name: &str) -> bool {
+        match self.write_watches.remove(name) {
+            Some(None) => true,
+            Some(prior) => self.values.get(name) == prior.as_ref(),
+            None => false,
+        }
     }
 
     // ---- Per-name freshness protocol (read gates consume this in P1c). ----
