@@ -59,3 +59,78 @@ after"; typeset -p h | while read -a words; do var_name=${words[2]%%=*}; [[ $var
     assert_eq!(String::from_utf8_lossy(&output.stdout), "OK:h\n");
     assert_eq!(String::from_utf8_lossy(&output.stderr), "");
 }
+
+fn check_tempenv_declaration(script: &str, expected: &str) {
+    let output = crate::rubash_command()
+        .env_remove("x")
+        .env_remove("y")
+        .env_remove("a")
+        .env_remove("other")
+        .arg("-c")
+        .arg(script)
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&output.stderr), "");
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), expected);
+}
+
+// Bash devel fbf370326d, builtins/declare.def:657-703 and tests/varenv23.sub.
+// The prefix supplies the reference's target even when x has no caller cell.
+#[test]
+fn local_nameref_from_tempenv_is_visible_and_writes_through() {
+    check_tempenv_declaration(
+        r#"f() {
+            x=y local -n x
+            local -p x
+            declare -p x
+            echo "<$x>"
+            y=V
+            echo "$x"
+            x=W
+        }
+        f
+        echo "${x-unset}:$y""#,
+        "declare -nx x=\"y\"\ndeclare -nx x=\"y\"\n<>\nV\nunset:W\n",
+    );
+}
+
+#[test]
+fn local_nameref_from_tempenv_shadows_and_restores_outer_binding() {
+    // An unrelated new prefix triggers list snapshots even when x exists.
+    check_tempenv_declaration(
+        r#"x=old
+        y=V
+        f() {
+            other=temp x=y local -n x
+            local -p x
+            echo "$x:${other-unset}"
+        }
+        f
+        declare -p x"#,
+        "declare -nx x=\"y\"\nV:unset\ndeclare -- x=\"old\"\n",
+    );
+}
+
+#[test]
+fn local_nameref_from_tempenv_preserves_sibling_attributes() {
+    check_tempenv_declaration(
+        r#"y=V
+        b=B
+        f() {
+            x=y local -n x a=b
+            local -p x a
+            echo "$x:$a"
+        }
+        f"#,
+        "declare -nx x=\"y\"\ndeclare -n a=\"b\"\nV:B\n",
+    );
+}
+
+#[test]
+fn local_nameref_from_tempenv_respects_explicit_export_removal() {
+    check_tempenv_declaration(
+        r#"f() { x=y local -n +x x; local -p x; }; f"#,
+        "declare -n x=\"y\"\n",
+    );
+}

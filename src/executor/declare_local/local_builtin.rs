@@ -772,6 +772,16 @@ impl Executor {
         if self.shell_state.function_depth == 0 || prefix_assignment_names.is_empty() {
             return;
         }
+        // Bash devel fbf370326d, declare.def:657-703 declare_internal:
+        // for a bare -n operand found in this command's temporary environment,
+        // make_local_variable gives the function its own binding. The prefix
+        // supplies its target and export bit. The builtin validates the target
+        // and sets the nameref attribute on the local, not on a disposable copy.
+        if crate::builtins::declare::declare_nameref_flags(args).0 {
+            if let Some(frame) = self.tempenv_frame_snapshots.last_mut() {
+                frame.local_nameref = true;
+            }
+        }
         for name in local_names(args) {
             if !prefix_assignment_names.iter().any(|prefix| prefix == &name) {
                 continue;

@@ -297,6 +297,9 @@ impl Executor {
         // promoted to a frame local — its env binding must survive this
         // restore, and it keeps the tempvar's exported attribute.
         let promoted = std::mem::take(&mut self.tempenv_promoted_names);
+        let local_nameref = frame_snapshot
+            .as_ref()
+            .is_some_and(|frame| frame.local_nameref);
         let mut deferred_attrs = Vec::new();
         for (name, mut value, mut typed_value, mut saved_attrs) in previous.into_iter().rev() {
             self.tempenv_previous.remove(&name);
@@ -363,6 +366,13 @@ impl Executor {
                 continue;
             }
             if promoted.iter().any(|promoted_name| promoted_name == &name) {
+                continue;
+            }
+            // Bash devel declare.def:1144 applies onref to the frame local.
+            // Replaying pre-command lists would undo that for every operand
+            // whenever even one prefix name was new. Each unpromoted binding
+            // (including a resolved target) has its own saved VarAttrs below.
+            if local_nameref && matches!(name.as_str(), EXPORTED_VARS | NAMEREF_VARS) {
                 continue;
             }
             if crate::shell::var_table::VarAttrs::default()
@@ -446,8 +456,10 @@ impl Executor {
                 );
             }
         }
-        for name in promoted {
-            self.mark_exported(&name);
+        if !local_nameref {
+            for name in promoted {
+                self.mark_exported(&name);
+            }
         }
         if touched_bashcompat {
             if let Err(diagnostic) = crate::builtins::shopt::sync_compat_flags_from_bash_compat(

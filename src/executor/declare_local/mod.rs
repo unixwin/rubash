@@ -1554,7 +1554,10 @@ impl Executor {
         // resolves through a nameref binds a LOCAL variable at the current
         // context -- `declare r=/` on r->x creates local x and the global x
         // is restored when the frame returns (nameref20.sub f() cases).
-        if self.shell_state.function_depth > 0 && !declare_args_force_global(&args) {
+        // declare.def:389-406 returns from -p before any localization.
+        // Printing a local reference must leave writes to its target visible
+        // to the caller after the function returns.
+        if self.shell_state.function_depth > 0 && !force_global && !print_requested {
             for (_, target) in &nameref_assign_targets {
                 let local_name = target.split('[').next().unwrap_or(target);
                 if !local_name.is_empty() {

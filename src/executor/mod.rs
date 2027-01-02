@@ -629,6 +629,9 @@ struct TempenvFrameSnapshot {
     scope_depth: usize,
     saved: HashMap<String, TempenvSavedBinding>,
     unset_names: HashSet<String>,
+    /// A local -n declaration owns its frame's final attributes. Restore
+    /// temporary bindings individually so a list snapshot cannot erase them.
+    local_nameref: bool,
 }
 
 #[derive(Debug, Clone, Copy)]

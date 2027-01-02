@@ -273,6 +273,7 @@ impl Executor {
             scope_depth: self.shell_state.local_var_scopes.len(),
             saved: HashMap::new(),
             unset_names: HashSet::new(),
+            local_nameref: false,
         });
         // rubash#3071: the bound-value frame for this apply, popped by
         // restore_temporary_assignments in lockstep with the mark. The
