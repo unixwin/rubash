@@ -2,6 +2,7 @@ use super::DIR_STACK;
 use crate::builtins::cd::paths::validated_logical_pwd;
 use crate::executor::path::{shell_path_to_windows, shell_pwd_display_path};
 use crate::shell::var_table::VarTable;
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::hash::BuildHasher;
 use std::path::Path;
@@ -59,15 +60,39 @@ pub(crate) fn load_stack_carrier<S: BuildHasher>(
     }
 }
 
+fn encoded_stack_len(stack: &[String]) -> usize {
+    if stack.is_empty() {
+        return 0;
+    }
+    let sep_len = SEP.len_utf8();
+    stack.iter().map(String::len).sum::<usize>() + (stack.len() - 1) * sep_len
+}
+
+fn write_encoded_stack(out: &mut String, stack: &[String]) {
+    out.clear();
+    if stack.is_empty() {
+        return;
+    }
+    let needed = encoded_stack_len(stack);
+    if out.capacity() < needed {
+        out.reserve(needed);
+    }
+    for (i, item) in stack.iter().enumerate() {
+        if i > 0 {
+            out.push(SEP);
+        }
+        out.push_str(item);
+    }
+}
+
 pub(crate) fn save_stack(env_vars: &mut VarTable, stack: &[String]) {
-    let encoded = if stack.is_empty() {
-        String::new()
+    if let Some(existing) = env_vars.get_mut(DIR_STACK) {
+        write_encoded_stack(existing, stack);
     } else {
-        let mut sep_buf = [0u8; 4];
-        let sep = SEP.encode_utf8(&mut sep_buf);
-        stack.join(sep)
-    };
-    env_vars.insert(DIR_STACK.to_string(), encoded);
+        let mut encoded = String::with_capacity(encoded_stack_len(stack));
+        write_encoded_stack(&mut encoded, stack);
+        env_vars.insert(DIR_STACK.to_string(), encoded);
+    }
     // The carrier is the stack's truth; a materialized DIRSTACK typed
     // cell is only a cache of it (GNU keeps ONE array object the
     // stack builtins themselves maintain). Every carrier write —
@@ -85,17 +110,54 @@ pub(crate) fn stack_value<S: BuildHasher>(
     cwd: &Path,
     index: usize,
 ) -> Option<String> {
-    load_stack(env_vars, cwd).get(index).cloned()
+    match env_vars.get(DIR_STACK) {
+        Some(value) if !value.is_empty() => value.split(SEP).nth(index).map(str::to_string),
+        _ if index == 0 => Some(validated_stack_top(env_vars, cwd)),
+        _ => None,
+    }
 }
 
 pub(crate) fn stack_words<S: BuildHasher>(
     env_vars: &HashMap<String, String, S>,
     cwd: &Path,
 ) -> String {
-    load_stack(env_vars, cwd).join(" ")
+    match env_vars.get(DIR_STACK) {
+        Some(value) if !value.is_empty() => {
+            if !value.contains(SEP) {
+                return value.clone();
+            }
+            let mut out = String::with_capacity(value.len());
+            for (i, part) in value.split(SEP).enumerate() {
+                if i > 0 {
+                    out.push(' ');
+                }
+                out.push_str(part);
+            }
+            out
+        }
+        _ => validated_stack_top(env_vars, cwd),
+    }
 }
 
-pub(crate) fn set_stack_value(env_vars: &mut VarTable, cwd: &Path, index: usize, value: String) {
+fn stack_field_byte_range(raw: &str, index: usize) -> Option<(usize, usize)> {
+    let sep_len = SEP.len_utf8();
+    let mut current = 0usize;
+    let mut start = 0usize;
+    for (pos, _) in raw.match_indices(SEP) {
+        if current == index {
+            return Some((start, pos));
+        }
+        current += 1;
+        start = pos + sep_len;
+    }
+    if current == index {
+        Some((start, raw.len()))
+    } else {
+        None
+    }
+}
+
+pub(crate) fn set_stack_value(env_vars: &mut VarTable, _cwd: &Path, index: usize, value: String) {
     // GNU builtins/pushd.def:657-665 set_dirstack_element: `if (ind
     // == 0 || ...) return;` — slot 0 is not stored state, it is the
     // working directory itself, produced at every read face
@@ -110,10 +172,17 @@ pub(crate) fn set_stack_value(env_vars: &mut VarTable, cwd: &Path, index: usize,
     if index == 0 {
         return;
     }
-    let mut stack = load_stack(env_vars, cwd);
-    if index < stack.len() {
-        stack[index] = value;
-        save_stack(env_vars, &stack);
+    // When DIR_STACK is absent or empty, load_stack has length 1 (slot 0 only),
+    // so any index >= 1 is out of range and a no-op without touching the cwd.
+    let range = match env_vars.get(DIR_STACK) {
+        Some(raw) if !raw.is_empty() => stack_field_byte_range(raw, index),
+        _ => None,
+    };
+    if let Some((start, end)) = range {
+        if let Some(existing) = env_vars.get_mut(DIR_STACK) {
+            existing.replace_range(start..end, &value);
+        }
+        env_vars.note_mirror_write("DIRSTACK");
     }
 }
 
@@ -127,12 +196,16 @@ pub(super) fn logical_dir_exists<S: BuildHasher>(
     // rubash#3788: the gate is the chdir verdict, not a bare existence
     // probe — a directory without the search bit fails GNU's
     // cd_builtin with EACCES, so it must not pass the gate.
-    (!crate::executor::path::shell_root_configured(env_vars)
-        && matches!(dir, "/" | "/bin" | "/etc" | "/tmp" | "/usr"))
-        || {
-            let mapped = shell_path_to_windows(dir, env_vars);
-            mapped.is_dir() && crate::executor::path::directory_has_search_permission(&mapped)
-        }
+    let root_configured = crate::executor::path::shell_root_configured(env_vars);
+    if !root_configured && matches!(dir, "/" | "/bin" | "/etc" | "/tmp" | "/usr") {
+        return true;
+    }
+    let mapped: Cow<'_, Path> = if !cfg!(windows) && !root_configured {
+        Cow::Borrowed(Path::new(dir))
+    } else {
+        Cow::Owned(shell_path_to_windows(dir, env_vars))
+    };
+    mapped.is_dir() && crate::executor::path::directory_has_search_permission(&mapped)
 }
 
 /// The failure text for a directory operand `logical_dir_exists` rejected:
@@ -146,7 +219,12 @@ pub(super) fn dir_operand_error_text<S: BuildHasher>(
     dir: &str,
     env_vars: &HashMap<String, String, S>,
 ) -> &'static str {
-    let mapped = shell_path_to_windows(dir, env_vars);
+    let mapped: Cow<'_, Path> =
+        if !cfg!(windows) && !crate::executor::path::shell_root_configured(env_vars) {
+            Cow::Borrowed(Path::new(dir))
+        } else {
+            Cow::Owned(shell_path_to_windows(dir, env_vars))
+        };
     if mapped.is_dir() && !crate::executor::path::directory_has_search_permission(&mapped) {
         "Permission denied"
     } else if mapped.exists() {
@@ -154,6 +232,28 @@ pub(super) fn dir_operand_error_text<S: BuildHasher>(
     } else {
         "No such file or directory"
     }
+}
+
+fn is_clean_relative_path(dir: &str) -> bool {
+    !dir.is_empty()
+        && !dir.ends_with('/')
+        && !dir.contains("//")
+        && !dir.contains("/.")
+        && dir != "."
+        && dir != ".."
+        && !dir.starts_with("./")
+        && !dir.starts_with("../")
+}
+
+fn is_clean_abs_posix_base(base: &str) -> bool {
+    base == "/"
+        || (base.starts_with('/')
+            && !base.ends_with('/')
+            && !base.contains("/.")
+            && (!base.contains("//")
+                || (base.starts_with("//")
+                    && !base.starts_with("///")
+                    && !base[2..].contains("//"))))
 }
 
 /// Resolve a directory operand to the logical name stored in the stack.
@@ -174,10 +274,10 @@ pub(super) fn normalize_stack_dir<S: BuildHasher>(
     env_vars: &HashMap<String, String, S>,
     cwd: &Path,
 ) -> String {
-    let dir: std::borrow::Cow<'_, str> = if dir.contains('\\') {
-        std::borrow::Cow::Owned(dir.replace('\\', "/"))
+    let dir: Cow<'_, str> = if dir.contains('\\') {
+        Cow::Owned(dir.replace('\\', "/"))
     } else {
-        std::borrow::Cow::Borrowed(dir)
+        Cow::Borrowed(dir)
     };
     let absolute = dir.starts_with('/') || is_drive_absolute(&dir);
     // Fast path for already-normalized absolute POSIX paths (e.g. `/tmp`,
@@ -194,12 +294,30 @@ pub(super) fn normalize_stack_dir<S: BuildHasher>(
     let base = if absolute {
         String::new()
     } else {
-        shell_pwd_display_path(&validated_logical_pwd(env_vars, cwd).to_string_lossy())
+        validated_stack_top(env_vars, cwd)
     };
-    let combined: std::borrow::Cow<'_, str> = if absolute {
-        std::borrow::Cow::Borrowed(dir.as_ref())
+    // Fast path for clean relative paths (e.g. `sub`, `a/b`) over a clean
+    // absolute POSIX base: avoids combined string, component Vec, and join.
+    if !absolute && is_clean_relative_path(&dir) && is_clean_abs_posix_base(&base) {
+        let mut out = String::with_capacity(base.len() + 1 + dir.len());
+        if base == "/" {
+            out.push('/');
+            out.push_str(&dir);
+        } else {
+            out.push_str(&base);
+            out.push('/');
+            out.push_str(&dir);
+        }
+        return out;
+    }
+    let combined: Cow<'_, str> = if absolute {
+        Cow::Borrowed(dir.as_ref())
     } else {
-        std::borrow::Cow::Owned(format!("{base}/{dir}"))
+        let mut joined = String::with_capacity(base.len() + 1 + dir.len());
+        joined.push_str(&base);
+        joined.push('/');
+        joined.push_str(&dir);
+        Cow::Owned(joined)
     };
     // The exactly-two-slashes evidence is the spelling the path was
     // built FROM — the operand itself for an absolute operand, the
@@ -230,19 +348,44 @@ pub(super) fn normalize_stack_dir<S: BuildHasher>(
         }
     }
 
-    let joined = parts.join("/");
+    let joined_len = if parts.is_empty() {
+        0
+    } else {
+        parts.iter().map(|p| p.len()).sum::<usize>() + parts.len() - 1
+    };
     let result = if prefix == "/" {
-        if joined.is_empty() {
+        if parts.is_empty() {
             "/".to_string()
         } else {
-            format!("/{joined}")
+            let mut out = String::with_capacity(1 + joined_len);
+            for part in &parts {
+                out.push('/');
+                out.push_str(part);
+            }
+            out
         }
     } else if prefix.is_empty() {
-        joined
-    } else if joined.is_empty() {
-        format!("{prefix}/")
+        let mut out = String::with_capacity(joined_len);
+        for (i, part) in parts.iter().enumerate() {
+            if i > 0 {
+                out.push('/');
+            }
+            out.push_str(part);
+        }
+        out
+    } else if parts.is_empty() {
+        let mut out = String::with_capacity(prefix.len() + 1);
+        out.push_str(prefix);
+        out.push('/');
+        out
     } else {
-        format!("{prefix}/{joined}")
+        let mut out = String::with_capacity(prefix.len() + 1 + joined_len);
+        out.push_str(prefix);
+        for part in &parts {
+            out.push('/');
+            out.push_str(part);
+        }
+        out
     };
     // POSIX leaves exactly two leading slashes implementation-defined
     // and GNU preserves them through canonicalization (change_to_

@@ -3,6 +3,7 @@
 use crate::executor::builtin_diag::Diag;
 use crate::executor::types::READONLY_VARS;
 use crate::shell::var_table::VarTable;
+use std::borrow::Cow;
 use std::hash::BuildHasher;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -73,6 +74,15 @@ pub(super) fn pushd_error(offset: usize, word: &str, diag: &mut Diag<'_>) {
     }
 }
 
+fn set_var_in_place(env_vars: &mut VarTable, key: &str, value: &str) {
+    if let Some(existing) = env_vars.get_mut(key) {
+        existing.clear();
+        existing.push_str(value);
+    } else {
+        env_vars.insert(key.to_string(), value.to_string());
+    }
+}
+
 /// GNU cd.def:136-175 bindpwd: cd_builtin's post-chdir refresh binds OLDPWD
 /// to the pre-cd $PWD and PWD to the new directory; a readonly variable fails
 /// its bind with err_readonly's "VAR: readonly variable" (error.c:453-456,
@@ -105,8 +115,8 @@ pub(super) fn bindpwd_write(
     let oldpwd_ro = var_is_readonly(env_vars, "OLDPWD");
     let pwd_ro = var_is_readonly(env_vars, "PWD");
     if !oldpwd_ro && !pwd_ro {
-        env_vars.insert("OLDPWD".to_string(), old_pwd.to_string());
-        env_vars.insert("PWD".to_string(), new_pwd.to_string());
+        set_var_in_place(env_vars, "OLDPWD", old_pwd);
+        set_var_in_place(env_vars, "PWD", new_pwd);
         return false;
     }
     let error_prefix = crate::builtins::prefix::readonly_error_prefix(
@@ -117,13 +127,13 @@ pub(super) fn bindpwd_write(
         diag.sink()
             .write_str(&format!("{error_prefix}OLDPWD: readonly variable\n"));
     } else {
-        env_vars.insert("OLDPWD".to_string(), old_pwd.to_string());
+        set_var_in_place(env_vars, "OLDPWD", old_pwd);
     }
     if pwd_ro {
         diag.sink()
             .write_str(&format!("{error_prefix}PWD: readonly variable\n"));
     } else {
-        env_vars.insert("PWD".to_string(), new_pwd.to_string());
+        set_var_in_place(env_vars, "PWD", new_pwd);
     }
     true
 }
@@ -132,6 +142,17 @@ pub(super) fn bindpwd_write(
 /// (`__RUBASH_READONLY_VARS`, DATA_DOLLAR-separated names).
 fn var_is_readonly(env_vars: &crate::shell::var_table::VarTable, name: &str) -> bool {
     env_vars.is_marked(READONLY_VARS, name)
+}
+
+fn native_path<'a, S: BuildHasher>(
+    word: &'a str,
+    env_vars: &std::collections::HashMap<String, String, S>,
+) -> Cow<'a, Path> {
+    if !cfg!(windows) && !crate::executor::path::shell_root_configured(env_vars) {
+        Cow::Borrowed(Path::new(word))
+    } else {
+        Cow::Owned(crate::executor::path::shell_path_to_windows(word, env_vars))
+    }
 }
 
 /// How the top-of-stack popd's inner cd (GNU cd_to_string) resolved.
@@ -168,11 +189,11 @@ pub(super) fn probe_stack_dir<S: BuildHasher>(
     {
         return Ok(physical_cwd_for(word, env_vars, cwd));
     }
-    let native = crate::executor::path::shell_path_to_windows(word, env_vars);
-    let joined = if native.is_absolute() {
+    let native = native_path(word, env_vars);
+    let joined: Cow<'_, Path> = if native.is_absolute() {
         native
     } else {
-        cwd.join(native)
+        Cow::Owned(cwd.join(&*native))
     };
     crate::executor::path::probe_directory_for_chdir(&joined)
 }
@@ -186,13 +207,13 @@ pub(super) fn physical_cwd_for<S: BuildHasher>(
     env_vars: &std::collections::HashMap<String, String, S>,
     cwd: &Path,
 ) -> PathBuf {
-    let native = crate::executor::path::shell_path_to_windows(word, env_vars);
-    let joined = if native.is_absolute() {
+    let native = native_path(word, env_vars);
+    let joined: Cow<'_, Path> = if native.is_absolute() {
         native
     } else {
-        cwd.join(native)
+        Cow::Owned(cwd.join(&*native))
     };
-    crate::executor::path::canonicalize_native(&joined).unwrap_or(joined)
+    crate::executor::path::canonicalize_native(&joined).unwrap_or_else(|_| joined.into_owned())
 }
 
 /// The top-of-stack popd chdir, GNU cd_to_string (pushd.def:559-572): a
@@ -219,16 +240,16 @@ pub(super) fn popd_chdir(
     {
         return Ok(Some(PopdChdir::Bridged));
     }
-    let native = crate::executor::path::shell_path_to_windows(target, env_vars);
+    let native = native_path(target, env_vars);
     // G-02: the chdir is a session cwd field move, probed the way cd
     // probes (canonicalize carries chdir's error codes; a plain file
     // canonicalizes fine but is ENOTDIR to chdir). Raw stack words can
     // be relative (`pushd -n ./sub` stores them verbatim) — they anchor
     // at the session cwd.
-    let joined = if native.is_absolute() {
+    let joined: Cow<'_, Path> = if native.is_absolute() {
         native
     } else {
-        cwd.join(&native)
+        Cow::Owned(cwd.join(&*native))
     };
     // rubash#3788: the probe is the chdir verdict itself — see
     // executor::path::probe_directory_for_chdir. A stack word without

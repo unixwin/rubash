@@ -83,11 +83,28 @@ pub(super) fn parse_pushd_operand<'a>(
     offset: usize,
     diag: &mut Diag<'a>,
 ) -> ParseOutcome<PushdOperand> {
+    if args.is_empty() {
+        // Bare `pushd` (no words at all; a leading `--` returns below) is
+        // the no-argument swap. Consumed-options no-ops (`pushd -n`,
+        // `pushd -n --`) are judged after the walk via `rest.is_empty()`.
+        return ParseOutcome::Ok(PushdOperand::Swap);
+    }
+    // Fast path for the most common single-word invocation `pushd <dir>`
+    // where `<dir>` does not begin with `+` or `-`.
+    if args.len() == 1 {
+        let arg = args[0];
+        if !matches!(arg.as_bytes().first().copied(), Some(b'+' | b'-')) {
+            return ParseOutcome::Ok(PushdOperand::Dir {
+                dir: arg.to_string(),
+                no_cd: false,
+            });
+        }
+    }
     // GNU pushd.def:183-190: a LEADING `--` sets skipopt and skips the whole
     // option walk — the remainder goes verbatim to cd_builtin, so `-- -n`
     // is a cd-to-`-n` failure (rc 1), `-- +1` never rotates, and a lone
     // `--` still swaps. More than one word is cd's argc failure.
-    if args.first().copied() == Some("--") {
+    if args[0] == "--" {
         match &args[1..] {
             [] => return ParseOutcome::Ok(PushdOperand::Swap),
             [dir] => {
@@ -99,12 +116,6 @@ pub(super) fn parse_pushd_operand<'a>(
             _ => return ParseOutcome::Ok(PushdOperand::TooManyArgs),
         }
     }
-    if args.is_empty() {
-        // Bare `pushd` (no words at all; a leading `--` returned above) is
-        // the no-argument swap. Consumed-options no-ops (`pushd -n`,
-        // `pushd -n --`) are judged after the walk via `rest.is_empty()`.
-        return ParseOutcome::Ok(PushdOperand::Swap);
-    }
 
     // GNU pushd.def:214-260 option walk: `-n` accumulates NOCD, `--` ends
     // the walk with the remainder verbatim, a lone `-` breaks out as a
@@ -112,7 +123,7 @@ pub(super) fn parse_pushd_operand<'a>(
     // checks INLINE (naming the word), sets ROTATE, and the loop
     // CONTINUES — the last `+N` wins and a `-n` after it still applies.
     let mut no_cd = false;
-    let mut rotate: Option<(usize, String)> = None;
+    let mut rotate: Option<(usize, &'a str)> = None;
     let mut index = 0;
     while let Some(arg) = args.get(index).copied() {
         if arg == "-n" {
@@ -123,7 +134,7 @@ pub(super) fn parse_pushd_operand<'a>(
             break;
         } else if arg == "-" {
             break;
-        } else if arg.starts_with('+') || arg.starts_with('-') {
+        } else if let Some(b @ (b'+' | b'-')) = arg.as_bytes().first().copied() {
             // pushd.def:232-244: `direction = word[0]`,
             // `valid_number (word + 1, &num)` else `sh_invalidnum` +
             // usage + EX_USAGE; `-N` converts to `offset - N`;
@@ -137,28 +148,25 @@ pub(super) fn parse_pushd_operand<'a>(
                 return ParseOutcome::Usage;
             };
             let mut num = i128::from(digits);
-            if arg.starts_with('-') {
+            if b == b'-' {
                 num = offset as i128 - num;
             }
             if num > offset as i128 || num < 0 {
                 super::pushd_error(offset, arg, diag);
                 return ParseOutcome::Failed;
             }
-            rotate = Some((num as usize, arg.to_string()));
+            rotate = Some((num as usize, arg));
             index += 1;
-        } else if arg.starts_with('-') {
-            // Dead in GNU: every dash word reaches the `+`/`-` arm
-            // first (its test assigns `direction = word[0]`, so `-`
-            // always enters it). Kept so the loop keeps GNU's shape.
-            diag.free(format_args!("{arg}: invalid option"));
-            diag.usage();
-            return ParseOutcome::Usage;
         } else {
             break;
         }
     }
     if let Some((num, word)) = rotate {
-        return ParseOutcome::Ok(PushdOperand::Index { num, no_cd, word });
+        return ParseOutcome::Ok(PushdOperand::Index {
+            num,
+            no_cd,
+            word: word.to_string(),
+        });
     }
     let rest = &args[index..];
     if rest.is_empty() {
@@ -191,12 +199,28 @@ pub(super) fn parse_popd_operand<'a>(
     offset: usize,
     diag: &mut Diag<'a>,
 ) -> ParseOutcome<PopdOperand> {
+    // Fast paths for the two dominant invocations (`popd` and `popd -n`).
+    if args.is_empty() {
+        if offset == 0 {
+            super::pushd_error(0, "", diag);
+            return ParseOutcome::Failed;
+        }
+        return ParseOutcome::Ok(PopdOperand::Top { no_cd: false });
+    }
+    if args.len() == 1 && args[0] == "-n" {
+        if offset == 0 {
+            super::pushd_error(0, "", diag);
+            return ParseOutcome::Failed;
+        }
+        return ParseOutcome::Ok(PopdOperand::Top { no_cd: true });
+    }
+
     // No skipopt pre-check in popd: the loop's ISOPTION '-' arm skips
     // the word and breaks, and the `#if 0` block is DISABLED — words
     // after `--` are IGNORED entirely, so `popd -n -- +1` pops the
     // top and `popd --` pops the top too.
     let mut no_cd = false;
-    let mut direction = '+';
+    let mut direction = b'+';
     let mut which: i64 = 0;
     let mut which_word: Option<&str> = None;
     let mut index = 0;
@@ -206,13 +230,13 @@ pub(super) fn parse_popd_operand<'a>(
             index += 1;
         } else if arg == "--" {
             break;
-        } else if arg.starts_with('+') || arg.starts_with('-') {
+        } else if let Some(b @ (b'+' | b'-')) = arg.as_bytes().first().copied() {
             // pushd.def:344-352: `direction = word[0]` (assigned in
             // the test itself), `valid_number (word + 1, &which)` else
             // `sh_invalidnum` + usage + EX_USAGE; `which_word` records
             // the word for the post-loop range check. The loop
             // CONTINUES — the last ±N wins.
-            direction = arg.chars().next().unwrap_or('+');
+            direction = b;
             let Ok(digits) = arg[1..].parse::<i64>() else {
                 diag.free(format_args!("{arg}: invalid number"));
                 diag.usage();
@@ -221,11 +245,6 @@ pub(super) fn parse_popd_operand<'a>(
             which = digits;
             which_word = Some(arg);
             index += 1;
-        } else if arg.starts_with('-') {
-            // Dead in GNU (see pushd above).
-            diag.free(format_args!("{arg}: invalid option"));
-            diag.usage();
-            return ParseOutcome::Usage;
         } else if !arg.is_empty() {
             // pushd.def:356-363: a non-empty non-dash word in the
             // operand position is `%s: invalid argument` + usage.
@@ -237,7 +256,7 @@ pub(super) fn parse_popd_operand<'a>(
             // word[0]` — `'\0'` — and the `else break` fires. The
             // post-loop else-branch then removes `list[0]`, the
             // OLDEST entry, without chdir (pushd.def:404-421).
-            direction = '\0';
+            direction = 0;
             break;
         }
     }
@@ -261,10 +280,10 @@ pub(super) fn parse_popd_operand<'a>(
     // and shifts the remainder left, no chdir. `list[i]` is display
     // slot `len - 1 - i` (the list holds the display tail oldest-
     // first, without the cwd).
-    if (direction == '+' && which == 0) || (direction == '-' && which_i128 == offset_i128) {
+    if (direction == b'+' && which == 0) || (direction == b'-' && which_i128 == offset_i128) {
         return ParseOutcome::Ok(PopdOperand::Top { no_cd });
     }
-    let list_index = if direction == '+' {
+    let list_index = if direction == b'+' {
         offset_i128 - which_i128
     } else {
         which_i128
