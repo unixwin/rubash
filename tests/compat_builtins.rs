@@ -78,6 +78,9 @@ mod pipeline_dev_stdin_operand_streaming;
 #[path = "compat_redir_pipeline/pipeline_escaped_blank_operand_regressions.rs"]
 mod pipeline_escaped_blank_operand_regressions;
 
+#[path = "compat_redir_pipeline/pipeline_redirect_retruncate.rs"]
+mod pipeline_redirect_retruncate;
+
 #[path = "compat_redir_pipeline/pipeline_stderr_redirect_streaming.rs"]
 mod pipeline_stderr_redirect_streaming;
 

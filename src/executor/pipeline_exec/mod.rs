@@ -1030,10 +1030,23 @@ impl Executor {
                 end += 1;
             }
         }
+        // GNU expands and opens an element's redirections in the element's
+        // own child (execute_cmd.c:2620 execute_pipeline -> redir.c:237
+        // do_redirections), so neither result outlives the pipeline. Some
+        // routes below never enter execute_command and so miss the resets
+        // it does for each command. The next pipeline then reused the
+        // expansion of `>$f` from the previous one, and adopted the handle
+        // parked for `>f` instead of truncating f (rubash#4131 is the
+        // simple-command case). A pipeline is a command boundary: start it
+        // with no expansions and retire the handles it parks.
+        self.clear_command_expansion_memos();
+        self.advance_preopened_generation();
+        let pipeline_generation = self.preopened_generation.get();
         let result = match &stripped_commands {
             Some(commands) => self.execute_simple_pipeline_inner(commands, index),
             None => self.execute_simple_pipeline_inner(commands, index),
         };
+        self.retire_preopened_from_generation(pipeline_generation);
         self.pipeline_stdin_stream = saved_stdin_stream;
         result
     }
