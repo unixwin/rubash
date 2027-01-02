@@ -159,6 +159,47 @@ mod procsub_stream_registry_tests {
         }
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn mapfile_input_placeholder_is_a_waitable_child() {
+        let mut exec = crate::executor::Executor::new();
+        // Check the OS child independently of the shell's status cache.
+        let pid = exec.register_input_procsub_status(37);
+        let mut status = 0;
+        // SAFETY: wait only for this executor's direct child.
+        let waited = unsafe { libc::waitpid(pid as libc::pid_t, &mut status, 0) };
+        assert_eq!(waited, pid as libc::pid_t);
+        assert!(libc::WIFEXITED(status));
+        assert_eq!(libc::WEXITSTATUS(status), 37);
+        assert!(exec.reap_procsub_placeholder(pid, true));
+    }
+
+    #[test]
+    fn mapfile_reaps_inline_inputs_but_keeps_each_wait_status() {
+        let mut exec = crate::executor::Executor::new();
+        for (script, expected) in [
+            ("mapfile -t a < <(false)", 1),
+            (r"readarray -n 1 -t a < <(printf 'a\nb\n')", 0),
+        ] {
+            assert_eq!(
+                crate::script_driver::run_source(&mut exec, script, false),
+                0
+            );
+            let pid = exec.shell_state.last_background_pid.unwrap();
+            assert_eq!(exec.shell_state.last_procsub_pid, Some(pid));
+            assert!(!exec
+                .shell_state
+                .job_table
+                .procsub_placeholders
+                .contains(&pid));
+            assert_eq!(
+                exec.shell_state.job_table.completed_statuses.get(&pid),
+                Some(&expected)
+            );
+        }
+        assert_eq!(exec.shell_state.job_table.completed_statuses.len(), 2);
+    }
+
     #[test]
     fn draining_mapfile_prefills_small_producers_without_temp_files() {
         for builtin in ["mapfile", "readarray"] {

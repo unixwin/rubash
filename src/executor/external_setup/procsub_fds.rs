@@ -1,5 +1,51 @@
 use super::*;
 
+/// glibc's x86-64 clone trampoline runs the callback on the supplied
+/// downward-growing stack and passes its return value directly to SYS_exit.
+/// SIGCHLD makes this a normal waitpid child (GNU subst.c:6362, jobs.c:1131).
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+fn clone_exit_child(status: i32) -> Option<u32> {
+    extern "C" fn exit_status(arg: *mut libc::c_void) -> i32 {
+        // The argument carries an integer, never a pointer to shell state.
+        arg as usize as i32
+    }
+
+    // Block even glibc's reserved signals while sharing the address space.
+    // Linux x86-64's kernel sigset is 64 bits (unlike libc::sigset_t).
+    let mut saved = 0u64;
+    let mut stack = std::mem::MaybeUninit::<[u8; 4096]>::uninit();
+    // SAFETY: both mask buffers cover the kernel sigset. CLONE_VFORK
+    // suspends this thread until the child releases the shared VM, so its
+    // private stack storage stays live and exclusive. No signal handler,
+    // allocator, destructor or shell code can run in the child.
+    unsafe {
+        if libc::syscall(
+            libc::SYS_rt_sigprocmask,
+            libc::SIG_SETMASK,
+            &u64::MAX,
+            &mut saved,
+            size_of::<u64>(),
+        ) != 0
+        {
+            return None;
+        }
+        let pid = libc::clone(
+            exit_status,
+            stack.as_mut_ptr().add(1).cast(),
+            libc::CLONE_VM | libc::CLONE_VFORK | libc::SIGCHLD,
+            status as usize as *mut libc::c_void,
+        );
+        libc::syscall(
+            libc::SYS_rt_sigprocmask,
+            libc::SIG_SETMASK,
+            &saved,
+            std::ptr::null_mut::<u64>(),
+            size_of::<u64>(),
+        );
+        (pid > 0).then_some(pid as u32)
+    }
+}
+
 impl Executor {
     /// rubash#2179: complete every outstanding output-procsub feed.
     /// Joining a feed thread blocks until its `write_all` returns —
@@ -306,6 +352,18 @@ impl Executor {
         Some(pid as u32)
     }
 
+    /// An inline input producer has finished and its placeholder is reaped
+    /// synchronously. On Linux avoid copying the shell's page tables for a
+    /// child whose only work is to exit. Keep the regular fork fallback,
+    /// including for output substitutions whose lifetime extends past open.
+    pub(in crate::executor) fn register_input_procsub_status(&mut self, status: i32) -> u32 {
+        #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+        let child = clone_exit_child(status);
+        #[cfg(not(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")))]
+        let child = None;
+        self.record_procsub_status(status, child)
+    }
+
     /// GNU subst.c:6362 process_substitute forks an asynchronous child for
     /// every process substitution; jobs.c adds that fork to the job list so
     /// `$!` expands to its pid (execute_cmd.c) and `wait $!` reports the
@@ -323,6 +381,10 @@ impl Executor {
     /// stay signallable across commands the way GNU's pipe-held procsub
     /// children outlive the creating command.
     pub(in crate::executor) fn register_process_substitution_status(&mut self, status: i32) -> u32 {
+        self.record_procsub_status(status, None)
+    }
+
+    fn record_procsub_status(&mut self, status: i32, child: Option<u32>) -> u32 {
         const PROCSUB_SEQ_KEY: &str = "RUBASH_INTERNAL_PROCSUB_SEQ";
         let seq = self
             .shell_state
@@ -334,19 +396,14 @@ impl Executor {
             .env_vars
             .insert(PROCSUB_SEQ_KEY.to_string(), seq.wrapping_add(1).to_string());
         #[cfg(unix)]
-        let pid = match Self::fork_procsub_placeholder(status) {
+        let child = child.or_else(|| Self::fork_procsub_placeholder(status));
+        let pid = match child {
             Some(pid) => {
                 self.shell_state.job_table.procsub_placeholders.insert(pid);
                 pid
             }
             None => self.shell_pid.wrapping_add(0x4000_0000).wrapping_add(seq),
         };
-        // Without fork (non-unix) or when the fork fails, keep the previous
-        // synthetic pid in the dedicated high range that cannot collide with
-        // a real OS child pid; it carries the status for `wait` exactly as
-        // before, only without signal reachability.
-        #[cfg(not(unix))]
-        let pid = self.shell_pid.wrapping_add(0x4000_0000).wrapping_add(seq);
         self.shell_state
             .job_table
             .completed_statuses

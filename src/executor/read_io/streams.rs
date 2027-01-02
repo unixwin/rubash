@@ -355,7 +355,7 @@ impl Executor {
             | Err(ExecuteError::Return(code)) => *code,
             _ => 1,
         };
-        let pid = self.register_process_substitution_status(status);
+        let pid = self.register_input_procsub_status(status);
         // GNU jobs.c: the input procsub's body finished before the outer
         // command even started, and the SIGCHLD handler reaps it at the
         // next command boundary — by the time `$!` is observable the child
