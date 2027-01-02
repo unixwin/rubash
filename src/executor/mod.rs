@@ -952,6 +952,10 @@ pub struct Executor {
     /// when the `-c` source starts (fork_functions).
     pending_fork_definitions: fork_functions::PendingForkDefinitions,
     is_process_exit_executor: bool,
+    /// A failed sweep or a reentrant CHLD trap may leave reaped statuses
+    /// cached in child handles. waitid can only see kernel-side exits.
+    #[cfg(target_os = "linux")]
+    background_sweep_incomplete: bool,
     background_children: HashMap<u32, crate::fd::SpawnedChild>,
     /// rubash#2897: stack of child-process state set aside by nested
     /// in-place `( )` regions (see SubshellProcessSave). Pushed at the

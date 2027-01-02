@@ -1717,6 +1717,8 @@ impl Executor {
             conditional_invert_pending: Cell::new(false),
             inside_compound_condition: Cell::new(false),
             inside_assignment_rhs: Cell::new(false),
+            #[cfg(target_os = "linux")]
+            background_sweep_incomplete: false,
             background_children: HashMap::new(),
             subshell_process_saves: Vec::new(),
             procsub_feed_handles: Vec::new(),

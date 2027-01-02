@@ -1802,6 +1802,25 @@ pub fn waitpid_blocking(pid: u32) -> std::io::Result<std::process::ExitStatus> {
     result
 }
 
+/// Check for an exit without consuming *any* status. Other executors,
+/// foreground commands and the embedding process may own children too.
+/// A successful WNOHANG probe with si_pid == 0 means none is ready.
+#[cfg(target_os = "linux")]
+pub(crate) fn peek_child_exit() -> std::io::Result<Option<u32>> {
+    // SAFETY: waitid writes a siginfo_t. Zero the whole object so si_pid
+    // is also initialized on a no-event return. WEXITED selects the same
+    // events as try_wait (no WUNTRACED or WCONTINUED).
+    unsafe {
+        let mut info: libc::siginfo_t = std::mem::zeroed();
+        let flags = libc::WEXITED | libc::WNOHANG | libc::WNOWAIT;
+        if libc::waitid(libc::P_ALL, 0, &mut info, flags) != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        let pid = info.si_pid();
+        Ok((pid != 0).then_some(pid as u32))
+    }
+}
+
 /// Wait until one of `pids` exits, for at most one observation slice,
 /// without reaping. Unlike waitpid_blocking, the wait builtin must check
 /// its signal queue before consuming a status. Returns whether an exit

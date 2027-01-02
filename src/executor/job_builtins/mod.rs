@@ -1650,6 +1650,115 @@ impl Executor {
         self.note_foreground_wait();
     }
 
+    /// GNU jobs.c:4057 waitchld checks for any child, but rubash can
+    /// share a process with other child owners. Only reap through our
+    /// own handle. None requests the ordinary sweep, including on errors
+    /// or an unrelated exit. With several exits keep the sweep's order
+    /// for notices and traps: both SpawnedChild variants cache the first
+    /// try_wait result, so the sweep will see it again.
+    #[cfg(target_os = "linux")]
+    fn poll_single_exit(&mut self) -> Option<Vec<(u32, std::process::ExitStatus)>> {
+        let Some(pid) = crate::fd::peek_child_exit().ok()? else {
+            return Some(Vec::new());
+        };
+        let child = self.background_children.get_mut(&pid)?;
+        let status = child.try_wait().ok()??;
+        if crate::fd::peek_child_exit().ok()?.is_some() {
+            return None;
+        }
+        Some(vec![(pid, status)])
+    }
+
+    fn poll_background_children(
+        &mut self,
+        disposal_blocked: bool,
+        pipe_read_saw_eof: bool,
+        line_advanced: bool,
+    ) -> Result<Vec<(u32, std::process::ExitStatus)>, ExecuteError> {
+        // An empty probe must not skip the bounded grace waits below.
+        // Timed coprocs also need their timestamp taken at the reap.
+        #[cfg(target_os = "linux")]
+        {
+            let procsub_grace =
+                (disposal_blocked || pipe_read_saw_eof) && !self.procsub_stream_children.is_empty();
+            let coproc_grace = line_advanced && !self.pipe_read_drained_coprocs.is_empty();
+            if self.background_children.len() > 1
+                && !self.background_sweep_incomplete
+                && !procsub_grace
+                && !coproc_grace
+                && self.pending_timed_coproc_reports.is_empty()
+            {
+                if let Some(finished) = self.poll_single_exit() {
+                    return Ok(finished);
+                }
+            }
+            self.background_sweep_incomplete = true;
+        }
+        let mut finished = Vec::new();
+        for (pid, child) in &mut self.background_children {
+            let mut reaped = child.try_wait()?;
+            if reaped.is_none() {
+                // rubash#1952: a streamed procsub producer closes its
+                // pipe during exit teardown, so an in-process consumer
+                // can observe EOF a hair before the producer becomes
+                // reapable; GNU wins the same race because wait_for
+                // (jobs.c:3064) reaps while blocked on the foreground
+                // process. Give a streamed producer one bounded grace
+                // wait (5 ms) at the first such boundary that finds it
+                // unreaped, so `$!` liveness (`kill -0`) is
+                // deterministic for a producer that already delivered
+                // EOF. A genuinely live producer pays the grace once
+                // and stays registered.
+                //
+                // A `read` that stopped at its delimiter is not such a
+                // boundary. GNU's read builtin never waits for a child;
+                // only sigchld_handler (jobs.c:4035) can reap there, so
+                // the producer normally still answers `kill -0 $!`.
+                let grace = ((disposal_blocked || pipe_read_saw_eof)
+                    && matches!(self.procsub_stream_children.get(pid), Some(false)))
+                    || (line_advanced
+                        && self.pipe_read_drained_coprocs.contains(pid)
+                        && self.shell_state.coproc_names.contains_key(pid));
+                if grace {
+                    if self.procsub_stream_children.contains_key(pid) {
+                        self.procsub_stream_children.insert(*pid, true);
+                    }
+                    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(5);
+                    loop {
+                        match child.try_wait() {
+                            Ok(Some(done)) => {
+                                reaped = Some(done);
+                                break;
+                            }
+                            Ok(None) if std::time::Instant::now() < deadline => {
+                                std::thread::sleep(std::time::Duration::from_micros(100));
+                            }
+                            _ => break,
+                        }
+                    }
+                }
+            }
+            if let Some(status) = reaped {
+                // rubash#1776: sample the reaped child's CPU for the
+                // Windows CHILDREN half while its handle is live.
+                super::read_helpers::note_reaped_child_cpu(child);
+                // rubash#1528: stamp the reap instant for a timed
+                // coproc — its deferred report must measure to the
+                // death, not to whenever the completion is applied.
+                if self
+                    .pending_timed_coproc_reports
+                    .iter()
+                    .any(|(pending_pid, _, _)| pending_pid == pid)
+                {
+                    self.timed_coproc_death_instants
+                        .insert(*pid, std::time::Instant::now());
+                }
+                finished.push((*pid, status));
+            }
+        }
+        Ok(finished)
+    }
+
     fn refresh_background_jobs_impl(
         &mut self,
         force_observe: bool,
@@ -1730,74 +1839,11 @@ impl Executor {
             .job_table
             .apply_deferred_state_marks(state_observe, wait_gate);
         self.apply_pending_job_completions(observe, wait_gate)?;
-        let mut finished = Vec::new();
-        for (pid, child) in &mut self.background_children {
-            let mut reaped = child.try_wait()?;
-            if reaped.is_none() {
-                // rubash#1952: a streamed procsub producer closes its
-                // pipe during exit teardown, so an in-process consumer
-                // can observe EOF a hair before the producer becomes
-                // reapable; GNU wins the same race because wait_for
-                // (jobs.c:3064) reaps while blocked on the foreground
-                // process. Give a streamed producer one bounded grace
-                // wait (5 ms) at the first such boundary that finds it
-                // unreaped, so `$!` liveness (`kill -0`) is
-                // deterministic for a producer that already delivered
-                // EOF. A genuinely live producer pays the grace once
-                // and stays registered.
-                //
-                // A `read` that stopped at its delimiter is not such a
-                // boundary. GNU's read builtin never waits for a child;
-                // only sigchld_handler (jobs.c:4035) can reap there, so
-                // the producer normally still answers `kill -0 $!`.
-                let grace = ((disposal_blocked || pipe_read_saw_eof)
-                    && matches!(self.procsub_stream_children.get(pid), Some(false)))
-                    || (line_advanced
-                        && self.pipe_read_drained_coprocs.contains(pid)
-                        && self.shell_state.coproc_names.contains_key(pid));
-                if grace {
-                    if self.procsub_stream_children.contains_key(pid) {
-                        self.procsub_stream_children.insert(*pid, true);
-                    }
-                    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(5);
-                    loop {
-                        match child.try_wait() {
-                            Ok(Some(done)) => {
-                                reaped = Some(done);
-                                break;
-                            }
-                            Ok(None) if std::time::Instant::now() < deadline => {
-                                std::thread::sleep(std::time::Duration::from_micros(100));
-                            }
-                            _ => break,
-                        }
-                    }
-                }
-            }
-            if let Some(status) = reaped {
-                // rubash#1776: sample the reaped child's CPU for the
-                // Windows CHILDREN half while its handle is live.
-                super::read_helpers::note_reaped_child_cpu(child);
-                // rubash#1528: stamp the reap instant for a timed
-                // coproc — its deferred report must measure to the
-                // death, not to whenever the completion is applied.
-                if self
-                    .pending_timed_coproc_reports
-                    .iter()
-                    .any(|(pending_pid, _, _)| pending_pid == pid)
-                {
-                    self.timed_coproc_death_instants
-                        .insert(*pid, std::time::Instant::now());
-                }
-                finished.push((
-                    *pid,
-                    crate::executor::wait_status::process_exit_status(&status),
-                    crate::executor::wait_status::exit_status_signal(&status),
-                ));
-            }
-        }
-
-        for (pid, status, term_signal) in finished {
+        let finished =
+            self.poll_background_children(disposal_blocked, pipe_read_saw_eof, line_advanced)?;
+        for (pid, raw) in finished {
+            let status = crate::executor::wait_status::process_exit_status(&raw);
+            let term_signal = crate::executor::wait_status::exit_status_signal(&raw);
             self.background_children.remove(&pid);
             self.procsub_stream_children.remove(&pid);
             self.forked_procsub_children.remove(&pid);
@@ -1884,6 +1930,10 @@ impl Executor {
                     std::time::Instant::now(),
                 ));
             }
+        }
+        #[cfg(target_os = "linux")]
+        {
+            self.background_sweep_incomplete = false;
         }
         // rubash#2053/#2057: a refresh that observed a wait_for-grade
         // foreground wait is one of GNU's coproc disposal points (the
@@ -3508,5 +3558,101 @@ mod reaped_pid_is_not_a_descriptor {
         assert!(!executor.fd_table.entries[&50].closed);
         let after: Vec<u32> = executor.fd_table.entries.keys().copied().collect();
         assert_eq!(before, after);
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod refresh_tests {
+    use super::Executor;
+    use std::process::{Child, Command, Stdio};
+
+    // Wait for an exit deterministically, leaving its status for refresh.
+    fn exited(code: i32) -> Child {
+        let child = Command::new("/bin/sh")
+            .args(["-c", &format!("exit {code}")])
+            .spawn()
+            .unwrap();
+        // SAFETY: waitid writes to a valid siginfo_t. WNOWAIT leaves
+        // ownership with child, including in the unrelated-child test.
+        unsafe {
+            let mut info: libc::siginfo_t = std::mem::zeroed();
+            assert_eq!(
+                libc::waitid(
+                    libc::P_PID,
+                    child.id(),
+                    &mut info,
+                    libc::WEXITED | libc::WNOWAIT
+                ),
+                0
+            );
+        }
+        child
+    }
+
+    #[test]
+    fn refresh_leaves_unrelated_exit_waitable() {
+        let mut ex = Executor::new();
+        let mut unrelated = exited(42);
+        let children = [exited(7), exited(11)];
+        let pids = children.each_ref().map(Child::id);
+        for child in children {
+            ex.background_children.insert(child.id(), child.into());
+        }
+        ex.refresh_background_jobs_observed().unwrap();
+        assert_eq!(unrelated.wait().unwrap().code(), Some(42));
+        let statuses = &ex.shell_state.job_table.completed_statuses;
+        assert_eq!((statuses[&pids[0]], statuses[&pids[1]]), (7, 11));
+    }
+
+    #[test]
+    fn quiet_refresh_still_publishes_deferred_exit() {
+        let mut ex = Executor::new();
+        for _ in 0..2 {
+            let child = Command::new("/bin/cat")
+                .stdin(Stdio::piped())
+                .spawn()
+                .unwrap();
+            ex.background_children.insert(child.id(), child.into());
+        }
+        let done = exited(23);
+        let pid = done.id();
+        ex.background_children.insert(pid, done.into());
+        ex.refresh_background_jobs().unwrap();
+        assert_eq!(ex.background_children.len(), 2);
+        assert!(!ex
+            .shell_state
+            .job_table
+            .completed_statuses
+            .contains_key(&pid));
+        ex.refresh_background_jobs_observed().unwrap();
+        assert_eq!(ex.shell_state.job_table.completed_statuses[&pid], 23);
+        for child in ex.background_children.values_mut() {
+            child.wait().unwrap();
+        }
+    }
+
+    #[test]
+    fn nested_refresh_finds_statuses_cached_by_a_multi_exit_sweep() {
+        let mut ex = Executor::new();
+        for code in [13, 17] {
+            let child = exited(code);
+            ex.background_children.insert(child.id(), child.into());
+        }
+        let mut live = Command::new("/bin/cat")
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        // The initial sweep caches both statuses before the first
+        // completion can run a CHLD trap that reenters refresh.
+        let finished = ex.poll_background_children(false, false, false).unwrap();
+        assert_eq!(finished.len(), 2);
+        ex.refresh_background_jobs_observed().unwrap();
+        live.wait().unwrap();
+        for (pid, status) in finished {
+            assert_eq!(
+                ex.shell_state.job_table.completed_statuses[&pid],
+                status.code().unwrap()
+            );
+        }
     }
 }

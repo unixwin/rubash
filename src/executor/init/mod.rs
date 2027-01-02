@@ -1465,6 +1465,8 @@ impl Executor {
             },
             session_set_umask: None,
             is_process_exit_executor: process_exit,
+            #[cfg(target_os = "linux")]
+            background_sweep_incomplete: false,
             background_children: HashMap::new(),
             subshell_process_saves: Vec::new(),
             procsub_feed_handles: Vec::new(),
