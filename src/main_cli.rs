@@ -155,6 +155,42 @@ pub(super) struct LongOptionState {
 // embedding binary answers identically.
 use rubash::usage::{LONG_OPTIONS, LONG_OPTIONS_WITH_VALUE};
 
+/// Read just the restriction decision before constructing the executor.
+/// As in shell.c:838-975, -c leaves options open until the command word,
+/// while -o, -O and value-taking long options consume the next word.
+pub(super) fn requests_restriction(args: &[String]) -> bool {
+    let mut words = args.iter().map(String::as_str);
+    while let Some(word) = words.next() {
+        if matches!(word, "-" | "--") || !word.starts_with(['-', '+']) {
+            break;
+        }
+        let flags = &word[1..];
+        if word.starts_with('-') {
+            let name = flags.strip_prefix('-').unwrap_or(flags);
+            if LONG_OPTIONS.contains(&name) || matches!(word, "--profile" | "--profile-output") {
+                if name == "restricted" {
+                    return true;
+                }
+                if LONG_OPTIONS_WITH_VALUE.contains(&name) || word == "--profile-output" {
+                    words.next();
+                }
+                continue;
+            }
+        }
+        for flag in flags.chars() {
+            match flag {
+                'r' if word.starts_with('-') => return true,
+                'o' | 'O' => {
+                    words.next();
+                }
+                _ if !rubash::usage::is_short_option_letter(flag) => return false,
+                _ => {}
+            }
+        }
+    }
+    false
+}
+
 /// The set -o short-flag letters GNU's change_flag accepts
 /// (shell.c:966-971 reports any other character as an invalid option) now
 /// lives in `rubash::usage::SHORT_OPTIONS` / `is_short_option_letter`, the

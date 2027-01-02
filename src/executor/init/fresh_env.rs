@@ -21,15 +21,15 @@ impl Executor {
         // is not a new shell, so SHLVL keeps the parent's value
         // instead of taking the startup increment.
         keep_shlvl: bool,
-        // rubash#2212: true only for the standalone shell process's
-        // own birth (Executor::new_process_exit via main) — its
-        // environment import follows GNU wholesale (see
+        // rubash#2212: ShellStartup::Process marks the standalone
+        // shell's own birth. It imports export attributes wholesale (see
         // env_helpers::is_process_startup_export_candidate).
         // In-process children and embedded executors keep the
         // anti-leak heuristic: their "environment" is a parent
         // session's serialization or a shared host process env.
-        process_startup: bool,
+        startup: ShellStartup,
     ) -> String {
+        let process_startup = matches!(startup, ShellStartup::Process { .. });
         // variables.c:1850 (initialize_dynamic_variables)
         // INIT_DYNAMIC_VAR("BASH_ARGV0", NULL, get_bash_argv0, ...)
         // rebinds the imported cell valueless — the imported
@@ -433,7 +433,7 @@ impl Executor {
             .or_insert_with(|| current_epoch_seconds().to_string());
         // GNU shell.c:1974-1986 (shell_initialize -> initialize_shell_options
         // set.def:607-630 via parse_shellopts set.def:600-604, and
-        // initialize_bashopts shopt.def): a non-privileged shell applies the
+        // initialize_bashopts shopt.def): when allowed, the shell applies the
         // inherited $SHELLOPTS / $BASHOPTS ADDITIVELY - every colon-separated
         // name is turned on, while options absent from the value keep their
         // defaults. The rebuilds below overwrite the imported values, so the
@@ -450,8 +450,16 @@ impl Executor {
         // verbatim BASH_COMPAT="4.3" to "43" (audit B4-F09; GNU keeps
         // "4.3" — the rebind fires only for a genuinely imported
         // BASHOPTS carrying compatNN, shopt.def parse_bashopts).
-        let imported_shellopts = env_vars.get("SHELLOPTS").cloned();
-        let imported_bashopts = env_vars.get("BASHOPTS").cloned();
+        // GNU shell.c:1955-1982 shell_initialize suppresses both parses on
+        // restricted entry. Keep the bindings and their export attributes:
+        // set.def:608 and shopt.def:896 still rebuild both readonly lists.
+        let (imported_shellopts, imported_bashopts) = match startup {
+            ShellStartup::Process { restricted: true } => (None, None),
+            _ => (
+                env_vars.get("SHELLOPTS").cloned(),
+                env_vars.get("BASHOPTS").cloned(),
+            ),
+        };
         // GNU variables.c:5820 + 6257 (sv_strict_posix in the special-var
         // table, run by initialize_shell_variables): an IMPORTED
         // POSIXLY_CORRECT — present with ANY value, even empty — turns

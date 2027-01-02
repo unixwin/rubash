@@ -132,9 +132,15 @@ pub(crate) fn parent_process_id() -> Option<u32> {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum ShellStartup {
+    Embedded,
+    Process { restricted: bool },
+}
+
 impl Executor {
     pub fn new() -> Self {
-        Self::new_inner(false)
+        Self::new_inner(ShellStartup::Embedded)
     }
 
     /// startup21: the process's outermost executor, dropped immediately
@@ -144,10 +150,17 @@ impl Executor {
     /// process-exit executor skips (nothing can observe a dying process's
     /// environment), so the extra full-map clone per spawn was pure cost.
     pub fn new_process_exit() -> Self {
-        Self::new_inner(true)
+        Self::new_process_exit_for_invocation(false)
     }
 
-    fn new_inner(process_exit: bool) -> Self {
+    /// Like `new_process_exit`, with the invocation's restriction known at
+    /// option import time. The CLI still activates restrictions separately.
+    pub fn new_process_exit_for_invocation(restricted: bool) -> Self {
+        Self::new_inner(ShellStartup::Process { restricted })
+    }
+
+    fn new_inner(startup: ShellStartup) -> Self {
+        let process_exit = matches!(startup, ShellStartup::Process { .. });
         // rubash#4331: drop the inherit flag on the process's own std
         // handles before anything in this constructor (or later) can
         // spawn a child that would receive stray copies of them.
@@ -881,7 +894,7 @@ impl Executor {
             &mut env_vars,
             &birth_cwd,
             internal_respawn,
-            process_exit,
+            startup,
         );
         // rubash#3534: a scalar PIPESTATUS cell arriving with the
         // environment is GNU's imported scalar — pipelines never write

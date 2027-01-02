@@ -143,3 +143,57 @@ fn restricted_invocation_cannot_be_cancelled_by_plus_r() {
         .is_err());
     }
 }
+
+// GNU shell.c:1955-1982 shell_initialize checks the invocation before
+// replaying either inherited option list. Exercise the real process entry.
+const OPTION_QUERIES: &str =
+    "shopt -q nullglob; echo nullglob=$?; [[ -o noclobber ]]; echo noclobber=$?";
+const BOTH_OFF: &[u8] = b"nullglob=1\nnoclobber=1\n";
+const BOTH_ON: &[u8] = b"nullglob=0\nnoclobber=0\n";
+
+fn check_inherited_options(argv0: &str, args: &[&str], expected: &[u8]) {
+    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_rubash"));
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::arg0(&mut command, argv0);
+    #[cfg(unix)]
+    command.env_remove("NIU_INVOKED_AS");
+    #[cfg(not(unix))]
+    command.env("NIU_INVOKED_AS", argv0);
+    let output = command
+        .args(["--noprofile", "--norc"])
+        .args(args)
+        .env_remove("BASH_ENV")
+        .env_remove("ENV")
+        .env("BASHOPTS", "nullglob")
+        .env("SHELLOPTS", "noclobber")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{command:?}");
+    assert!(output.stderr.is_empty(), "{command:?}: {:?}", output.stderr);
+    assert_eq!(output.stdout, expected, "{command:?}");
+}
+
+#[test]
+fn restricted_entry_skips_both_inherited_option_lists() {
+    for flag in ["-r", "--restricted", "-ur"] {
+        check_inherited_options("shell", &[flag, "-c", OPTION_QUERIES], BOTH_OFF);
+    }
+    check_inherited_options("shell", &["-c", "-r", OPTION_QUERIES], BOTH_OFF);
+    check_inherited_options("rbash", &["-c", OPTION_QUERIES], BOTH_OFF);
+}
+
+#[test]
+fn unrestricted_entry_imports_options_even_with_r_operands() {
+    check_inherited_options("shell", &["-c", OPTION_QUERIES], BOTH_ON);
+    check_inherited_options("shell", &["--rcfile", "-r", "-c", OPTION_QUERIES], BOTH_ON);
+    check_inherited_options("shell", &["-c", OPTION_QUERIES, "shell", "-r"], BOTH_ON);
+}
+
+#[test]
+fn restricted_entry_honors_explicit_options() {
+    check_inherited_options(
+        "shell",
+        &["-rC", "-O", "nullglob", "-c", OPTION_QUERIES],
+        BOTH_ON,
+    );
+}

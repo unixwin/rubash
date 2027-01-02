@@ -346,7 +346,14 @@ fn run_main() -> i32 {
         print_identity_report();
         return 0;
     }
-    let mut executor = Executor::new_process_exit();
+    // GNU shell.c:1258 shell_is_restricted and :1955 shell_initialize
+    // decide option inheritance before startup, without setting live flags.
+    let restricted = invocation_name
+        .as_deref()
+        .and_then(invocation_shell_name)
+        .is_some_and(|name| is_restricted_shell_name(&name))
+        || main_cli::requests_restriction(args.get(1..).unwrap_or_default());
+    let mut executor = Executor::new_process_exit_for_invocation(restricted);
     // startup21: the process-exit executor's Drop skips the process-env
     // restore and the signal-mailbox unregister — a dying process's
     // environment is unobservable, and stale markers self-heal in
@@ -589,9 +596,13 @@ fn apply_invocation_shell_mode(executor: &mut Executor, argv0: Option<&str>) {
     // (shell.c:1258-1299, config-bot.h:96): a shell invoked under the name
     // `rbash` (a leading `-` login-shell marker is stripped first) starts
     // restricted, which makes PATH/SHELL/ENV/BASH_ENV/HISTFILE read-only.
-    if name.strip_prefix('-').unwrap_or(name.as_str()) == "rbash" {
+    if is_restricted_shell_name(&name) {
         executor.set_shell_option("restricted", true);
     }
+}
+
+fn is_restricted_shell_name(name: &str) -> bool {
+    name.strip_prefix('-').unwrap_or(name) == "rbash"
 }
 
 fn invocation_shell_name(argv0: &str) -> Option<String> {
