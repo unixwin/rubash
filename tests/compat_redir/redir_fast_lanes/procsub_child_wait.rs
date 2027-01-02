@@ -25,6 +25,42 @@ fn check(body: &str, stdout: &str) {
 }
 
 #[test]
+fn external_input_redirect_preserves_the_shells_last_background_pid() {
+    check(
+        "/bin/true < <(sleep .1)\ntest -n \"$!\" && echo pid || echo none",
+        "none\n",
+    );
+    check(
+        "(sleep .1; exit 9) & old=$!\n\
+         /bin/true 3< <(exit 5)\n\
+         test \"$!\" = \"$old\" && echo same\n\
+         wait $!; echo $?",
+        "same\n9\n",
+    );
+}
+
+#[test]
+fn external_input_redirect_keeps_the_pid_from_word_expansion() {
+    check(
+        "/bin/true <(sleep .1; exit 7) < <(exit 5)\nwait $!; echo $?",
+        "7\n",
+    );
+}
+
+#[test]
+fn builtin_output_substitution_remains_waitable_after_external_input_redirect() {
+    check(
+        ": > >(sleep .1; exit 7)\n/bin/true < <(exit 5)\nwait $!; echo $?",
+        "7\n",
+    );
+    // Bare wait also needs the last process substitution to still be $!.
+    check(
+        ": > >(sleep .2; echo first)\n/bin/true < <(exit 5)\nwait; echo last",
+        "first\nlast\n",
+    );
+}
+
+#[test]
 fn wait_n_finds_a_running_producer_by_pid() {
     check(
         "read x < <(p 9 0.2); wait -n $!; echo $?; wait $!; echo $?",

@@ -16,7 +16,6 @@ impl Executor {
         // command's first-element end line (execute_cmd.c:936), not
         // its start line — see procsub_body_seed_line.
         let cmd_line = super::command_text::procsub_body_seed_line(cmd, self.ambient_line.get());
-        let mut redirect_target_rewrites = Vec::new();
         // GNU subst.c: an unquoted `name=<( )` word is an assignment whose
         // value is the process substitution (make_dev_fd_filename,
         // subst.c:6362+). The first parse splits that word into `name=` and
@@ -148,12 +147,41 @@ impl Executor {
                 )?;
             }
         }
-        // GNU forks an external command before do_redirections
-        // (execute_cmd.c:5771 execute_disk_command), so from here on its
-        // substitutions are not children of the shell.
-        let forked = self.runs_as_disk_command(&rewritten.words);
-        files.forked_after_outputs = forked.then_some(files.outputs.len());
-        let children_before = self.child_pids();
+        // GNU expands words in the shell, then forks before do_redirections
+        // (execute_cmd.c:5771 execute_disk_command). Input producers started
+        // here update only that fork's $! and last_procsub_child. Output
+        // consumers are queued for the command's finish pass.
+        let parent = self.runs_as_disk_command(&rewritten.words).then(|| {
+            files.forked_after_outputs = Some(files.outputs.len());
+            (
+                self.child_pids(),
+                self.shell_state.last_background_pid,
+                self.shell_state.last_procsub_pid,
+            )
+        });
+        let result = self.materialize_process_substitution_redirects(
+            cmd,
+            &mut rewritten,
+            &mut files,
+            cmd_line,
+        );
+        if let Some((children_before, last_background_pid, last_procsub_pid)) = parent {
+            self.mark_children_of_fork(&children_before);
+            self.shell_state.last_background_pid = last_background_pid;
+            self.shell_state.last_procsub_pid = last_procsub_pid;
+        }
+        result?;
+        Ok((rewritten, files))
+    }
+
+    fn materialize_process_substitution_redirects(
+        &mut self,
+        cmd: &CommandNode,
+        rewritten: &mut CommandNode,
+        files: &mut ProcessSubstitutionFiles,
+        cmd_line: Option<usize>,
+    ) -> Result<(), ExecuteError> {
+        let mut redirect_target_rewrites = Vec::new();
         // rubash#2195/#2196: redirect-derived substitutions are
         // tracked by their position in the ORDERED redirect list —
         // the sequence do_redirections (redir.c:237) walks in order,
@@ -881,7 +909,7 @@ impl Executor {
         for metadata in &mut rewritten.word_metadata {
             metadata.process_substitutions.clear();
         }
-        sync_ordered_redirect_targets(&mut rewritten);
+        sync_ordered_redirect_targets(rewritten);
         // rubash#2195: with every carrier in place, compute each
         // redirect-derived consumer's spawn plan from the ORIGINAL
         // ordered list (field and list targets are rewritten by
@@ -905,10 +933,7 @@ impl Executor {
             );
             files.outputs[*output_index].spawn_plan = plan;
         }
-        if forked {
-            self.mark_children_of_fork(&children_before);
-        }
-        Ok((rewritten, files))
+        Ok(())
     }
 
     /// `command [-p] name` counts as `name`: execute_simple_command drops the
