@@ -2548,6 +2548,61 @@ fn builtin_pipeline_head_accepts_separate_line_count_argument() {
     assert!(lines.iter().any(|line| line.starts_with("declare -x ")));
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn monitored_background_builtins_need_no_wrapper_descriptors() {
+    // Leave enough room for the shell, but not the wrapper's high-fd
+    // duplication. GNU make_child can still fork both jobs.
+    let output = rubash_command()
+        .arg("-c")
+        .arg(
+            r#"set -m
+ulimit -n 10
+: & p=$!
+false & q=$!
+[[ $p != "$q" && $p -gt 0 && $q -gt 0 ]] && echo distinct
+wait "$q"; echo "false=$?"
+wait "$p"; echo "colon=$?"
+wait"#,
+        )
+        .output()
+        .expect("run monitored background builtins");
+
+    assert!(output.status.success());
+    assert_eq!(output.stdout, b"distinct\nfalse=1\ncolon=0\n");
+    assert!(output.stderr.is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn fg_rejects_completed_background_job_without_consuming_it() {
+    // Wait for the shell to reap the child before asking fg to claim it.
+    let output = rubash_command()
+        .arg("-c")
+        .arg(
+            r#"set -m
+true & p=$!
+for ((i=0; i<1000; i++)); do kill -0 "$p" 2>/dev/null || break; done
+fg %1
+echo "fg=$?"
+jobs
+wait "$p"
+echo "wait=$?""#,
+        )
+        .output()
+        .expect("foreground an already completed job");
+
+    assert!(output.status.success());
+    assert_eq!(
+        output.stdout,
+        b"fg=1\n[1]+  Done                       true\nwait=0\n"
+    );
+    assert_eq!(
+        cli_normalized_text(&output.stderr),
+        "bash: line 4: fg: job has terminated\n"
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn background_constant_builtins_keep_waitable_pids_and_function_overrides() {

@@ -331,6 +331,7 @@ impl Executor {
                 // exits with the builtin result (builtins/colon.def:64,71).
                 // Keep a real child for $!, signals and wait. It never reads or
                 // writes a descriptor, and _exit closes its inherited copies.
+                let monitor = self.shell_state.env_vars.shell_option_enabled("monitor");
                 crate::fault_injection::maybe_inject_spawn_error()?;
                 // SAFETY: the child uses only the async-signal-safe pre-exec
                 // hook and _exit. No allocation, Rust teardown or stdio flush.
@@ -339,8 +340,17 @@ impl Executor {
                     return Err(std::io::Error::last_os_error().into());
                 }
                 if pid == 0 {
-                    let reset = crate::signals::child_pre_exec_reset_async();
+                    let reset = if monitor {
+                        crate::signals::child_pre_exec_reset_grouped()
+                    } else {
+                        crate::signals::child_pre_exec_reset_async()
+                    };
                     unsafe { libc::_exit(if reset.is_ok() { status } else { 126 }) }
+                }
+                if monitor {
+                    // jobs.c:2390,2455 make_child sets the group in both
+                    // processes so fg can use it as soon as we register it.
+                    crate::signals::group_spawned_child(pid as u32);
                 }
                 let child = crate::fd::SpawnedChild::from_pid(pid as u32);
                 self.register_background_child(child, display_source, &background_command.command);

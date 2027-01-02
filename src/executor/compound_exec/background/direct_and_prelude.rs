@@ -89,7 +89,6 @@ impl Executor {
             || state.aliases.contains_key(word)
             || crate::builtins::dynamic::is_loaded(word)
             || crate::builtins::enable::is_disabled(&state.env_vars, word)
-            || state.env_vars.shell_option_enabled("monitor")
             || !self.background_trap_rearm_source().is_empty()
         {
             return None;

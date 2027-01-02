@@ -126,6 +126,19 @@ impl Executor {
             return Ok(1);
         }
 
+        // jobs.c:3843 start_job checks DEADJOB before printing or
+        // foregrounding. A short-lived builtin may already be reaped.
+        if self
+            .shell_state
+            .job_table
+            .jobs
+            .get(&job_id)
+            .is_some_and(|entry| entry.state == crate::jobs::ProcessState::Completed)
+        {
+            writeln!(stderr, "{}fg: job has terminated", self.diagnostic_prefix())?;
+            return Ok(1);
+        }
+
         if !self.background_children.contains_key(&pid)
             && !self
                 .shell_state
