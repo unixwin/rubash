@@ -1,71 +1,160 @@
 use super::*;
 
 impl Executor {
-    /// Zero-alloc fast path for plain scalar `export NAME=value ...` calls.
+    /// Fast path for plain `export [-n] [--] (NAME | NAME=val | NAME+=val) ...`.
     ///
     /// Bypasses subscript rewriting, integer-attribute evaluation, DIRSTACK
     /// routing, tempenv listing underlay construction, `BuiltinOpt` scanning,
     /// and multi-pass `Vec<String>` cloning when every operand is a simple
-    /// valid identifier assignment with no special attributes or watcher hooks.
+    /// valid identifier or plain scalar assignment with no special attributes,
+    /// dynamic parameters, or watcher hooks.
     fn try_execute_export_plain_scalar(
         &mut self,
         cmd: &CommandNode,
     ) -> Result<Option<i32>, ExecuteError> {
-        let words = &cmd.words[1..];
+        let mut words = &cmd.words[1..];
         if words.is_empty() || self.xtrace_enabled() {
             return Ok(None);
         }
-        for word in words {
-            let Some((name, value)) = word.split_once('=') else {
-                return Ok(None);
-            };
-            if name.ends_with('+')
-                || !crate::builtins::setattr::value::valid_identifier(name)
-                || value.starts_with('(')
-                || value.starts_with(crate::executor::markers::COMPOUND_ASSIGNMENT_MARKER)
-                || name == "DIRSTACK"
-                || name == "PIPESTATUS"
-                || name == "PATH"
-                || name == "POSIXLY_CORRECT"
-                || crate::locale::is_locale_family_name(name)
-                || crate::builtins::shopt::binds_bashcompat_operand(word)
-            {
-                return Ok(None);
+        let mut unexport = false;
+        while let Some((first, rest)) = words.split_first() {
+            match first.as_str() {
+                "-n" => {
+                    unexport = true;
+                    words = rest;
+                }
+                "--" => {
+                    words = rest;
+                    break;
+                }
+                _ if first.starts_with('-') && first != "-" => return Ok(None),
+                _ => break,
             }
-            let attrs = self.shell_state.env_vars.attr_of(name);
-            if attrs.integer
-                || attrs.array
-                || attrs.assoc
-                || attrs.nameref
-                || attrs.readonly
-                || attrs.uppercase
-                || attrs.lowercase
-                || attrs.declared_unset
-                || self.shell_state.env_vars.get(name).is_some_and(|cur| {
-                    cur.starts_with(crate::executor::markers::STORAGE_WORD_PREFIX)
-                })
-            {
-                return Ok(None);
+        }
+        if words.is_empty() {
+            return Ok(None);
+        }
+        for word in words {
+            if let Some((raw_name, value)) = word.split_once('=') {
+                let name = raw_name.strip_suffix('+').unwrap_or(raw_name);
+                if !crate::builtins::setattr::value::valid_identifier(name)
+                    || value.starts_with('(')
+                    || value.starts_with(crate::executor::markers::COMPOUND_ASSIGNMENT_MARKER)
+                    || matches!(name, "DIRSTACK" | "PIPESTATUS" | "PATH" | "POSIXLY_CORRECT")
+                    || crate::locale::is_locale_family_name(name)
+                    || crate::builtins::shopt::binds_bashcompat_operand(word)
+                {
+                    return Ok(None);
+                }
+                let attrs = self.shell_state.env_vars.attr_of(name);
+                if attrs.integer
+                    || attrs.array
+                    || attrs.assoc
+                    || attrs.nameref
+                    || attrs.readonly
+                    || attrs.uppercase
+                    || attrs.lowercase
+                    || attrs.declared_unset
+                    || self.shell_state.env_vars.get(name).is_some_and(|cur| {
+                        cur.starts_with(crate::executor::markers::STORAGE_WORD_PREFIX)
+                    })
+                {
+                    return Ok(None);
+                }
+            } else {
+                let name = word.as_str();
+                if !crate::builtins::setattr::value::valid_identifier(name)
+                    || matches!(name, "DIRSTACK" | "PIPESTATUS")
+                    || Self::is_live_parameter_name(name)
+                {
+                    return Ok(None);
+                }
+                let attrs = self.shell_state.env_vars.attr_of(name);
+                if attrs.nameref {
+                    return Ok(None);
+                }
             }
         }
         for word in words {
-            let Some((name, value)) = word.split_once('=') else {
-                unreachable!("validated above");
-            };
-            self.shell_state
-                .env_vars
-                .insert(name.to_string(), value.to_string());
-            crate::executor::local_helpers::sync_shell_assignment_session_env(
-                &self.shell_state.env_vars,
-                name,
-                value,
-            );
-            self.shell_state.env_vars.mark_name(EXPORTED_VARS, name);
-            if let Some(variable) = self.shell_state.variables.get_mut(name) {
-                variable.value = crate::shell::ShellValue::Scalar(value.to_string());
+            if let Some((raw_name, value)) = word.split_once('=') {
+                let (name, append) = match raw_name.strip_suffix('+') {
+                    Some(n) => (n, true),
+                    None => (raw_name, false),
+                };
+                if let Some(slot) = self.shell_state.env_vars.get_mut(name) {
+                    if append {
+                        slot.push_str(value);
+                    } else {
+                        slot.clear();
+                        slot.push_str(value);
+                    }
+                } else {
+                    self.shell_state
+                        .env_vars
+                        .insert(name.to_string(), value.to_string());
+                }
+                if unexport {
+                    crate::executor::local_helpers::unset_session_env(name);
+                    if self.shell_state.env_vars.attr_of(name).exported {
+                        self.shell_state.env_vars.unmark_name(EXPORTED_VARS, name);
+                    }
+                } else {
+                    if let Some(cur) = self.shell_state.env_vars.get(name) {
+                        crate::executor::local_helpers::sync_shell_assignment_session_env(
+                            &self.shell_state.env_vars,
+                            name,
+                            cur,
+                        );
+                    }
+                    if !self.shell_state.env_vars.attr_of(name).exported {
+                        self.shell_state.env_vars.mark_name(EXPORTED_VARS, name);
+                    }
+                }
+                if let Some(variable) = self.shell_state.variables.get_mut(name) {
+                    match &mut variable.value {
+                        crate::shell::ShellValue::Scalar(existing) => {
+                            if append {
+                                existing.push_str(value);
+                            } else {
+                                existing.clear();
+                                existing.push_str(value);
+                            }
+                        }
+                        other => {
+                            let new_val = self
+                                .shell_state
+                                .env_vars
+                                .get(name)
+                                .cloned()
+                                .unwrap_or_else(|| value.to_string());
+                            *other = crate::shell::ShellValue::Scalar(new_val);
+                        }
+                    }
+                }
+            } else {
+                let name = word.as_str();
+                if unexport {
+                    crate::executor::local_helpers::unset_session_env(name);
+                    if self.shell_state.env_vars.attr_of(name).exported {
+                        self.shell_state.env_vars.unmark_name(EXPORTED_VARS, name);
+                    }
+                } else {
+                    if let Some(cur) = self.shell_state.env_vars.get(name) {
+                        crate::executor::local_helpers::sync_shell_assignment_session_env(
+                            &self.shell_state.env_vars,
+                            name,
+                            cur,
+                        );
+                    }
+                    if !self.shell_state.env_vars.attr_of(name).exported {
+                        self.shell_state.env_vars.mark_name(EXPORTED_VARS, name);
+                    }
+                }
             }
         }
-        self.write_buffered_builtin_output(cmd, &[], &[])?;
+        if !cmd.redirects.is_empty() {
+            self.write_buffered_builtin_output(cmd, &[], &[])?;
+        }
         Ok(Some(0))
     }
 
