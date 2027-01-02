@@ -21,7 +21,12 @@ fn loader_retries_on_the_same_tab_and_discards_stale_reply() {
 
 #[test]
 fn unchanged_registration_is_not_retried() {
+    // GNU pcomplete.c:1504 skips the unchanged spec. With found reset
+    // at :1577, bashline.c:1801 leaves filename completion available.
+    let dir = std::env::temp_dir().join(format!("rubash-retry-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
     let mut shell = Executor::new();
+    shell.set_env("PWD", dir.to_str().unwrap());
     execute(
         &mut shell,
         r#"count=0
@@ -32,6 +37,13 @@ fn unchanged_registration_is_not_retried() {
     );
     assert!(shell.complete_line("sample ", 7).is_empty());
     assert_eq!(shell.complete_line("check ", 6), ["1"]);
+
+    let file = dir.join("fixture");
+    std::fs::write(&file, b"").unwrap();
+    assert_eq!(shell.complete_line("sample ", 7), ["fixture"]);
+    assert_eq!(shell.complete_line("check ", 6), ["2"]);
+    std::fs::remove_file(file).unwrap();
+    std::fs::remove_dir(dir).unwrap();
 }
 
 #[test]
