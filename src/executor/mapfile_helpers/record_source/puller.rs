@@ -3,7 +3,7 @@ use super::super::*;
 #[path = "puller_callback.rs"]
 mod puller_callback;
 
-pub(super) use puller_callback::finish_mapfile_record;
+pub(super) use puller_callback::{finish_mapfile_record, finish_mapfile_record_slice};
 
 /// What begin_callback_share installed on the input descriptor, to
 /// be restored by end_callback_share (rubash#3660).
@@ -99,6 +99,61 @@ impl MapfileRecordPuller {
         }
     }
 
+    /// Batch-pull up to `limit` records (after skipping `skip` records) using
+    /// a local cursor over `self.buffer`, draining once per chunk instead of
+    /// shifting the remaining buffer on every line.
+    pub(super) fn pull_records(
+        &mut self,
+        delimiter: u8,
+        trim_newline: bool,
+        skip: usize,
+        limit: usize,
+    ) -> Vec<String> {
+        let mut values = Vec::with_capacity(limit.min(65_536));
+        let mut skipped = 0usize;
+        let strip = trim_newline || delimiter == 0;
+        while values.len() < limit {
+            let mut cursor = 0usize;
+            while values.len() < limit {
+                let Some(rel) = self.buffer[cursor..].iter().position(|&b| b == delimiter) else {
+                    break;
+                };
+                let end = cursor + rel;
+                let next = end + 1;
+                self.taken += (next - cursor) as u64;
+                if skipped < skip {
+                    skipped += 1;
+                } else {
+                    let rec = if strip {
+                        &self.buffer[cursor..end]
+                    } else {
+                        &self.buffer[cursor..next]
+                    };
+                    values.push(finish_mapfile_record_slice(rec, delimiter));
+                }
+                cursor = next;
+            }
+            if cursor > 0 {
+                self.buffer.drain(..cursor);
+            }
+            if values.len() >= limit {
+                break;
+            }
+            if self.eof {
+                if !self.buffer.is_empty() {
+                    self.taken += self.buffer.len() as u64;
+                    if skipped >= skip {
+                        values.push(finish_mapfile_record_slice(&self.buffer, delimiter));
+                    }
+                    self.buffer.clear();
+                }
+                break;
+            }
+            self.fill();
+        }
+        values
+    }
+
     pub(super) fn fill(&mut self) {
         let chunk = match &mut self.source {
             MapfilePullSource::Handle { handle, chunked } => {
@@ -114,7 +169,15 @@ impl MapfileRecordPuller {
             MapfilePullSource::File { file, .. } => {
                 let mut buf = [0u8; 8192];
                 match std::io::Read::read(file, &mut buf) {
-                    Ok(n) if n > 0 => buf[..n].to_vec(),
+                    Ok(n) if n > 0 => {
+                        let logical_end = self.taken + self.buffer.len() as u64;
+                        let skip = logical_end
+                            .saturating_sub(self.next_fill_offset)
+                            .min(n as u64) as usize;
+                        self.next_fill_offset += n as u64;
+                        self.buffer.extend_from_slice(&buf[skip..n]);
+                        return;
+                    }
                     _ => {
                         self.eof = true;
                         return;

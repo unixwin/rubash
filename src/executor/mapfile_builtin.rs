@@ -585,19 +585,8 @@ impl Executor {
         let bounded_values = if callback.is_none() {
             count.filter(|count| *count > 0).and_then(|limit| {
                 let mut source = self.mapfile_record_source(cmd, read_fd, false)?;
-                let mut values = Vec::new();
-                let mut skipped = 0usize;
-                while values.len() < limit {
-                    let Some(record) = source.next_record(delimiter.unwrap_or(b'\n'), trim_newline)
-                    else {
-                        break;
-                    };
-                    if skipped < skip {
-                        skipped += 1;
-                        continue;
-                    }
-                    values.push(record);
-                }
+                let values =
+                    source.pull_records(delimiter.unwrap_or(b'\n'), trim_newline, skip, limit);
                 self.mapfile_source_sync(&mut source);
                 Some(values)
             })
@@ -606,17 +595,8 @@ impl Executor {
         };
 
         let slurp_values = if bounded_values.is_none() {
-            self.mapfile_input_for_command(cmd, read_fd).map(|input| {
-                let mut values = split_mapfile_input(&input, delimiter, trim_newline);
-                if skip > 0 {
-                    let drop_n = skip.min(values.len());
-                    values.drain(..drop_n);
-                }
-                if let Some(count) = count.filter(|count| *count > 0) {
-                    values.truncate(count);
-                }
-                values
-            })
+            self.mapfile_input_for_command(cmd, read_fd)
+                .map(|input| split_mapfile_input(&input, delimiter, trim_newline, skip, count))
         } else {
             None
         };

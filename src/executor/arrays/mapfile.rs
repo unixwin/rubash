@@ -4,8 +4,10 @@ pub(in crate::executor) fn split_mapfile_input(
     input: &str,
     delimiter: Option<u8>,
     trim_delimiter: bool,
+    skip: usize,
+    count: Option<usize>,
 ) -> Vec<String> {
-    split_mapfile_input_sliced(input, delimiter, trim_delimiter, 0, None)
+    split_mapfile_input_sliced(input, delimiter, trim_delimiter, skip, count)
 }
 
 fn split_mapfile_input_sliced(
@@ -143,7 +145,7 @@ mod tests {
     #[test]
     fn split_mapfile_input_sliced_matches_full_skip_truncate() {
         let input = "alpha\nbeta\ngamma\ndelta\n";
-        let full: Vec<String> = split_mapfile_input(input, None, true)
+        let full: Vec<String> = split_mapfile_input(input, None, true, 0, None)
             .into_iter()
             .skip(1)
             .take(2)

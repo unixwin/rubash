@@ -2,8 +2,8 @@ use super::*;
 
 mod puller;
 
-use puller::finish_mapfile_record;
 pub(super) use puller::MapfilePullSource;
+use puller::{finish_mapfile_record, finish_mapfile_record_slice};
 pub(in crate::executor) use puller::{MapfileCallbackShare, MapfileRecordPuller};
 
 /// Record stream for the callback form of mapfile (rubash#1586).
@@ -331,6 +331,59 @@ impl MapfileRecordSource {
                 Some(record)
             }
             MapfileRecordSource::Pull(puller) => puller.next_record(delimiter, trim_newline),
+        }
+    }
+
+    pub(in crate::executor) fn pull_records(
+        &mut self,
+        delimiter: u8,
+        trim_newline: bool,
+        skip: usize,
+        limit: usize,
+    ) -> Vec<String> {
+        match self {
+            MapfileRecordSource::Values { stream, .. } => {
+                let strip = trim_newline || delimiter == 0;
+                let (values, next_offset) = {
+                    let stream = stream.borrow();
+                    let data = stream.data();
+                    let mut cursor = stream.offset();
+                    let mut values = Vec::with_capacity(limit.min(65_536));
+                    let mut skipped = 0usize;
+                    while values.len() < limit && cursor < data.len() {
+                        let rest = &data[cursor..];
+                        match rest.iter().position(|&b| b == delimiter) {
+                            Some(pos) => {
+                                let end = cursor + pos;
+                                let next = end + 1;
+                                if skipped < skip {
+                                    skipped += 1;
+                                } else {
+                                    let rec = if strip {
+                                        &data[cursor..end]
+                                    } else {
+                                        &data[cursor..next]
+                                    };
+                                    values.push(finish_mapfile_record_slice(rec, delimiter));
+                                }
+                                cursor = next;
+                            }
+                            None => {
+                                if skipped >= skip {
+                                    values.push(finish_mapfile_record_slice(rest, delimiter));
+                                }
+                                cursor = data.len();
+                            }
+                        }
+                    }
+                    (values, cursor)
+                };
+                stream.borrow_mut().set_offset(next_offset);
+                values
+            }
+            MapfileRecordSource::Pull(puller) => {
+                puller.pull_records(delimiter, trim_newline, skip, limit)
+            }
         }
     }
 
