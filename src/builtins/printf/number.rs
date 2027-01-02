@@ -118,6 +118,17 @@ pub(super) fn parse_u64(value: &str) -> ParsedNumber<u64> {
 /// underflows inexactly) raises ERANGE. A trailing suffix beats ERANGE
 /// (`1e9999x` is a plain invalid number, not an overflow).
 pub(super) fn parse_long_double(value: &str) -> ParsedNumber<FloatVal> {
+    // Fast path for plain decimal integers up to 18 digits: every u64 fits
+    // bit-exact in 80-bit extended precision without locale lookup or bignum
+    // parsing. Exclude `-0` so negative zero preserves its sign bit.
+    if let Some((mag, neg)) = fast_plain_decimal(value) {
+        if mag > 0 || !value.starts_with('-') {
+            return ParsedNumber {
+                value: FloatVal::from_small_int(mag, neg),
+                invalid: None,
+            };
+        }
+    }
     if let Some(ch) = printf_char_constant(value) {
         return ParsedNumber {
             value: longdouble_char_constant(ch),
