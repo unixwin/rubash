@@ -306,7 +306,9 @@ pub(super) fn apply_declare_attrs(
                 mark_array(variables, name);
             }
         }
-        variables.entry(name.to_string()).or_default();
+        if !variables.contains_key(name) {
+            variables.insert(name.to_string(), String::new());
+        }
     }
     if nameref {
         // GNU declare.def:967-968 (ksh93 compat): turning on the nameref

@@ -268,6 +268,13 @@ pub(crate) fn execute_with_io_named_in_context<'a, W>(
 where
     W: Write,
 {
+    // Fast path for repeated/plain valueless `declare -a <ident...>` and
+    // `declare -A <ident...>` without other flags, avoiding BuiltinOpt +
+    // multi-Vec + HashSet allocations on the hot declaration loop.
+    if let Some(status) = try_fast_plain_array_or_assoc_decl(args, variables, frame_locals) {
+        return Ok(status);
+    }
+
     let mut print = false;
     let mut export = false;
     let mut array = false;
@@ -1019,41 +1026,48 @@ where
     // `declare -A foo=v` would look pre-existing even though GNU created it.
     // Only the `-A` bucket pass in apply_declare_attrs reads the snapshot,
     // so every other declare skips the per-operand String + hash-set build.
-    let preexisting_vars: std::collections::HashSet<String> = attr_names
-        .iter()
-        .filter(|_| assoc)
-        .map(|name| {
-            let base = name
-                .split_once('=')
-                .map(|(base, _)| base)
-                .unwrap_or(name)
-                .trim_end_matches('+');
-            let base = base.split('[').next().unwrap_or(base);
-            base.to_string()
-        })
-        .filter(|base| {
-            variables.contains_key(base)
-                || variables.is_marked(DECLARED_UNSET_VARS, base)
-                || frame_locals.iter().any(|n| n == base)
-        })
-        .collect();
+    let preexisting_vars: std::collections::HashSet<String> = if assoc && !print {
+        attr_names
+            .iter()
+            .filter_map(|name| {
+                let base = name
+                    .split_once('=')
+                    .map(|(base, _)| base)
+                    .unwrap_or(name)
+                    .trim_end_matches('+');
+                let base = base.split('[').next().unwrap_or(base);
+                (variables.contains_key(base)
+                    || variables.is_marked(DECLARED_UNSET_VARS, base)
+                    || frame_locals.iter().any(|n| n == base))
+                .then(|| base.to_string())
+            })
+            .collect()
+    } else {
+        std::collections::HashSet::new()
+    };
     // Also snapshot which operands were ALREADY associative arrays before
     // `assign_declare_names` runs: compound and element assignments pre-mark
     // `ASSOC_VARS` during the bind pass, which would otherwise hide the
     // scalar->assoc conversion from `apply_declare_attrs` (rubash#4681).
-    let preexisting_assocs: std::collections::HashSet<String> = attr_names
-        .iter()
-        .map(|name| {
-            let base = name
-                .split_once('=')
-                .map(|(base, _)| base)
-                .unwrap_or(name)
-                .trim_end_matches('+');
-            let base = base.split('[').next().unwrap_or(base);
-            base.to_string()
-        })
-        .filter(|base| variables.is_marked(ASSOC_VARS, base))
-        .collect();
+    // Only the `-A` branch in `apply_declare_attrs` reads this snapshot.
+    let preexisting_assocs: std::collections::HashSet<String> = if assoc && !print {
+        attr_names
+            .iter()
+            .filter_map(|name| {
+                let base = name
+                    .split_once('=')
+                    .map(|(base, _)| base)
+                    .unwrap_or(name)
+                    .trim_end_matches('+');
+                let base = base.split('[').next().unwrap_or(base);
+                variables
+                    .is_marked(ASSOC_VARS, base)
+                    .then(|| base.to_string())
+            })
+            .collect()
+    } else {
+        std::collections::HashSet::new()
+    };
     let localvar_inherit = in_function
         && !force_global
         && crate::builtins::shopt::option_enabled(variables, "localvar_inherit");
@@ -1285,6 +1299,117 @@ where
         diag,
         prolog,
     )
+}
+
+/// Zero-allocation fast path for plain valueless `declare -a <ident...>` and
+/// `declare -A <ident...>` invocations (no other flags, no `+` flags, no `=`,
+/// no subscripts, no readonly/nameref/locale/PATH/BASH_COMPAT/scalar-promotion
+/// edge cases). Returns `None` to fall back to the full path whenever any
+/// condition is not trivially satisfied.
+fn try_fast_plain_array_or_assoc_decl(
+    args: &[String],
+    variables: &mut crate::shell::var_table::VarTable,
+    frame_locals: &[String],
+) -> Option<i32> {
+    if args.len() < 2 {
+        return None;
+    }
+    let mut is_array = false;
+    let mut is_assoc = false;
+    let mut operand_start = 0usize;
+    for (idx, arg) in args.iter().enumerate() {
+        if arg == "--" {
+            operand_start = idx + 1;
+            break;
+        }
+        let bytes = arg.as_bytes();
+        if bytes.len() >= 2 && bytes[0] == b'-' {
+            for &b in &bytes[1..] {
+                match b {
+                    b'a' => is_array = true,
+                    b'A' => is_assoc = true,
+                    _ => return None,
+                }
+            }
+            operand_start = idx + 1;
+        } else if bytes.len() >= 2 && bytes[0] == b'+' {
+            return None;
+        } else {
+            operand_start = idx;
+            break;
+        }
+    }
+    if is_array == is_assoc || operand_start >= args.len() {
+        return None;
+    }
+    let operands = &args[operand_start..];
+    for op in operands {
+        let name = op.as_str();
+        if !valid_identifier(name)
+            || name == "PATH"
+            || name == "LANG"
+            || name == "BASH_COMPAT"
+            || name.starts_with("LC_")
+            || variables.is_marked(READONLY_VARS, name)
+            || variables.is_marked(NAMEREF_VARS, name)
+        {
+            return None;
+        }
+        if is_array {
+            if variables.is_marked(ASSOC_VARS, name) {
+                return None;
+            }
+            if let Some(current) = variables.get(name) {
+                let is_storage = current.starts_with(STORAGE_WORD_PREFIX)
+                    || (current.starts_with('(') && current.ends_with(')'));
+                if !is_storage && !variables.is_marked(DECLARED_UNSET_VARS, name) {
+                    // Existing scalar requires convert_var_to_array.
+                    return None;
+                }
+            }
+        } else {
+            if variables.is_marked(ARRAY_VARS, name) {
+                return None;
+            }
+            if let Some(current) = variables.get(name) {
+                let is_storage = current.starts_with(STORAGE_WORD_PREFIX)
+                    || (current.starts_with('(') && current.ends_with(')'));
+                if !variables.is_marked(ASSOC_VARS, name)
+                    || (!is_storage && !variables.is_marked(DECLARED_UNSET_VARS, name))
+                {
+                    // Existing non-assoc or scalar needs full 128-bucket / conversion handling.
+                    return None;
+                }
+            } else if !variables.is_marked(ASSOC_VARS, name)
+                && (variables.is_marked(DECLARED_UNSET_VARS, name)
+                    || frame_locals.iter().any(|n| n == name))
+            {
+                return None;
+            }
+        }
+    }
+    for op in operands {
+        let name = op.as_str();
+        if is_array {
+            if !variables.is_marked(ARRAY_VARS, name) {
+                marks::mark_array(variables, name);
+            }
+            if !variables.contains_key(name) {
+                variables.mark_name(DECLARED_UNSET_VARS, name);
+                variables.insert(name.to_string(), String::new());
+            }
+        } else {
+            if !variables.is_marked(ASSOC_VARS, name) {
+                variables.unmark_name(ASSOC_128_VARS, name);
+                marks::mark_assoc(variables, name);
+            }
+            if !variables.contains_key(name) {
+                variables.mark_name(DECLARED_UNSET_VARS, name);
+                variables.insert(name.to_string(), String::new());
+            }
+        }
+    }
+    Some(EXECUTION_SUCCESS)
 }
 
 #[cfg(test)]

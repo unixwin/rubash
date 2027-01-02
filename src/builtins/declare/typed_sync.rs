@@ -133,7 +133,18 @@ pub(crate) fn sync_typed_attributes(
         found
     };
 
+    let mut in_opts = true;
     for arg in args {
+        if in_opts {
+            if arg == "--" {
+                in_opts = false;
+                continue;
+            }
+            if arg.len() > 1 && arg.starts_with(['-', '+']) {
+                continue;
+            }
+            in_opts = false;
+        }
         let raw_name = arg.split_once('=').map(|(name, _)| name).unwrap_or(arg);
         let name = raw_name.strip_suffix('+').unwrap_or(raw_name);
         let Some(base) = declare_base_name(name) else {
