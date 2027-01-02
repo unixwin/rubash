@@ -33,7 +33,7 @@ impl Executor {
                 .env_vars
                 .contains_key("__RUBASH_SHELL_ROOT")
             && !self.shell_state.env_vars.contains_key("RUBASH_ROOT"))
-        .then(|| self.shell_state.logical_cwd.as_deref())
+        .then_some(self.shell_state.logical_cwd.as_deref())
         .flatten()
         .filter(|t| {
             !t.is_empty()
