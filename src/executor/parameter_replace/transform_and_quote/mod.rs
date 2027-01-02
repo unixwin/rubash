@@ -48,21 +48,19 @@ pub(in crate::executor) fn invalid_at_transform_base(inner: &str) -> Option<&str
     // Another operator character at bracket depth 0 (`/`, `#`, `%`,
     // the `:-` family, `^`/`,`) ends the parameter name first, so the
     // `@` behind it is operand text, not an introducer.
-    let scan_from = if inner.starts_with(['@', '*']) { 1 } else { 0 };
+    let bytes = inner.as_bytes();
+    let scan_from = usize::from(matches!(bytes.first(), Some(b'@' | b'*')));
     let mut depth = 0usize;
     let mut at = None;
-    for (index, ch) in inner.char_indices() {
-        if index < scan_from {
-            continue;
-        }
-        match ch {
-            '[' => depth += 1,
-            ']' => depth = depth.saturating_sub(1),
-            '@' if depth == 0 => {
+    for (index, &byte) in bytes.iter().enumerate().skip(scan_from) {
+        match byte {
+            b'[' => depth += 1,
+            b']' => depth = depth.saturating_sub(1),
+            b'@' if depth == 0 => {
                 at = Some(index);
                 break;
             }
-            '/' | '#' | '%' | '-' | '+' | '=' | '?' | '^' | ',' | ':' if depth == 0 => {
+            b'/' | b'#' | b'%' | b'-' | b'+' | b'=' | b'?' | b'^' | b',' | b':' if depth == 0 => {
                 return None;
             }
             _ => {}
@@ -73,7 +71,7 @@ pub(in crate::executor) fn invalid_at_transform_base(inner: &str) -> Option<&str
     let bracketed = head.ends_with(']') && head.contains('[');
     let valid_head = is_shell_name(head)
         || matches!(head, "@" | "*" | "!" | "?" | "-" | "$")
-        || (!head.is_empty() && head.chars().all(|c: char| c.is_ascii_digit()))
+        || (!head.is_empty() && head.as_bytes().iter().all(u8::is_ascii_digit))
         || head
             .strip_prefix('!')
             .is_some_and(|h: &str| is_shell_name(h) || (h.ends_with(']') && h.contains('[')));
@@ -336,13 +334,13 @@ fn ansic_quote_bytes(bytes: &[u8]) -> String {
     while !rest.is_empty() {
         match std::str::from_utf8(rest) {
             Ok(text) => {
-                push_ansic_escaped_chars(&mut output, text.chars(), utf8);
+                push_ansic_escaped_str(&mut output, text, utf8);
                 break;
             }
             Err(error) => {
                 let valid = error.valid_up_to();
                 if let Ok(text) = std::str::from_utf8(&rest[..valid]) {
-                    push_ansic_escaped_chars(&mut output, text.chars(), utf8);
+                    push_ansic_escaped_str(&mut output, text, utf8);
                 }
                 push_octal_escape(&mut output, rest[valid]);
                 rest = &rest[valid + 1..];
@@ -353,27 +351,42 @@ fn ansic_quote_bytes(bytes: &[u8]) -> String {
     output
 }
 
-fn push_ansic_escaped_chars(output: &mut String, chars: impl Iterator<Item = char>, utf8: bool) {
-    for ch in chars {
-        match ch {
-            crate::executor::markers::QUOTED_WORD_PREFIX => output.push_str("\\E"),
-            '\x07' => output.push_str("\\a"),
-            '\x08' => output.push_str("\\b"),
-            '\x0b' => output.push_str("\\v"),
-            '\x0c' => output.push_str("\\f"),
-            '\n' => output.push_str("\\n"),
-            '\r' => output.push_str("\\r"),
-            '\t' => output.push_str("\\t"),
-            '\\' => output.push_str("\\\\"),
-            '\'' => output.push_str("\\'"),
-            c if is_ansic_printable(c, utf8) => output.push(c),
-            c => {
-                let mut buffer = [0u8; 4];
-                for &byte in c.encode_utf8(&mut buffer).as_bytes() {
-                    push_octal_escape(output, byte);
+fn push_ansic_escaped_str(output: &mut String, mut rest: &str, utf8: bool) {
+    while !rest.is_empty() {
+        let stop = rest
+            .as_bytes()
+            .iter()
+            .position(|&b| !(0x20..=0x7e).contains(&b) || b == b'\\' || b == b'\'');
+        let Some(pos) = stop else {
+            output.push_str(rest);
+            return;
+        };
+        if pos > 0 {
+            output.push_str(&rest[..pos]);
+        }
+        let mut chars = rest[pos..].chars();
+        if let Some(ch) = chars.next() {
+            match ch {
+                crate::executor::markers::QUOTED_WORD_PREFIX => output.push_str("\\E"),
+                '\x07' => output.push_str("\\a"),
+                '\x08' => output.push_str("\\b"),
+                '\x0b' => output.push_str("\\v"),
+                '\x0c' => output.push_str("\\f"),
+                '\n' => output.push_str("\\n"),
+                '\r' => output.push_str("\\r"),
+                '\t' => output.push_str("\\t"),
+                '\\' => output.push_str("\\\\"),
+                '\'' => output.push_str("\\'"),
+                c if is_ansic_printable(c, utf8) => output.push(c),
+                c => {
+                    let mut buffer = [0u8; 4];
+                    for &byte in c.encode_utf8(&mut buffer).as_bytes() {
+                        push_octal_escape(output, byte);
+                    }
                 }
             }
         }
+        rest = chars.as_str();
     }
 }
 
@@ -406,7 +419,7 @@ fn is_ansic_printable(ch: char, utf8: bool) -> bool {
 fn ansic_quote_value_with_utf8(value: &str, utf8: bool) -> String {
     let mut output = String::with_capacity(value.len() + 6);
     output.push_str("$'");
-    push_ansic_escaped_chars(&mut output, value.chars(), utf8);
+    push_ansic_escaped_str(&mut output, value, utf8);
     output.push('\'');
     output
 }
@@ -424,24 +437,36 @@ pub(super) fn push_expanded_replacement(
         output.push_str(replacement);
         return;
     }
-    let mut chars = replacement.chars().peekable();
-    while let Some(ch) = chars.next() {
-        match ch {
-            '&' => output.push_str(matched),
-            '\\' => match chars.peek() {
-                Some('&') => {
-                    chars.next();
+    let mut rest = replacement;
+    while let Some(pos) = rest
+        .as_bytes()
+        .iter()
+        .position(|&b| b == b'&' || b == b'\\')
+    {
+        if pos > 0 {
+            output.push_str(&rest[..pos]);
+        }
+        if rest.as_bytes()[pos] == b'&' {
+            output.push_str(matched);
+            rest = &rest[pos + 1..];
+        } else {
+            match rest.as_bytes().get(pos + 1).copied() {
+                Some(b'&') => {
                     output.push('&');
+                    rest = &rest[pos + 2..];
                 }
-                Some('\\') => {
-                    chars.next();
+                Some(b'\\') => {
                     output.push('\\');
+                    rest = &rest[pos + 2..];
                 }
-                _ => output.push('\\'),
-            },
-            _ => output.push(ch),
+                _ => {
+                    output.push('\\');
+                    rest = &rest[pos + 1..];
+                }
+            }
         }
     }
+    output.push_str(rest);
 }
 
 pub(super) fn expand_replacement_amp(matched: &str, replacement: &str) -> String {
@@ -469,27 +494,22 @@ pub(super) fn replace_with_amp(
             };
             let mut output = String::with_capacity(value.len() + replacement.len());
             output.push_str(&value[..index]);
-            if expand_amp {
-                output.push_str(&expand_replacement_amp(pattern, replacement));
-            } else {
-                output.push_str(replacement);
-            }
+            push_expanded_replacement(&mut output, pattern, replacement, expand_amp);
             output.push_str(&value[index + pattern.len()..]);
             return output;
         }
-        let mut output = String::with_capacity(value.len());
-        let mut last = 0;
-        for (index, matched) in value.match_indices(pattern) {
-            output.push_str(&value[last..index]);
-            if expand_amp {
-                output.push_str(&expand_replacement_amp(matched, replacement));
-            } else {
-                output.push_str(replacement);
-            }
-            last = index + matched.len();
-        }
-        if last == 0 {
+        let mut matches = value.match_indices(pattern);
+        let Some((first_idx, first_matched)) = matches.next() else {
             return value.to_string();
+        };
+        let mut output = String::with_capacity(value.len());
+        output.push_str(&value[..first_idx]);
+        push_expanded_replacement(&mut output, first_matched, replacement, expand_amp);
+        let mut last = first_idx + first_matched.len();
+        for (index, matched) in matches {
+            output.push_str(&value[last..index]);
+            push_expanded_replacement(&mut output, matched, replacement, expand_amp);
+            last = index + matched.len();
         }
         output.push_str(&value[last..]);
         return output;
@@ -505,11 +525,7 @@ pub(super) fn replace_with_amp(
             if vb[pos..pos + plen].eq_ignore_ascii_case(pb) {
                 output.push_str(&value[last..pos]);
                 let matched = &value[pos..pos + plen];
-                if expand_amp {
-                    output.push_str(&expand_replacement_amp(matched, replacement));
-                } else {
-                    output.push_str(replacement);
-                }
+                push_expanded_replacement(&mut output, matched, replacement, expand_amp);
                 pos += plen;
                 last = pos;
                 if !global {
@@ -533,11 +549,7 @@ pub(super) fn replace_with_amp(
             break;
         }
         output.push_str(&value[last..index]);
-        if expand_amp {
-            output.push_str(&expand_replacement_amp(matched, replacement));
-        } else {
-            output.push_str(replacement);
-        }
+        push_expanded_replacement(&mut output, matched, replacement, expand_amp);
         last = index + matched.len();
         replaced = true;
     }
