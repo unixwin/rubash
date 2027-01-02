@@ -10,11 +10,50 @@ use std::collections::{HashMap, HashSet};
 use std::hash::BuildHasher;
 use std::sync::atomic::Ordering;
 
+// GNU builtins/shopt.def:750 set_restricted_shell has a fork-inherited
+// static. Keep it in the shell's journaled table, separate from both the
+// visible shopt bit and the live restriction used for enforcement.
+const SAVED_RESTRICTED: &str = "__RUBASH_SHOPT_RESTRICTED_SAVED";
+
+/// GNU shell.c:682 main assigns the invocation value directly, after
+/// BASHOPTS initialization. Only an explicit -O/+O (run_shopt_alist at
+/// shell.c:576) has already called the setter and updated the snapshot.
+pub(crate) fn initialize_restricted_shell(
+    env_vars: &mut crate::shell::var_table::VarTable,
+    restricted: bool,
+    by_name: bool,
+    explicit: bool,
+) {
+    // shell.c:1258 shell_is_restricted is always true for rbash, even
+    // while the live flag is clear during startup.
+    if explicit || by_name {
+        env_vars.insert(
+            SAVED_RESTRICTED.into(),
+            if restricted { "1" } else { "0" }.into(),
+        );
+    }
+    if restricted || explicit {
+        let _ = set_option_inner(env_vars, "restricted_shell", restricted, explicit);
+    }
+}
+
 pub(crate) fn set_option(
     env_vars: &mut crate::shell::var_table::VarTable,
     name: &str,
     enabled: bool,
 ) -> Option<String> {
+    // Both -s and -u restore the first write's shell_is_restricted
+    // result. Reads, unrelated shopt writes and runtime set -r never
+    // initialize this saved value.
+    let enabled = if name == "restricted_shell" {
+        let live = env_vars.shell_option_enabled("restricted");
+        env_vars
+            .entry(SAVED_RESTRICTED.into())
+            .or_insert_with(|| if live { "1" } else { "0" }.into())
+            == "1"
+    } else {
+        enabled
+    };
     set_option_inner(env_vars, name, enabled, true)
 }
 
@@ -40,15 +79,6 @@ fn set_option_inner(
     rebind_bashopts: bool,
 ) -> Option<String> {
     crate::executor::loop_plan::bump_armed_epoch();
-    // rubash#2576: GNU builtins/shopt.def:750-757 (set_restricted_shell):
-    // a shopt attempt to change restricted_shell is silently forced
-    // back to the invocation value (the setter ignores `mode` and
-    // re-stores shell_is_restricted(shell_name)); status stays 0.
-    let enabled = if name == "restricted_shell" {
-        crate::builtins::set::shell_option_enabled(env_vars, "restricted")
-    } else {
-        enabled
-    };
     // rubash#131: keep the parse-time extglob gate in step with the runtime
     // shopt (GNU builtins/shopt.def updates extglob_flag; reset_parser
     // parse.y:3502 propagates it into the parser's extended_glob). Later
@@ -163,7 +193,7 @@ fn store_option_bits(
         }
     }
     if rebind_bashopts {
-        let value = bashopts_from_bits(env_vars, bits);
+        let value = bashopts_from_bits(bits);
         env_vars.insert("BASHOPTS".to_string(), value);
     }
 }

@@ -1,5 +1,32 @@
 use crate::executor::Executor;
 
+/// GNU shell.c:679-744 main keeps invocation restrictions outside the
+/// live flags until startup files return. A startup shopt write can
+/// change the displayed state without cancelling the body restriction.
+#[derive(Default)]
+pub struct RestrictedInvocation {
+    pub flag: bool,
+    pub by_name: bool,
+    pub explicit_shopt: bool,
+}
+
+impl RestrictedInvocation {
+    pub fn before_startup(&self, executor: &mut Executor) {
+        crate::builtins::shopt::initialize_restricted_shell(
+            &mut executor.shell_state.env_vars,
+            self.flag || self.by_name,
+            self.by_name,
+            self.explicit_shopt,
+        );
+    }
+
+    pub fn finish_startup(&self, executor: &mut Executor) {
+        if self.flag || self.by_name {
+            executor.set_shell_option("restricted", true);
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ShellInvocation {
     pub posix: bool,
@@ -440,6 +467,9 @@ impl ShellInvocation {
             let _ = self.write_shell_options_listing(executor, &mut std::io::stdout());
         }
         for (name, enabled) in &self.shopt_flags {
+            if name == "restricted_shell" {
+                continue; // initialized below with the final invocation flags
+            }
             if !executor.set_shopt_option(name, *enabled) {
                 return Err(format!("{name}: invalid shell option name"));
             }
@@ -451,6 +481,7 @@ impl ShellInvocation {
                 executor.mark_bash_argv_initialized();
             }
         }
+        self.restrictions().before_startup(executor);
         if let Some(_recreate) = self.list_shopt_options {
             // rubash#780: the `-o` sibling. The `-O`/`+O` pairs parsed
             // before the argument-less request are applied just above, so
@@ -591,8 +622,17 @@ impl ShellInvocation {
 
     /// Activate invocation restrictions after the host finishes startup files.
     pub fn finish_startup(&self, executor: &mut Executor) {
-        if self.restricted {
-            executor.set_shell_option("restricted", true);
+        self.restrictions().finish_startup(executor);
+    }
+
+    fn restrictions(&self) -> RestrictedInvocation {
+        RestrictedInvocation {
+            flag: self.restricted,
+            by_name: false,
+            explicit_shopt: self
+                .shopt_flags
+                .iter()
+                .any(|(name, _)| name == "restricted_shell"),
         }
     }
 

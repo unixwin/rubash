@@ -767,6 +767,7 @@ pub(crate) const HASH_ENV_FIELD_SEP: char = SUBSCRIPT_CARRIER;
 // EXACT __RUBASH_SHELL_ROOT - state key (shell root) - serialized across the respawn/subshell boundary; see the owning subsystem
 // EXACT __RUBASH_SHELL_START_EPOCH - state key (shell start epoch) - serialized across the respawn/subshell boundary; see the owning subsystem
 // EXACT __RUBASH_SHOPT_CHECKHASH - state key (shopt checkhash) - serialized across the respawn/subshell boundary; see the owning subsystem
+// EXACT __RUBASH_SHOPT_RESTRICTED_SAVED - first restricted_shell write, inherited across fork/respawn
 // EXACT __RUBASH_SHOPT_STATE - state key (shopt state) - serialized across the respawn/subshell boundary; see the owning subsystem
 // EXACT __RUBASH_SIGNAL_TRAP_DEPTH - state key (signal trap depth) - serialized across the respawn/subshell boundary; see the owning subsystem
 // EXACT __RUBASH_SIGNAL_TRAP_STATUS - state key (signal trap status) - serialized across the respawn/subshell boundary; see the owning subsystem

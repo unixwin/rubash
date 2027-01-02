@@ -7,9 +7,9 @@ mod compat;
 mod state;
 mod support;
 
+pub(crate) use state::{initialize_restricted_shell, set_option, set_option_from_posix_walk};
 #[cfg(test)]
 use state::{is_default_state, serialize_state};
-pub(crate) use state::{set_option, set_option_from_posix_walk};
 use state::{state, store_state};
 
 pub(crate) use compat::{
@@ -79,21 +79,18 @@ pub(crate) fn cdable_vars_enabled<S: BuildHasher>(env_vars: &HashMap<String, Str
 /// Read the mirror once. Writers already have the updated bits.
 pub(crate) fn bashopts_value<S: BuildHasher>(env_vars: &HashMap<String, String, S>) -> String {
     let (bits, _) = state_bits(env_vars);
-    bashopts_from_bits(env_vars, bits)
+    bashopts_from_bits(bits)
 }
 
-fn bashopts_from_bits<S: BuildHasher>(env_vars: &HashMap<String, String, S>, bits: u64) -> String {
+fn bashopts_from_bits(bits: u64) -> String {
     let mut value = String::with_capacity(320);
     // The table index IS the bit position. Only the alias needs a different
-    // index. The three atomics and the restricted view still read live state.
+    // index. The three atomics still read live state.
     for (index, &name) in SHOPT_OPTIONS.iter().enumerate() {
         let enabled = match name {
             "xpg_echo" => xpg_echo_enabled(),
             "checkhash" => checkhash_enabled(),
             "sourcepath" => sourcepath_enabled(),
-            "restricted_shell" => {
-                crate::builtins::set::shell_option_enabled(env_vars, "restricted")
-            }
             "assoc_expand_once" => support::shopt_bit(canonical_shopt_name(name))
                 .is_some_and(|bit| bits & (1u64 << bit) != 0),
             _ => bits & (1u64 << index) != 0,
@@ -569,12 +566,6 @@ pub(crate) fn option_enabled<S: BuildHasher>(
         "xpg_echo" => xpg_echo_enabled(),
         "checkhash" => checkhash_enabled(),
         "sourcepath" => sourcepath_enabled(),
-        // rubash#2576: GNU builtins/shopt.def:750-757 set_restricted_shell
-        // — the variable is a VIEW of the invocation state
-        // (shell_is_restricted(shell_name): rbash argv[0] or -r), never
-        // of the shopt state set, so `shopt restricted_shell` and
-        // $BASHOPTS always report the invocation truth.
-        "restricted_shell" => crate::builtins::set::shell_option_enabled(env_vars, "restricted"),
         _ => state_contains(env_vars, name),
     }
 }

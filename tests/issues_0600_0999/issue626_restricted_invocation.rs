@@ -96,11 +96,13 @@ fn startup_runs_before_invocation_restrictions_are_activated() {
         parsed
             .apply_to_executor_before_startup(&mut executor)
             .unwrap();
+        assert_eq!(run(&mut executor, "shopt -q restricted_shell"), 0);
         assert_eq!(run(&mut executor, "startup_flags=$-; cd ."), 0);
         assert!(!executor.get_env("startup_flags").unwrap().contains('r'));
         assert_eq!(run(&mut executor, "PATH=$PATH; startup_completed=yes"), 0);
         assert_eq!(executor.get_env("startup_completed"), Some("yes"));
         parsed.finish_startup(&mut executor);
+        assert_eq!(run(&mut executor, "shopt -q restricted_shell"), 0);
         assert_eq!(run(&mut executor, "body_flags=$-; cd ."), 1);
         assert!(executor.get_env("body_flags").unwrap().contains('r'));
         assert_ne!(run(&mut executor, "PATH=$PATH"), 0);

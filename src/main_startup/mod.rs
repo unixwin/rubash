@@ -4,10 +4,31 @@ pub(super) use startup_files::{run_internal_pipeline_utility, run_internal_procs
 
 use super::*;
 
+impl StartupOptions {
+    /// GNU shell.c:682-744 main. The startup chain and the direct rcfile
+    /// fallback share one restriction boundary for every input mode.
+    fn run(self, executor: &mut Executor) -> Option<i32> {
+        self.restrictions.before_startup(executor);
+        let init_file = self.init_file.as_deref();
+        if let Some(status) = run_startup_files(executor, init_file) {
+            return Some(status);
+        }
+        if let Some(file) = init_file.filter(|rc| init_file_needs_direct_run(executor, rc)) {
+            let status = run_init_file(executor, file);
+            // An explicit exit in the rcfile also skips the body (#297).
+            if executor.take_exit_jump_pending() {
+                return Some(status);
+            }
+        }
+        self.restrictions.finish_startup(executor);
+        None
+    }
+}
+
 pub(super) fn run_command_string_with_init(
     executor: &mut Executor,
     command: &str,
-    init_file: Option<&str>,
+    startup: StartupOptions,
 ) -> i32 {
     // rubash#948: -c operand entry escaping — the boundary documented on
     // substitution_metadata::command_string_entry_text. The respawn
@@ -57,19 +78,8 @@ pub(super) fn run_command_string_with_init(
         start_debugger(executor);
     }
     let interactive = executor.get_env("__RUBASH_INTERACTIVE") == Some("1");
-    if let Some(status) = run_startup_files(executor, init_file) {
+    if let Some(status) = startup.run(executor) {
         return finish_shell(executor, status, interactive);
-    }
-    if let Some(init_file) = init_file.filter(|rc| init_file_needs_direct_run(executor, rc)) {
-        let status = run_init_file(executor, init_file);
-        // rubash#297: `exit` in the rcfile terminates the shell before the
-        // -c string runs (GNU builtins/exit.def -> exit_shell; verified
-        // `bash --rcfile rc -i -c 'echo XC'` with `exit 7` in rc -> `A`
-        // only, rc 7 — the -c string is never executed).
-        if executor.take_exit_jump_pending() {
-            let interactive = executor.get_env("__RUBASH_INTERACTIVE") == Some("1");
-            return finish_shell(executor, status, interactive);
-        }
     }
     // shell.c:546-547 `-i` forces init_interactive (histexp_flag -> H in
     // `$-`), and shell.c:799-811 runs bash_initialize_history + load_history
@@ -171,7 +181,7 @@ pub(super) fn run_script_file_with_init(
     executor: &mut Executor,
     script: &str,
     args: &[String],
-    init_file: Option<&str>,
+    startup: StartupOptions,
 ) -> i32 {
     // GNU shell.c:1969 initialize_job_control runs before open_shell_script
     // (shell.c:1572), so the `-m`-without-a-terminal diagnostics precede
@@ -343,17 +353,8 @@ pub(super) fn run_script_file_with_init(
         apply_interactive_history_defaults(executor);
     }
     let interactive = executor.get_env("__RUBASH_INTERACTIVE") == Some("1");
-    if let Some(status) = run_startup_files(executor, init_file) {
+    if let Some(status) = startup.run(executor) {
         return finish_shell(executor, status, interactive);
-    }
-    if let Some(init_file) = init_file.filter(|rc| init_file_needs_direct_run(executor, rc)) {
-        let status = run_init_file(executor, init_file);
-        // rubash#297: `exit` in the rcfile terminates the shell before the
-        // script body runs (GNU builtins/exit.def -> exit_shell).
-        if executor.take_exit_jump_pending() {
-            let interactive = executor.get_env("__RUBASH_INTERACTIVE") == Some("1");
-            return finish_shell(executor, status, interactive);
-        }
     }
     // shell.c:546-547 + 799-811: `-i` before a script file still forces
     // init_interactive and the interactive history setup, so `$-` gains
@@ -494,7 +495,7 @@ pub(super) fn apply_interactive_alias_default(executor: &mut Executor, explicit:
 
 pub(super) fn run_no_script_with_init(
     executor: &mut Executor,
-    init_file: Option<&str>,
+    startup: StartupOptions,
     alias_expansion_override: Option<bool>,
 ) -> i32 {
     // GNU shell.c:541-547: `forced_interactive (-i) || (no -c command and
@@ -532,21 +533,8 @@ pub(super) fn run_no_script_with_init(
     {
         start_debugger(executor);
     }
-    if let Some(status) = run_startup_files(executor, init_file) {
+    if let Some(status) = startup.run(executor) {
         return finish_shell(executor, status, true);
-    }
-    if let Some(init_file) = init_file.filter(|rc| init_file_needs_direct_run(executor, rc)) {
-        let status = run_init_file(executor, init_file);
-        // GNU: `exit` in a sourced startup file terminates the shell —
-        // builtins/exit.def exit_builtin -> exit_shell unwinds through the
-        // evalstring parse_and_execute driven by run_startup_files
-        // (shell.c:722), and NOTHING after it runs: not the interactive
-        // reader, not the remaining stdin (rubash#297; verified GNU 5.3.0:
-        // `bash --rcfile rc -i < stdin` with `echo A\nexit 7\necho B` ->
-        // stdout `A`, stderr empty, rc 7, stdin line never read).
-        if executor.take_exit_jump_pending() {
-            return finish_shell(executor, status, true);
-        }
     }
     if executor.get_env("__RUBASH_INTERACTIVE") == Some("1") {
         // shell.c:806-811 runs after the startup files; the -i no-arg
@@ -567,7 +555,7 @@ pub(super) fn run_no_script_with_init(
 
 pub(super) fn run_stdin_script_with_init(
     executor: &mut Executor,
-    init_file: Option<&str>,
+    startup: StartupOptions,
     alias_expansion_override: Option<bool>,
 ) -> i32 {
     // GNU shell.c:541-547: the interactive test's second arm is
@@ -601,18 +589,8 @@ pub(super) fn run_stdin_script_with_init(
     if executor.get_env("__RUBASH_DEBUGGER_MODE") == Some("1") {
         start_debugger(executor);
     }
-    if let Some(status) = run_startup_files(executor, init_file) {
+    if let Some(status) = startup.run(executor) {
         return finish_shell(executor, status, true);
-    }
-    if let Some(init_file) = init_file.filter(|rc| init_file_needs_direct_run(executor, rc)) {
-        let status = run_init_file(executor, init_file);
-        // rubash#297: `exit` in the rcfile terminates the shell before the
-        // stdin reader starts (GNU builtins/exit.def -> exit_shell; verified
-        // `bash --rcfile rc -i -s < stdin` -> `A`, rc 7, stdin unread).
-        if executor.take_exit_jump_pending() {
-            let interactive = executor.get_env("__RUBASH_INTERACTIVE") == Some("1");
-            return finish_shell(executor, status, interactive);
-        }
     }
     if executor.get_env("__RUBASH_INTERACTIVE") == Some("1") {
         prepare_interactive_history(executor);

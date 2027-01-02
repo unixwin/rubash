@@ -23,6 +23,8 @@ mod examples;
 mod fd_redirects;
 #[path = "cli_tests/process_substitution.rs"]
 mod process_substitution;
+#[path = "cli_tests/restricted_shell.rs"]
+mod restricted_shell;
 #[path = "cli_tests/scripts.rs"]
 mod scripts;
 

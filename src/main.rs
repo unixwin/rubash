@@ -6,7 +6,7 @@ mod main_cli;
 use main_cli::{
     apply_cli_shell_flags, apply_startup_job_control, cli_shell_flag_name, dump_strings_text,
     parse_long_options, run_dump_strings, run_pretty_print, run_pretty_print_text,
-    show_shell_usage, LongOptionState,
+    show_shell_usage, LongOptionState, StartupOptions,
 };
 mod main_startup;
 use main_startup::{
@@ -443,7 +443,8 @@ fn run_main() -> i32 {
             }
         }
     }
-    apply_invocation_shell_mode(&mut executor, invocation_name.as_deref());
+    let mut startup = StartupOptions::default();
+    apply_invocation_shell_mode(&mut executor, invocation_name.as_deref(), &mut startup);
 
     // rubash#3254: the single startup diagnostic name (GNU shell.c:467
     // set_shell_name + error.c:90-120 get_name_for_error): the invocation
@@ -468,6 +469,7 @@ fn run_main() -> i32 {
             &args[1..],
             args.first().map(String::as_str),
             &startup_error_name,
+            startup,
         )
     } else {
         // GNU shell.c:541-547: with no operands (and no -c string), tty stdin +
@@ -476,7 +478,7 @@ fn run_main() -> i32 {
         // either way (shell.c:787-790 read_from_stdin). The stdin-script vs
         // interactive-reader split inside run_no_script_with_init mirrors the
         // same C: a non-tty stdin stays the script driver (shell.c:780-786).
-        run_no_script_with_init(&mut executor, None, None)
+        run_no_script_with_init(&mut executor, startup, None)
     };
     report_runtime_parse_cache_stats(&executor);
     code
@@ -561,7 +563,11 @@ fn print_identity_report() {
     }
 }
 
-fn apply_invocation_shell_mode(executor: &mut Executor, argv0: Option<&str>) {
+fn apply_invocation_shell_mode(
+    executor: &mut Executor,
+    argv0: Option<&str>,
+    startup: &mut StartupOptions,
+) {
     let Some(name) = argv0.and_then(invocation_shell_name) else {
         return;
     };
@@ -588,9 +594,9 @@ fn apply_invocation_shell_mode(executor: &mut Executor, argv0: Option<&str>) {
     // GNU shell.c shell_is_restricted/maybe_make_restricted
     // (shell.c:1258-1299, config-bot.h:96): a shell invoked under the name
     // `rbash` (a leading `-` login-shell marker is stripped first) starts
-    // restricted, which makes PATH/SHELL/ENV/BASH_ENV/HISTFILE read-only.
+    // restricted after the startup files.
     if name.strip_prefix('-').unwrap_or(name.as_str()) == "rbash" {
-        executor.set_shell_option("restricted", true);
+        startup.restrictions.by_name = true;
     }
 }
 
@@ -629,6 +635,7 @@ fn run_args(
     args: &[String],
     argv0: Option<&str>,
     startup_error_name: &str,
+    startup: StartupOptions,
 ) -> i32 {
     // rubash#815: `--profile` / `--profile-output <file>` are engine meta
     // flags handled BEFORE the GNU option parser (the same shape as
@@ -954,13 +961,16 @@ fn run_args(
     // the doubled dash). An unknown long option is a usage error
     // ("%s: invalid option" + usage, exit 2, shell.c:874-881); a single-dash
     // unknown name falls through to the short-option parser (shell.c:882).
-    let mut long_state = LongOptionState::default();
+    let mut long_state = LongOptionState {
+        startup,
+        ..Default::default()
+    };
     let (mut index, early_exit) =
         parse_long_options(executor, args, &mut long_state, argv0, startup_error_name);
     if let Some(code) = early_exit {
         return code;
     }
-    let mut init_file: Option<String> = long_state.init_file.take();
+    let mut startup = long_state.startup;
     let pretty_print = long_state.pretty_print;
     // GNU shell.c:506-510: dump mode lists the input's locale strings
     // instead of executing (read_but_dont_execute); the -D short flag
@@ -1027,7 +1037,7 @@ fn run_args(
             }
             (false, "--rcfile") | (false, "--init-file") => {
                 if let Some(path) = args.get(index + 1) {
-                    init_file = Some(path.clone());
+                    startup.init_file = Some(path.clone());
                     index += 2;
                 } else {
                     // GNU shell.c:863-867: a Charp option without a
@@ -1077,7 +1087,11 @@ fn run_args(
             }
             (false, "-O") | (false, "+O") => {
                 if let Some(option) = args.get(index + 1) {
-                    if !executor.set_shopt_option(option, args[index] == "-O") {
+                    // GNU shell.c:576 run_shopt_alist sees all invocation
+                    // flags, even when -r follows this -O/+O.
+                    if option == "restricted_shell" {
+                        startup.restrictions.explicit_shopt = true;
+                    } else if !executor.set_shopt_option(option, args[index] == "-O") {
                         // GNU shell.c:2118-2125 (run_shopt_alist) ->
                         // shopt.def:457 (shopt_error -> builtin_error):
                         // builtin_error_prolog (builtins/common.c:82-95)
@@ -1151,9 +1165,6 @@ fn run_args(
                 options_ended = true;
                 index += 1;
             }
-            (false, option) if apply_cli_shell_flags(executor, option) => {
-                index += 1;
-            }
             (_, script) => {
                 // niubash #107: GNU parses options until the first
                 // non-option argument; with a pending `-c`, that argument is
@@ -1162,9 +1173,16 @@ fn run_args(
                 // GNU invalid-option check first (`bash -c -Z ...`).
                 if !options_ended && (script.starts_with('-') || script.starts_with('+')) {
                     let sign = &script[..1];
-                    let invalid = script[1..]
-                        .chars()
-                        .find(|ch| !rubash::usage::is_short_option_letter(*ch));
+                    let invalid = match apply_cli_shell_flags(executor, &mut startup, script) {
+                        Ok(true) => {
+                            index += 1;
+                            continue;
+                        }
+                        Ok(false) => script[1..]
+                            .chars()
+                            .find(|ch| !rubash::usage::is_short_option_letter(*ch)),
+                        Err(ch) => Some(ch),
+                    };
                     if let Some(ch) = invalid {
                         eprintln!("{startup_error_name}: {sign}{ch}: invalid option");
                         show_shell_usage(startup_error_name);
@@ -1246,7 +1264,7 @@ fn run_args(
                     }
                     executor.set_env("__RUBASH_IS_C", "1");
                     apply_interactive_alias_default(executor, alias_expansion_override);
-                    return run_command_string_with_init(executor, script, init_file.as_deref());
+                    return run_command_string_with_init(executor, script, startup);
                 }
                 // shell.c: a non-option word after `-s` is a positional
                 // parameter, never a script file — stdin stays the source and
@@ -1282,12 +1300,8 @@ fn run_args(
                     // stays byte-identical with profiling off.
                     rubash::executor::profiler::session_begin(profile_output.take());
                 }
-                let status = run_script_file_with_init(
-                    executor,
-                    script,
-                    &args[index + 1..],
-                    init_file.as_deref(),
-                );
+                let status =
+                    run_script_file_with_init(executor, script, &args[index + 1..], startup);
                 if profile_mode {
                     rubash::executor::profiler::session_end();
                 }
@@ -1326,16 +1340,15 @@ fn run_args(
     }
 
     if read_from_stdin {
+        // shell.c:928 parse_shell_options and flags.c:294 which_set_flags:
+        // explicit -s is visible even while BASH_ENV runs, unlike implicit stdin.
+        executor.set_env(rubash::script_driver::READ_STDIN_MARKER, "1");
         // rubash#3105: `-s` positionals are raw argv words.
         executor.set_positional_params(entry_encode_argv(&std::mem::take(&mut stdin_positionals)));
         // rubash#3909: bind_args latch (shell.c:1504-1529) — see the
         // `-c` arm above.
         executor.latch_bash_argv_after_startup_bind();
-        return run_stdin_script_with_init(
-            executor,
-            init_file.as_deref(),
-            alias_expansion_override,
-        );
+        return run_stdin_script_with_init(executor, startup, alias_expansion_override);
     }
 
     // shell.c:1830-1842 init_interactive: when -i is set, the shell
@@ -1343,7 +1356,7 @@ fn run_args(
     // prepare_interactive_history now runs inside run_no_script_with_init
     // (after the init file, matching shell.c:799-811 ordering) so the -c /
     // script / -s paths share it (rubash#151).
-    run_no_script_with_init(executor, init_file.as_deref(), alias_expansion_override)
+    run_no_script_with_init(executor, startup, alias_expansion_override)
 }
 
 #[cfg(test)]
@@ -1360,7 +1373,7 @@ mod login_shell_tests {
         // marker before each probe.
         std::env::remove_var("__RUBASH_LOGIN_SHELL");
         let mut executor = Executor::new_process_exit();
-        apply_invocation_shell_mode(&mut executor, Some(argv0));
+        apply_invocation_shell_mode(&mut executor, Some(argv0), &mut StartupOptions::default());
         executor.get_env("__RUBASH_LOGIN_SHELL") == Some("1")
     }
 
@@ -1383,7 +1396,9 @@ mod login_shell_tests {
         // `-rbash` keeps the restricted-shell derivation after the login
         // marker is stripped (shell.c maybe_make_restricted).
         let mut executor = Executor::new_process_exit();
-        apply_invocation_shell_mode(&mut executor, Some("-rbash"));
+        let mut startup = StartupOptions::default();
+        apply_invocation_shell_mode(&mut executor, Some("-rbash"), &mut startup);
+        assert!(startup.restrictions.by_name);
         assert_eq!(executor.get_env("__RUBASH_LOGIN_SHELL"), Some("1"));
     }
 }

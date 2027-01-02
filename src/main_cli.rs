@@ -2,16 +2,20 @@
 
 use super::*;
 
-pub(super) fn apply_cli_shell_flags(executor: &mut Executor, option: &str) -> bool {
+pub(super) fn apply_cli_shell_flags(
+    executor: &mut Executor,
+    startup: &mut StartupOptions,
+    option: &str,
+) -> Result<bool, char> {
     let (enabled, flags) = if let Some(flags) = option.strip_prefix('-') {
         (true, flags)
     } else if let Some(flags) = option.strip_prefix('+') {
         (false, flags)
     } else {
-        return false;
+        return Ok(false);
     };
     if flags.is_empty() || flags.contains('c') || flags.contains('o') || flags.contains('s') {
-        return false;
+        return Ok(false);
     }
     // Validate every letter in the cluster before mutating any shell option
     // so an unrecognized flag like `-xO` cannot leave earlier flags applied.
@@ -20,9 +24,17 @@ pub(super) fn apply_cli_shell_flags(executor: &mut Executor, option: &str) -> bo
         .map(cli_shell_flag_name)
         .collect::<Option<Vec<_>>>()
     else {
-        return false;
+        return Ok(false);
     };
     for name in names {
+        if name == "restricted" {
+            // flags.c:231 change_flag refuses +r once -r is pending.
+            if startup.restrictions.flag && !enabled {
+                return Err('r');
+            }
+            startup.restrictions.flag = enabled;
+            continue;
+        }
         executor.set_shell_option(name, enabled);
         // rubash#131: under -n nothing executes, so a top-level
         // `shopt -s extglob` line must not open the parse-time extglob
@@ -32,7 +44,7 @@ pub(super) fn apply_cli_shell_flags(executor: &mut Executor, option: &str) -> bo
             rubash::lexer::set_parse_execution_expected(!enabled);
         }
     }
-    true
+    Ok(true)
 }
 
 pub(super) fn cli_shell_flag_name(flag: char) -> Option<&'static str> {
@@ -138,10 +150,16 @@ pub(super) fn apply_startup_job_control(executor: &mut Executor) {
     eprintln!("{shell_name}: no job control in this shell");
 }
 
+#[derive(Default)]
+pub(super) struct StartupOptions {
+    pub(super) init_file: Option<String>,
+    pub(super) restrictions: rubash::invocation::RestrictedInvocation,
+}
+
 /// State produced by the GNU long-option parser (shell.c:838-889).
 #[derive(Default)]
 pub(super) struct LongOptionState {
-    pub(super) init_file: Option<String>,
+    pub(super) startup: StartupOptions,
     pub(super) pretty_print: bool,
     pub(super) dump_strings: bool,
     pub(super) dump_po: bool,
@@ -197,7 +215,7 @@ pub(super) fn parse_long_options(
                 eprintln!("{startup_error_name}: {name}: option requires an argument");
                 return (index, Some(2));
             };
-            state.init_file = Some(value.clone());
+            state.startup.init_file = Some(value.clone());
             index += 2;
             continue;
         }
@@ -234,7 +252,7 @@ pub(super) fn parse_long_options(
                 executor.set_shell_option("posix", true);
             }
             "restricted" => {
-                executor.set_shell_option("restricted", true);
+                state.startup.restrictions.flag = true;
             }
             "verbose" => {
                 executor.set_shell_option("verbose", true);

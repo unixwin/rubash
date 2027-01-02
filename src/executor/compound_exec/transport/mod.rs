@@ -63,6 +63,7 @@ pub(in crate::executor) fn rubash_spawn_inherited_state(key: &str) -> bool {
         "__RUBASH_POSIX_MODE",
         "__RUBASH_ZSH_OPTIONS",
         "__RUBASH_PHYSICAL_PWD",
+        "__RUBASH_SHOPT_RESTRICTED_SAVED",
         "__RUBASH_SHOPT_STATE",
         "__RUBASH_SHOPT_CHECKHASH",
         "__RUBASH_COMPATIBLE_SHELL_PATH",
@@ -150,6 +151,7 @@ pub(in crate::executor) fn fork_respawn_transport_key(key: &str) -> bool {
         "__RUBASH_POSIX_MODE",
         "__RUBASH_ZSH_OPTIONS",
         "__RUBASH_PHYSICAL_PWD",
+        "__RUBASH_SHOPT_RESTRICTED_SAVED",
         "__RUBASH_SHOPT_STATE",
         "__RUBASH_SHOPT_CHECKHASH",
         // Spawn bookkeeping: the respawn claim/stamps, subshell-depth

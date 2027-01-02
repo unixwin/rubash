@@ -459,7 +459,7 @@ pub(in super::super) fn run_internal_procsub_body(args: &[String]) -> i32 {
     // ends this process itself. The string's exit status becomes
     // the no-op's, which no one observes — the parent never waits.
     let source = format!("{source}\n:");
-    let code = run_command_string_with_init(&mut executor, &source, None);
+    let code = run_command_string_with_init(&mut executor, &source, StartupOptions::default());
     let _ = fs::remove_file(carrier);
     let _ = fs::remove_file(body_file);
     code
