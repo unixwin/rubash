@@ -373,6 +373,10 @@ impl Executor {
             &subshell.shell_state.env_vars,
         );
 
+        // This clone applied its own redirects, even for a simple
+        // command with no words (execute_cmd.c:4203 execute_null_command).
+        // The parent must not route the same list through a second time.
+        self.pipeline_stage_fds_pre_wired.set(true);
         Ok((
             crate::executor::substitution_metadata::bytes_to_shell_text(&output),
             crate::executor::substitution_metadata::bytes_to_shell_text(&stderr),

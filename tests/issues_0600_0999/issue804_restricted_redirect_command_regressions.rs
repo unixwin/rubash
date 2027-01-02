@@ -677,3 +677,22 @@ fn ambiguity_precedes_the_restricted_refusal_everywhere() {
     }
     drop_sandbox(&dir);
 }
+
+/// GNU redir.c:237 do_redirections stops at the first failure. The
+/// earlier input binding survives, and the rejected write is never
+/// replayed while preserving that binding (execute_cmd.c:5606).
+#[test]
+fn rejected_exec_keeps_prior_fd_bindings_and_reports_once() {
+    let dir = sandbox("exec-prefix");
+    fs::write(dir.join("input"), "bound\n").unwrap();
+    let out = run_r(
+        &dir,
+        "exec {v}<input {w}>blocked\necho rc=$? w=${w-unset}\nread -u \"$v\" line\necho \"$line\"\n",
+    );
+    assert_eq!(out.stdout, "rc=1 w=unset\nbound\n", "{out:?}");
+    assert_eq!(out.status, 0);
+    assert_eq!(out.stderr.lines().count(), 1, "{out:?}");
+    assert!(out.stderr.contains("w: restricted: cannot redirect output"));
+    assert!(!dir.join("blocked").exists());
+    drop_sandbox(&dir);
+}

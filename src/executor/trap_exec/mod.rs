@@ -9261,6 +9261,31 @@ impl Executor {
             self.fd_var_apply_snapshot = None;
             return Ok(true);
         }
+        self.apply_fd_var_bindings(cmd, auto_close, undoable_walk)
+    }
+
+    /// GNU execute_cmd.c:5606 execute_builtin_or_function returns on a
+    /// failed do_redirections. Only earlier REDIR_VARASSIGN bindings
+    /// persist (#3892). The rejecting gate already diagnosed the failure.
+    pub(in crate::executor) fn preserve_rejected_exec_bindings(
+        &mut self,
+        cmd: &CommandNode,
+    ) -> Result<(), ExecuteError> {
+        if cmd.words.first().map(String::as_str) == Some("exec")
+            && super::redirection::command_has_dynamic_fd_var_redirects(cmd)
+        {
+            self.apply_fd_var_bindings(cmd, false, true)?;
+            self.fd_var_apply_snapshot = None;
+        }
+        Ok(())
+    }
+
+    fn apply_fd_var_bindings(
+        &mut self,
+        cmd: &CommandNode,
+        auto_close: bool,
+        undoable_walk: bool,
+    ) -> Result<bool, ExecuteError> {
         // Redir fast lane: a list with no `{var}` entry (plain list AND
         // heredoc split) has nothing for redir_varassign to do (GNU 5.3.20
         // redir.c:1470, reached only from the REDIR_VARASSIGN arms of
@@ -9355,6 +9380,15 @@ impl Executor {
             } else {
                 None
             };
+            // A rejected exec replays just the surviving binds. Stop
+            // before a restricted write, including a {var} target, without
+            // opening it or reporting it again (redir.c:254-262,942-946).
+            if super::execution_misc::is_restricted_write_redirect(&redirect.kind)
+                && self.shell_state.env_vars.shell_option_enabled("restricted")
+            {
+                hit_failing_redirect = true;
+                break;
+            }
             if redirect.fd_var.is_none()
                 && self.non_fd_var_redirect_fails_at(redirect, &list_closed, &walk_space)?
             {
