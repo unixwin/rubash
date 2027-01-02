@@ -57,6 +57,9 @@ mod d11_pipeline_squote_carrier_regressions;
 #[path = "compat_redir_pipeline/fd0_consumption_cursor_transport_units.rs"]
 mod fd0_consumption_cursor_transport_units;
 
+#[path = "compat_redir_pipeline/group_stderr_expansion_order.rs"]
+mod group_stderr_expansion_order;
+
 #[path = "compat_redir_pipeline/heredoc_regressions.rs"]
 mod heredoc_regressions;
 
