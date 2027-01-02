@@ -2,11 +2,63 @@ mod return_and_pending;
 
 use super::*;
 
+fn parse_fast_positive_loop_count(word: &str) -> Option<usize> {
+    let bytes = word.as_bytes();
+    if bytes.is_empty() || bytes.len() > 18 {
+        return None;
+    }
+    let mut acc: usize = 0;
+    for &b in bytes {
+        if !b.is_ascii_digit() {
+            return None;
+        }
+        acc = acc.checked_mul(10)?.checked_add(usize::from(b - b'0'))?;
+    }
+    (acc > 0).then_some(acc)
+}
+
 impl Executor {
     pub(in crate::executor) fn execute_pwd(
         &mut self,
         cmd: &CommandNode,
     ) -> Result<i32, ExecuteError> {
+        // Zero-allocation fast path for bare `pwd` in default logical mode when
+        // the cached logical cwd matches the physical session cwd verbatim.
+        let fast_tcwd = (!cfg!(windows)
+            && cmd.words.len() == 1
+            && !self.shell_state.env_vars.shell_option_enabled("physical")
+            && !self.shell_state.env_vars.shell_option_enabled("posix")
+            && !self
+                .shell_state
+                .env_vars
+                .contains_key("__RUBASH_SHELL_ROOT")
+            && !self.shell_state.env_vars.contains_key("RUBASH_ROOT"))
+        .then_some(self.shell_state.logical_cwd.as_deref())
+        .flatten()
+        .filter(|t| {
+            !t.is_empty()
+                && !t.contains('\\')
+                && !t.starts_with("//")
+                && self.shell_state.cwd.to_str() == Some(*t)
+        });
+        if let Some(tcwd) = fast_tcwd {
+            let bytes = tcwd.as_bytes();
+            let mut stack_buf = [0u8; 256];
+            if bytes.len() < stack_buf.len() {
+                stack_buf[..bytes.len()].copy_from_slice(bytes);
+                stack_buf[bytes.len()] = b'\n';
+                self.write_buffered_builtin_output(cmd, &stack_buf[..bytes.len() + 1], &[])?;
+            } else {
+                let mut owned = Vec::with_capacity(bytes.len() + 1);
+                owned.extend_from_slice(bytes);
+                owned.push(b'\n');
+                self.write_buffered_builtin_output(cmd, &owned, &[])?;
+            }
+            if self.take_builtin_write_failed() {
+                return Ok(1);
+            }
+            return Ok(0);
+        }
         let mut stdout = Vec::new();
         let mut stderr = Vec::new();
         let status = self.execute_pwd_with_io(&cmd.words[1..], &mut stdout, &mut stderr)?;
@@ -69,6 +121,25 @@ impl Executor {
         cmd: &CommandNode,
         kind: LoopControlKind,
     ) -> Result<(), ExecuteError> {
+        // Fast path for in-loop `break`/`continue` with no argument or a plain
+        // positive decimal count when no DEBUG trap action is active: skips
+        // `BUILTIN_TABLE` lookup, `Diag`, and `numeric_arg` setup.
+        let own_loop_depth = self.shell_state.loop_depth;
+        if own_loop_depth > 0 && !self.debug_action_running {
+            let fast_level = match cmd.words.len() {
+                1 => Some(1usize),
+                2 => parse_fast_positive_loop_count(&cmd.words[1]),
+                _ => None,
+            };
+            if let Some(level) = fast_level {
+                let level = level.min(own_loop_depth + self.shell_state.inherited_loop_depth);
+                self.exit_code = 0;
+                return match kind {
+                    LoopControlKind::Break => Err(ExecuteError::Break(level)),
+                    LoopControlKind::Continue => Err(ExecuteError::Continue(level)),
+                };
+            }
+        }
         // GNU builtins/common.h:29-36 CHECK_HELPOPT (break.def /
         // continue.def run it first): the RAW first word `--help`
         // prints the long help to stdout and the builtin RETURNS
