@@ -144,11 +144,15 @@ where
     ParsedFormat::Spec(spec)
 }
 
+#[inline]
 pub(super) fn resolve_dynamic_format_args(
     spec: &mut FormatSpec,
     args: &[&str],
     arg_index: &mut usize,
 ) -> Vec<String> {
+    if !spec.width_from_arg && !spec.precision_from_arg {
+        return Vec::new();
+    }
     let mut errors = Vec::new();
     if spec.width_from_arg {
         let raw = next_arg(args, arg_index);
@@ -214,6 +218,7 @@ pub(super) fn resolve_dynamic_format_args(
     errors
 }
 
+#[inline]
 pub(super) fn valid_format_specifier(specifier: char) -> bool {
     matches!(
         specifier,

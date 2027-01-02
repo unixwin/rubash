@@ -26,8 +26,14 @@ fn ascii_digit_value(byte: u8, radix: u32) -> Option<u32> {
 /// LEADING white space. Trailing white space is never skipped -- it is what
 /// makes `'5 '` an invalid-number operand (issue #704 R6.1; the previous
 /// full `str::trim` silently accepted it).
+#[inline]
 fn skip_leading_space(value: &str) -> &str {
-    value.trim_start_matches([' ', '\t', '\n', '\x0b', '\x0c', '\r'])
+    let bytes = value.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() && matches!(bytes[i], b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r') {
+        i += 1;
+    }
+    &value[i..]
 }
 
 fn scan_integer(value: &str) -> Option<IntScan<'_>> {
@@ -80,6 +86,40 @@ fn scan_integer(value: &str) -> Option<IntScan<'_>> {
 }
 
 fn accumulate_digits(scan: &IntScan<'_>, limit: u128) -> (u128, bool) {
+    // Fast u64 lane when digit count is guaranteed below 2^60 for any radix <= 16
+    // (15 hex digits = 60 bits < i64::MAX < limit).
+    if scan.digits.len() <= 15 {
+        let mut acc: u64 = 0;
+        match scan.radix {
+            16 => {
+                for &b in scan.digits {
+                    let d = match b {
+                        b'0'..=b'9' => u64::from(b - b'0'),
+                        b'a'..=b'f' => u64::from(b - b'a' + 10),
+                        _ => u64::from(b - b'A' + 10),
+                    };
+                    acc = (acc << 4) | d;
+                }
+            }
+            8 => {
+                for &b in scan.digits {
+                    acc = (acc << 3) | u64::from(b - b'0');
+                }
+            }
+            2 => {
+                for &b in scan.digits {
+                    acc = (acc << 1) | u64::from(b - b'0');
+                }
+            }
+            _ => {
+                for &b in scan.digits {
+                    acc = acc * 10 + u64::from(b - b'0');
+                }
+            }
+        }
+        return (u128::from(acc), false);
+    }
+
     let mut parsed: u128 = 0;
     let mut overflow = false;
     let radix = scan.radix as u128;
