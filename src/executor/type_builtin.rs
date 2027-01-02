@@ -13,6 +13,16 @@ impl Executor {
         cmd: &CommandNode,
     ) -> Result<bool, ExecuteError> {
         let args = &cmd.words[1..];
+        // Fast reject for plain execution forms (`command cmd`, `command -- cmd`,
+        // `command -p cmd`): these never describe or emit diagnostics here, so
+        // skip `OrderedOutputLog`, `BuiltinOpt`, and redundant `execute_with_io`.
+        if args.first().is_some_and(|first| {
+            !first.starts_with('-')
+                || (first == "--" && args.len() > 1)
+                || (first == "-p" && args.get(1).is_some_and(|w| !w.starts_with('-')))
+        }) {
+            return Ok(false);
+        }
         // Fast path for single-flag `command -v <name...>` (never writes stderr):
         // skips `OrderedOutputLog`, `BuiltinOpt`, and `discard` Vec allocation.
         if let Some((mode, use_standard_path, first_name)) = fast_parse_command_describe_args(args)
@@ -139,9 +149,15 @@ impl Executor {
         // below/elsewhere, so this loop must not double as it: the old
         // shared "any miss sets status 1" made `command -v echo nosuch`
         // return 1 while GNU returns 0.
+        let has_hash_table = !use_standard_path
+            && self
+                .shell_state
+                .env_vars
+                .get("__RUBASH_HASH_TABLE")
+                .is_some_and(|table| !table.is_empty());
         let mut any_found = false;
         for name in names {
-            if !use_standard_path && !name.contains('/') && !name.contains('\\') {
+            if has_hash_table && !name.contains('/') && !name.contains('\\') {
                 crate::builtins::hash::bump_hashed_path_hit(&mut self.shell_state.env_vars, name);
             }
             if self.describe_name_with_io(name, mode, false, false, stdout)? {

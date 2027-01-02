@@ -442,6 +442,32 @@ impl Executor {
         &mut self,
         cmd: &CommandNode,
     ) -> Result<Result<(), ExecuteError>, ExecuteError> {
+        // Fast path for plain `command <cmd> ...`, `command -- <cmd> ...`, and
+        // `command -p <cmd> ...`: skips describe probing and `BuiltinOpt` /
+        // `Diag` construction when no describe or invalid option is present.
+        if let Some(first) = cmd.words.get(1) {
+            let fast_exec = if !first.starts_with('-') {
+                Some((1usize, false))
+            } else if first == "--" && cmd.words.len() > 2 {
+                Some((2usize, false))
+            } else if first == "-p" && cmd.words.get(2).is_some_and(|w| !w.starts_with('-')) {
+                Some((2usize, true))
+            } else {
+                None
+            };
+            if let Some((consumed, use_standard_path)) = fast_exec {
+                let mut command = cmd.clone();
+                command.words.drain(..consumed);
+                if command.word_metadata.len() == cmd.words.len() {
+                    command.word_metadata.drain(..consumed);
+                } else {
+                    command.word_metadata.clear();
+                }
+                return Ok(
+                    self.execute_command_without_aliases_with_path(&command, use_standard_path)
+                );
+            }
+        }
         // rubash#289d: `command -v/-V` describe output must ALWAYS take the
         // buffered single-truth path (execute_command_describe_with_io →
         // write_buffered_builtin_output → fd table → comsub capture). The
