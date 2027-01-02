@@ -63,6 +63,9 @@ mod heredoc_regressions;
 #[path = "compat_redir_pipeline/mapfile_procsub_redirect_drain.rs"]
 mod mapfile_procsub_redirect_drain;
 
+#[path = "compat_redir_pipeline/endless_writer_shapes.rs"]
+mod endless_writer_shapes;
+
 #[path = "compat_redir_pipeline/o1_parse_expand_exec_regressions.rs"]
 mod o1_parse_expand_exec_regressions;
 
