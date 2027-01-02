@@ -1467,6 +1467,7 @@ impl Executor {
             is_process_exit_executor: process_exit,
             background_children: HashMap::new(),
             subshell_process_saves: Vec::new(),
+            disowned_exits: Default::default(),
             procsub_feed_handles: Vec::new(),
             procsub_stream_children: HashMap::new(),
             forked_procsub_children: Default::default(),

@@ -958,6 +958,9 @@ pub struct Executor {
     /// region entries, popped by restore_flat_subshell when the saved
     /// state's depth matches the top entry's tag.
     subshell_process_saves: Vec<SubshellProcessSave>,
+    /// Exits of disowned children not yet reported to the SIGCHLD trap,
+    /// counted by the threads that reap them.
+    disowned_exits: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     /// rubash#2179: writer threads feeding output process-substitution
     /// consumers (external_setup::spawn_output_process_substitution_child).
     /// The feed is the shell's half of the substitution rendezvous: in

@@ -1,4 +1,9 @@
 use super::*;
+#[cfg(unix)]
+use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::Ordering;
+#[cfg(unix)]
+use std::sync::Arc;
 
 impl Executor {
     pub(in crate::executor) fn execute_disown(
@@ -65,7 +70,7 @@ impl Executor {
                             .map(|job| job.pids.clone())
                             .unwrap_or_default();
                         for pid in &pids {
-                            self.background_children.remove(pid);
+                            self.release_disowned_child(*pid);
                             // rubash#2891: delete_job (jobs.c:1486)
                             // touches only the job slot — a disowned
                             // coproc's pipe fds are NOT disposed (they
@@ -105,7 +110,9 @@ impl Executor {
                         .flat_map(|job| job.pids.iter().copied())
                         .chain(self.background_children.keys().copied())
                         .collect();
-                    self.background_children.clear();
+                    for pid in &pids {
+                        self.release_disowned_child(*pid);
+                    }
                     self.procsub_stream_children.clear();
                     self.forked_procsub_children.clear();
                     for _pid in &pids {
@@ -215,7 +222,7 @@ impl Executor {
                                 {
                                     self.warn_deleting_stopped_job(job_id, &mut stderr)?;
                                 }
-                                self.background_children.remove(&pid);
+                                self.release_disowned_child(pid);
                                 // rubash#2891: no coproc endpoint/fd
                                 // teardown on disown (jobs.c:1486
                                 // delete_job touches only the job slot).
@@ -264,7 +271,7 @@ impl Executor {
         };
         let pids: Vec<u32> = job.pids.clone();
         for pid in &pids {
-            self.background_children.remove(pid);
+            self.release_disowned_child(*pid);
         }
         // rubash#2891: no coproc endpoint/fd teardown on disown
         // (jobs.c:1486 delete_job touches only the job slot).
@@ -313,6 +320,31 @@ impl Executor {
         Ok(())
     }
 
+    /// Drop the runtime handle of a disowned child but keep reaping it: GNU
+    /// delete_job (jobs.c:1486) frees only the job slot, and the SIGCHLD
+    /// handler (jobs.c:4035) still collects the child whenever it exits, even
+    /// while the shell is blocked. A thread waiting for this one pid does the
+    /// same without interrupting the shell's own system calls.
+    fn release_disowned_child(&mut self, pid: u32) {
+        if self.background_children.remove(&pid).is_some() {
+            #[cfg(unix)]
+            reap_when_exited(pid, self.disowned_exits.clone());
+        }
+    }
+
+    /// Run the SIGCHLD trap for the disowned children reaped since the last
+    /// call. No job or status is recorded (jobs.c:4170 find_process misses),
+    /// but the trap still runs (jobs.c:4240-4271 children_exited).
+    pub(in crate::executor) fn run_disowned_exit_traps(&mut self) -> Result<(), ExecuteError> {
+        if self.disowned_exits.load(Ordering::Relaxed) == 0 {
+            return Ok(());
+        }
+        for _ in 0..self.disowned_exits.swap(0, Ordering::Relaxed) {
+            self.run_sigchld_trap_for_reaped_child()?;
+        }
+        Ok(())
+    }
+
     fn disown_job_by_pid(&mut self, pid: u32) {
         let job_pids: Vec<u32> = self
             .shell_state
@@ -332,5 +364,31 @@ impl Executor {
                 .entry(p)
                 .or_insert(0);
         }
+    }
+}
+
+/// Wait for one direct child on a helper thread and count its exit. The
+/// thread starts with every signal blocked, so it never takes one that is
+/// meant for the shell. If no thread can be started the child stays unreaped
+/// until the shell exits.
+#[cfg(unix)]
+fn reap_when_exited(pid: u32, exits: Arc<AtomicUsize>) {
+    // SAFETY: both sets are initialized before use, and the caller's mask is
+    // restored right after the thread has inherited the full one.
+    unsafe {
+        let mut all: libc::sigset_t = std::mem::zeroed();
+        let mut saved: libc::sigset_t = std::mem::zeroed();
+        libc::sigfillset(&mut all);
+        libc::pthread_sigmask(libc::SIG_SETMASK, &all, &mut saved);
+        let _ = std::thread::Builder::new()
+            .name("disown-reaper".into())
+            .stack_size(64 * 1024)
+            .spawn(move || {
+                let mut status = 0;
+                if libc::waitpid(pid as libc::pid_t, &mut status, 0) > 0 {
+                    exits.fetch_add(1, Ordering::Relaxed);
+                }
+            });
+        libc::pthread_sigmask(libc::SIG_SETMASK, &saved, std::ptr::null_mut());
     }
 }
