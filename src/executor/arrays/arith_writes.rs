@@ -14,12 +14,22 @@ use super::{
 use crate::executor::assignment_helpers::fold_assoc_storage;
 use crate::executor::markers::STORAGE_WORD_PREFIX;
 use crate::executor::Executor;
+use crate::shell::state::ShellState;
 use crate::shell::var_table::VarTable;
 use crate::shell::{ShellValue, VariableStore};
 
 /// Keeps the evaluator's write log non-empty so the boundary runs; no
 /// variable has this name.
 const LOG_SENTINEL: &str = "[element writes]";
+
+/// Minimum overwrite budget before folding shadowed mirror segments.
+/// Keeps small arrays from re-rendering every few writes while bounding
+/// shadowed segment growth to a few hundred bytes.
+const MIN_ARITH_SPLICE_BUDGET: usize = 64;
+
+/// Maximum pooled `ElementWrite` slots and string capacity retained in TLS.
+const MAX_POOLED_WRITES: usize = 16;
+const MAX_POOLED_STRING_CAP: usize = 256;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::executor) enum ElementKey {
@@ -39,6 +49,8 @@ struct ElementWrite {
 struct Batch {
     table: u64,
     writes: Vec<ElementWrite>,
+    /// Recycled `ElementWrite` slots to avoid per-evaluation heap allocations.
+    free_writes: Vec<ElementWrite>,
     /// Arrays written the long way (whole string re-rendered).
     rebuilt: Vec<String>,
     /// Nothing was stale just before this evaluation's first write.
@@ -52,17 +64,65 @@ thread_local! {
 }
 
 impl Batch {
+    fn reset(&mut self, table: u64, clean_at_start: bool) {
+        while let Some(mut write) = self.writes.pop() {
+            if self.free_writes.len() < MAX_POOLED_WRITES {
+                if write.name.capacity() > MAX_POOLED_STRING_CAP {
+                    write.name = String::new();
+                } else {
+                    write.name.clear();
+                }
+                if write.value.capacity() > MAX_POOLED_STRING_CAP {
+                    write.value = String::new();
+                } else {
+                    write.value.clear();
+                }
+                write.key = ElementKey::Index(0);
+                write.storage_len = 0;
+                self.free_writes.push(write);
+            }
+        }
+        self.rebuilt.clear();
+        self.table = table;
+        self.clean_at_start = clean_at_start;
+        self.foreign = false;
+    }
+
+    fn push_write(&mut self, name: &str, key: ElementKey, value: &str, storage_len: usize) {
+        if let Some(mut slot) = self.free_writes.pop() {
+            slot.name.clear();
+            slot.name.push_str(name);
+            slot.key = key;
+            slot.value.clear();
+            slot.value.push_str(value);
+            slot.storage_len = storage_len;
+            self.writes.push(slot);
+        } else {
+            self.writes.push(ElementWrite {
+                name: name.to_string(),
+                key,
+                value: value.to_string(),
+                storage_len,
+            });
+        }
+    }
+
     /// Whether every logged array still is exactly what the log left.
     fn current(&self, env_vars: &VarTable) -> bool {
-        self.table == env_vars.instance_id()
-            && self.rebuilt.is_empty()
-            && !self.foreign
-            && self.writes.iter().enumerate().all(|(at, write)| {
-                self.writes[at + 1..].iter().any(|w| w.name == write.name)
-                    || env_vars
-                        .get(&write.name)
-                        .is_some_and(|storage| storage.len() == write.storage_len)
-            })
+        if self.table != env_vars.instance_id() || !self.rebuilt.is_empty() || self.foreign {
+            return false;
+        }
+        if let [write] = self.writes.as_slice() {
+            return env_vars
+                .get(&write.name)
+                .is_some_and(|storage| storage.len() == write.storage_len);
+        }
+        self.writes.iter().enumerate().all(|(at, write)| {
+            self.writes[at + 1..].iter().any(|w| w.name == write.name)
+                || env_vars
+                    .get(&write.name)
+                    .is_some_and(|storage| storage.len() == write.storage_len)
+        })
     }
 }
 
@@ -129,11 +189,9 @@ pub(in crate::executor) fn arith_begin_write(env_vars: &VarTable) {
         return;
     }
     BATCH.with(|batch| {
-        *batch.borrow_mut() = Batch {
-            table: env_vars.instance_id(),
-            clean_at_start: !env_vars.array_cells_dirty(),
-            ..Batch::default()
-        };
+        batch
+            .borrow_mut()
+            .reset(env_vars.instance_id(), !env_vars.array_cells_dirty());
     });
 }
 
@@ -141,7 +199,7 @@ pub(in crate::executor) fn arith_begin_write(env_vars: &VarTable) {
 /// special variable, a nameref): the stale bit must stay as it falls.
 pub(in crate::executor) fn arith_note_foreign_write() {
     if crate::executor::arithmetic::arith_write_log_is_empty() {
-        BATCH.with(|batch| *batch.borrow_mut() = Batch::default());
+        BATCH.with(|batch| batch.borrow_mut().reset(0, false));
         crate::executor::arithmetic::record_arith_write(LOG_SENTINEL, None);
     }
     BATCH.with(|batch| batch.borrow_mut().foreign = true);
@@ -179,31 +237,34 @@ pub(in crate::executor) fn arith_write_element(
     {
         return false;
     }
-    let cell = cells.get(name);
-    if cell.is_none_or(|variable| variable.readonly) {
+    let Some(cell) = cells.get(name) else {
+        return false;
+    };
+    if cell.readonly {
         return false;
     }
-    let kind_matches = match (&key, cell.map(|variable| &variable.value)) {
-        (ElementKey::Index(_), Some(ShellValue::IndexedArray(_))) => attrs.array && !attrs.assoc,
-        (ElementKey::Assoc(_), Some(ShellValue::AssociativeArray(_))) => {
-            attrs.assoc && !attrs.array
+    let (empty_cell, cell_has_key) = match (&key, &cell.value) {
+        (ElementKey::Index(index), ShellValue::IndexedArray(entries))
+            if attrs.array && !attrs.assoc =>
+        {
+            (entries.is_empty(), entries.contains_key(index))
         }
-        _ => false,
+        (ElementKey::Assoc(assoc_key), ShellValue::AssociativeArray(entries))
+            if attrs.assoc && !attrs.array =>
+        {
+            (entries.is_empty(), entries.contains_key(assoc_key))
+        }
+        _ => return false,
     };
-    if !kind_matches {
-        return false;
-    }
     // `declare -a a` binds an empty string over an empty cell.
-    let empty_cell = match cell.map(|variable| &variable.value) {
-        Some(ShellValue::IndexedArray(entries)) => entries.is_empty(),
-        Some(ShellValue::AssociativeArray(entries)) => entries.is_empty(),
-        _ => false,
+    let Some(storage) = env_vars.get(name) else {
+        return false;
     };
-    let unrendered = empty_cell && env_vars.get(name).is_some_and(String::is_empty);
-    let shaped = env_vars.get(name).is_some_and(|storage| match key {
+    let unrendered = empty_cell && storage.is_empty();
+    let shaped = match key {
         ElementKey::Index(_) => storage.starts_with(STORAGE_WORD_PREFIX) && storage.ends_with(')'),
         ElementKey::Assoc(_) => storage.starts_with('(') && storage.ends_with(')'),
-    });
+    };
     if !shaped && !unrendered {
         return false;
     }
@@ -219,16 +280,12 @@ pub(in crate::executor) fn arith_write_element(
     if !env_vars.admits_segment(name, "", true) {
         return false;
     }
-    let logged = arith_logged_element(env_vars, name, &key).is_some();
+    let replaced = cell_has_key || arith_logged_element(env_vars, name, &key).is_some();
     let appended = match &key {
-        ElementKey::Index(index) => {
-            let replaced = logged || cells.indexed_element(name, *index).is_some();
-            usize::try_from(*index).is_ok_and(|index| {
-                append_indexed_element_segment(env_vars, name, index, value, replaced)
-            })
-        }
+        ElementKey::Index(index) => usize::try_from(*index).is_ok_and(|index| {
+            append_indexed_element_segment(env_vars, name, index, value, replaced)
+        }),
         ElementKey::Assoc(key) => {
-            let replaced = logged || cells.associative_element(name, key).is_some();
             append_assoc_element_segment(env_vars, name, key, value, replaced)
         }
     };
@@ -240,12 +297,7 @@ pub(in crate::executor) fn arith_write_element(
         let mut batch = batch.borrow_mut();
         let first = batch.writes.is_empty();
         batch.table = env_vars.instance_id();
-        batch.writes.push(ElementWrite {
-            name: name.to_string(),
-            key,
-            value: value.to_string(),
-            storage_len,
-        });
+        batch.push_write(name, key, value, storage_len);
         first
     });
     if first {
@@ -260,10 +312,14 @@ pub(in crate::executor) fn arith_write_element(
 /// clears the stale bit, when nothing else can have made one stale; otherwise
 /// every name takes the whole-array path.
 pub(in crate::executor) fn apply_arith_element_writes(executor: &mut Executor) {
-    let batch = BATCH.with(|batch| std::mem::take(&mut *batch.borrow_mut()));
-    if batch.writes.is_empty() && batch.rebuilt.is_empty() {
+    let has_work = BATCH.with(|batch| {
+        let batch = batch.borrow();
+        !batch.writes.is_empty() || !batch.rebuilt.is_empty()
+    });
+    if !has_work {
         return;
     }
+    let mut batch = BATCH.with(|batch| std::mem::take(&mut *batch.borrow_mut()));
     let state = &executor.shell_state;
     let applicable = batch.current(&state.env_vars)
         && batch.writes.iter().all(|write| {
@@ -281,6 +337,13 @@ pub(in crate::executor) fn apply_arith_element_writes(executor: &mut Executor) {
     } else {
         rebuild_written(executor, &batch);
     }
+    batch.reset(0, false);
+    BATCH.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        if slot.writes.is_empty() && slot.rebuilt.is_empty() && slot.free_writes.is_empty() {
+            *slot = batch;
+        }
+    });
 }
 
 fn rebuild_written(executor: &mut Executor, batch: &Batch) {
@@ -342,69 +405,101 @@ fn rebuild_written(executor: &mut Executor, batch: &Batch) {
     }
 }
 
-fn apply_logged(executor: &mut Executor, batch: &Batch) {
-    let mut names: Vec<(&str, bool)> = Vec::new();
-    for write in &batch.writes {
-        let name = write.name.as_str();
-        let state = &mut executor.shell_state;
-        let overwrote = match &write.key {
-            ElementKey::Assoc(key) => matches!(
-                upsert_typed_assoc_element(&mut state.variables, name, key, &write.value),
-                AssocElementUpsert::Overwrote
-            ),
-            ElementKey::Index(index) => {
-                let held = state.variables.indexed_element(name, *index).is_some();
-                let len = state
-                    .variables
-                    .indexed_array_shape(name)
-                    .map_or(0, |(len, _)| len);
-                state.variables.extend_indexed_element(
-                    name,
-                    *index,
-                    &write.value,
-                    len + usize::from(!held),
-                );
-                held
-            }
-        };
-        // Overwrites leave a shadowed segment behind; spend the same budget
-        // element assignment does and fold them when it runs out.
-        let mut fold = false;
-        if overwrote {
-            match state.array_splice_budget.get_mut(name) {
-                Some(budget) if *budget > 0 => *budget -= 1,
-                _ => fold = true,
-            }
-        }
-        match names.iter_mut().find(|(seen, _)| *seen == name) {
-            Some((_, seen_fold)) => *seen_fold |= fold,
-            None => names.push((name, fold)),
-        }
-    }
-    for (name, fold) in names {
-        let state = &mut executor.shell_state;
-        if fold {
-            if let Some(storage) = state.env_vars.get(name).cloned() {
-                let (folded, len) = if storage.starts_with(STORAGE_WORD_PREFIX) {
-                    let entries = indexed_array_entries(&storage);
-                    let len = entries.len();
-                    (format_indexed_array_storage(entries), len)
+fn apply_single_write(state: &mut ShellState, write: &ElementWrite) -> bool {
+    let name = write.name.as_str();
+    let overwrote = match &write.key {
+        ElementKey::Assoc(key) => matches!(
+            upsert_typed_assoc_element(&mut state.variables, name, key, &write.value),
+            AssocElementUpsert::Overwrote
+        ),
+        ElementKey::Index(index) => {
+            if let Some(variable) = state.variables.get_mut(name) {
+                if !variable.readonly {
+                    if let ShellValue::IndexedArray(entries) = &mut variable.value {
+                        if let Some(slot) = entries.get_mut(index) {
+                            slot.clear();
+                            slot.push_str(&write.value);
+                            true
+                        } else {
+                            entries.insert(*index, write.value.clone());
+                            false
+                        }
+                    } else {
+                        false
+                    }
                 } else {
-                    fold_assoc_storage(&storage)
-                };
-                state.env_vars.insert(name.to_string(), folded);
+                    false
+                }
+            } else {
+                false
+            }
+        }
+    };
+    // Overwrites leave a shadowed segment behind; spend the same budget
+    // element assignment does and fold them when it runs out.
+    if overwrote {
+        match state.array_splice_budget.get_mut(name) {
+            Some(budget) if *budget > 0 => {
+                *budget -= 1;
+                false
+            }
+            _ => true,
+        }
+    } else {
+        false
+    }
+}
+
+fn finish_logged_name(executor: &mut Executor, name: &str, fold: bool) {
+    if fold {
+        let state = &mut executor.shell_state;
+        let folded_pair = state.env_vars.get(name).cloned().map(|storage| {
+            if storage.starts_with(STORAGE_WORD_PREFIX) {
+                let entries = indexed_array_entries(&storage);
+                let len = entries.len();
+                (format_indexed_array_storage(entries), len)
+            } else {
+                fold_assoc_storage(&storage)
+            }
+        });
+        if let Some((folded, len)) = folded_pair {
+            state.env_vars.insert(name.to_string(), folded);
+            let next_budget = len.max(MIN_ARITH_SPLICE_BUDGET) as u32;
+            if let Some(budget) = state.array_splice_budget.get_mut(name) {
+                *budget = next_budget;
+            } else {
                 state
                     .array_splice_budget
-                    .insert(name.to_string(), len.max(1) as u32);
+                    .insert(name.to_string(), next_budget);
             }
         }
-        #[cfg(debug_assertions)]
-        assert_copies_agree(
-            &executor.shell_state.env_vars,
-            &executor.shell_state.variables,
-            name,
-        );
-        executor.note_typed_cell_synced(name);
+    }
+    #[cfg(debug_assertions)]
+    assert_copies_agree(
+        &executor.shell_state.env_vars,
+        &executor.shell_state.variables,
+        name,
+    );
+    executor.note_typed_cell_synced(name);
+}
+
+fn apply_logged(executor: &mut Executor, batch: &Batch) {
+    if let [write] = batch.writes.as_slice() {
+        let fold = apply_single_write(&mut executor.shell_state, write);
+        finish_logged_name(executor, write.name.as_str(), fold);
+    } else {
+        let mut names: Vec<(&str, bool)> = Vec::with_capacity(batch.writes.len());
+        for write in &batch.writes {
+            let fold = apply_single_write(&mut executor.shell_state, write);
+            let name = write.name.as_str();
+            match names.iter_mut().find(|(seen, _)| *seen == name) {
+                Some((_, seen_fold)) => *seen_fold |= fold,
+                None => names.push((name, fold)),
+            }
+        }
+        for (name, fold) in names {
+            finish_logged_name(executor, name, fold);
+        }
     }
     // A special variable or nameref in the same evaluation leaves the bit set.
     if batch.clean_at_start && !batch.foreign {
