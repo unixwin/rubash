@@ -111,23 +111,19 @@ impl Executor {
                     }
                 }
                 if let Some(variable) = self.shell_state.variables.get_mut(name) {
+                    let final_val = self
+                        .shell_state
+                        .env_vars
+                        .get(name)
+                        .map(String::as_str)
+                        .unwrap_or(value);
                     match &mut variable.value {
                         crate::shell::ShellValue::Scalar(existing) => {
-                            if append {
-                                existing.push_str(value);
-                            } else {
-                                existing.clear();
-                                existing.push_str(value);
-                            }
+                            existing.clear();
+                            existing.push_str(final_val);
                         }
                         other => {
-                            let new_val = self
-                                .shell_state
-                                .env_vars
-                                .get(name)
-                                .cloned()
-                                .unwrap_or_else(|| value.to_string());
-                            *other = crate::shell::ShellValue::Scalar(new_val);
+                            *other = crate::shell::ShellValue::Scalar(final_val.to_string());
                         }
                     }
                 }
