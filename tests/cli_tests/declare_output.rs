@@ -59,3 +59,76 @@ after"; typeset -p h | while read -a words; do var_name=${words[2]%%=*}; [[ $var
     assert_eq!(String::from_utf8_lossy(&output.stdout), "OK:h\n");
     assert_eq!(String::from_utf8_lossy(&output.stderr), "");
 }
+
+#[test]
+fn declare_local_unset_nameref_conversion_warns_and_clears_the_attribute() {
+    for (builtin, flag) in [("local", "A"), ("declare", "A"), ("typeset", "a")] {
+        let script = format!(
+            "f(){{ local -n a; {builtin} -{flag} a; echo $?; declare -p a; declare -n; }}; f"
+        );
+        let output = crate::rubash_command()
+            .args(["-c", &script, "case.sh"])
+            .output()
+            .expect("run local nameref conversion");
+        assert!(output.status.success());
+        assert_eq!(output.stdout, format!("0\ndeclare -{flag} a\n").as_bytes());
+        assert_eq!(
+            output.stderr,
+            b"case.sh: line 1: warning: a: removing nameref attribute\n"
+        );
+    }
+}
+
+#[test]
+fn declare_pn_lists_only_converted_local_assocs_and_live_namerefs() {
+    // C163 requires -pn to retain the converted binding in the listing
+    // even though devel fbf370326d filters it out after clearing -n.
+    let script = r#"inner(){ local -A a; declare -pn; }
+f(){
+    local -n a
+    local -A a
+    local -A other
+    declare -pn
+    local -n r=t
+    inner
+    declare -np
+    unset a
+    local -A a
+    declare -pn
+}
+f
+declare -pn"#;
+    let output = crate::rubash_command()
+        .args(["-c", script, "case.sh"])
+        .output()
+        .expect("run filtered declaration listing");
+    assert!(output.status.success());
+    assert_eq!(
+        output.stdout,
+        b"declare -A a\ndeclare -n r=\"t\"\ndeclare -A a\ndeclare -n r=\"t\"\ndeclare -n r=\"t\"\n"
+    );
+    assert_eq!(
+        output.stderr,
+        b"case.sh: line 4: warning: a: removing nameref attribute\n"
+    );
+}
+
+#[test]
+fn declare_global_and_resolved_nameref_conversions_stay_silent() {
+    let script = r#"declare -n a; declare -A a; declare -p a; declare -pn
+f(){
+    declare -gn g; declare -gA g; declare -p g
+    local -n r=t; local -A r; declare -p r t
+}
+f"#;
+    let output = crate::rubash_command()
+        .args(["-c", script])
+        .output()
+        .expect("run global and resolved nameref controls");
+    assert!(output.status.success());
+    assert_eq!(
+        output.stdout,
+        b"declare -A a\ndeclare -A g\ndeclare -n r=\"t\"\ndeclare -A t\n"
+    );
+    assert!(output.stderr.is_empty());
+}

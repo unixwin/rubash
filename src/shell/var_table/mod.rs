@@ -93,6 +93,9 @@ pub struct VarAttrs {
     /// variables.c `unset` with att_invisible semantics: `local x` with
     /// no value leaves the name bound-but-valueless until the frame pops.
     pub(crate) declared_unset: bool,
+    /// Listing metadata for an associative array converted from an unset
+    /// local nameref. Saved and restored with the binding, never dereferenced.
+    pub(crate) assoc_from_local_nameref: bool,
 }
 
 impl VarAttrs {

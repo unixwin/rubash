@@ -25,6 +25,7 @@ const F_CAPCASE: u16 = 1 << 9;
 /// Candidate source only: a declared-but-unset name is listed, but no
 /// option requests it.
 const F_DECLARED_UNSET: u16 = 1 << 10;
+const F_ASSOC_FROM_LOCAL_NAMEREF: u16 = 1 << 11;
 
 /// The filter bits one variable carries.
 fn held_bits(attrs: &VarAttrs, capcase: bool) -> u16 {
@@ -37,6 +38,10 @@ fn held_bits(attrs: &VarAttrs, capcase: bool) -> u16 {
         (attrs.uppercase, F_UPPERCASE),
         (attrs.lowercase, F_LOWERCASE),
         (attrs.nameref, F_NAMEREF),
+        (
+            attrs.assoc && attrs.assoc_from_local_nameref,
+            F_ASSOC_FROM_LOCAL_NAMEREF,
+        ),
         (attrs.trace, F_TRACE),
         (attrs.declared_unset, F_DECLARED_UNSET),
         (capcase, F_CAPCASE),
@@ -158,7 +163,7 @@ where
     let capcase = MarkList::of(variables, CAPCASE_VARS);
 
     let names_to_print: Vec<&str> = if names.is_empty() {
-        let requested = listing_request_mask(
+        let mut requested = listing_request_mask(
             options.export,
             options.readonly,
             options.array,
@@ -170,6 +175,12 @@ where
             options.trace,
             options.capcase,
         );
+        // B13 retains 5.3.20 listing membership for explicit `declare -pn`.
+        // Devel's setattr.def:337 filters out a cleared reference. Keep the
+        // exception separate from the actual -n flag and all other filters.
+        if options.print && requested == F_NAMEREF {
+            requested |= F_ASSOC_FROM_LOCAL_NAMEREF;
+        }
         let mut listed = listing_names(variables, requested, u16::MAX);
         // Dynamic variables whose values live outside the table (a live
         // PIPESTATUS array) have no cell to enumerate, but GNU's full

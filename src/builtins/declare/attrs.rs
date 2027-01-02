@@ -12,6 +12,7 @@ use crate::executor::markers::STORAGE_WORD_PREFIX;
 
 #[derive(Clone, Copy)]
 pub(super) struct DeclareOptions {
+    pub(super) print: bool,
     pub(super) export: bool,
     pub(super) array: bool,
     pub(super) assoc: bool,
@@ -73,6 +74,7 @@ pub(super) fn apply_declare_attrs(
     };
     let names = &names[..];
     let DeclareOptions {
+        print: _,
         export,
         array,
         assoc,

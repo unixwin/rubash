@@ -865,11 +865,26 @@ where
                 // (nameref20/nameref21.sub); the effective_assign_names stage
                 // below performs the rewrite, so nothing is rejected here.
             } else {
-                // GNU declare.def: a valueless nameref (no target value
-                // stored) can be converted to an array by removing the
-                // nameref attribute (nameref12.sub: declare -n foo;
-                // declare -a foo; declare -p foo shows declare -a foo).
-                unmark_typed(variables, NAMEREF_VARS, var_name);
+                // GNU devel fbf370326d variables.c:2822-2827,2887-2892:
+                // make_local_{array,assoc}_variable warns on a reused
+                // nameref. Global convert_var_to_{array,assoc} stays silent.
+                // A failed chain lookup alone doesn't imply an unset cell.
+                let local_conversion = in_function
+                    && !force_global
+                    && frame_locals.iter().any(|name| name == var_name)
+                    && !variables.contains_key(var_name);
+                if local_conversion {
+                    bare_diag_line(
+                        diag,
+                        prolog,
+                        variables,
+                        &format!("warning: {var_name}: removing nameref attribute"),
+                    );
+                }
+                let mut attrs = variables.attr_of(var_name);
+                attrs.nameref = false;
+                attrs.assoc_from_local_nameref = local_conversion && assoc;
+                variables.set_attrs(var_name, attrs);
                 variables.remove(var_name);
             }
         }
@@ -1126,6 +1141,7 @@ where
         return Ok(attr_status);
     }
     let options = DeclareOptions {
+        print,
         export,
         array,
         assoc,
